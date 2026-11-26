@@ -113,6 +113,7 @@ function StatusPanel({ query, onRetry }) {
   const view = collectionView(collection);
   const release = data?.application?.release;
   const frontend = data?.frontend;
+  const alerts = data?.alerts;
   return <div className="space-y-5"><QueryError query={query} onRetry={onRetry} />
     {query.isLoading ? <Empty>正在核对采集与应用状态…</Empty> : <div className="grid gap-5 lg:grid-cols-2">
       <Card className={panelClass}><CardHeader><CardTitle className="flex items-center gap-2 text-sm"><Database className="h-4 w-4" />采集状态</CardTitle></CardHeader><CardContent>
@@ -130,6 +131,12 @@ function StatusPanel({ query, onRetry }) {
         <p className="mt-5 text-xs leading-6 text-[#384877]/65">业务无流量、采集器中断与应用不可用分别判断。采集过期不等于应用宕机；当前发布身份不代表所有用户已更新页面，请在请求详情核对实际前端版本。</p>
       </CardContent></Card>
     </div>}
+    {!query.isLoading && <Card className={panelClass}><CardHeader><CardTitle className="text-sm">管理员站内告警</CardTitle></CardHeader><CardContent>
+      <Badge result={alerts?.state === "healthy" ? "completed" : "unknown"}>{alerts?.state === "healthy" ? "检测器运行中" : alerts?.state === "disabled" ? "告警尚未启用" : alerts?.state === "stale" ? "告警检测器心跳已过期" : "告警状态待核实"}</Badge>
+      <dl className="mt-5 grid grid-cols-[100px_minmax(0,1fr)] gap-x-4 gap-y-4"><Field label="最近检测">{formatTime(alerts?.lastEvalAt)}</Field><Field label="最近送达">{formatTime(alerts?.lastDeliveryAt)}</Field><Field label="等待发送">{formatCount(alerts?.counts?.pending)}</Field><Field label="发送失败">{formatCount(alerts?.counts?.failed)}</Field></dl>
+      {alerts?.rules?.length > 0 && <ul className="mt-4 space-y-2 text-xs leading-6">{alerts.rules.map(rule => <li key={rule.key} className="flex flex-wrap justify-between gap-2"><span>{{ model_kimi: "Kimi 模型失败", model_deepseek: "DeepSeek 模型失败", business_failure: "业务失败", collection_unavailable: "采集可用性", application_unavailable: "应用可用性" }[rule.key] || "运行规则"}</span><span>{rule.active ? rule.signal === "unknown" ? "事件未恢复 · 当前证据不足" : "存在未恢复事件" : rule.signal === "clear" ? "当前证据未触发" : rule.signal === "firing" ? "等待连续触发确认" : "证据不足"}</span></li>)}</ul>}
+      <p className="mt-4 text-xs leading-6 text-[#384877]/65">检测独立于此页面运行，仅向当前产品管理员发送站内通知。样本不足、采集不完整不会被当成恢复。等待或失败不等于已送达；应用不可用时站内通知也可能暂时无法查看。</p>
+    </CardContent></Card>}
   </div>;
 }
 

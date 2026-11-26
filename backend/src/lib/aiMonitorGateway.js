@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads";
 
-export function createMonitorGateway(file, { timeoutMs = 3000, queueLimit = 8, workerFactory = () => new Worker(new URL("./aiMonitorReaderWorker.js", import.meta.url), { workerData: { file } }) } = {}) {
+export function createMonitorGateway(file, { alertFile = null, timeoutMs = 3000, queueLimit = 8, workerFactory = () => new Worker(new URL("./aiMonitorReaderWorker.js", import.meta.url), { workerData: { file, alertFile } }) } = {}) {
   let worker, sequence = 0;
   const pending = new Map();
   function stop() {

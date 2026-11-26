@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import React, { useMemo } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { httpRequest } from "@/api/httpClient";
 import { createPageUrl } from "@/utils";
@@ -495,7 +495,9 @@ function AdminStatsDashboard() {
 
 export default function AdminStats() {
   const { user, isLoadingAuth } = useAuth();
-  const [section, setSection] = useState("stats");
+  const [params, setParams] = useSearchParams();
+  const section = params.get("view") === "ai" ? "ai" : "stats";
+  const setSection = value => setParams(current => { const next = new URLSearchParams(current); next.set("view", value); return next; });
   if (isLoadingAuth) return <div className="flex min-h-[60vh] items-center justify-center"><RefreshCw className="h-6 w-6 animate-spin text-[#384877]" /></div>;
   if (user?.role !== "admin") return <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-4 text-center text-[#384877]"><ShieldAlert className="h-10 w-10 opacity-40" /><h1 className="text-lg font-semibold">需要管理员权限</h1><p className="text-sm opacity-65">请使用心栈产品管理员账号登录。</p></div>;
   return <div className="min-h-screen bg-[#EEF2FF]/40">

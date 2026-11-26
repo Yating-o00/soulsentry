@@ -5,19 +5,35 @@ import { getReleaseIdentity, readReleaseIdentity } from "../lib/releaseIdentity.
 import { createMonitorGateway } from "../lib/aiMonitorGateway.js";
 import { readMonitorView } from "../lib/aiMonitorReadView.js";
 import { sanitizeGap } from "../lib/aiMonitor/metadata.js";
+import { RULE_KEYS } from "../lib/aiAlerts/rules.js";
 
 function unavailableCollection(configured) {
   return { state: configured ? "unknown" : "disabled", lastHeartbeatAt: null, lastEventAt: null, gaps: [],
     available: false, note: configured ? "采集索引当前不可读取，状态未知" : "尚未配置监控采集索引" };
 }
-let gateway, gatewayFile;
+let gateway, gatewayFile, gatewayAlertFile;
 function openReader() {
   const file = process.env.AI_MONITOR_DB_PATH;
   if (!file) return null;
-  if (!gateway || gatewayFile !== file) {
-    gateway?.dispose(); gateway = createMonitorGateway(file); gatewayFile = file;
+  const alertFile = process.env.AI_ALERTS_STATE_PATH || null;
+  if (!gateway || gatewayFile !== file || gatewayAlertFile !== alertFile) {
+    gateway?.dispose(); gateway = createMonitorGateway(file, { alertFile }); gatewayFile = file; gatewayAlertFile = alertFile;
   }
   return gateway;
+}
+function publicAlerts(value) {
+  const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return {
+    state: ['healthy', 'stale', 'unknown', 'disabled', 'error'].includes(value?.state) ? value.state : process.env.AI_ALERTS_STATE_PATH ? 'unknown' : 'disabled',
+    channel: 'in_app', heartbeatAt: date(value?.heartbeatAt), lastEvalAt: date(value?.lastEvalAt), lastDeliveryAt: date(value?.lastDeliveryAt),
+    issue: ['capacity', 'delivery_failed', 'delivery_retrying', 'state_unavailable', 'error'].includes(value?.issue) ? value.issue : null,
+    counts: { pending: count(value?.counts?.pending), failed: count(value?.counts?.failed), delivered: count(value?.counts?.delivered) },
+    rules: Array.isArray(value?.rules) ? value.rules.filter(r => RULE_KEYS.includes(r.key)).slice(0, 5).map(r => ({
+      key: r.key, signal: ['firing', 'clear', 'unknown'].includes(r.signal) ? r.signal : 'unknown',
+      active: Boolean(r.incidentId), openedAt: date(r.openedAt), lastObservedAt: date(r.lastObservedAt),
+    })) : [],
+  };
 }
 function publicCollection(value) {
   const date = input => typeof input === "string" && Number.isFinite(Date.parse(input)) ? new Date(input).toISOString() : null;
@@ -124,7 +140,7 @@ export function createAdminAiMonitorRouter({ auth = requireAuth, readerFactory =
   router.get("/status", endpoint(async (req, reader) => {
     if (Object.keys(req.query).length) throw Object.assign(new Error("invalid query"), { status: 400, code: "INVALID_MONITOR_QUERY" });
     const value = await view(reader, "status");
-    return { collection: publicCollection(value.collection),
+    return { collection: publicCollection(value.collection), alerts: publicAlerts(value.alerts),
       application: await application(), frontend: frontendIdentity() };
   }));
   return router;

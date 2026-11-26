@@ -267,9 +267,75 @@ test('empty cursor anchors expire even with exit zero, while oversized original 
     assert.ok(args.includes('--after-cursor'));
     return { stdout: line('after-large-anchor') + '\n' };
   }) });
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   assert.equal(result.lines.length, 1);
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
+});
+
+test('vacuuming between cursor precheck and successful batch read discards that batch and replays survivors', async t => {
+  const f = fixture(t);
+  f.writer.ingestBatch([line('saved')], { backlog: true });
+  let anchors = 0;
+  const phases = [];
+  const spawnImpl = journalSource(args => {
+    if (args.includes('--cursor')) {
+      phases.push('anchor'); anchors++;
+      return { stdout: JSON.stringify({ __CURSOR: anchors === 1 ? 'saved' : 'first-survivor', _BOOT_ID: 'boot' }) + '\n' };
+    }
+    if (args.includes('--after-cursor')) {
+      phases.push('batch');
+      return { stdout: line('second-survivor', 'second-request') + '\n-- cursor: second-survivor\n' };
+    }
+    phases.push('replay');
+    assert.ok(args.includes('--since'));
+    return { stdout: [line('first-survivor', 'first-request'), line('second-survivor', 'second-request'), '-- cursor: second-survivor'].join('\n') + '\n' };
+  });
+  const result = await collectOnce(f.writer, f.config, { now: () => time, read: options => journalBatch({ ...options, spawnImpl }) });
+  assert.deepEqual(phases, ['anchor', 'batch', 'anchor', 'replay']);
+  assert.equal(result.inserted, 2);
+  assert.equal(result.duplicates, 0, 'the unverified batch must not commit');
+  assert.equal(f.reader.queryRequestId('first-request').records.length, 1);
+  assert.equal(f.reader.queryRequestId('second-request').records.length, 1);
+  assert.equal(f.writer.checkpoint().cursor, 'second-survivor');
+  assert.ok(f.reader.status().gaps.some(gap => gap.code === 'cursor_expired'));
+});
+
+test('a successful empty replay clears its expired cursor once so later idle polls do not replay or record fresh gaps', async t => {
+  const f = fixture(t);
+  f.writer.ingestBatch([line('expired')], { backlog: true });
+  let anchors = 0, sourceReads = 0;
+  const spawnImpl = journalSource(args => {
+    if (args.includes('--cursor')) { anchors++; return { stdout: '' }; }
+    if (args.includes('-u')) {
+      sourceReads++;
+      assert.equal(args.includes('--after-cursor'), false);
+      return { stdout: '' };
+    }
+    return { stdout: JSON.stringify({ __CURSOR: 'system-proof', _BOOT_ID: 'boot' }) + '\n' };
+  });
+  const read = options => journalBatch({ ...options, spawnImpl });
+  const recovered = await collectOnce(f.writer, f.config, { now: () => time, read });
+  assert.equal(recovered.state, 'healthy');
+  assert.equal(f.writer.checkpoint().cursor, null);
+  const gaps = f.reader.status().gaps.filter(gap => gap.code === 'cursor_expired');
+  assert.equal(gaps.length, 1);
+  f.setNow(time + 5000);
+  const idle = await collectOnce(f.writer, f.config, { now: () => time + 5000, read });
+  assert.equal(idle.state, 'healthy');
+  assert.equal(anchors, 1);
+  assert.equal(sourceReads, 2);
+  assert.equal(f.writer.checkpoint().cursor, null);
+  assert.deepEqual(f.reader.status().gaps.filter(gap => gap.code === 'cursor_expired'), gaps);
+});
+
+test('a failed replay keeps the checkpoint so transient source failures cannot silently discard an anchor', async t => {
+  const f = fixture(t);
+  f.writer.ingestBatch([line('saved')]);
+  const result = await collectOnce(f.writer, f.config, { now: () => time, read: async ({ cursor }) => {
+    throw new Error(cursor ? 'cursor_expired' : 'journal_unavailable');
+  } });
+  assert.equal(result.state, 'error');
+  assert.equal(f.writer.checkpoint().cursor, 'saved');
 });
 
 test('an empty unit needs a current readable system-journal entry to distinguish idle from silent lack of access', async t => {

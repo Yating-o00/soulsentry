@@ -33,9 +33,10 @@ export function queryString(values) {
 }
 
 export function collectionView(collection) {
-  if (collection?.state === "catching_up" || collection?.backlog === true) return { title: "采集正在追赶积压 · 当前覆盖待核实", stale: true, tone: "unknown" };
+  if (collection?.state === "stale") return { title: "采集快照已过期 · 当前未知", stale: true, tone: "unknown" };
   if (collection?.state === "unknown") return { title: "采集状态未知 · 覆盖待核实", stale: true, tone: "unknown" };
   if (collection?.state === "error") return { title: "采集异常 · 覆盖待核实", stale: true, tone: "unknown" };
+  if (collection?.state === "catching_up" || collection?.backlog === true) return { title: "采集正在追赶积压 · 当前覆盖待核实", stale: true, tone: "unknown" };
   if (!collection || ["unavailable", "disabled"].includes(collection.state) || collection.enabled === false) return { title: collection?.state === "disabled" ? "采集尚未启用" : "采集状态未知", stale: true, tone: "unknown" };
   const state = collection.state || collection.health;
   const stale = collection.stale === true || collection.fresh === false || ["stale", "stopped", "error", "unavailable", "unknown"].includes(state);

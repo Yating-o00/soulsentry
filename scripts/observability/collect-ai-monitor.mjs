@@ -123,13 +123,16 @@ export async function journalBatch({ service, cursor, since, limit = batchLimit,
   // Quiet JSON output can hide partial-access hints. An idle unit counts as
   // healthy only with positive proof that a system journal entry is readable.
   if (!batch.lines.length && !batch.overflow) await journalMetadata({ timeoutMs, spawnImpl });
+  // Vacuuming between the precheck and --after-cursor can invalidate that seek
+  // without making journalctl fail. Discard the batch and replay on this race.
+  if (cursor) await journalMetadata({ service, cursor, timeoutMs, spawnImpl });
   return batch;
 }
 
 export async function collectOnce(writer, config, { read = journalBatch, now = () => Date.now() } = {}) {
   const checkpoint = writer.checkpoint();
   const since = new Date(now() - config.retentionDays * 86400000).toISOString();
-  let batch;
+  let batch, recoveredCursor = false;
   try {
     batch = await read({ service: config.service, cursor: checkpoint.cursor, since });
   } catch (error) {
@@ -137,6 +140,7 @@ export async function collectOnce(writer, config, { read = journalBatch, now = (
     writer.gap('cursor_expired', { since: checkpoint.lastHeartbeatAt, until: new Date(now()).toISOString() });
     try { batch = await read({ service: config.service, cursor: null, since }); }
     catch { writer.heartbeat({ state: 'error', issue: 'source_error' }); return { state: 'error' }; }
+    recoveredCursor = true;
   }
   if (typeof batch?.backlog !== 'boolean') {
     writer.heartbeat({ state: 'error', issue: 'source_error' });
@@ -144,7 +148,8 @@ export async function collectOnce(writer, config, { read = journalBatch, now = (
   }
   if (batch.overflow) writer.gap('oversize_event');
   writer.prune();
-  const result = writer.ingestBatch(batch.lines, { cursor: batch.cursor, backlog: batch.backlog });
+  const clearCursor = recoveredCursor && batch.lines.length === 0 && !journalCursor(batch.cursor);
+  const result = writer.ingestBatch(batch.lines, { cursor: batch.cursor, backlog: batch.backlog, clearCursor });
   return { ...result, state: batch.backlog ? 'catching_up' : 'healthy', backlog: batch.backlog };
 }
 

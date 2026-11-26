@@ -246,7 +246,7 @@ function summarize(chains) {
     businessOutcomeUnknown: finalized.length - knownBusiness.length,
     modelAttempts: observedAttempts.length, completedModelAttempts: attempts.length,
     pendingModelAttempts: observedAttempts.filter(a => !a.completion).length,
-    backgroundModelAttempts: chains.filter(c => c.kind === 'background').reduce((sum, c) => sum + c.attempts.length, 0),
+    backgroundModelAttempts: chains.filter(c => c.kind === 'background').reduce((sum, c) => sum + c.attempts.filter(a => a.start || a.completion).length, 0),
     providerAttempts: [...providerGroups.values()].map(group => ({ ...group, successRate: metric(group.success, group.success + group.error) })),
     kimiAttemptSuccess: metric(kimi.filter(a => a.outcome === 'success').length, kimi.filter(a => ['success', 'error'].includes(a.outcome)).length),
     modelRecovery: { ...metric(eligibleCalls.filter(c => c.recovered).length, eligibleCalls.length), precision: 'call_id',

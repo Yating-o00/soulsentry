@@ -75,12 +75,22 @@ function validateExistingDatabase(file) {
     const version = Number(probe.prepare('PRAGMA user_version').get().user_version);
     if (applicationId !== 0 && applicationId !== APPLICATION_ID || version !== 0 && version !== SCHEMA_VERSION) throw new Error();
     const tables = probe.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-    if (tables.length !== Object.keys(TABLE_COLUMNS).length || tables.some(row => !Object.hasOwn(TABLE_COLUMNS, row.name))) throw new Error();
-    for (const [table, expected] of Object.entries(TABLE_COLUMNS)) {
+    if (!tables.length || tables.some(row => !Object.hasOwn(TABLE_COLUMNS, row.name))) throw new Error();
+    for (const { name: table } of tables) {
+      const expected = TABLE_COLUMNS[table];
       const actual = probe.prepare(`PRAGMA table_info(${table})`).all().map(column => `${column.name}:${column.type}`);
       if (actual.length !== expected.length || actual.some((column, i) => column !== expected[i])) throw new Error();
     }
-    if (!date(readMeta(probe, 'createdAt'))) throw new Error();
+    const fullSchema = tables.length === Object.keys(TABLE_COLUMNS).length;
+    if (fullSchema && date(readMeta(probe, 'createdAt'))) return;
+    // Old startup code could commit a prefix of its DDL before createdAt.
+    // Recover only that exact empty prefix, never a populated/unrelated DB.
+    const names = new Set(tables.map(row => row.name));
+    const expectedPrefix = Object.keys(TABLE_COLUMNS).slice(0, tables.length);
+    if (expectedPrefix.some(name => !names.has(name))) throw new Error();
+    const allowedObjects = new Set([...Object.keys(TABLE_COLUMNS), 'monitor_events_request', 'monitor_events_received', 'monitor_requests_time', 'monitor_requests_id']);
+    if (probe.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all().some(row => !allowedObjects.has(row.name))) throw new Error();
+    for (const { name: table } of tables) if (probe.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) throw new Error();
   } catch {
     throw new Error('Monitor index is not a recognized metadata database');
   } finally { probe?.close(); }
@@ -95,39 +105,44 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
   validateExistingDatabase(file);
   fs.chmodSync(file, 0o640);
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=100; PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=1048576;');
-  db.exec(`CREATE TABLE IF NOT EXISTS monitor_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS monitor_events(event_key TEXT PRIMARY KEY,deployment_id TEXT NOT NULL,request_id TEXT NOT NULL,timestamp TEXT,received_at TEXT NOT NULL,record_json TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS monitor_events_request ON monitor_events(deployment_id,request_id,timestamp,event_key);
-    CREATE INDEX IF NOT EXISTS monitor_events_received ON monitor_events(received_at);
-    CREATE TABLE IF NOT EXISTS monitor_requests(deployment_id TEXT NOT NULL,request_id TEXT NOT NULL,started_at TEXT,event_count INTEGER NOT NULL DEFAULT 0,truncated INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(deployment_id,request_id));
-    CREATE INDEX IF NOT EXISTS monitor_requests_time ON monitor_requests(started_at);
-    CREATE INDEX IF NOT EXISTS monitor_requests_id ON monitor_requests(request_id);`);
-  db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION};`);
-  // SQLite enforces a second hard ceiling in addition to the logical byte budget.
-  const pageSize = Number(db.prepare('PRAGMA page_size').get().page_size);
-  db.exec(`PRAGMA max_page_count=${Math.max(16, Math.floor(maxBytes / pageSize))}`);
-  const createdAt = readMeta(db, 'createdAt');
-  if (!createdAt) {
-    writeMeta(db, 'createdAt', iso(now()));
-    writeMeta(db, 'gaps', [sanitizeGap({ code: 'initial_history_unknown', detectedAt: iso(now()) })]);
-  }
-  writeMeta(db, 'retentionDays', retentionDays);
-  writeMeta(db, 'maxBytes', maxBytes);
-  const sessionId = randomUUID();
   function transaction(work) {
     db.exec('BEGIN IMMEDIATE');
     try { const value = work(); db.exec('COMMIT'); return value; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }
-  // One scan adopts pre-counter indexes. Subsequent idle/batch processing reads
-  // this transactionally maintained metadata instead of walking retained JSON.
-  transaction(() => {
-    if (!Number.isSafeInteger(readMeta(db, 'logicalBytes')) || readMeta(db, 'logicalBytes') < 0) {
-      const bytes = Number(db.prepare('SELECT COALESCE(SUM(length(CAST(record_json AS BLOB))),0) AS bytes FROM monitor_events').get().bytes);
-      writeMeta(db, 'logicalBytes', bytes);
-    }
-  });
+  try {
+    db.exec('PRAGMA synchronous=FULL; PRAGMA busy_timeout=100; PRAGMA foreign_keys=ON;');
+    // SQLite enforces a second hard ceiling in addition to the logical byte budget.
+    const pageSize = Number(db.prepare('PRAGMA page_size').get().page_size);
+    db.exec(`PRAGMA max_page_count=${Math.max(16, Math.floor(maxBytes / pageSize))}`);
+    transaction(() => {
+      db.exec(`CREATE TABLE IF NOT EXISTS monitor_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS monitor_events(event_key TEXT PRIMARY KEY,deployment_id TEXT NOT NULL,request_id TEXT NOT NULL,timestamp TEXT,received_at TEXT NOT NULL,record_json TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS monitor_events_request ON monitor_events(deployment_id,request_id,timestamp,event_key);
+        CREATE INDEX IF NOT EXISTS monitor_events_received ON monitor_events(received_at);
+        CREATE TABLE IF NOT EXISTS monitor_requests(deployment_id TEXT NOT NULL,request_id TEXT NOT NULL,started_at TEXT,event_count INTEGER NOT NULL DEFAULT 0,truncated INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(deployment_id,request_id));
+        CREATE INDEX IF NOT EXISTS monitor_requests_time ON monitor_requests(started_at);
+        CREATE INDEX IF NOT EXISTS monitor_requests_id ON monitor_requests(request_id);`);
+      db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION};`);
+      if (!readMeta(db, 'createdAt')) {
+        writeMeta(db, 'createdAt', iso(now()));
+        writeMeta(db, 'gaps', [sanitizeGap({ code: 'initial_history_unknown', detectedAt: iso(now()) })]);
+      }
+      writeMeta(db, 'retentionDays', retentionDays);
+      writeMeta(db, 'maxBytes', maxBytes);
+      // One scan adopts pre-counter indexes. Idle/batch processing never scans
+      // retained JSON to calculate its budget again.
+      if (!Number.isSafeInteger(readMeta(db, 'logicalBytes')) || readMeta(db, 'logicalBytes') < 0) {
+        const bytes = Number(db.prepare('SELECT COALESCE(SUM(length(CAST(record_json AS BLOB))),0) AS bytes FROM monitor_events').get().bytes);
+        writeMeta(db, 'logicalBytes', bytes);
+      }
+      if (readMeta(db, 'sessionId')) addGap(db, { code: 'collector_restart', detectedAt: iso(now()) });
+      writeMeta(db, 'sessionId', randomUUID());
+    });
+    // Convert only after ownership, schema and createdAt are committed together.
+    // A new-file interruption cannot leave an unowned WAL-only database.
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=1048576;');
+  } catch (error) { db.close(); throw error; }
   function heartbeat({ state = 'healthy', issue = null } = {}) {
     transaction(() => {
       writeMeta(db, 'lastHeartbeatAt', iso(now()));
@@ -139,17 +154,15 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
   function gap(code, fields = {}) {
     transaction(() => addGap(db, { ...fields, code, detectedAt: iso(now()) }));
   }
-  const priorSession = readMeta(db, 'sessionId');
-  if (priorSession) gap('collector_restart');
-  writeMeta(db, 'sessionId', sessionId);
-  function ingestBatch(entries, { beforeCommit, cursor, backlog = false } = {}) {
-    if (!Array.isArray(entries) || entries.length > MAX_BATCH || typeof backlog !== 'boolean') throw new Error('Monitor batch exceeds limit');
+  function ingestBatch(entries, { beforeCommit, cursor, backlog = false, clearCursor = false } = {}) {
+    if (!Array.isArray(entries) || entries.length > MAX_BATCH || typeof backlog !== 'boolean' || typeof clearCursor !== 'boolean') throw new Error('Monitor batch exceeds limit');
     const parsed = entries.map(parseEntry);
     const received = iso(now());
     let inserted = 0, duplicates = 0, dropped = 0, capacityDropped = false;
     transaction(() => {
       let logicalBytes = readMeta(db, 'logicalBytes');
       let budget = logicalBytes * 3;
+      if (clearCursor) db.prepare("DELETE FROM monitor_meta WHERE key='cursor'").run();
       for (const entry of parsed) {
         if (entry.issue) { addGap(db, { code: entry.issue, detectedAt: received }); dropped++; }
         if (entry.record) {

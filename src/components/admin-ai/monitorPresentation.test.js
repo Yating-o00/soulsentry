@@ -7,6 +7,8 @@ test("empty and stale collection snapshots never imply healthy application or co
   assert.equal(collectionView({ state: "stale", fresh: false }).stale, true);
   assert.equal(collectionView({ state: "catching_up", backlog: true }).stale, true);
   assert.match(collectionView({ state: "catching_up", backlog: true }).title, /积压/);
+  assert.match(collectionView({ state: "stale", backlog: true }).title, /过期/);
+  assert.match(collectionView({ state: "error", backlog: true }).title, /异常/);
   assert.equal(collectionView({ state: "idle", fresh: true }).stale, false);
   assert.equal(detailSummary({ complete: false, attempts: [] }).business, "未知");
   assert.equal(formatRate({ numerator: 0, denominator: 0, rate: null }), "未知");

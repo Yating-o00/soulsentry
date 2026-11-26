@@ -32,15 +32,15 @@ function collectionObservation(collection, policy, now) {
   if (!validPolicy(policy)) return observation(key, "unknown", "invalid_policy");
   if (collection?.issue === "capacity" || collection?.state === "capacity") return observation(key, "firing", "collection_capacity");
   if (collection?.issue === "error" || collection?.state === "error") return observation(key, "firing", "collection_error");
-  if (collection?.backlog === true || collection?.state === "catching_up") return observation(key, "firing", "collection_backlog");
-  if (collection?.backlog !== false) return observation(key, "firing", "collection_unknown");
-  if (!["healthy", "stale"].includes(collection?.state)) return observation(key, "firing", "collection_unknown");
+  if (!["healthy", "stale", "catching_up"].includes(collection?.state)) return observation(key, "firing", "collection_unknown");
   const heartbeat = timestamp(collection.lastHeartbeatAt);
   if (!Number.isFinite(heartbeat) || heartbeat > now) return observation(key, "firing", "collection_unknown");
   // The page's reader may mark stale before this independently configured alarm
   // threshold. Derive age from the heartbeat, never from its cached age field.
-  return now - heartbeat > policy.collectionStaleMs
-    ? observation(key, "firing", "collection_stale") : observation(key, "clear", "collection_healthy");
+  if (now - heartbeat > policy.collectionStaleMs) return observation(key, "firing", "collection_stale");
+  if (collection?.backlog === true || collection?.state === "catching_up") return observation(key, "firing", "collection_backlog");
+  if (collection?.backlog !== false) return observation(key, "firing", "collection_unknown");
+  return observation(key, "clear", "collection_healthy");
 }
 
 function metricBlock(snapshot, policy, now, collection) {

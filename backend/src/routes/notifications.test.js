@@ -7,12 +7,14 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import express from "express";
+import { createHash } from "node:crypto";
 import "express-async-errors";
 
 const backend = fileURLToPath(new URL("../../", import.meta.url));
 let directory, prisma, sign, admin, former, user, server, base;
+const monitorId = suffix => "ai_monitor_" + createHash("sha256").update(suffix).digest("hex");
 const monitorRow = (userId, suffix, payload = {}) => prisma.notification.create({ data: {
-  id: `internal-${suffix}`, userId, title: "异常提醒 · @ Kimi", body: "模型尝试统计，请进入管理员空间核对。", channel: "ai_monitor", status: "SENT",
+  id: monitorId(suffix), userId, title: "异常提醒 · @ Kimi", body: "模型尝试统计，请进入管理员空间核对。", channel: "ai_monitor", status: "SENT",
   payload: { type: "ai_monitor", link: "/AdminStats?view=ai", ...payload },
 } });
 before(async () => {
@@ -42,7 +44,7 @@ test("current ADMIN can read internal notifications without arbitrary system met
   const response = await request("/?type=ai_monitor");
   assert.equal(response.status, 200);
   const rows = await response.json(); assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, "internal-admin"); assert.equal(rows[0].recipient_id, admin.id);
+  assert.equal(rows[0].id, monitorId("admin")); assert.equal(rows[0].recipient_id, admin.id);
   assert.equal(rows[0].link, "/AdminStats?view=ai"); assert.equal(rows[0].sender_id, null);
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE_|private\.invalid/);
 });
@@ -55,9 +57,9 @@ test("ordinary and former admins cannot list, mention-count, mutate or delete in
     const options = { identity, ...(identity === former ? { token } : {}) };
     const rows = await (await request("/", options)).json(); assert.equal(rows.length, 0);
     assert.deepEqual(await (await request("/mention-unread", options)).json(), { count: 0, has_unread: false });
-    assert.equal((await request(`/internal-${identity.id}`, { ...options, method: "PATCH", body: { is_read: true } })).status, 404);
-    assert.equal((await request(`/internal-${identity.id}`, { ...options, method: "PATCH", body: { is_read: "bad" } })).status, 404);
-    assert.equal((await request(`/internal-${identity.id}`, { ...options, method: "DELETE" })).status, 404);
+    assert.equal((await request(`/${monitorId(identity.id)}`, { ...options, method: "PATCH", body: { is_read: true } })).status, 404);
+    assert.equal((await request(`/${monitorId(identity.id)}`, { ...options, method: "PATCH", body: { is_read: "bad" } })).status, 404);
+    assert.equal((await request(`/${monitorId(identity.id)}`, { ...options, method: "DELETE" })).status, 404);
   }
   assert.equal((await request("/", { identity: null })).status, 401);
 });
@@ -75,12 +77,12 @@ test("client POST and PATCH cannot forge nested monitoring types or reserved cha
 
 test("internal channel and content stay immutable while ADMIN can mark read and delete", async () => {
   for (const body of [{ channel: "in_app" }, { payload: { type: "system" } }, { type: "system" }, { title: "fake", is_read: true }]) {
-    assert.equal((await request("/internal-admin", { method: "PATCH", body })).status, 400);
+    assert.equal((await request(`/${monitorId("admin")}`, { method: "PATCH", body })).status, 400);
   }
-  const updated = await request("/internal-admin", { method: "PATCH", body: { is_read: true } });
+  const updated = await request(`/${monitorId("admin")}`, { method: "PATCH", body: { is_read: true } });
   assert.equal(updated.status, 200); assert.equal((await updated.json()).is_read, true);
-  assert.equal((await prisma.notification.findUnique({ where: { id: "internal-admin" } })).channel, "ai_monitor");
-  assert.equal((await request("/internal-admin", { method: "DELETE" })).status, 204);
+  assert.equal((await prisma.notification.findUnique({ where: { id: monitorId("admin") } })).channel, "ai_monitor");
+  assert.equal((await request(`/${monitorId("admin")}`, { method: "DELETE" })).status, 204);
 });
 
 test("ordinary in-app notifications retain existing create, filter, read and delete behavior", async () => {
@@ -93,9 +95,14 @@ test("ordinary in-app notifications retain existing create, filter, read and del
 });
 
 test("legacy untrusted payload fields cannot override the physical notification origin channel", async () => {
-  await prisma.notification.create({ data: { id: "genuine-origin", userId: admin.id, title: "real alert", body: "safe aggregate", channel: "ai_monitor", status: "SENT" } });
+  await prisma.notification.create({ data: { id: "pre-upgrade-client-row", userId: admin.id, title: "old client title", body: "old arbitrary body", channel: "ai_monitor", status: "SENT", payload: { type: "ai_monitor", id: "ai_monitor_" + "f".repeat(64), channel: "ai_monitor", system_origin: "ai_monitor" } } });
+  await prisma.notification.create({ data: { id: monitorId("genuine-origin"), userId: admin.id, title: "real alert", body: "safe aggregate", channel: "ai_monitor", status: "SENT" } });
   await prisma.notification.create({ data: { id: "legacy-forged-origin", userId: admin.id, title: "looks like an alert", body: "ordinary body", channel: "in_app", status: "SENT", payload: { type: "system", channel: "ai_monitor" } } });
   const rows = await (await request("/")).json();
   assert.equal(rows.find(row => row.id === "legacy-forged-origin").channel, "in_app");
-  assert.equal(rows.find(row => row.id === "genuine-origin").channel, "ai_monitor");
+  const old = rows.find(row => row.id === "pre-upgrade-client-row");
+  assert.equal(old.channel, "in_app");
+  assert.equal(old.system_origin, null);
+  assert.equal(rows.find(row => row.id === monitorId("genuine-origin")).channel, "ai_monitor");
+  assert.equal(rows.find(row => row.id === monitorId("genuine-origin")).system_origin, "ai_monitor");
 });

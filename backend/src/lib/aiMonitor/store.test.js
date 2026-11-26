@@ -309,3 +309,89 @@ test('detail truncation and collection status share the same snapshot as its ret
   const after = f.reader.getChain('prod-a', 'racing-detail');
   assert.equal(after.truncated, true); assert.equal(after.collection.backlog, true);
 });
+
+test('first initialization rolls ownership, schema and metadata back together and can reopen after interruption', async t => {
+  for (const interruption of ['after_first_table', 'before_createdAt']) await t.test(interruption, sub => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'monitor-init-crash-'));
+    sub.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const file = path.join(directory, 'metadata.sqlite');
+    if (interruption === 'after_first_table') {
+      const exec = DatabaseSync.prototype.exec;
+      sub.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+        if (sql.includes('CREATE TABLE IF NOT EXISTS monitor_meta')) {
+          exec.call(this, 'CREATE TABLE monitor_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
+          throw new Error('simulated first-table interruption');
+        }
+        return exec.call(this, sql);
+      });
+    } else {
+      const prepare = DatabaseSync.prototype.prepare;
+      sub.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+        const statement = prepare.call(this, sql);
+        if (sql.startsWith('INSERT INTO monitor_meta')) {
+          const run = statement.run.bind(statement);
+          statement.run = (...args) => {
+            if (args[0] === 'createdAt') throw new Error('simulated createdAt interruption');
+            return run(...args);
+          };
+        }
+        return statement;
+      });
+    }
+    assert.throws(() => createMonitorWriter(file, { retentionDays: 7, maxBytes: 1024 * 1024, now: () => time }), /simulated/);
+    sub.mock.restoreAll();
+    // WAL conversion happens after the first atomic commit, so interruption
+    // cannot strand a nonempty unowned WAL database on the new-file path.
+    assert.equal(fs.statSync(file).size, 0);
+    const writer = createMonitorWriter(file, { retentionDays: 7, maxBytes: 1024 * 1024, now: () => time });
+    writer.ingestBatch([journal(event('after-restart'))]); writer.close();
+    const reader = createMonitorReader(file, { now: () => time });
+    assert.equal(reader.status().createdAt, new Date(time).toISOString());
+    assert.equal(reader.queryRequestId('after-restart').records.length, 1); reader.close();
+  });
+});
+
+test('known empty DDL prefixes from interrupted old initialization recover without adopting populated partial databases', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'monitor-legacy-init-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const statements = [
+    'CREATE TABLE monitor_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)',
+    'CREATE TABLE monitor_events(event_key TEXT PRIMARY KEY,deployment_id TEXT NOT NULL,request_id TEXT NOT NULL,timestamp TEXT,received_at TEXT NOT NULL,record_json TEXT NOT NULL)',
+    'CREATE TABLE monitor_requests(deployment_id TEXT NOT NULL,request_id TEXT NOT NULL,started_at TEXT,event_count INTEGER NOT NULL DEFAULT 0,truncated INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(deployment_id,request_id))',
+  ];
+  for (const count of [1, 2, 3]) {
+    const file = path.join(directory, `partial-${count}.sqlite`);
+    const partial = new DatabaseSync(file); partial.exec('PRAGMA journal_mode=WAL');
+    for (const sql of statements.slice(0, count)) partial.exec(sql);
+    if (count === 3) partial.exec('PRAGMA application_id=1397575473; PRAGMA user_version=1');
+    partial.close();
+    const writer = createMonitorWriter(file, { retentionDays: 7, maxBytes: 1024 * 1024, now: () => time });
+    writer.ingestBatch([]); writer.close();
+    const reader = createMonitorReader(file, { now: () => time });
+    assert.equal(reader.status().createdAt, new Date(time).toISOString());
+    assert.equal(reader.status().state, 'healthy'); reader.close();
+  }
+  const populatedFile = path.join(directory, 'populated.sqlite');
+  const populated = new DatabaseSync(populatedFile); populated.exec(statements[0]);
+  populated.prepare('INSERT INTO monitor_meta VALUES (?,?)').run('business_value', 'PRIVATE_BUSINESS_VALUE'); populated.close();
+  fs.chmodSync(populatedFile, 0o600); const before = fs.readFileSync(populatedFile);
+  assert.throws(() => createMonitorWriter(populatedFile, { retentionDays: 7, maxBytes: 1024 * 1024 }), /recognized metadata database/);
+  assert.deepEqual(fs.readFileSync(populatedFile), before); assert.equal(fs.statSync(populatedFile).mode & 0o777, 0o600);
+});
+
+test('explicit cursor clearing commits with batch data and backlog, preserves replacements, and rolls back as one unit', t => {
+  const f = fixture(t);
+  f.writer.ingestBatch([journal(event('before-clear'), 'old-cursor')], { backlog: true });
+  assert.throws(() => f.writer.ingestBatch([JSON.stringify(event('rollback-clear'))], {
+    clearCursor: true, backlog: false, beforeCommit: () => { throw new Error('rollback clear'); },
+  }));
+  assert.equal(f.writer.checkpoint().cursor, 'old-cursor');
+  assert.equal(f.reader.status().backlog, true);
+  assert.equal(f.reader.queryRequestId('rollback-clear').records.length, 0);
+  f.writer.ingestBatch([], { backlog: false }); assert.equal(f.writer.checkpoint().cursor, 'old-cursor');
+  f.writer.ingestBatch([], { clearCursor: true, backlog: false });
+  assert.equal(f.writer.checkpoint().cursor, null); assert.equal(f.reader.status().backlog, false);
+  f.writer.ingestBatch([journal(event('replacement'), 'entry-cursor')], { clearCursor: true, cursor: 'footer-cursor' });
+  assert.equal(f.writer.checkpoint().cursor, 'footer-cursor');
+  assert.equal(f.reader.queryRequestId('replacement').records.length, 1);
+});

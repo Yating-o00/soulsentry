@@ -144,6 +144,21 @@ test("journal backlog and unknown legacy backlog prevent both firing and resolvi
   }
 });
 
+test("failed or dead collectors retain their fault reason even when an old backlog marker remains", () => {
+  for (const [state, issue, age, reason] of [["error", "error", 0, "collection_error"],
+    ["catching_up", "error", 90_000, "collection_error"], ["catching_up", "capacity", 90_000, "collection_capacity"],
+    ["catching_up", null, 60_001, "collection_stale"], ["stale", null, 90_000, "collection_stale"],
+    ["catching_up", null, 0, "collection_backlog"]]) {
+    const snapshot = fixture();
+    Object.assign(snapshot.collection, { state, issue, backlog: true, lastHeartbeatAt: iso(now - age) });
+    const result = byKey(snapshot);
+    assert.equal(result.collection_unavailable.signal, "firing");
+    assert.equal(result.collection_unavailable.reason, reason);
+    assert.equal(result.business_failure.signal, "unknown");
+    assert.equal(result.application_unavailable.signal, "clear");
+  }
+});
+
 test("only gaps overlapping this window block evaluation; startup and retention do not suppress alarms forever", () => {
   const snapshot = fixture(); snapshot.totals.providerAttempts = [provider("kimi", 0, 10)];
   snapshot.collection.gaps = [{ code: "initial_history_unknown", detectedAt: iso(now - 86_400_000) },

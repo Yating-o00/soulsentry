@@ -34,6 +34,9 @@ const KNOWN_NOTIFICATION_FIELDS = new Set([
 ]);
 const ADMIN_MONITOR_CHANNEL = "ai_monitor";
 const ADMIN_MONITOR_LINK = "/AdminStats?view=ai";
+// Public notification creation has always generated cuid IDs. The internal
+// namespace plus the reserved channel distinguishes pre-upgrade client rows.
+const isSystemMonitor = notification => notification.channel === ADMIN_MONITOR_CHANNEL && /^ai_monitor_[a-f0-9]{64}$/.test(notification.id);
 
 notificationsRouter.use(requireAuth);
 
@@ -79,29 +82,30 @@ function getNotificationPayload(payload = {}) {
 function serializeNotification(notification) {
   const payload = isPlainObject(notification.payload) ? notification.payload : {};
 
-  if (notification.channel === ADMIN_MONITOR_CHANNEL) return {
+  if (isSystemMonitor(notification)) return {
     id: notification.id, recipient_id: notification.userId, type: ADMIN_MONITOR_CHANNEL,
     title: notification.title, content: notification.body, is_read: notification.status === "READ",
     status: notification.status.toLowerCase(), channel: ADMIN_MONITOR_CHANNEL, link: ADMIN_MONITOR_LINK,
     sender_id: null, related_entity_id: null, created_date: notification.createdAt, updated_date: notification.updatedAt,
+    system_origin: ADMIN_MONITOR_CHANNEL,
   };
 
   return {
-    id: notification.id,
     recipient_id: notification.userId,
     type: payload.type || "system",
     title: notification.title,
     content: notification.body,
     is_read: notification.status === "READ",
     status: notification.status.toLowerCase(),
-    channel: notification.channel,
     link: payload.link || null,
     sender_id: payload.sender_id || null,
     related_entity_id: payload.related_entity_id || null,
     ...payload,
     // The physical channel is the trusted origin marker; legacy arbitrary JSON
     // must never impersonate an internal monitoring notification.
-    channel: notification.channel,
+    id: notification.id,
+    channel: notification.channel === ADMIN_MONITOR_CHANNEL ? "in_app" : notification.channel,
+    system_origin: null,
     created_date: notification.createdAt,
     updated_date: notification.updatedAt
   };

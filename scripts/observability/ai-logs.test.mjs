@@ -12,6 +12,9 @@ test('unrecognized legacy attempt events remain inspectable without breaking agg
   assert.equal(summary.totals.modelAttempts, 0);
   assert.equal(summary.totals.kimiAttemptSuccess.denominator, 0);
   assert.equal(summary.totals.unknownOrLegacyRequests, 1);
+  const background = buildChains(parsed.records.map(record => ({ ...record, kind: 'background' })));
+  assert.equal(report(background).totals.modelAttempts, 0);
+  assert.equal(report(background).totals.backgroundModelAttempts, 0);
 });
 
 const base = { schemaVersion: 2, deploymentId: 'prod-test', commitSha: 'a'.repeat(40), kind: 'http', route: '/api/companion/messages', requestedProvider: 'kimi' };

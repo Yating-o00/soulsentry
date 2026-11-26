@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { buildChains, classifyChain, filterChains, logicalCalls, parseArgs, parseLines, report } from './ai-logs.mjs';
 
+test('unrecognized legacy attempt events remain inspectable without breaking aggregates or adding samples', async () => {
+  const parsed = await parseLines(['[aiAttempt] ' + JSON.stringify({ requestId: 'legacy-orphan', attemptId: 'orphan', timestamp: '2026-11-25T00:00:00Z', event: 'old-finished', provider: 'kimi' })]);
+  const chains = buildChains(parsed.records);
+  const summary = report(chains);
+  assert.equal(chains[0].events.length, 1);
+  assert.equal(chains[0].complete, false);
+  assert.equal(summary.totals.modelAttempts, 0);
+  assert.equal(summary.totals.kimiAttemptSuccess.denominator, 0);
+  assert.equal(summary.totals.unknownOrLegacyRequests, 1);
+});
+
 const base = { schemaVersion: 2, deploymentId: 'prod-test', commitSha: 'a'.repeat(40), kind: 'http', route: '/api/companion/messages', requestedProvider: 'kimi' };
 const at = seconds => `2026-11-25T00:00:${String(seconds).padStart(2, '0')}.000Z`;
 const event = (requestId, seconds, values) => ({ ...base, requestId, timestamp: at(seconds), ...values });

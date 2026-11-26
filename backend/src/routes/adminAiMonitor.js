@@ -39,7 +39,8 @@ function publicCollection(value) {
   const date = input => typeof input === "string" && Number.isFinite(Date.parse(input)) ? new Date(input).toISOString() : null;
   const number = input => Number.isFinite(input) && input >= 0 ? input : null;
   return {
-    state: ["healthy", "stale", "unknown", "disabled", "error"].includes(value?.state) ? value.state : "unknown",
+    state: ["healthy", "catching_up", "stale", "unknown", "disabled", "error"].includes(value?.state) ? value.state : "unknown",
+    backlog: typeof value?.backlog === 'boolean' ? value.backlog : null,
     issue: ["capacity", "error"].includes(value?.issue) ? value.issue : null,
     lastHeartbeatAt: date(value?.lastHeartbeatAt), lastEventAt: date(value?.lastEventAt), updatedAt: date(value?.updatedAt),
     createdAt: date(value?.createdAt), retainedSince: date(value?.retainedSince), heartbeatAgeMs: number(value?.heartbeatAgeMs),
@@ -139,7 +140,9 @@ export function createAdminAiMonitorRouter({ auth = requireAuth, readerFactory =
   }));
   router.get("/status", endpoint(async (req, reader) => {
     if (Object.keys(req.query).length) throw Object.assign(new Error("invalid query"), { status: 400, code: "INVALID_MONITOR_QUERY" });
-    const value = await view(reader, "status");
+    let value;
+    try { value = await view(reader, "status"); }
+    catch { value = { collection: { state: "error", issue: "error" } }; }
     return { collection: publicCollection(value.collection), alerts: publicAlerts(value.alerts),
       application: await application(), frontend: frontendIdentity() };
   }));

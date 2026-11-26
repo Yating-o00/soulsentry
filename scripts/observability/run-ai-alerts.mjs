@@ -36,7 +36,9 @@ export async function runAlertCycle({ gateway, state, policy, probe, deliver, no
   snapshot.window = options;
   snapshot.application = checked.status === 'fulfilled' ? checked.value : { health: 'unknown' };
   let evaluationError;
-  try { state.observe(evaluateAlertRules(snapshot, policy, time), policy); }
+  // A collector heartbeat may advance while the asynchronous read/probe runs.
+  // Compare freshness with completion time, keeping the requested window fixed.
+  try { state.observe(evaluateAlertRules(snapshot, policy, now()), policy); }
   catch (error) { evaluationError = error; }
   for (const job of state.pending({ limit: 20 })) {
     try { await deliver(job); state.delivered(job.id); }

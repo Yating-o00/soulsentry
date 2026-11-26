@@ -23,8 +23,8 @@ export function summarizeMonitorChain(chain, now = Date.now()) {
     providers: [...new Set(chain.attempts.map(a => (a.completion || a.start)?.provider).filter(Boolean))],
     oldFrontend: chain.frontendVersion?.deploymentId && chain.frontendVersion.deploymentId !== "unknown"
       && chain.deploymentId && chain.deploymentId !== "unknown" ? chain.frontendVersion.deploymentId !== chain.deploymentId : null,
-    attemptCount: chain.attempts.length,
-    pendingAttempts: chain.attempts.filter(a => !a.completion).length,
+    attemptCount: chain.attempts.filter(a => a.start || a.completion).length,
+    pendingAttempts: chain.attempts.filter(a => a.start && !a.completion).length,
     observedMs: chain.startedAt ? Math.max(0, now - Date.parse(chain.startedAt)) : null,
   };
 }

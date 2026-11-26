@@ -184,7 +184,9 @@ function summarize(chains) {
   const complete = chains.filter(c => c.complete && c.kind === 'http');
   const finalized = complete.map(c => c.final);
   const knownBusiness = finalized.filter(r => r.businessSuccess !== null);
-  const observedAttempts = chains.flatMap(c => c.attempts);
+  // Unknown legacy event names remain visible in chain evidence, but do not
+  // constitute a started/completed model attempt or a provider-rate sample.
+  const observedAttempts = chains.flatMap(c => c.attempts).filter(a => a.start || a.completion);
   const attempts = observedAttempts.map(a => a.completion).filter(Boolean);
   const kimi = attempts.filter(a => a.provider === 'kimi');
   const callsByChain = new Map(chains.map(c => [c, logicalCalls(c)]));

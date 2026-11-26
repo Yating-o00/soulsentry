@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createMonitorReader, createMonitorWriter } from './store.js';
 
 const time = Date.parse('2026-11-25T12:00:00Z');
@@ -123,4 +124,188 @@ test('unconfigured and absent readers do not create a database', t => {
   assert.equal(absent.status().state, 'unknown'); absent.close();
   assert.equal(fs.existsSync(file), false);
   assert.throws(() => createMonitorWriter(file, {}));
+});
+
+test('recurring gaps retain their latest actual occurrence after healthy batches without exposing raw input', t => {
+  const f = fixture(t);
+  f.writer.ingestBatch(['[chatAi] {PRIVATE_MALFORMED', '[chatAi] {PRIVATE_MALFORMED']);
+  assert.equal(f.reader.status().gaps.filter(g => g.code === 'malformed_event').length, 1);
+  f.advance(10 * 60000); f.writer.ingestBatch([]);
+  f.writer.ingestBatch(['[chatAi] {PRIVATE_LATER_MALFORMED']);
+  assert.deepEqual(f.reader.status().gaps.filter(g => g.code === 'malformed_event').map(g => g.detectedAt),
+    [new Date(time).toISOString(), new Date(time + 10 * 60000).toISOString()]);
+  f.writer.gap('oversize_event', { raw: 'PRIVATE_RAW' });
+  f.advance(10 * 60000); f.writer.ingestBatch([]); f.writer.gap('oversize_event');
+  assert.equal(f.reader.status().gaps.filter(g => g.code === 'oversize_event').at(-1).detectedAt, new Date(time + 20 * 60000).toISOString());
+  for (let i = 0; i < 110; i++) { f.advance(1); f.writer.gap('oversize_event'); }
+  const status = f.reader.status();
+  assert.equal(status.gaps.length, 100);
+  assert.equal(status.gaps.at(-1).detectedAt, new Date(time + 20 * 60000 + 110).toISOString());
+  assert.doesNotMatch(JSON.stringify(status), /PRIVATE_/);
+});
+
+test('logical byte accounting is atomic for inserts, replay and pruning; legacy bootstrap scans only once', t => {
+  const f = fixture(t);
+  const inspector = new DatabaseSync(f.file);
+  t.after(() => inspector.close());
+  const counter = () => JSON.parse(inspector.prepare("SELECT value FROM monitor_meta WHERE key='logicalBytes'").get().value);
+  const actual = () => inspector.prepare('SELECT record_json FROM monitor_events').all().reduce((sum, row) => sum + Buffer.byteLength(row.record_json), 0);
+  assert.equal(counter(), 0);
+  f.writer.ingestBatch([journal(event('first'))]);
+  assert.equal(counter(), actual()); const first = counter();
+  f.writer.ingestBatch([journal(event('first'), 'replay')]);
+  assert.equal(counter(), first);
+  assert.throws(() => f.writer.ingestBatch([journal(event('rollback'))], { beforeCommit: () => { throw new Error('rollback'); } }));
+  assert.equal(counter(), first);
+  inspector.exec("DELETE FROM monitor_meta WHERE key='logicalBytes'; PRAGMA application_id=0; PRAGMA user_version=0;");
+  let fullScans = 0;
+  const original = DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    if (/SUM\(.+record_json/i.test(sql) && /FROM monitor_events\s*$/i.test(sql)) fullScans++;
+    return original.call(this, sql);
+  });
+  const adopted = createMonitorWriter(f.file, { retentionDays: 7, maxBytes: 1024 * 1024, now: () => time });
+  assert.equal(fullScans, 1); assert.equal(counter(), first);
+  for (let i = 0; i < 5; i++) { adopted.ingestBatch([]); adopted.prune(); }
+  adopted.close();
+  const reopened = createMonitorWriter(f.file, { retentionDays: 7, maxBytes: 1024 * 1024, now: () => time });
+  reopened.ingestBatch([journal(event('second'))]); reopened.close();
+  assert.equal(fullScans, 1);
+  assert.equal(counter(), actual());
+  assert.notEqual(inspector.prepare('PRAGMA application_id').get().application_id, 0);
+  assert.equal(inspector.prepare('PRAGMA user_version').get().user_version, 1);
+  f.advance(8 * 86400000);
+  assert.equal(f.writer.prune(), 2); assert.equal(counter(), 0); assert.equal(actual(), 0);
+  assert.equal(fullScans, 1);
+});
+
+test('unrelated SQLite databases are rejected without permission, bytes, journal or schema changes', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'monitor-protected-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'business.sqlite');
+  const business = new DatabaseSync(file);
+  business.exec("PRAGMA journal_mode=DELETE; PRAGMA user_version=19; CREATE TABLE users(id TEXT PRIMARY KEY,secret TEXT); INSERT INTO users VALUES ('one','PRIVATE_BUSINESS');");
+  business.close(); fs.chmodSync(file, 0o600);
+  const before = fs.readFileSync(file);
+  const files = fs.readdirSync(directory);
+  assert.throws(() => createMonitorWriter(file, { retentionDays: 7, maxBytes: 1024 * 1024 }), /recognized metadata database/);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.deepEqual(fs.readdirSync(directory), files);
+  const inspect = new DatabaseSync(file, { readOnly: true });
+  assert.equal(inspect.prepare('PRAGMA journal_mode').get().journal_mode, 'delete');
+  assert.equal(inspect.prepare('PRAGMA user_version').get().user_version, 19);
+  assert.deepEqual(inspect.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name), ['users']); inspect.close();
+  const symlink = path.join(directory, 'link.sqlite'); fs.symlinkSync(file, symlink);
+  assert.throws(() => createMonitorWriter(symlink, { retentionDays: 7, maxBytes: 1024 * 1024 }));
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('backlog is persisted atomically, legacy absence stays unknown, and a confirmed tail can become healthy', t => {
+  const f = fixture(t);
+  assert.equal(f.reader.status().backlog, null);
+  f.writer.ingestBatch([], { backlog: true });
+  assert.equal(f.reader.status().state, 'catching_up'); assert.equal(f.reader.status().backlog, true);
+  assert.throws(() => f.writer.ingestBatch([], { backlog: false, beforeCommit: () => { throw new Error('rollback tail'); } }));
+  assert.equal(f.reader.status().backlog, true);
+  f.writer.heartbeat({ state: 'error', issue: 'source_error' }); assert.equal(f.reader.status().state, 'error');
+  f.writer.ingestBatch([], { backlog: false }); assert.equal(f.reader.status().state, 'healthy');
+  const inspect = new DatabaseSync(f.file); inspect.exec("DELETE FROM monitor_meta WHERE key='backlog'"); inspect.close();
+  f.writer.heartbeat(); assert.equal(f.reader.status().state, 'unknown'); assert.equal(f.reader.status().backlog, null);
+  f.writer.ingestBatch([], { backlog: false }); assert.equal(f.reader.status().state, 'healthy');
+  f.writer.ingestBatch([], { backlog: true }); f.advance(31000); assert.equal(f.reader.status().state, 'stale');
+});
+
+test('retention updates only requests with expired events and preserves unrelated request rows', t => {
+  const f = fixture(t);
+  f.writer.ingestBatch([journal(event('expired'))]);
+  f.advance(2 * 86400000); f.writer.ingestBatch([journal(event('kept'))]);
+  const inspect = new DatabaseSync(f.file);
+  inspect.exec("CREATE TRIGGER untouched_request BEFORE UPDATE ON monitor_requests WHEN OLD.request_id='kept' BEGIN SELECT RAISE(ABORT,'unrelated_request_updated'); END;");
+  t.after(() => inspect.close());
+  f.advance(6 * 86400000);
+  assert.equal(f.writer.prune(), 1);
+  assert.equal(f.reader.queryRequestId('expired').records.length, 0);
+  assert.equal(f.reader.queryRequestId('kept').records.length, 1);
+});
+
+test('window reads keep one snapshot when another connection commits events after selecting request counts', t => {
+  const f = fixture(t);
+  f.writer.ingestBatch([journal(event('racing')), journal(event('racing', { event: 'request_completed', businessSuccess: true, source: 'cached' }), 'complete')]);
+  const prepare = DatabaseSync.prototype.prepare;
+  let concurrentCommit = false;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    const statement = prepare.call(this, sql);
+    if (/SELECT deployment_id,request_id,event_count,truncated FROM monitor_requests WHERE started_at/.test(sql)) {
+      const all = statement.all.bind(statement);
+      statement.all = (...args) => {
+        const rows = all(...args);
+        if (!concurrentCommit) {
+          concurrentCommit = true;
+          f.writer.ingestBatch([journal(event('racing', { elapsedMs: 42 }), 'concurrent')], { backlog: true });
+        }
+        return rows;
+      };
+    }
+    return statement;
+  });
+  const snapshot = f.reader.queryWindow({ ...f.window, maxEvents: 2 });
+  assert.equal(concurrentCommit, true);
+  assert.equal(snapshot.records.length, 2); assert.equal(snapshot.truncated, false);
+  assert.equal(snapshot.collection.backlog, false);
+  assert.equal(f.reader.status().backlog, true);
+  assert.equal(f.reader.queryRequestId('racing').records.length, 3);
+});
+
+test('request ID reads cannot exceed their event bound when another connection inserts after key selection', t => {
+  const f = fixture(t);
+  f.writer.ingestBatch([journal(event('racing-id')), journal(event('racing-id', { event: 'request_completed', businessSuccess: true, source: 'cached' }), 'complete')]);
+  const prepare = DatabaseSync.prototype.prepare;
+  let committed = false;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    const statement = prepare.call(this, sql);
+    if (/SELECT deployment_id,request_id,event_count,truncated FROM monitor_requests WHERE request_id=/.test(sql)) {
+      const all = statement.all.bind(statement);
+      statement.all = (...args) => {
+        const rows = all(...args);
+        if (!committed) { committed = true; f.writer.ingestBatch([journal(event('racing-id', { elapsedMs: 123 }), 'new')], { backlog: true }); }
+        return rows;
+      };
+    }
+    return statement;
+  });
+  const snapshot = f.reader.queryRequestId('racing-id', { maxEvents: 2 });
+  assert.equal(committed, true);
+  assert.equal(snapshot.records.length, 2); assert.equal(snapshot.truncated, false);
+  assert.equal(snapshot.collection.backlog, false);
+  assert.equal(f.reader.status().backlog, true);
+});
+
+test('detail truncation and collection status share the same snapshot as its retained events', t => {
+  const f = fixture(t);
+  f.writer.ingestBatch([journal(event('racing-detail')), journal(event('racing-detail', { event: 'request_completed', businessSuccess: true, source: 'cached' }), 'complete')]);
+  const prepare = DatabaseSync.prototype.prepare;
+  let committed = false;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    const statement = prepare.call(this, sql);
+    if (/SELECT record_json FROM monitor_events WHERE deployment_id=.+LIMIT/.test(sql)) {
+      const all = statement.all.bind(statement);
+      statement.all = (...args) => {
+        const rows = all(...args);
+        if (!committed) {
+          committed = true;
+          f.writer.ingestBatch(Array.from({ length: 500 }, (_, i) => journal(event('racing-detail', { elapsedMs: i }), `race-${i}`)), { backlog: true });
+          f.writer.ingestBatch(Array.from({ length: 11 }, (_, i) => journal(event('racing-detail', { elapsedMs: 500 + i }), `race-${500 + i}`)), { backlog: true });
+        }
+        return rows;
+      };
+    }
+    return statement;
+  });
+  const before = f.reader.getChain('prod-a', 'racing-detail');
+  assert.equal(committed, true);
+  assert.equal(before.chain.events.length, 2); assert.equal(before.chain.complete, true);
+  assert.equal(before.truncated, false); assert.equal(before.collection.backlog, false);
+  const after = f.reader.getChain('prod-a', 'racing-detail');
+  assert.equal(after.truncated, true); assert.equal(after.collection.backlog, true);
 });

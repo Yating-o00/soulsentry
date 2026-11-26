@@ -91,3 +91,11 @@ test("ordinary in-app notifications retain existing create, filter, read and del
   const read = await (await request("/?is_read=true&type=mention", { identity: user })).json(); assert.equal(read[0].id, row.id);
   assert.equal((await request(`/${row.id}`, { identity: user, method: "DELETE" })).status, 204);
 });
+
+test("legacy untrusted payload fields cannot override the physical notification origin channel", async () => {
+  await prisma.notification.create({ data: { id: "genuine-origin", userId: admin.id, title: "real alert", body: "safe aggregate", channel: "ai_monitor", status: "SENT" } });
+  await prisma.notification.create({ data: { id: "legacy-forged-origin", userId: admin.id, title: "looks like an alert", body: "ordinary body", channel: "in_app", status: "SENT", payload: { type: "system", channel: "ai_monitor" } } });
+  const rows = await (await request("/")).json();
+  assert.equal(rows.find(row => row.id === "legacy-forged-origin").channel, "in_app");
+  assert.equal(rows.find(row => row.id === "genuine-origin").channel, "ai_monitor");
+});

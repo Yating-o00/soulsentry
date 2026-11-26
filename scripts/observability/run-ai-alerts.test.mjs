@@ -53,6 +53,15 @@ test('an evaluation capacity failure still drains the already committed outbox',
     state: { observe() { throw new Error('ALERT_OUTBOX_FULL'); }, pending: () => [{ id: 'old-job' }], delivered: id => delivered.push(id), failed() { throw new Error('unexpected'); } }, deliver: async () => {} }), /ALERT_EVALUATION_FAILED/);
   assert.deepEqual(delivered, ['old-job']);
 });
+test('a heartbeat arriving during an asynchronous read is fresh at evaluation completion', async () => {
+  const start = Date.now(); let time = start, observations;
+  await runAlertCycle({ gateway: { async view() {
+    time += 20;
+    return { window: {}, truncated: false, coverage: {}, collection: { state: 'healthy', backlog: false, lastHeartbeatAt: new Date(time).toISOString(), gaps: [] }, totals: {} };
+  } }, state: { observe(value) { observations = value; }, pending: () => [], status: () => ({}) },
+    policy: validateAlertPolicy(), probe: async () => ({ health: 'ok' }), deliver: async () => {}, now: () => time });
+  assert.equal(observations.find(rule => rule.key === 'collection_unavailable').signal, 'clear');
+});
 
 test('real index -> durable evaluation -> current ADMIN notification works without a page and survives restart', async () => {
   const [{ DatabaseSync }, { PrismaClient }, { createMonitorWriter }, { createMonitorGateway }, { createAlertState }, { deliverAdminAlert }] = await Promise.all([

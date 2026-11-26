@@ -8,6 +8,13 @@ import { sanitizeRecord, buildChains } from '../../../../scripts/observability/a
 
 const MAX_BATCH = 500;
 const MAX_REQUEST_EVENTS = 512;
+const APPLICATION_ID = 0x534d4f31;
+const SCHEMA_VERSION = 1;
+const TABLE_COLUMNS = {
+  monitor_meta: ['key:TEXT', 'value:TEXT'],
+  monitor_events: ['event_key:TEXT', 'deployment_id:TEXT', 'request_id:TEXT', 'timestamp:TEXT', 'received_at:TEXT', 'record_json:TEXT'],
+  monitor_requests: ['deployment_id:TEXT', 'request_id:TEXT', 'started_at:TEXT', 'event_count:INTEGER', 'truncated:INTEGER'],
+};
 const iso = ms => new Date(ms).toISOString();
 const date = v => typeof v === 'string' && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : null;
 const token = v => typeof v === 'string' && /^[\w:;=./+-]{1,4096}$/.test(v) ? v : null;
@@ -52,8 +59,31 @@ function addGap(db, gap) {
   const gaps = readMeta(db, 'gaps', []);
   const safe = sanitizeGap(gap);
   const last = gaps.at(-1);
-  if (last?.code === safe.code && last?.since === safe.since && last?.until === safe.until) return;
+  if (last?.code === safe.code && last?.since === safe.since && last?.until === safe.until && last?.detectedAt === safe.detectedAt) return;
   writeMeta(db, 'gaps', [...gaps, safe].slice(-100));
+}
+
+function validateExistingDatabase(file) {
+  let probe;
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error();
+    if (stat.size === 0) return;
+    // Validate read-only before chmod, WAL conversion or any schema migration.
+    probe = new DatabaseSync(file, { readOnly: true });
+    const applicationId = Number(probe.prepare('PRAGMA application_id').get().application_id);
+    const version = Number(probe.prepare('PRAGMA user_version').get().user_version);
+    if (applicationId !== 0 && applicationId !== APPLICATION_ID || version !== 0 && version !== SCHEMA_VERSION) throw new Error();
+    const tables = probe.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
+    if (tables.length !== Object.keys(TABLE_COLUMNS).length || tables.some(row => !Object.hasOwn(TABLE_COLUMNS, row.name))) throw new Error();
+    for (const [table, expected] of Object.entries(TABLE_COLUMNS)) {
+      const actual = probe.prepare(`PRAGMA table_info(${table})`).all().map(column => `${column.name}:${column.type}`);
+      if (actual.length !== expected.length || actual.some((column, i) => column !== expected[i])) throw new Error();
+    }
+    if (!date(readMeta(probe, 'createdAt'))) throw new Error();
+  } catch {
+    throw new Error('Monitor index is not a recognized metadata database');
+  } finally { probe?.close(); }
 }
 
 export function createMonitorWriter(file, { retentionDays, maxBytes, now = () => Date.now() } = {}) {
@@ -62,6 +92,7 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o750 });
   const handle = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o640);
   fs.closeSync(handle);
+  validateExistingDatabase(file);
   fs.chmodSync(file, 0o640);
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=100; PRAGMA foreign_keys=ON; PRAGMA journal_size_limit=1048576;');
@@ -72,6 +103,7 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
     CREATE TABLE IF NOT EXISTS monitor_requests(deployment_id TEXT NOT NULL,request_id TEXT NOT NULL,started_at TEXT,event_count INTEGER NOT NULL DEFAULT 0,truncated INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(deployment_id,request_id));
     CREATE INDEX IF NOT EXISTS monitor_requests_time ON monitor_requests(started_at);
     CREATE INDEX IF NOT EXISTS monitor_requests_id ON monitor_requests(request_id);`);
+  db.exec(`PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=${SCHEMA_VERSION};`);
   // SQLite enforces a second hard ceiling in addition to the logical byte budget.
   const pageSize = Number(db.prepare('PRAGMA page_size').get().page_size);
   db.exec(`PRAGMA max_page_count=${Math.max(16, Math.floor(maxBytes / pageSize))}`);
@@ -88,6 +120,14 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
     try { const value = work(); db.exec('COMMIT'); return value; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }
+  // One scan adopts pre-counter indexes. Subsequent idle/batch processing reads
+  // this transactionally maintained metadata instead of walking retained JSON.
+  transaction(() => {
+    if (!Number.isSafeInteger(readMeta(db, 'logicalBytes')) || readMeta(db, 'logicalBytes') < 0) {
+      const bytes = Number(db.prepare('SELECT COALESCE(SUM(length(CAST(record_json AS BLOB))),0) AS bytes FROM monitor_events').get().bytes);
+      writeMeta(db, 'logicalBytes', bytes);
+    }
+  });
   function heartbeat({ state = 'healthy', issue = null } = {}) {
     transaction(() => {
       writeMeta(db, 'lastHeartbeatAt', iso(now()));
@@ -102,14 +142,14 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
   const priorSession = readMeta(db, 'sessionId');
   if (priorSession) gap('collector_restart');
   writeMeta(db, 'sessionId', sessionId);
-  function ingestBatch(entries, { beforeCommit, cursor } = {}) {
-    if (!Array.isArray(entries) || entries.length > MAX_BATCH) throw new Error('Monitor batch exceeds limit');
+  function ingestBatch(entries, { beforeCommit, cursor, backlog = false } = {}) {
+    if (!Array.isArray(entries) || entries.length > MAX_BATCH || typeof backlog !== 'boolean') throw new Error('Monitor batch exceeds limit');
     const parsed = entries.map(parseEntry);
     const received = iso(now());
     let inserted = 0, duplicates = 0, dropped = 0, capacityDropped = false;
-    const logicalBytes = Number(db.prepare('SELECT COALESCE(SUM(length(record_json)),0) AS bytes FROM monitor_events').get().bytes);
-    let budget = logicalBytes * 3;
     transaction(() => {
+      let logicalBytes = readMeta(db, 'logicalBytes');
+      let budget = logicalBytes * 3;
       for (const entry of parsed) {
         if (entry.issue) { addGap(db, { code: entry.issue, detectedAt: received }); dropped++; }
         if (entry.record) {
@@ -131,6 +171,7 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
               db.prepare(`INSERT INTO monitor_requests(deployment_id,request_id,started_at,event_count) VALUES (?,?,?,1)
                 ON CONFLICT(deployment_id,request_id) DO UPDATE SET event_count=event_count+1,started_at=CASE WHEN excluded.started_at IS NULL THEN started_at WHEN started_at IS NULL THEN excluded.started_at ELSE MIN(started_at,excluded.started_at) END`).run(deployment, request, entry.record.timestamp);
               budget += Buffer.byteLength(entry.json) * 3;
+              logicalBytes += Buffer.byteLength(entry.json);
               inserted++;
               if (entry.record.timestamp) writeMeta(db, 'lastEventAt', [readMeta(db, 'lastEventAt'), entry.record.timestamp].filter(Boolean).sort().at(-1));
             }
@@ -145,6 +186,8 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
       // journalctl's footer can checkpoint a wholly rejected/oversized prefix.
       // It describes exactly this bounded batch, never an unread lookahead entry.
       if (token(cursor)) writeMeta(db, 'cursor', token(cursor));
+      writeMeta(db, 'logicalBytes', logicalBytes);
+      writeMeta(db, 'backlog', backlog);
       writeMeta(db, 'lastHeartbeatAt', received);
       if (capacityDropped) writeMeta(db, 'capacityBlocked', true);
       writeMeta(db, 'state', readMeta(db, 'capacityBlocked') ? 'capacity' : 'healthy');
@@ -156,15 +199,21 @@ export function createMonitorWriter(file, { retentionDays, maxBytes, now = () =>
   }
   function prune() {
     const cutoff = iso(now() - retentionDays * 86400000);
-    const expired = Number(db.prepare('SELECT COUNT(*) AS count FROM monitor_events WHERE received_at < ?').get(cutoff).count);
-    if (!expired) return 0;
-    transaction(() => {
+    const expired = transaction(() => {
+      const old = db.prepare('SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(record_json AS BLOB))),0) AS bytes FROM monitor_events WHERE received_at < ?').get(cutoff);
+      if (!old.count) return 0;
+      const affected = db.prepare('SELECT DISTINCT deployment_id,request_id FROM monitor_events WHERE received_at < ?').all(cutoff);
       db.prepare('DELETE FROM monitor_events WHERE received_at < ?').run(cutoff);
-      db.exec('DELETE FROM monitor_requests WHERE NOT EXISTS (SELECT 1 FROM monitor_events e WHERE e.deployment_id=monitor_requests.deployment_id AND e.request_id=monitor_requests.request_id)');
-      db.exec('UPDATE monitor_requests SET event_count=(SELECT COUNT(*) FROM monitor_events e WHERE e.deployment_id=monitor_requests.deployment_id AND e.request_id=monitor_requests.request_id),started_at=(SELECT MIN(timestamp) FROM monitor_events e WHERE e.deployment_id=monitor_requests.deployment_id AND e.request_id=monitor_requests.request_id)');
+      for (const key of affected) {
+        const remaining = db.prepare('SELECT COUNT(*) AS count,MIN(timestamp) AS started_at FROM monitor_events WHERE deployment_id=? AND request_id=?').get(key.deployment_id, key.request_id);
+        if (remaining.count) db.prepare('UPDATE monitor_requests SET event_count=?,started_at=? WHERE deployment_id=? AND request_id=?').run(remaining.count, remaining.started_at, key.deployment_id, key.request_id);
+        else db.prepare('DELETE FROM monitor_requests WHERE deployment_id=? AND request_id=?').run(key.deployment_id, key.request_id);
+      }
       addGap(db, { code: 'retention', until: cutoff, detectedAt: iso(now()) });
       writeMeta(db, 'retainedSince', cutoff);
       writeMeta(db, 'capacityBlocked', false);
+      writeMeta(db, 'logicalBytes', Math.max(0, readMeta(db, 'logicalBytes') - Number(old.bytes)));
+      return Number(old.count);
     });
     try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* deferred */ }
     return expired;
@@ -187,14 +236,23 @@ export function createMonitorReader(file, { now = () => Date.now(), staleAfterMs
     }
     return db;
   }
-  function status() {
+  function readSnapshot(work) {
     const db = connection();
-    if (!db) return { state: file ? 'unknown' : 'disabled', lastHeartbeatAt: null, lastEventAt: null, updatedAt: null, gaps: [], retentionDays: null, maxBytes: null };
-    const heartbeat = readMeta(db, 'lastHeartbeatAt');
+    if (!db) return work(null);
+    db.exec('BEGIN');
+    try { const value = work(db); db.exec('COMMIT'); return value; }
+    catch (error) { try { db.exec('ROLLBACK'); } catch { /* Keep the original read failure. */ } throw error; }
+  }
+  function statusFor(db) {
+    if (!db) return { state: file ? 'unknown' : 'disabled', backlog: null, lastHeartbeatAt: null, lastEventAt: null, updatedAt: null, gaps: [], retentionDays: null, maxBytes: null };
+    const heartbeat = date(readMeta(db, 'lastHeartbeatAt'));
     const priorState = readMeta(db, 'state');
+    const backlogValue = readMeta(db, 'backlog');
+    const backlog = typeof backlogValue === 'boolean' ? backlogValue : null;
     const ageMs = heartbeat ? Math.max(0, now() - Date.parse(heartbeat)) : null;
     return {
-      state: !heartbeat ? 'unknown' : ageMs > staleAfterMs ? 'stale' : priorState === 'capacity' || priorState === 'error' ? 'error' : 'healthy',
+      state: !heartbeat ? 'unknown' : ageMs > staleAfterMs ? 'stale' : priorState === 'capacity' || priorState === 'error' ? 'error' : backlog === null ? 'unknown' : backlog ? 'catching_up' : 'healthy',
+      backlog,
       issue: ['capacity', 'error'].includes(priorState) ? priorState : null,
       lastHeartbeatAt: date(heartbeat), lastEventAt: date(readMeta(db, 'lastEventAt')), updatedAt: date(heartbeat),
       heartbeatAgeMs: ageMs, retentionDays: readMeta(db, 'retentionDays'), maxBytes: readMeta(db, 'maxBytes'),
@@ -202,52 +260,56 @@ export function createMonitorReader(file, { now = () => Date.now(), staleAfterMs
       gaps: readMeta(db, 'gaps', []).map(sanitizeGap).slice(-100), journalCompleteness: 'unknown',
     };
   }
+  function status() { return readSnapshot(statusFor); }
   function recordsFor(rows) { return rows.map(row => { const value = JSON.parse(row.record_json); return sanitizeRecord(value, value.tag); }).filter(Boolean); }
   function queryWindow({ since, until, maxChains = 5000, maxEvents = 20000 } = {}) {
-    const db = connection();
-    const collection = status();
-    if (!db) return { records: [], collection, truncated: false };
-    if (!date(since) || !date(until) || Date.parse(until) <= Date.parse(since) || Date.parse(until) - Date.parse(since) > 86400000) throw new Error('Monitor window must be explicit and at most 24 hours');
-    const chainsLimit = bounded(maxChains, 5000, 5000), eventsLimit = bounded(maxEvents, 20000, 20000);
-    const keys = db.prepare('SELECT deployment_id,request_id,event_count,truncated FROM monitor_requests WHERE started_at >= ? AND started_at < ? ORDER BY started_at DESC,deployment_id,request_id LIMIT ?').all(date(since), date(until), chainsLimit + 1);
-    let truncated = keys.length > chainsLimit;
-    const records = [], truncatedRequestKeys = [];
-    for (const key of keys.slice(0, chainsLimit)) {
-      if (records.length + key.event_count > eventsLimit) { truncated = true; break; }
-      const rows = db.prepare('SELECT record_json FROM monitor_events WHERE deployment_id=? AND request_id=? ORDER BY timestamp,event_key').all(key.deployment_id, key.request_id);
-      records.push(...recordsFor(rows));
-      if (key.truncated) { truncated = true; truncatedRequestKeys.push({ deploymentId: key.deployment_id || null, requestId: key.request_id }); }
-    }
-    const unplacedRequestCount = Number(db.prepare('SELECT COUNT(*) AS count FROM monitor_requests WHERE started_at IS NULL').get().count);
-    return { records, collection, truncated, truncatedRequestKeys, diagnostics: { unplacedRequestCount } };
+    return readSnapshot(db => {
+      const collection = statusFor(db);
+      if (!db) return { records: [], collection, truncated: false };
+      if (!date(since) || !date(until) || Date.parse(until) <= Date.parse(since) || Date.parse(until) - Date.parse(since) > 86400000) throw new Error('Monitor window must be explicit and at most 24 hours');
+      const chainsLimit = bounded(maxChains, 5000, 5000), eventsLimit = bounded(maxEvents, 20000, 20000);
+      const keys = db.prepare('SELECT deployment_id,request_id,event_count,truncated FROM monitor_requests WHERE started_at >= ? AND started_at < ? ORDER BY started_at DESC,deployment_id,request_id LIMIT ?').all(date(since), date(until), chainsLimit + 1);
+      let truncated = keys.length > chainsLimit;
+      const records = [], truncatedRequestKeys = [];
+      for (const key of keys.slice(0, chainsLimit)) {
+        if (records.length + key.event_count > eventsLimit) { truncated = true; break; }
+        const rows = db.prepare('SELECT record_json FROM monitor_events WHERE deployment_id=? AND request_id=? ORDER BY timestamp,event_key').all(key.deployment_id, key.request_id);
+        records.push(...recordsFor(rows));
+        if (key.truncated) { truncated = true; truncatedRequestKeys.push({ deploymentId: key.deployment_id || null, requestId: key.request_id }); }
+      }
+      const unplacedRequestCount = Number(db.prepare('SELECT COUNT(*) AS count FROM monitor_requests WHERE started_at IS NULL').get().count);
+      return { records, collection, truncated, truncatedRequestKeys, diagnostics: { unplacedRequestCount } };
+    });
   }
   function queryRequestId(requestId, { maxChains = 100, maxEvents = 20000 } = {}) {
-    const db = connection();
-    const collection = status();
-    if (!db) return { records: [], collection, truncated: false, truncatedRequestKeys: [] };
-    const chainLimit = bounded(maxChains, 100, 100), eventLimit = bounded(maxEvents, 20000, 20000);
-    const keys = db.prepare('SELECT deployment_id,request_id,event_count,truncated FROM monitor_requests WHERE request_id=? ORDER BY started_at DESC,deployment_id LIMIT ?').all(requestId, chainLimit + 1);
-    const records = [], truncatedRequestKeys = [];
-    let truncated = keys.length > chainLimit;
-    for (const key of keys.slice(0, chainLimit)) {
-      if (records.length + key.event_count > eventLimit) { truncated = true; break; }
-      const rows = db.prepare('SELECT record_json FROM monitor_events WHERE deployment_id=? AND request_id=? ORDER BY timestamp,event_key').all(key.deployment_id, key.request_id);
-      records.push(...recordsFor(rows));
-      if (key.truncated) { truncated = true; truncatedRequestKeys.push({ deploymentId: key.deployment_id || null, requestId: key.request_id }); }
-    }
-    return { records, collection, truncated, truncatedRequestKeys };
+    return readSnapshot(db => {
+      const collection = statusFor(db);
+      if (!db) return { records: [], collection, truncated: false, truncatedRequestKeys: [] };
+      const chainLimit = bounded(maxChains, 100, 100), eventLimit = bounded(maxEvents, 20000, 20000);
+      const keys = db.prepare('SELECT deployment_id,request_id,event_count,truncated FROM monitor_requests WHERE request_id=? ORDER BY started_at DESC,deployment_id LIMIT ?').all(requestId, chainLimit + 1);
+      const records = [], truncatedRequestKeys = [];
+      let truncated = keys.length > chainLimit;
+      for (const key of keys.slice(0, chainLimit)) {
+        if (records.length + key.event_count > eventLimit) { truncated = true; break; }
+        const rows = db.prepare('SELECT record_json FROM monitor_events WHERE deployment_id=? AND request_id=? ORDER BY timestamp,event_key').all(key.deployment_id, key.request_id);
+        records.push(...recordsFor(rows));
+        if (key.truncated) { truncated = true; truncatedRequestKeys.push({ deploymentId: key.deployment_id || null, requestId: key.request_id }); }
+      }
+      return { records, collection, truncated, truncatedRequestKeys };
+    });
   }
   function getChain(deploymentId, requestId, { maxEvents = MAX_REQUEST_EVENTS } = {}) {
-    const db = connection();
-    if (!db) return null;
-    const limit = bounded(maxEvents, MAX_REQUEST_EVENTS, MAX_REQUEST_EVENTS);
-    const rows = db.prepare('SELECT record_json FROM monitor_events WHERE deployment_id=? AND request_id=? ORDER BY timestamp,event_key LIMIT ?').all(identityKey(deploymentId), requestId, limit + 1);
-    if (!rows.length) return null;
-    const marker = db.prepare('SELECT truncated FROM monitor_requests WHERE deployment_id=? AND request_id=?').get(identityKey(deploymentId), requestId);
-    const truncated = rows.length > limit || marker?.truncated === 1;
-    const chain = buildChains(recordsFor(rows.slice(0, limit)))[0];
-    if (truncated) { chain.complete = false; chain.gaps = [...new Set([...chain.gaps, 'index_truncated'])]; }
-    return { chain, collection: status(), truncated };
+    return readSnapshot(db => {
+      if (!db) return null;
+      const limit = bounded(maxEvents, MAX_REQUEST_EVENTS, MAX_REQUEST_EVENTS);
+      const rows = db.prepare('SELECT record_json FROM monitor_events WHERE deployment_id=? AND request_id=? ORDER BY timestamp,event_key LIMIT ?').all(identityKey(deploymentId), requestId, limit + 1);
+      if (!rows.length) return null;
+      const marker = db.prepare('SELECT truncated FROM monitor_requests WHERE deployment_id=? AND request_id=?').get(identityKey(deploymentId), requestId);
+      const truncated = rows.length > limit || marker?.truncated === 1;
+      const chain = buildChains(recordsFor(rows.slice(0, limit)))[0];
+      if (truncated) { chain.complete = false; chain.gaps = [...new Set([...chain.gaps, 'index_truncated'])]; }
+      return { chain, collection: statusFor(db), truncated };
+    });
   }
   return { queryWindow, queryRequestId, getChain, status, close: () => { db?.close(); db = null; } };
 }

@@ -66,7 +66,8 @@ test("real read worker returns retained metadata and survives an unreadable inde
     assert.equal(data.collection.state, "healthy");
     assert.doesNotMatch(JSON.stringify(data), /PRIVATE_SENTINEL|private-cursor/);
     assert.equal((await missing.view("status", {}, clock)).collection.state, "unknown");
-    await assert.rejects(corrupt.view("status", {}, clock), /MONITOR_UNAVAILABLE/);
+    assert.equal((await corrupt.view("status", {}, clock)).collection.state, "error");
+    await assert.rejects(corrupt.view("requests", options, clock), /MONITOR_UNAVAILABLE/);
     assert.equal((await gateway.view("status", {}, clock)).collection.state, "healthy");
   } finally {
     gateway.dispose(); missing.dispose(); corrupt.dispose(); writer.close();

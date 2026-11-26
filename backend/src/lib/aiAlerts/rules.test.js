@@ -7,7 +7,7 @@ const iso = value => new Date(value).toISOString();
 function fixture() {
   return {
     window: { since: iso(now - 300_000), until: iso(now) }, truncated: false,
-    collection: { state: "healthy", lastHeartbeatAt: iso(now), createdAt: iso(now - 86_400_000), gaps: [] },
+    collection: { state: "healthy", backlog: false, lastHeartbeatAt: iso(now), createdAt: iso(now - 86_400_000), gaps: [] },
     coverage: { journalCompleteness: "unknown", incomplete: [], unplacedRequestCount: 0 },
     application: { health: "ok" },
     totals: { providerAttempts: [], businessSuccess: { numerator: 0, denominator: 0, rate: null } },
@@ -126,6 +126,22 @@ test("collection freshness follows its policy threshold and remains independent 
   assert.equal(byKey(snapshot).application_unavailable.signal, "unknown");
   delete snapshot.collection.lastHeartbeatAt;
   assert.equal(byKey(snapshot).collection_unavailable.reason, "collection_unknown");
+});
+
+test("journal backlog and unknown legacy backlog prevent both firing and resolving metric alarms", () => {
+  for (const [backlog, state, reason] of [[true, "catching_up", "collection_backlog"], [true, "healthy", "collection_backlog"],
+    [null, "healthy", "collection_unknown"], [undefined, "healthy", "collection_unknown"]]) {
+    const snapshot = fixture(); snapshot.collection.backlog = backlog; snapshot.collection.state = state;
+    snapshot.totals.providerAttempts = [provider("kimi", 0, 10), provider("deepseek", 10, 0)];
+    snapshot.totals.businessSuccess = { numerator: 10, denominator: 10 };
+    const result = byKey(snapshot);
+    assert.equal(result.collection_unavailable.signal, "firing");
+    assert.equal(result.collection_unavailable.reason, reason);
+    for (const key of ["model_kimi", "model_deepseek", "business_failure"]) {
+      assert.equal(result[key].signal, "unknown"); assert.equal(result[key].reason, reason);
+    }
+    assert.equal(result.application_unavailable.signal, "clear");
+  }
 });
 
 test("only gaps overlapping this window block evaluation; startup and retention do not suppress alarms forever", () => {

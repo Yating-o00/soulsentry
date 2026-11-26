@@ -190,7 +190,7 @@ test("held index queries have a bounded concurrent budget and release capacity a
   assert.equal(closed, 5);
 });
 
-test("index read and cleanup errors return safe 503 responses without leaking storage or credentials", async t => {
+test("index errors return safe failures while status still checks the independent application", async t => {
   let closed = 0;
   const privateError = () => new Error("/opt/private/metadata.sqlite sk-private-monitor-secret");
   const get = await isolatedMonitor(t, { readerFactory: () => ({
@@ -198,10 +198,14 @@ test("index read and cleanup errors return safe 503 responses without leaking st
   }) });
   for (const endpoint of ["/overview", "/requests", "/status", "/requests/prod-monitor/cached"]) {
     const response = await get(endpoint);
-    assert.equal(response.status, 503);
+    assert.equal(response.status, endpoint === "/status" ? 200 : 503);
     assert.equal(response.headers.get("cache-control"), "no-store");
     const body = await response.json();
-    assert.equal(body.error, "MONITOR_UNAVAILABLE");
+    if (endpoint === "/status") {
+      assert.equal(body.collection.state, "error");
+      assert.equal(body.application.health, "ok");
+      assert.equal(body.alerts.channel, "in_app");
+    } else assert.equal(body.error, "MONITOR_UNAVAILABLE");
     assert.doesNotMatch(JSON.stringify(body), /private|sqlite|sk-|stack|ENOENT/);
   }
   assert.equal(closed, 4);

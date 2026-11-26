@@ -99,6 +99,9 @@ function serializeNotification(notification) {
     sender_id: payload.sender_id || null,
     related_entity_id: payload.related_entity_id || null,
     ...payload,
+    // The physical channel is the trusted origin marker; legacy arbitrary JSON
+    // must never impersonate an internal monitoring notification.
+    channel: notification.channel,
     created_date: notification.createdAt,
     updated_date: notification.updatedAt
   };

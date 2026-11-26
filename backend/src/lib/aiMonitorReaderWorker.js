@@ -7,7 +7,12 @@ const reader = createMonitorReader(workerData.file);
 const alerts = createAlertStateReader(workerData.alertFile);
 parentPort.on("message", ({ id, operation, options, now }) => {
   try {
-    const value = readMonitorView(reader, operation, options, now);
+    let value;
+    try { value = readMonitorView(reader, operation, options, now); }
+    catch (error) {
+      if (operation !== "status") throw error;
+      value = { collection: { state: "error", issue: "error" } };
+    }
     if (operation === "status") {
       try { value.alerts = alerts.status(); } catch { value.alerts = { state: "error" }; }
     }

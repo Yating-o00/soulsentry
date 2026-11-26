@@ -106,8 +106,38 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
   const [materialUploading, setMaterialUploading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // 手机键盘弹出时 visualViewport 会缩小；用它约束弹层高度，保证底部操作始终能滚到。
+  const [mobileViewport, setMobileViewport] = useState(null);
   const hasSaved = Boolean(activeId);
   const shouldClaim = createdNow || !claimed;
+
+  useEffect(() => {
+    if (!open) {
+      setMobileViewport(null);
+      return;
+    }
+    const visual = typeof window !== "undefined" ? window.visualViewport : null;
+    if (!visual) return;
+    const sync = () => {
+      if (window.innerWidth >= 640) {
+        setMobileViewport(null);
+        return;
+      }
+      setMobileViewport({
+        top: Math.round(visual.offsetTop || 0),
+        height: Math.round(visual.height || window.innerHeight),
+      });
+    };
+    sync();
+    visual.addEventListener("resize", sync);
+    visual.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      visual.removeEventListener("resize", sync);
+      visual.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -262,11 +292,16 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
     String(value || "").replace(/\{([a-z0-9_]+)\}/gi, (_, key) => sampleAnswers[key] || "你的计划");
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-end justify-center bg-[#384877]/45 p-0 sm:items-center sm:p-5" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-[95] flex items-end justify-center bg-[#384877]/45 p-0 sm:items-center sm:p-5"
+      style={mobileViewport ? { top: mobileViewport.top, height: mobileViewport.height, bottom: "auto" } : undefined}
+      onClick={onClose}
+    >
       <div
-        className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-[#FAF9F7] p-5 sm:rounded-3xl"
+        className="flex h-full max-h-full w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-[#FAF9F7] sm:h-auto sm:max-h-[92vh] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="shrink-0 border-b border-stone-100 px-4 pb-2.5 pt-[max(0.9rem,env(safe-area-inset-top))] sm:border-0 sm:px-5 sm:pt-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
             {buddy && !hasSaved && (
@@ -294,18 +329,19 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
           </div>
           <button type="button" onClick={onClose} className="text-sm text-stone-400 hover:text-stone-600">关闭</button>
         </div>
+        </div>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 touch-pan-y [-webkit-overflow-scrolling:touch] sm:px-5 sm:pb-5">
         {/* 描述 / 生成 */}
         {!buddy && (
           <div className="mt-4 space-y-3">
             <textarea
-              autoFocus
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={5}
               maxLength={1200}
               placeholder="比如：我想要一个厨房搭子，帮我规划一周健康饮食，教我用冰箱里现有的食材做菜；我有些菜谱和营养笔记，也可以给它参考。"
-              className="w-full resize-none rounded-2xl border border-stone-200 bg-white p-4 text-sm leading-relaxed text-stone-800 outline-none focus:border-[#384877]"
+              className="w-full resize-none rounded-2xl border border-stone-200 bg-white p-4 text-[16px] leading-relaxed text-stone-800 outline-none focus:border-[#384877] sm:text-sm"
             />
             <div className="flex flex-wrap gap-1.5">
               {EXAMPLES.map((example) => (
@@ -399,7 +435,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
                     ))}
                   </ul>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="rounded-xl bg-[#FAF9F7] p-2.5">
                     <div className="text-[10px] text-stone-400">它会记住</div>
                     <p className="mt-0.5 text-[11px] text-stone-600">{buddy.memory}</p>
@@ -458,7 +494,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
                 rows={2}
                 maxLength={600}
                 placeholder="比如：名字再温柔一点；不要每天提醒；加一个「每周复盘」的动作；把计划改成 14 天…"
-                className="mt-2 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] p-3 text-[12px] leading-relaxed text-stone-700 outline-none focus:border-[#384877]"
+                className="mt-2 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] p-3 text-[16px] leading-relaxed text-stone-700 outline-none focus:border-[#384877] sm:text-[12px]"
               />
               <button
                 type="button"
@@ -512,6 +548,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
             )}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

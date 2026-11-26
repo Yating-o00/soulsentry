@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "../components/TranslationContext";
 import { Link } from "react-router-dom";
 import { createPageUrl } from "@/utils";
-import { ChevronDown, Check, CheckCircle2, Filter, Search, X, Trash2, Zap, AlarmClock, Lightbulb, CalendarClock, Archive as ArchiveIcon, ArrowRight, Layers, Undo2, Users2, Flag } from "lucide-react";
+import { ChevronDown, Check, CheckCircle2, Filter, Search, X, Trash2, Zap, AlarmClock, Lightbulb, CalendarClock, Archive as ArchiveIcon, ArrowRight, Layers, Undo2, Users2, Flag, HeartHandshake } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTaskOperations } from "../components/hooks/useTaskOperations";
@@ -216,7 +216,7 @@ export default function Tasks() {
   }, [allComments]);
 
   // Filter tasks
-  const { collabTasks, milestoneTasks, completedTasks, visibleCompletedTasks, smartGroups, stats } = useMemo(() => {
+  const { collabTasks, buddyTasks, milestoneTasks, completedTasks, visibleCompletedTasks, smartGroups, stats } = useMemo(() => {
     // Apply search filter
     const searchLower = searchQuery.toLowerCase();
     let filteredTasks = allTasks.filter(t => 
@@ -258,7 +258,10 @@ export default function Tasks() {
 
     const roots = active.filter((t) => !t.parent_task_id);
     const oneDayMs = 24 * 60 * 60 * 1000;
-    const isCollab = (t) => t.metadata?.collab || t.metadata?._extraFields?.buddy_id || t.buddy_id;
+    // 页面按里程碑 / 协同约定 / 搭子约定分类：
+    // 同一约定只归入一个主分类，优先级：协同 > 搭子 > 里程碑 > 普通约定。
+    const isCollab = (t) => Boolean(t.metadata?.collab);
+    const isBuddy = (t) => Boolean(t.metadata?._extraFields?.buddy_id || t.buddy_id);
     const isMilestone = (t) => {
       const reminderTs = t.reminder_time ? new Date(t.reminder_time).getTime() : null;
       const endTs = t.end_time ? new Date(t.end_time).getTime() : null;
@@ -267,7 +270,9 @@ export default function Tasks() {
       return hasHorizon || longSpan;
     };
     const collabTasks = roots.filter(isCollab);
-    const milestoneTasks = roots.filter((t) => !isCollab(t) && isMilestone(t));
+    const buddyTasks = roots.filter((t) => !isCollab(t) && isBuddy(t));
+    const milestoneTasks = roots.filter((t) => !isCollab(t) && !isBuddy(t) && isMilestone(t));
+    // “总览”保留非协同约定的智能分组；协同约定单独在协同页展示。
     const normalRoots = roots.filter((t) => !isCollab(t));
 
     // 综合排序：置顶(urgent) > 优先级 > 时间紧迫度 > AI 风险等级
@@ -450,12 +455,14 @@ export default function Tasks() {
     // 综合排序：在保留分组打分逻辑的基础上，统一让"置顶(urgent) + 时间紧迫 + 重要性"决定卡片顺序
     return {
       collabTasks: [...collabTasks].sort(sortByPriorityTimeImportance),
+      buddyTasks: [...buddyTasks].sort(sortByPriorityTimeImportance),
       milestoneTasks: [...milestoneTasks].sort(sortByPriorityTimeImportance),
       completedTasks: completed,
       visibleCompletedTasks: completed.filter((t) => {
         if (t.parent_task_id) return false;
         if (viewTab === 'collab') return isCollab(t);
-        if (viewTab === 'milestone') return !isCollab(t) && isMilestone(t);
+        if (viewTab === 'buddy') return !isCollab(t) && isBuddy(t);
+        if (viewTab === 'milestone') return !isCollab(t) && !isBuddy(t) && isMilestone(t);
         return true;
       }),
       smartGroups: {
@@ -551,13 +558,14 @@ export default function Tasks() {
           />
         </section>
 
-        {/* 顶部工具栏：全部/搭子切换 + 搜索 + 筛选 + 多选 */}
+        {/* 顶部工具栏：总览 / 里程碑 / 协同约定 / 搭子约定切换 + 搜索 + 筛选 + 多选 */}
         <div className="mb-4 flex flex-wrap items-center justify-end gap-2 md:mb-6">
           <div className="flex rounded-xl border border-stone-200 bg-white p-0.5">
             {[
-              { key: 'all', label: '全部' },
+              { key: 'milestone', label: '里程碑' },
               { key: 'collab', label: '协同约定' },
-              { key: 'milestone', label: '里程碑约定' },
+              { key: 'buddy', label: '搭子约定' },
+              { key: 'all', label: '总览' },
             ].map((tab) => (
               <button
                 key={tab.key}
@@ -631,7 +639,32 @@ export default function Tasks() {
 
         {/* 2 区：概览 */}
         <div className="space-y-10">
-          {viewTab === 'collab' ? (
+          {viewTab === 'buddy' ? (
+            <SmartGroupSection
+              title="搭子约定"
+              description="和搭子一起推进的打卡、项目与日常约定"
+              icon={HeartHandshake}
+              iconBg="bg-emerald-50"
+              iconColor="text-emerald-600"
+              tasks={buddyTasks}
+              emptyHint="暂无搭子约定"
+              getSubtasks={getSubtasks}
+              commentCountMap={commentCountMap}
+              isSelectionMode={isSelectionMode}
+              selectedTaskIds={selectedTaskIds}
+              onToggleSelection={toggleSelection}
+              onToggleSubtask={handleToggleSubtask}
+              onComplete={(task, status) => handleComplete(task, allTasks, status ? 'completed' : 'pending')}
+              onEdit={(task) => setEditingTask(task)}
+              onShare={(task) => setSharingTask(task)}
+              onViewTab={(task, tab) => { setSelectedTask(task); setSelectedTab(tab); }}
+              onUpdateTask={(t, patch) => updateTaskAsync({ id: t.id, data: patch })}
+              onSettleKnowledge={handleSettleKnowledge}
+              onEnableCollab={openEnableCollab}
+              onDelete={(task) => deleteTask(task.id)}
+              getAutoExec={(task) => autoExecMap[task.id]?.autoExec}
+            />
+          ) : viewTab === 'collab' ? (
             <div className="space-y-4">
               <button
                 type="button"
@@ -668,13 +701,13 @@ export default function Tasks() {
             </div>
           ) : viewTab === 'milestone' ? (
             <SmartGroupSection
-              title="里程碑约定"
+              title="里程碑"
               description="长期目标与阶段性约定"
               icon={Flag}
               iconBg="bg-amber-50"
               iconColor="text-amber-600"
               tasks={milestoneTasks}
-              emptyHint="暂无里程碑约定"
+              emptyHint="暂无里程碑"
               getSubtasks={getSubtasks}
               commentCountMap={commentCountMap}
               isSelectionMode={isSelectionMode}

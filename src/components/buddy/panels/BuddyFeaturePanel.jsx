@@ -453,7 +453,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
             onChange={(event) => setInput(event.target.value.slice(0, 2000))}
             rows={2}
             placeholder={listening ? "正在听，说完再点一下麦克风…" : (module.placeholder || (isLanguage ? "用英语回答，或点麦克风说…" : "说说你的需求，或点麦克风…"))}
-            className="w-full resize-none bg-transparent px-2 py-1 text-[12px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:outline-none"
+            className="w-full resize-none bg-transparent px-2 py-1 text-[16px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:outline-none sm:text-[12px]"
           />
           <div className="flex items-center justify-between gap-2 px-1">
             <span className="truncate text-[9px] text-stone-400">

@@ -640,7 +640,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
               }
             }}
             placeholder={isListening ? "正在听，说完再点一下麦克风…" : (CAPTURE_PLACEHOLDERS[buddy.id] || "聊两句，或上传截图…")}
-            className="max-h-[120px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[14px] leading-5 text-stone-800 placeholder:text-stone-400 focus:outline-none"
+            className="max-h-[120px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-5 text-stone-800 placeholder:text-stone-400 focus:outline-none sm:text-[14px]"
           />
         </div>
         <button

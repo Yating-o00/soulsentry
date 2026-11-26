@@ -4,9 +4,14 @@ import { getReleaseIdentity } from "./releaseIdentity.js";
 import { beginLatencyStage } from "../services/conversationLatency.js";
 
 const storage = new AsyncLocalStorage();
+const modelCalls = new AsyncLocalStorage();
 const attemptStates = new WeakMap();
 const contextKey = Symbol("aiContext");
 export const getAiContext = () => storage.getStore();
+
+// Each logical invocation owns its retries. A second or concurrent child call
+// gets a different ID even when it belongs to the same business request.
+export const runAiModelCall = (work) => modelCalls.run(randomUUID(), work);
 const safeToken = (value, max = 128) => typeof value === "string" && value.length <= max
   && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value) && !/^(sk-|Bearer)/i.test(value) ? value : null;
 const SOURCES = new Set(["ai", "local", "system", "cached", "fallback", "error"]);
@@ -45,7 +50,7 @@ function createContext({ req, res, route, kind = "http" } = {}) {
 
 function identity(context) {
   return {
-    schemaVersion: 2, timestamp: new Date().toISOString(), deploymentId: context.deploymentId,
+    schemaVersion: 3, timestamp: new Date().toISOString(), deploymentId: context.deploymentId,
     commitSha: context.commitSha, requestId: context.requestId, kind: context.kind,
     requestedProvider: context.provider || safeToken(process.env.CHAT_AI_PROVIDER?.trim()) || "kimi",
     route: context.route || (context.req ? routeName(context.req) : "background"), frontendVersion: context.frontendVersion,
@@ -78,7 +83,7 @@ export function activateAiContext() {
 
 function attemptSnapshot(attempt) {
   return {
-    attemptId: attempt.attemptId, provider: safeToken(attempt.provider), model: safeToken(attempt.model),
+    attemptId: attempt.attemptId, callId: safeToken(attempt.callId), provider: safeToken(attempt.provider), model: safeToken(attempt.model),
     endpoint: safeToken(attempt.endpoint), outcome: attempt.outcome,
     status: Number.isInteger(attempt.status) ? attempt.status : null,
     reason: safeToken(attempt.reason, 64), errorCode: safeToken(attempt.errorCode, 64),
@@ -94,6 +99,7 @@ export function recordAiAttempt(attempt) {
   let state = attemptStates.get(attempt);
   if (!state) {
     attempt.attemptId = randomUUID();
+    attempt.callId = modelCalls.getStore() || null;
     state = { completed: false };
     const endpoint = attempt.provider === "deepseek" ? "deepseek"
       : attempt.endpoint === "fallback" ? "kimi_fallback" : "kimi_primary";
@@ -113,13 +119,18 @@ export function recordAiAttempt(attempt) {
 export function aiTrace(source) {
   const context = getAiContext();
   if (!context) return null;
-  const actual = context.attempts.filter((a) => a.outcome === "success").at(-1);
+  const successful = context.attempts.filter((a) => a.outcome === "success");
+  // A shared logical call stops at its first success. Multiple successful
+  // children cannot establish which result supplied the final reply; a saved
+  // same-request reply snapshot can supply that attribution below.
+  const actual = successful.length === 1 && safeToken(successful[0].callId) ? successful[0] : null;
   const normalized = normalizeSource(source);
   return {
     ...identity(context),
-    source: normalized || (actual ? "ai" : "local"),
+    source: normalized || (successful.length ? "ai" : "local"),
     provider: normalized && normalized !== "ai" ? null : actual?.provider || null,
     model: normalized && normalized !== "ai" ? null : actual?.model || null,
+    callId: normalized && normalized !== "ai" ? null : actual?.callId || null,
     attempts: context.attempts.map(attemptSnapshot), elapsedMs: Date.now() - context.startedAt,
   };
 }
@@ -165,6 +176,7 @@ export function aiHttpContext(req, res, next) {
     if (trace.source === "ai" && saved?.requestId === context.requestId && saved.source === "ai") {
       trace.provider = safeToken(saved.provider);
       trace.model = safeToken(saved.model);
+      trace.callId = safeToken(saved.callId);
     }
     // Never reuse another request's cached IDs or attempts.
     if (cached) trace.cached = true;

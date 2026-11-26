@@ -52,7 +52,7 @@ for (const [label, status, payload, expected] of [
   assert.notEqual(completed[0].attemptId, completed[1].attemptId);
   assert.equal(events.find(e => e.event === "request_completed").businessSuccess, true);
   assert.equal(res.headers["X-Request-ID"], completed[0].requestId);
-  assert.ok(events.every(e => e.deploymentId && e.requestId && e.timestamp && e.schemaVersion === 2));
+  assert.ok(events.every(e => e.deploymentId && e.requestId && e.timestamp && e.schemaVersion === 3));
   assert.doesNotMatch(JSON.stringify({ events, logs }), /PRIVATE_|sk-secret|sk-deepseek/);
 });
 
@@ -214,8 +214,12 @@ test("flow chat records a rejected plan adjustment as failure after a successful
 
 test("unexpected attempt fields are never serialized", async t => {
   const { events } = setup(t);
-  await http(() => { recordAiAttempt({ provider: "kimi", model: "kimi-test", outcome: "success", apiKey: "PRIVATE_KEY", prompt: "PRIVATE_PROMPT", content: "PRIVATE_REPLY", upstreamRequestId: "sk-private" }); return { source: "ai" }; });
+  const res = await http(() => { recordAiAttempt({ provider: "kimi", model: "kimi-test", outcome: "success", apiKey: "PRIVATE_KEY", prompt: "PRIVATE_PROMPT", content: "PRIVATE_REPLY", upstreamRequestId: "sk-private" }); return { source: "ai" }; });
   assert.doesNotMatch(JSON.stringify(events), /PRIVATE_|sk-private/);
+  assert.equal(res.body.ai.source, "ai");
+  assert.equal(res.body.ai.provider, null);
+  assert.equal(res.body.ai.model, null);
+  assert.equal(res.body.ai.callId, null);
 });
 
 test("a detached job beginning after a quiet response retains the parent ID without fabricating an AI response", async t => {
@@ -253,17 +257,55 @@ for (const [response, reason] of [
 });
 
 
-test("reply metadata identifies its model even if later preparatory work uses another model", async t => {
-  setup(t);
-  t.mock.method(globalThis, "fetch", async () => jsonResponse());
+test("two successful logical calls keep final attribution unknown despite a later DeepSeek recovery", async t => {
+  const { events } = setup(t);
+  process.env.DEEPSEEK_API_KEY = "fake-key";
+  t.mock.method(globalThis, "fetch", async (url, request) => !url.includes("deepseek") && JSON.parse(request.body).model === "preparatory-model"
+    ? new Response('{"error":{"code":"rate_limit_reached"}}', { status: 429 }) : jsonResponse());
+  const res = await http(async () => {
+    const reply = await callKimiChat(options);
+    await callKimiChat({ ...options, models: ["preparatory-model"] });
+    const trace = aiTrace();
+    assert.equal(trace.source, "ai");
+    assert.equal(trace.provider, null);
+    assert.equal(trace.model, null);
+    assert.equal(trace.callId, null);
+    return { source: "ai", reply: reply.content };
+  });
+  const final = events.find(e => e.event === "request_completed");
+  assert.equal(final.businessSuccess, true);
+  assert.equal(new Set(final.attempts.map(a => a.callId)).size, 2);
+  assert.deepEqual(final.attempts.filter(a => a.outcome === "success").map(a => a.provider), ["kimi", "deepseek"]);
+  for (const trace of [res.body.ai, final]) {
+    assert.equal(trace.source, "ai");
+    assert.equal(trace.provider, null);
+    assert.equal(trace.model, null);
+    assert.equal(trace.callId, null);
+    assert.equal(trace.attempts.length, 3);
+  }
+});
+
+test("same-request reply snapshot preserves its earlier model when a later child recovers through DeepSeek", async t => {
+  const { events } = setup(t);
+  process.env.DEEPSEEK_API_KEY = "fake-key";
+  t.mock.method(globalThis, "fetch", async (url, request) => !url.includes("deepseek") && JSON.parse(request.body).model === "preparatory-model"
+    ? new Response('{"error":{"code":"rate_limit_reached"}}', { status: 429 }) : jsonResponse());
+  let finalReply;
   const res = await http(async () => {
     await callKimiChat(options);
-    const finalReply = aiTrace("ai");
+    finalReply = aiTrace("ai");
     await callKimiChat({ ...options, models: ["preparatory-model"] });
+    assert.equal(aiTrace("ai").callId, null);
     return { reply: { meta: { ai: finalReply } } };
   });
-  assert.equal(res.body.ai.model, "kimi-test");
-  assert.equal(res.body.ai.attempts.length, 2);
+  for (const trace of [res.body.ai, events.find(e => e.event === "request_completed")]) {
+    assert.equal(trace.source, "ai");
+    assert.equal(trace.provider, "kimi");
+    assert.equal(trace.model, "kimi-test");
+    assert.equal(trace.callId, finalReply.callId);
+    assert.ok(trace.callId);
+    assert.equal(trace.attempts.length, 3);
+  }
 });
 
 

@@ -1,4 +1,4 @@
-import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
+import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiModelCall, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
 import { invokeKimiText, parseModelJson } from "./kimi.js";
 import { withChinaTimeContext } from "./chinaTime.js";
 
@@ -23,6 +23,10 @@ async function invokeDashboardAiInContext(options, { provider: internalProvider,
   // 不再直接把失败抛给 flowChat 去走本地模板话术
   if (provider === "kimi") return invokeKimiText({ ...options, allowDeepSeekFallback: true });
 
+  return runAiModelCall(() => invokeDeepSeek(options, internalModel));
+}
+
+async function invokeDeepSeek(options, internalModel) {
   const key = process.env.DEEPSEEK_API_KEY?.trim();
   if (!key) throw new Error("DEEPSEEK_API_KEY is not configured");
   const model = internalModel ?? (process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat");
@@ -61,7 +65,7 @@ async function invokeDashboardAiInContext(options, { provider: internalProvider,
       const data = parseModelJson(content);
       attempt.outcome = "success";
       console.log(`[dashboardAi] provider=deepseek model=${model} success`);
-      return { data, usage: result.usage || null, model };
+      return { data, usage: result.usage || null, model, callId: attempt.callId };
     } catch {
       attempt.reason = "invalid_json";
       // Even malformed output can be billed.

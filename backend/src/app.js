@@ -53,6 +53,7 @@ import { adminDeploymentsRouter } from "./routes/adminDeployments.js";
 import { adminMembersRouter } from "./routes/adminMembers.js";
 import { adminOpsRouter, opsPublicRouter } from "./routes/adminOps.js";
 import { deploymentMembersRouter } from "./routes/deploymentMembers.js";
+import { adminAiMonitorRouter } from "./routes/adminAiMonitor.js";
 import { handleWechatNotify } from "./routes/wechatNotify.js";
 import { prisma } from "./lib/prisma.js";
 import { captureConversationLatency } from "./services/conversationLatency.js";
@@ -138,6 +139,7 @@ app.use("/api/admin/members", adminMembersRouter);
 app.use("/api/admin/ops", adminOpsRouter);
 app.use("/api/ops", opsPublicRouter);
 app.use("/api/admin/deployment-members", deploymentMembersRouter);
+app.use("/api/admin/ai-monitor", adminAiMonitorRouter);
 
 // 上传的图片会被小程序/网页跨域嵌入展示：helmet 默认 CORP same-origin 会挡住 <Image> 加载，
 // 对 /uploads 静态资源显式放宽为 cross-origin

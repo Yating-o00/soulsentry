@@ -1,0 +1,26 @@
+# Template only. Operator must create a dedicated static user/group and configure
+# journal read access plus metadata-only index sharing with the backend.
+[Unit]
+Description=SoulSentry AI metadata collector
+After=systemd-journald.service
+
+[Service]
+Type=simple
+User=soulsentry-monitor
+Group=soulsentry-monitor
+SupplementaryGroups=systemd-journal
+WorkingDirectory=/opt/soulsentry/current
+EnvironmentFile=/opt/soulsentry/shared/ai-monitor.env
+ExecStart=/usr/bin/node scripts/observability/collect-ai-monitor.mjs
+Restart=on-failure
+RestartSec=10
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/soulsentry/shared/ai-monitor
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

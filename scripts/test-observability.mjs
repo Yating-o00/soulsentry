@@ -11,7 +11,7 @@ function tests(directory) {
     return entry.isDirectory() ? tests(file) : /\.test\.(?:js|mjs)$/.test(file) ? [file] : [];
   });
 }
-const files = ["backend/src", "backend/scripts/harness-eval", "scripts", "src/lib"]
+const files = ["backend/src", "backend/scripts/harness-eval", "scripts", "src/lib", "src/components/admin-ai"]
   .flatMap(directory => tests(path.join(root, directory))).sort();
 const result = spawnSync(process.execPath, ["--test", ...files], { cwd: root, stdio: "inherit" });
 process.exit(result.status ?? 1);

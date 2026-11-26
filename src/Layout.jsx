@@ -88,7 +88,7 @@ const getNavigationItems = (t) => [
     page: "Notifications",
   },
   {
-    title: "数据看板",
+    title: "管理员空间",
     url: createPageUrl("AdminStats"),
     icon: BarChart3,
     page: "AdminStats",

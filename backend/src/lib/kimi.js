@@ -1,4 +1,4 @@
-import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
+import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiModelCall, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
 import { withChinaTimeContext } from "./chinaTime.js";
 
 const DEFAULT_BASE_URL = "https://api.moonshot.cn/v1";
@@ -189,7 +189,7 @@ export function parseModelJson(content) {
 }
 
 export async function callKimiChat(options) {
-  return runAiTaskContext("model.chat", () => callKimiChatInContext(options));
+  return runAiTaskContext("model.chat", () => runAiModelCall(() => callKimiChatInContext(options)));
 }
 
 async function callKimiChatInContext({
@@ -364,6 +364,7 @@ async function callKimiChatInContext({
             endpoint: endpoint.label,
             baseUrl: endpoint.baseUrl,
             model: candidateModel,
+            callId: attempt.callId,
             raw: data,
             content,
             message: data.choices?.[0]?.message || null,
@@ -465,7 +466,7 @@ export async function invokeKimiText({
     const data = responseJsonSchema
       ? parseModelJson(result.content)
       : { text: result.content, model: result.model };
-    return { data, usage, model: result.model };
+    return { data, usage, model: result.model, callId: result.callId };
   }
 
   if (responseJsonSchema) {

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Users2, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Users2, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
+import { VOICE_LANGUAGES, cleanSpeechText, detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
 import { BuddyMsg, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import { PERSONAS, DEFAULT_PERSONA } from "@/lib/buddies";
 import {
@@ -13,6 +14,27 @@ import {
   getRunningStatus,
   latestBody,
 } from "@/lib/running";
+
+function voiceLanguageForBuddy(buddy) {
+  try {
+    const stored = localStorage.getItem(`soulsentry_voice_language_${buddy?.id || "unknown"}`);
+    if (VOICE_LANGUAGES.some((item) => item.code === stored)) return stored;
+  } catch {
+    // localStorage 不可用时按默认语言处理
+  }
+  if (buddy?.custom) {
+    const home = buddy.home && typeof buddy.home === "object" ? buddy.home : {};
+    const corpus = [
+      buddy.name, buddy.slogan, buddy.forWhom, buddy.memory, buddy.expertise,
+      ...(buddy.abilities || []), ...(buddy.actions || []), ...(buddy.quickAsks || []),
+      home.title, home.subtitle, home.level, home.focus,
+      ...(home.quick_actions || []).flatMap((item) => [item?.label, item?.prompt]),
+      ...(home.scenarios || []).flatMap((item) => [item?.title, item?.goal, item?.prompt]),
+    ].filter(Boolean).join(" ");
+    return detectVoiceLanguage(corpus, "zh-CN");
+  }
+  return "zh-CN";
+}
 
 /**
  * 问搭子（每颗搭子空间的专业对话）：不是模板——
@@ -30,13 +52,49 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [switchingPersona, setSwitchingPersona] = useState(null);
+  const [voiceLanguage, setVoiceLanguage] = useState(() => voiceLanguageForBuddy(buddy));
+  const [voicePreview, setVoicePreview] = useState("");
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
   const composerRef = useRef(null);
   const greetedRef = useRef(false);
+  const voiceUsedRef = useRef(false);
   const { isListening, toggle: toggleVoice, stop: stopVoice } = useVoiceInput((transcript) => {
+    voiceUsedRef.current = true;
     setInput((prev) => `${prev}${prev && !/\s$/.test(prev) ? " " : ""}${transcript}`);
-  });
+    setVoicePreview("");
+  }, { lang: voiceLanguage, onInterim: setVoicePreview });
+
+  // 换搭子时恢复该搭子上次选择的语音语言。
+  useEffect(() => {
+    setVoiceLanguage(voiceLanguageForBuddy(buddy));
+    setVoicePreview("");
+    voiceUsedRef.current = false;
+  }, [buddy.id]);
+
+  const changeVoiceLanguage = (code) => {
+    if (isListening) stopVoice();
+    setVoiceLanguage(code);
+    try {
+      localStorage.setItem(`soulsentry_voice_language_${buddy.id}`, code);
+    } catch {
+      // 浏览器禁用存储时只保留当前会话
+    }
+  };
+
+  const speak = (text, lang = voiceLanguage, { silent = false } = {}) => {
+    const clean = cleanSpeechText(text);
+    if (!clean) return;
+    if (typeof window === "undefined" || !window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") {
+      if (!silent) toast.info("当前浏览器不支持语音朗读");
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = lang;
+    utterance.rate = 0.94;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+  };
 
   // 每颗搭子独立人格：未单独设置时用搭子类型的默认人格
   const activePersonaKey = profile?.persona || buddy.defaultPersona || DEFAULT_PERSONA;
@@ -173,9 +231,18 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     if (fileRef.current) fileRef.current.value = "";
   };
 
-  const send = async () => {
-    const text = input.trim();
+  const prefillInput = (text) => {
+    setInput(String(text || ""));
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+
+  const send = async (override) => {
+    const text = String(typeof override === "string" ? override : input).trim();
     if ((!text && attachments.length === 0) || sending || uploading) return;
+    const usedVoice = voiceUsedRef.current;
+    const speakLanguage = voiceLanguage;
+    voiceUsedRef.current = false;
+    setVoicePreview("");
     stopVoice();
     const sentAttachments = attachments;
     setInput("");
@@ -196,6 +263,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         payload: {
           messages: history,
           context,
+          ...(usedVoice ? { language: speakLanguage } : {}),
           ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
         },
       });
@@ -210,6 +278,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ...(proposal ? { proposal } : {}),
         };
         await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
+        // 用户刚用语音说话：AI 回复自动朗读，形成真正的语音往返。
+        if (usedVoice) speak(reply, speakLanguage, { silent: true });
         // 对话里随手报的数据（跑量 / 读书 / 学习 / 早起…）直接落进搭子的日常记录
         let captureReceipt = null;
         const tryApply = async (capture) => {
@@ -480,6 +550,16 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             ) : (
               <div key={i}>
                 <BuddyMsg tint={tint}>{m.content}</BuddyMsg>
+                {!voiceLanguage.startsWith("zh") && (
+                  <button
+                    type="button"
+                    onClick={() => speak(m.content, voiceLanguage)}
+                    className="ml-10 mt-1 inline-flex items-center gap-1 text-[10px] text-stone-400 transition-colors hover:text-stone-600"
+                    aria-label="朗读回复"
+                  >
+                    <Volume2 className="h-3 w-3" /> 朗读
+                  </button>
+                )}
                 {m.capture && (
                   <div
                     className={`ml-10 mt-1.5 flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px] leading-relaxed ${
@@ -534,7 +614,17 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       )}
 
       {/* 搭子面板的聊天内产物（行程图等）：固定在对话区下方、输入框上方，聊天和调整都只用一个输入口 */}
-      {artifacts && <div className="mt-3">{artifacts}</div>}
+      {artifacts && (
+        <div className="mt-3">
+          {typeof artifacts === "function"
+            ? artifacts({
+                send,
+                prefill: prefillInput,
+                focus: () => composerRef.current?.focus(),
+              })
+            : artifacts}
+        </div>
+      )}
 
       {chat.length === 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">
@@ -590,6 +680,12 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         </div>
       )}
 
+      {isListening && voicePreview && (
+        <p className="mt-2 rounded-xl bg-[#FAF9F7] px-3 py-1.5 text-[11px] leading-relaxed text-stone-500">
+          正在听：{voicePreview}
+        </p>
+      )}
+
       <form
         className="mt-3 flex items-end gap-2"
         onSubmit={(e) => {
@@ -597,7 +693,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           send();
         }}
       >
-        <div className="flex min-h-[44px] flex-1 items-end gap-1 rounded-2xl border border-stone-200 bg-[#FAF9F7] pl-1.5 pr-2 focus-within:border-stone-400">
+        <div className="flex min-h-[44px] min-w-0 flex-1 items-end gap-1 rounded-2xl border border-stone-200 bg-[#FAF9F7] pl-1.5 pr-2 focus-within:border-stone-400">
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
@@ -646,12 +742,27 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         <button
           type="submit"
           disabled={(!input.trim() && attachments.length === 0) || sending || uploading}
-          className="min-h-[44px] rounded-full px-4 text-sm font-medium text-white transition-transform active:scale-95 disabled:opacity-50"
+          className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-sm font-medium text-white transition-transform active:scale-95 disabled:opacity-50"
           style={{ background: tint[2] }}
         >
           发送
         </button>
       </form>
+
+      <div className="mt-1.5 flex items-center justify-end gap-1.5 text-[9px] text-stone-400">
+        <span>语音识别</span>
+        <select
+          value={voiceLanguage}
+          onChange={(event) => changeVoiceLanguage(event.target.value)}
+          aria-label="语音识别语言"
+          title={`语音识别语言：${voiceLanguageLabel(voiceLanguage)}`}
+          className="h-6 rounded-full border border-stone-200 bg-white px-2 text-[16px] text-stone-500 outline-none sm:text-[10px]"
+        >
+          {VOICE_LANGUAGES.map((item) => (
+            <option key={item.code} value={item.code}>{item.label}</option>
+          ))}
+        </select>
+      </div>
 
       {/* 随口记下的日常记录：学习/早起/旅行/自定义搭子的数据入口，随时能回看 */}
       {Array.isArray(state.captures) && state.captures.length > 0 && (

@@ -4,9 +4,10 @@ import { toast } from "sonner";
 /**
  * 通用语音输入 hook（Web Speech API）。
  * @param {(transcript: string) => void} onTranscript - 每段最终识别结果回调（增量文本）
+ * @param {{ lang?: string, onInterim?: (text: string) => void }} options - 识别语言与实时字幕
  * @returns {{ isListening: boolean, toggle: () => void, stop: () => void, supported: boolean }}
  */
-export function useVoiceInput(onTranscript) {
+export function useVoiceInput(onTranscript, { lang = "zh-CN", onInterim } = {}) {
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef(null);
   const SpeechRecognitionAPI =
@@ -28,22 +29,33 @@ export function useVoiceInput(onTranscript) {
       return;
     }
     const recognition = new SpeechRecognitionAPI();
-    recognition.lang = "zh-CN";
+    recognition.lang = lang || "zh-CN";
     recognition.continuous = true;
     recognition.interimResults = true;
     recognitionRef.current = recognition;
 
     recognition.onstart = () => setIsListening(true);
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => {
+      setIsListening(false);
+      onInterim?.("");
+    };
+    recognition.onerror = () => {
+      setIsListening(false);
+      onInterim?.("");
+    };
     recognition.onresult = (e) => {
       let finalText = "";
+      let interimText = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i] && e.results[i][0] && e.results[i].isFinal) {
-          finalText += e.results[i][0].transcript;
-        }
+        const transcript = e.results[i]?.[0]?.transcript || "";
+        if (e.results[i]?.isFinal) finalText += transcript;
+        else interimText += transcript;
       }
-      if (finalText && onTranscript) onTranscript(finalText);
+      if (interimText) onInterim?.(interimText);
+      if (finalText) {
+        onInterim?.("");
+        if (onTranscript) onTranscript(finalText);
+      }
     };
 
     try {

@@ -1,14 +1,30 @@
 import React, { useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { BookOpenCheck, Clock3, Loader2, Plus, Sparkles, StickyNote, X } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
+import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
 
 const parseGoal = (mins) => parseInt(String(mins || "20"), 10) || 20;
 
-function ReadingArtifact({ book, done, goal, pct, tint, dailyQuestion, lastTalk, talking }) {
+function ReadingArtifact({
+  book, done, goal, pct, tint, dailyQuestion, lastTalk, talking,
+  checkinDone, checkinPending, onLogMinutes, onSaveNote, onExpand,
+  knowledge, expanding, onDismissKnowledge,
+}) {
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteText, setNoteText] = useState("");
+  const saveNote = (event) => {
+    event.preventDefault();
+    const text = noteText.trim();
+    if (!text) return;
+    onSaveNote?.(text);
+    setNoteText("");
+    setNoteOpen(false);
+  };
+
   return (
     <div className="rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
       <div className="flex items-center justify-between gap-2">
@@ -32,9 +48,118 @@ function ReadingArtifact({ book, done, goal, pct, tint, dailyQuestion, lastTalk,
           <p className="line-clamp-3">搭子说：{lastTalk.reply}</p>
         </div>
       )}
-      <p className="mt-2 text-[10px] leading-relaxed text-stone-400">
-        读了多久、读到什么，直接在下面聊天框说；讲一段，搭子会接着问。
-      </p>
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => onLogMinutes?.(goal)}
+          disabled={checkinPending}
+          className="col-span-2 flex min-h-[32px] items-center justify-center gap-1.5 rounded-full px-2 text-[10px] font-medium text-white disabled:opacity-50"
+          style={{ background: tint[2] }}
+        >
+          <BookOpenCheck className="h-3.5 w-3.5" />
+          {checkinDone ? `今日已打卡，再记 ${goal} 分钟` : `打卡 ${goal} 分钟`}
+        </button>
+        <button
+          type="button"
+          onClick={() => onLogMinutes?.(10)}
+          disabled={checkinPending}
+          className="flex min-h-[30px] items-center justify-center gap-1 rounded-full border border-stone-200 bg-white px-2 text-[10px] text-stone-600 disabled:opacity-50"
+        >
+          <Clock3 className="h-3 w-3" /> 再记 10 分钟
+        </button>
+        {noteOpen ? (
+          <form onSubmit={saveNote} className="col-span-2 flex items-center gap-1.5">
+            <input
+              autoFocus
+              value={noteText}
+              onChange={(event) => setNoteText(event.target.value)}
+              placeholder="一句话记下此刻的想法…"
+              maxLength={200}
+              className="h-9 min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-3 text-[16px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-stone-400 sm:text-[11px]"
+            />
+            <button
+              type="submit"
+              disabled={!noteText.trim()}
+              className="h-9 shrink-0 rounded-full px-2.5 text-[10px] font-medium text-white disabled:opacity-40"
+              style={{ background: tint[2] }}
+            >
+              存下
+            </button>
+            <button
+              type="button"
+              onClick={() => { setNoteOpen(false); setNoteText(""); }}
+              className="h-9 shrink-0 px-1 text-[10px] text-stone-400"
+            >
+              取消
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setNoteOpen(true)}
+            className="flex min-h-[30px] items-center justify-center gap-1 rounded-full border border-stone-200 bg-white px-2 text-[10px] text-stone-600"
+          >
+            <StickyNote className="h-3 w-3" /> 写一句笔记
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onExpand}
+          disabled={expanding}
+          className={noteOpen ? "flex min-h-[30px] items-center justify-center gap-1 rounded-full border border-dashed border-stone-300 bg-white px-2 text-[10px] text-stone-500 disabled:opacity-50" : "col-span-2 flex min-h-[30px] items-center justify-center gap-1 rounded-full border border-dashed border-stone-300 bg-white px-2 text-[10px] text-stone-500 disabled:opacity-50"}
+        >
+          {expanding ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+          {expanding ? "正在拓展…" : "拓展这个知识点"}
+        </button>
+      </div>
+
+      {knowledge && (
+        <div className="mt-2 rounded-xl border border-stone-200 bg-[#FAF9F7] p-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1 text-[9px] tracking-widest text-stone-400">
+                <Sparkles className="h-3 w-3" /> 知识拓展
+              </div>
+              <h4 className="mt-0.5 text-[12px] font-semibold leading-snug text-stone-800">
+                {knowledge.title || "这一段背后的内容"}
+              </h4>
+              {knowledge.summary && (
+                <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500">{knowledge.summary}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onDismissKnowledge}
+              aria-label="收起知识拓展"
+              className="shrink-0 p-1 text-stone-300 hover:text-stone-500"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+          <div className="mt-1.5 max-h-[min(210px,23dvh)] space-y-2 overflow-y-auto pr-1">
+            {(knowledge.sections || []).length > 0 ? (
+              knowledge.sections.map((section, index) => (
+                <div key={`${section.heading}-${index}`} className="rounded-lg bg-white px-2.5 py-2">
+                  {section.heading && <div className="text-[9px] font-medium text-stone-500">{section.heading}</div>}
+                  <p className="mt-0.5 text-[10px] leading-relaxed text-stone-600">{section.content}</p>
+                </div>
+              ))
+            ) : (
+              <p className="text-[10px] leading-relaxed text-stone-600">
+                {knowledge.content || knowledge.reply || "这次没有生成可展开的内容，可以再试一次。"}
+              </p>
+            )}
+          </div>
+          {knowledge.takeaway && (
+            <p className="mt-1.5 rounded-lg bg-white px-2.5 py-1.5 text-[9px] leading-relaxed text-stone-600">
+              带走一句 · {knowledge.takeaway}
+            </p>
+          )}
+          {knowledge.question && (
+            <p className="mt-1 text-[9px] leading-relaxed text-stone-400">继续想想 · {knowledge.question}</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -48,7 +173,13 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   const { call } = useBuddyAgent("reading");
   const { state, patch } = useBuddyState("reading");
   const queryClient = useQueryClient();
+  const { data: checkinData } = useCheckins(projectTask?.id || "", {
+    enabled: projectTask?.category === "checkin" && !!projectTask,
+  });
+  const createCheckin = useCreateCheckin(projectTask?.id || "");
   const [talking, setTalking] = useState(false);
+  const [expanding, setExpanding] = useState(false);
+  const [knowledge, setKnowledge] = useState(null);
   const [lastTalk, setLastTalk] = useState(() => {
     const notes = Array.isArray(state.notes) ? state.notes : [];
     const last = [...notes].reverse().find((note) => note?.reply);
@@ -120,13 +251,84 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
     return true;
   };
 
+  const logMinutes = (minutes) => {
+    const amount = Math.max(1, Number(minutes) || 0);
+    const current = Number(state.mins?.[today]) || 0;
+    patch({ mins: { ...(state.mins || {}), [today]: current + amount } });
+    if (projectTask?.category === "checkin" && !checkinData?.done_today && !createCheckin.isPending) {
+      createCheckin.mutate({ note: `阅读 ${amount} 分钟` }, {
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+        onError: (error) => toast.error(error?.message || "打卡没成功，再点一下试试"),
+      });
+    }
+    toast.success(`已记录阅读 ${amount} 分钟`);
+  };
+
+  const saveQuickNote = (text) => {
+    const content = String(text || "").trim().slice(0, 200);
+    if (!content) return;
+    const latestMine = queryClient.getQueryData(["buddies", "mine"]);
+    const latestNotes = latestMine?.buddies?.reading?.state?.notes || state.notes || [];
+    patch({
+      notes: [
+        ...latestNotes,
+        { text: content, book, day: today, kind: "quick_note" },
+      ].slice(-200),
+    });
+    base44.entities.Note.create({
+      title: `读书笔记 · 《${book}》`,
+      content,
+      source_type: "buddy_reading",
+      tags: ["读书笔记", "心签"],
+      metadata: {
+        _extraFields: {
+          source_buddy: "reading",
+          source_buddy_name: "读书搭子",
+          source_scene: `随手笔记 · 《${book}》`,
+          ...(projectTask?.id ? { source_task_id: projectTask.id, source_task_title: projectTask.title } : {}),
+        },
+      },
+    }).catch(() => {});
+    toast.success("已存进读书笔记");
+  };
+
+  const expandKnowledge = async () => {
+    if (expanding) return;
+    const topic = String(lastTalkForBook?.text || lastTalkForBook?.question || dailyQuestion || "今天的阅读主题").slice(0, 180);
+    setExpanding(true);
+    try {
+      const data = await call({ mode: "expand", payload: { book, topic } });
+      const sections = (Array.isArray(data?.sections) ? data.sections : [])
+        .map((section) => ({
+          heading: String(section?.heading || "").slice(0, 30),
+          content: String(section?.content || "").slice(0, 800),
+        }))
+        .filter((section) => section.content)
+        .slice(0, 4);
+      setKnowledge({
+        book,
+        topic,
+        title: String(data?.title || "这一段背后的内容").slice(0, 40),
+        summary: String(data?.summary || "").slice(0, 160),
+        sections,
+        content: String(data?.content || data?.reply || "").slice(0, 1600),
+        takeaway: String(data?.takeaway || "").slice(0, 120),
+        question: String(data?.question || "").slice(0, 120),
+      });
+    } catch (error) {
+      toast.error(error?.message || "知识拓展没生成成功，再试一次");
+    } finally {
+      setExpanding(false);
+    }
+  };
+
   return (
     <BuddyChatPanel
       buddy={buddy}
       profile={profile}
       tint={tint}
       projectTask={projectTask}
-      artifacts={
+      artifacts={() => (
         <ReadingArtifact
           book={book}
           done={done}
@@ -136,8 +338,16 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
           dailyQuestion={dailyQuestion}
           lastTalk={lastTalkForBook}
           talking={talking}
+          checkinDone={Boolean(checkinData?.done_today)}
+          checkinPending={createCheckin.isPending}
+          onLogMinutes={logMinutes}
+          onSaveNote={saveQuickNote}
+          onExpand={expandKnowledge}
+          knowledge={knowledge?.book === book ? knowledge : null}
+          expanding={expanding}
+          onDismissKnowledge={() => setKnowledge(null)}
         />
-      }
+      )}
       onAfterSend={({ text }) => {
         if (shouldTalkFromChat(text)) talk(text);
       }}

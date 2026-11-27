@@ -11,6 +11,45 @@ const CUSTOM_TINTS = [
 ];
 
 const PERSONA_KEYS = ["gentle", "strict", "buddy"];
+const HOME_KINDS = new Set(["language", "practice", "checklist", "tracker", "notes"]);
+
+// 语言类搭子的首页兜底场景：直接用目标语言写开场，避免英语场景套到日语/韩语搭子上。
+function languageScenariosFor(corpus = "") {
+  const text = String(corpus || "");
+  if (/日语|日文|日本語|japanese/i.test(text)) {
+    return [
+      { title: "日常开场", goal: "用日语自然开始一段对话", prompt: "簡単な日常会話を始めましょう。" },
+      { title: "真实场景", goal: "在生活场景里表达需求", prompt: "実際の場面で希望を伝える練習をしましょう。" },
+      { title: "表达升级", goal: "把简单句说得更自然", prompt: "もっと自然な言い方に直してください。" },
+    ];
+  }
+  if (/韩语|韩文|한국어|korean/i.test(text)) {
+    return [
+      { title: "日常开场", goal: "用韩语自然开始一段对话", prompt: "간단한 일상 대화를 시작해 봅시다." },
+      { title: "真实场景", goal: "在生活场景里表达需求", prompt: "실제 상황에서 하고 싶은 말을 연습해 봅시다." },
+      { title: "表达升级", goal: "把简单句说得更自然", prompt: "더 자연스러운 표현으로 고쳐 주세요." },
+    ];
+  }
+  if (/法语|法文|français|francais|french/i.test(text)) {
+    return [
+      { title: "日常开场", goal: "用法语自然开始一段对话", prompt: "Commençons par une conversation quotidienne simple." },
+      { title: "真实场景", goal: "在生活场景里表达需求", prompt: "Entraînons-nous à exprimer un besoin dans une situation réelle." },
+      { title: "表达升级", goal: "把简单句说得更自然", prompt: "Aidez-moi à le dire de façon plus naturelle." },
+    ];
+  }
+  if (/西班牙语|español|espanol|spanish/i.test(text)) {
+    return [
+      { title: "日常开场", goal: "用西语自然开始一段对话", prompt: "Empecemos con una conversación cotidiana sencilla." },
+      { title: "真实场景", goal: "在生活场景里表达需求", prompt: "Practiquemos cómo expresar lo que necesito en una situación real." },
+      { title: "表达升级", goal: "把简单句说得更自然", prompt: "Ayúdame a decirlo de forma más natural." },
+    ];
+  }
+  return [
+    { title: "日常开场", goal: "用目标语言自然开始一段对话", prompt: "Let's start a simple everyday conversation." },
+    { title: "真实场景", goal: "在生活场景里表达需求", prompt: "Let's practice a real-life situation." },
+    { title: "表达升级", goal: "把简单句说得更自然", prompt: "Please help me say this in a more natural way." },
+  ];
+}
 
 // 兜底设计也尽量贴着领域本身，而不是套通用自律模板
 const KITCHEN_PACK = {
@@ -126,6 +165,75 @@ export function sanitizeCustomBuddy(raw = {}, { description = "" } = {}) {
   // 专业能力是这个搭子区别于通用助手的关键：它到底能替用户交付什么
   const abilities = list(raw.abilities || raw.skills, 5, 90);
   const finalAbilities = abilities.length >= 2 ? abilities : finalActions.slice(0, 3);
+  // 首页功能方案：设计搭子时一并规划聊天框上方/内部的轻量功能，而不是所有领域都套同一张卡。
+  const rawHome = raw.home && typeof raw.home === "object" ? raw.home : {};
+  const languageCorpus = `${name} ${text(raw.slogan, 40)} ${text(raw.expertise, 300)} ${text(description, 200)}`;
+  const isLanguageHome = /(英语|英文|日语|日文|韩语|法语|西班牙语|口语|english|japanese|korean|french|spanish|language|speaking)/i.test(languageCorpus);
+  const isKitchenHome = /(厨房|菜谱|做饭|烹饪|饮食|菜单)/.test(languageCorpus);
+  const homeKind = HOME_KINDS.has(rawHome.kind) ? rawHome.kind : (isLanguageHome ? "language" : "practice");
+  const languageHome = homeKind === "language";
+  const homeActions = (Array.isArray(rawHome.quick_actions) ? rawHome.quick_actions : [])
+    .map((item) => ({
+      label: text(item?.label, 14),
+      prompt: text(item?.prompt, 160),
+    }))
+    .filter((item) => item.label && item.prompt)
+    .slice(0, 4);
+  const scenarios = (Array.isArray(rawHome.scenarios) ? rawHome.scenarios : [])
+    .map((item) => ({
+      title: text(item?.title, 24),
+      goal: text(item?.goal, 70),
+      prompt: text(item?.prompt, 180),
+    }))
+    .filter((item) => item.title && (item.goal || item.prompt))
+    .slice(0, 4);
+  const homeChecklist = list(rawHome.checklist, 8, 50);
+  const home = {
+    kind: homeKind,
+    title: text(rawHome.title, 40) || (languageHome
+      ? `${name.replace(/搭子$/, "")}口语练习`
+      : isKitchenHome
+        ? "今天做什么菜"
+        : "今天推进什么"),
+    subtitle: text(rawHome.subtitle, 100) || (languageHome
+      ? "按你的水平，从真实场景开始开口"
+      : isKitchenHome
+        ? "看看冰箱里有什么，选一道今天能落地的菜"
+        : "先完成今天最小的一步，剩下的边做边调"),
+    level: text(rawHome.level, 40) || (languageHome ? "按认领时的水平调整" : ""),
+    focus: text(rawHome.focus, 100) || (languageHome
+      ? "先开口，再逐步纠正表达"
+      : isKitchenHome
+        ? "用现有食材做一顿简单的饭"
+        : "先完成今天最要紧的一步"),
+    quick_actions: homeActions.length > 0
+      ? homeActions
+      : (Array.isArray(raw.quickAsks) ? raw.quickAsks : []).slice(0, 4).map((q) => {
+          const prompt = text(q, 120);
+          const clause = prompt.split(/[，。？！,?!!]/)[0];
+          return { label: clause.length <= 12 ? clause : "开始问问", prompt };
+        }),
+    scenarios: scenarios.length > 0
+      ? scenarios
+      : languageHome
+        ? languageScenariosFor(languageCorpus)
+        : [],
+    checklist: homeChecklist.length > 0
+      ? homeChecklist
+      : isKitchenHome
+        ? ["看看冰箱里有什么", "选一道今天想吃的菜", "准备食材和用量", "做完复盘哪里可以更好"]
+        : [],
+  };
+  // 语言搭子必须知道用户的水平，否则首页场景无法真正分层。
+  if (languageHome && !questions.some((q) => /(level|水平|基础|级别|grade)/i.test(`${q.key} ${q.ask}`))) {
+    questions.unshift({
+      key: "level",
+      ask: "你现在大概是什么水平？",
+      chips: ["刚入门", "能简单交流", "能聊日常话题", "比较流利"],
+      allowInput: true,
+    });
+    questions.splice(5);
+  }
   return {
     name,
     slogan: text(raw.slogan, 40) || "陪你把这件想做的事，慢慢做成",
@@ -147,6 +255,7 @@ export function sanitizeCustomBuddy(raw = {}, { description = "" } = {}) {
       lines: planLines,
     },
     quickAsks: list(raw.quickAsks, 4, 40),
+    home,
     expertise: text(raw.expertise, 300) || `你是用户的「${name}」：围绕「${text(description, 60) || "用户的目标"}」提供具体、可执行、不过度承诺的陪伴。`,
     sections: ["今天", "协同", "资料", "画像"],
     tint: tintFor(name + description),
@@ -156,9 +265,62 @@ export function sanitizeCustomBuddy(raw = {}, { description = "" } = {}) {
   };
 }
 
+/**
+ * 旧自定义搭子没有 home 配置时的读取兜底；不写入数据库，
+ * 下次用户调整搭子时再由 AI 生成完整首页方案。
+ */
+export function buildCustomHomeFallback(raw = {}) {
+  const name = String(raw.name || "搭子").slice(0, 20);
+  const planTitle = String(raw.plan?.title || "").slice(0, 60);
+  const corpus = [
+    name, raw.slogan, raw.forWhom, raw.expertise, raw.description, planTitle,
+    ...(Array.isArray(raw.quickAsks) ? raw.quickAsks : []),
+  ].filter(Boolean).join(" ");
+  const isLanguageHome = /(英语|英文|日语|日文|韩语|法语|西班牙语|口语|english|japanese|korean|french|spanish|language|speaking)/i.test(corpus);
+  const isKitchenHome = /(厨房|菜谱|做饭|烹饪|饮食|菜单)/.test(corpus);
+  const isPhotoHome = /(摄影|拍照|相机|构图)/.test(corpus);
+  const quickAsks = Array.isArray(raw.quickAsks) ? raw.quickAsks : [];
+  const quickActions = quickAsks.slice(0, 4).map((question) => {
+    const prompt = String(question || "").slice(0, 120);
+    const clause = prompt.split(/[，。？！,?!!]/)[0];
+    return { label: clause.length <= 12 ? clause : "开始问问", prompt };
+  });
+  let title = "今天推进什么";
+  let subtitle = "先完成今天最小的一步，剩下的边做边调";
+  let focus = "先完成今天最要紧的一步";
+  let checklist = [];
+  let scenarios = [];
+  if (isLanguageHome) {
+    title = `${name.replace(/搭子$/, "")}口语练习`;
+    subtitle = "按你的水平，从真实场景开始开口";
+    focus = "先开口，再逐步纠正表达";
+    scenarios = languageScenariosFor(corpus);
+  } else if (isKitchenHome) {
+    title = "今天做什么菜";
+    subtitle = "看看冰箱里有什么，选一道今天能落地的菜";
+    focus = "用现有食材做一顿简单的饭";
+    checklist = ["看看冰箱里有什么", "选一道今天想吃的菜", "准备食材和用量", "做完复盘哪里可以更好"];
+  } else if (isPhotoHome) {
+    title = "今天拍什么";
+    subtitle = "一个主题、几张照片，拍完给具体反馈";
+    focus = "先完成一个可交付的小主题";
+    checklist = ["定一个今天的拍摄主题", "用远景/中景/特写各拍一张", "选一张说出最满意的地方", "让搭子点评并给下次练习"];
+  }
+  return {
+    kind: isLanguageHome ? "language" : "practice",
+    title,
+    subtitle,
+    level: isLanguageHome ? "按认领时的水平调整" : "",
+    focus,
+    quick_actions: quickActions,
+    scenarios,
+    checklist,
+  };
+}
+
 export function buildCustomBuddyPrompt({ description, feedback = "", current = null, materialContext = "" }) {
   const currentBlock = current
-    ? `\n当前已生成的搭子配置（只改用户这次要求的部分，其余保持不变）：\n${JSON.stringify(current).slice(0, 5000)}\n`
+    ? `\n当前已生成的搭子配置（只改用户这次要求的部分，其余保持不变）：\n${JSON.stringify(current).slice(0, 8000)}\n`
     : "";
   const feedbackBlock = feedback ? `\n用户这次的调整要求：${text(feedback, 600)}\n` : "";
   const materialBlock = materialContext
@@ -171,6 +333,7 @@ export function buildCustomBuddyPrompt({ description, feedback = "", current = n
 - 专业能力（abilities）必须具体到用户能拿到的交付物，而不是陪伴口号。比如厨房搭子要能规划健康菜单、根据现有食材给菜谱、分步骤教做菜（备料、火候、调味、替代食材、失败补救）；摄影搭子要能按主题给练习、讲构图用光、点评作品；写作搭子要能给开头、调结构、陪改稿。至少有一条能力要体现「提供素材/方法/示范」。
 - 计划、认领问题、快捷提问都必须由这个领域决定，不能换个名字就复用到别的搭子。
 - 如果用户提供了参考资料，提炼资料里的术语、流程、标准和偏好，融进 abilities/expertise/plan/quickAsks；名称仍然用领域名，不要复述文件名。
+- 首页方案 home 是搭子空间第一栏的网页嵌入功能，必须和领域工作流一起设计；用户后续要求改水平、加练习场景、换清单或改首页入口时，要同步更新 home，不能只改能力文字。
 - 搭子不是万能助手：明确专业方向、陪伴方式和边界，不承诺医疗/法律/投资等专业结论。厨房方向只给一般营养与食品安全建议，不替代医生或营养师。
 - 说话像真实的人，温柔、克制、不催促；但涉及专业问题时必须给得出具体步骤、参数或示范。
 - 只输出 JSON，不要 markdown、代码块或额外解释。`,
@@ -199,9 +362,19 @@ export function buildCustomBuddyPrompt({ description, feedback = "", current = n
     "lines": ["3-4 条该领域真实工作流，可包含 {key} 占位符，不要通用打卡话术"]
   },
   "quickAsks": ["3 个用户会真实问它的问题，要体现专业场景，如「冰箱里有鸡蛋和西兰花，能做什么？」"],
+  "home": {
+    "kind": "language|practice|checklist|tracker|notes 五选一；语言口语类用 language，按步骤做事的领域用 practice/checklist，数值记录用 tracker，通用记录用 notes",
+    "title": "首页功能标题，≤16 字，例如「咖啡店口语练习」或「今天做什么菜」",
+    "subtitle": "一句说明，≤35 字，告诉用户首页能做什么",
+    "level": "仅语言口语类：按用户水平显示，如「入门 / A2-B1 / 中高级」；其他领域可留空",
+    "focus": "当前建议关注的重点，≤35 字",
+    "quick_actions": [{"label": "按钮文字，≤8字", "prompt": "用户点击后发给搭子的完整请求，≤80字"}],
+    "scenarios": [{"title": "场景/练习名，≤10字", "goal": "这个场景解决什么，≤30字", "prompt": "开始这个练习时发给搭子的请求"}],
+    "checklist": ["3-6 条今天就能照着做的步骤，仅 practice/checklist 领域需要；语言类可留空"]
+  },
   "expertise": "它的专业身份、擅长的具体知识/方法、会怎么指导用户、明确不做什么，≤220 字"
 }
-要求：questions 3-5 个；greeting 三种人格都要有；abilities 3-5 条；如果用户只说了很模糊的想法，也要先给出一个最小可用但有专业方向的设计，再通过问题收集必要信息，不要拒绝。`,
+要求：questions 3-5 个；greeting 三种人格都要有；abilities 3-5 条；home 必须根据领域设计，不能所有搭子都用同一个模板；语言口语类必须提供 3 个由浅入深的场景，scenarios[].prompt 和 quick_actions[].prompt 要用目标语言写，并在 questions 里包含一个询问当前水平的问题（key=level）；其他领域要提供至少 2 个可点击动作或步骤；如果用户只说了很模糊的想法，也要先给出一个最小可用但有专业方向的设计，再通过问题收集必要信息，不要拒绝。`,
   };
 }
 

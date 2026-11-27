@@ -372,7 +372,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
               {loading ? "正在理解你的想法…" : "让心栈设计"}
             </button>
             <p className="text-center text-[10px] leading-relaxed text-stone-400">
-              心栈会按这个领域真正要做的事，设计它的专业能力、计划和对话方式；生成后可以继续调整，确认后才上架。
+              心栈会按这个领域真正要做的事，设计它的专业能力、陪伴计划、聊天框首页和对话方式；生成后可以继续调整，确认后才上架。
             </p>
           </div>
         )}
@@ -459,6 +459,42 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
                         <li key={line} className="text-[10px] text-stone-500">· {previewPlan(line)}</li>
                       ))}
                     </ul>
+                  </div>
+                )}
+                {buddy.home && typeof buddy.home === "object" && (
+                  <div className="rounded-xl border" style={{ borderColor: tint[1], background: `${tint[0]}66` }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[10px] tracking-widest text-stone-400">
+                        <Sparkles className="h-3 w-3" /> 聊天框首页
+                      </span>
+                      <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-[9px] text-stone-500">
+                        {({ language: "口语训练", checklist: "今日清单", tracker: "状态追踪", notes: "随手记录" })[buddy.home.kind] || "练习入口"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[12px] font-medium text-stone-700">{previewPlan(buddy.home.title)}</p>
+                    <p className="mt-0.5 text-[10px] leading-relaxed text-stone-500">{previewPlan(buddy.home.subtitle)}</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {buddy.home.level && (
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[9px] text-stone-500">
+                          水平 · {previewPlan(buddy.home.level)}
+                        </span>
+                      )}
+                      {(buddy.home.scenarios || []).slice(0, 3).map((scenario, index) => (
+                        <span key={`${scenario.title}-${index}`} className="rounded-full bg-white px-2 py-0.5 text-[9px] text-stone-500">
+                          {previewPlan(scenario.title)}
+                        </span>
+                      ))}
+                      {(buddy.home.quick_actions || []).slice(0, 3).map((action, index) => (
+                        <span key={`${action.label}-${index}`} className="rounded-full bg-white px-2 py-0.5 text-[9px] text-stone-500">
+                          {previewPlan(action.label)}
+                        </span>
+                      ))}
+                    </div>
+                    {(buddy.home.checklist || []).length > 0 && (
+                      <p className="mt-1 line-clamp-2 text-[9px] leading-relaxed text-stone-400">
+                        今日步骤：{(buddy.home.checklist || []).slice(0, 3).map(previewPlan).join(" · ")}
+                      </p>
+                    )}
                   </div>
                 )}
                 {(buddy.questions || []).length > 0 && (

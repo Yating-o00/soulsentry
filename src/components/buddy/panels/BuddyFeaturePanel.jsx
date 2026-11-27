@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import FeatureArtifact from "./FeatureArtifact";
 import { useBuddyAgent, useBuddyState } from "./shared";
+import { detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
 
 const MAX_MATERIALS = 5;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -43,12 +44,10 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
   const recognitionRef = useRef(null);
   const accent = tint?.[2] || "#384877";
   const isLanguage = module.mode === "language";
-  const speechLang = !isLanguage ? "zh-CN"
-    : /日语|Japanese/i.test(`${module.label} ${module.instructions}`) ? "ja-JP"
-      : /韩语|Korean/i.test(`${module.label} ${module.instructions}`) ? "ko-KR"
-        : /法语|French/i.test(`${module.label} ${module.instructions}`) ? "fr-FR"
-          : /西班牙语|Spanish/i.test(`${module.label} ${module.instructions}`) ? "es-ES"
-            : "en-US";
+  const speechLang = detectVoiceLanguage(
+    `${module.label} ${module.instructions}`,
+    isLanguage ? "en-US" : "zh-CN"
+  );
   const thread = Array.isArray(state?.feature_threads?.[module.id]) ? state.feature_threads[module.id] : [];
   const artifact = state?.feature_artifacts?.[module.id] && typeof state.feature_artifacts[module.id] === "object"
     ? state.feature_artifacts[module.id]
@@ -475,7 +474,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
                     : "border-stone-200 text-stone-500 hover:border-stone-300 hover:text-stone-700"
                 )}
                 aria-label={listening ? "停止语音输入" : "语音输入"}
-                title={listening ? "停止语音输入" : "语音输入"}
+                title={listening ? "停止语音输入" : `语音输入（${voiceLanguageLabel(speechLang)}）`}
               >
                 {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
               </button>

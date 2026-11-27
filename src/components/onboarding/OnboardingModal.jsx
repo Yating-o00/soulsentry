@@ -9,8 +9,13 @@ export default function OnboardingModal({ onComplete }) {
   const Icon = step.icon;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-4">
-      <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md relative animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-[2px] sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="新手引导"
+        className="relative max-h-[calc(100dvh-1.5rem)] w-[calc(100%-0.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl animate-in fade-in zoom-in-95 duration-200 sm:p-6"
+      >
         <button
           onClick={onComplete}
           aria-label="关闭引导"

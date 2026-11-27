@@ -9,7 +9,7 @@ import { invokeKimiText, invokeKimiWebSearch, FAST_TEXT_MODELS, STRUCTURED_TEXT_
 import { readAttachmentText } from "../services/readAttachment.js";
 import { assertAICredits, chargeAICredits, usageCost } from "../services/aiCredits.js";
 import { BUDDY_DEFAULT_PERSONA, pickBuddyPersona } from "../services/buddyPersona.js";
-import { buildCustomBuddyPrompt, buildFallbackCustomBuddy, getCustomBuddy, isKnownBuddyId, sanitizeCustomBuddy } from "../services/customBuddies.js";
+import { buildCustomBuddyPrompt, buildCustomHomeFallback, buildFallbackCustomBuddy, getCustomBuddy, isKnownBuddyId, sanitizeCustomBuddy } from "../services/customBuddies.js";
 
 /**
  * 搭子（Buddy）L1 底座：
@@ -137,12 +137,22 @@ buddiesRouter.use(requireAuth);
 // GET /api/buddies/mine —— 主档案（人格/身份识别）+ 我的搭子（各领域档案）
 buddiesRouter.get("/mine", async (req, res) => {
   const { extra } = await readExtraFields(req.user.id);
+  const customBuddies = extra.custom_buddies && typeof extra.custom_buddies === "object" ? extra.custom_buddies : {};
+  // 早期设计的搭子没有 home 配置：读取时补一份领域兜底，下次调整时再持久化完整方案。
+  const hydratedCustom = Object.fromEntries(
+    Object.entries(customBuddies).map(([id, buddy]) => [
+      id,
+      buddy && typeof buddy === "object" && !(buddy.home && typeof buddy.home === "object")
+        ? { ...buddy, home: buildCustomHomeFallback(buddy) }
+        : buddy,
+    ])
+  );
   return res.json({
     persona: extra.persona || "gentle",
     id_profile: extra.id_profile || null,
     buddies: extra.buddy_profiles && typeof extra.buddy_profiles === "object" ? extra.buddy_profiles : {},
     // 用户自己设计的搭子：只在自己的 Store 上架，定义随账号持久化
-    custom_buddies: extra.custom_buddies && typeof extra.custom_buddies === "object" ? extra.custom_buddies : {},
+    custom_buddies: hydratedCustom,
   });
 });
 
@@ -343,8 +353,8 @@ buddiesRouter.post("/custom/design", async (req, res) => {
       systemPrompt: built.systemPrompt,
       responseJsonSchema: true,
       models: DASHBOARD_TEXT_MODELS,
-      maxTokens: 2500,
-      fetchTimeout: 30000,
+      maxTokens: 4000,
+      fetchTimeout: 45000,
       withUsage: true,
     });
     // 先校验/整理模型输出，再按真实用量扣点，避免输出异常时白扣
@@ -1397,7 +1407,7 @@ const PERSONA_TONES = {
 };
 
 const agentSchema = z.object({
-  mode: z.enum(["solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk", "chat", "greeting", "feature", "run_parse", "read_parse"]),
+  mode: z.enum(["solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk", "chat", "greeting", "feature", "expand", "run_parse", "read_parse"]),
   payload: z.record(z.any()).optional().default({}),
 });
 
@@ -1483,8 +1493,15 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
     answers && Object.keys(answers).length > 0
       ? `关于这位用户，${buddyName}记住的领域档案：${Object.values(answers).join("；")}。`
       : "";
+  const customHome = buddyMeta.home && typeof buddyMeta.home === "object" ? buddyMeta.home : null;
+  const homeScenarios = Array.isArray(customHome?.scenarios)
+    ? customHome.scenarios.slice(0, 3).map((item) => [item?.title, item?.goal].filter(Boolean).join("：")).filter(Boolean)
+    : [];
+  const homeLine = customHome
+    ? `它的聊天框首页方案是「${customHome.title || "今日练习"}」${customHome.level ? `，按「${customHome.level}」的水平` : ""}${homeScenarios.length ? `；预设练习：${homeScenarios.join("；")}` : ""}。用户点进这些练习时，要沿用同一水平和场景继续，不要重新从头问。`
+    : "";
   const customLine = buddyMeta.custom
-    ? `这颗搭子由用户自己设计：主张「${buddyMeta.slogan || ""}」；专业能力是${(buddyMeta.abilities || buddyMeta.actions || []).join("；") || "围绕用户目标给具体指导"}；陪伴动作是${(buddyMeta.actions || []).join("；")}；记忆范围：${buddyMeta.memory || "用户的目标与进展"}。回答专业问题时必须用上这些能力，给出具体步骤、方法或示范，不能只做空泛陪伴。`
+    ? `这颗搭子由用户自己设计：主张「${buddyMeta.slogan || ""}」；专业能力是${(buddyMeta.abilities || buddyMeta.actions || []).join("；") || "围绕用户目标给具体指导"}；陪伴动作是${(buddyMeta.actions || []).join("；")}；记忆范围：${buddyMeta.memory || "用户的目标与进展"}。${homeLine}回答专业问题时必须用上这些能力，给出具体步骤、方法或示范，不能只做空泛陪伴。`
     : "";
   const materialLine = buddyMeta.materialContext
     ? `\n用户给这颗搭子上传了专属资料。回答时优先依据这些资料，给出具体的专业判断；资料没有覆盖的内容就说「资料里没写到，我按一般经验说说」，不要编造：\n${buddyMeta.materialContext}\n`
@@ -1492,7 +1509,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
   const webLine = buddyMeta.webContext
     ? `\n刚刚从公开网页检索到的背景资料如下。请用它补充专业细节和实际操作步骤，不要编造来源链接；如果网页信息与用户上传资料冲突，以用户资料为准：\n${buddyMeta.webContext}\n`
     : "";
-  const base = `你是心栈 SoulSentry 里的「${buddyName}」，人格：${personaTone}${profileLine}${customLine}${materialLine}${webLine}说话用简体中文，语气像朋友，不要列表式说教。`;
+  const base = `你是心栈 SoulSentry 里的「${buddyName}」，人格：${personaTone}${profileLine}${customLine}${materialLine}${webLine}默认用简体中文；如果用户用其他语言提问、练习或交流，就用同一种语言自然回应，不要先翻译成中文；当前技能明确要求双语或指定目标语言时，按技能要求执行。语气像朋友，不要列表式说教。`;
 
   switch (mode) {
     case "solve_locate": {
@@ -1580,6 +1597,14 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
         prompt: `用户说：「${text}」\n\n只输出 JSON：{"reply":"对他这段讲述的回应：先具体肯定一个点，再轻轻推进一步（60字内）","question":"下一个值得想想的问题（30字内）"}`,
       };
     }
+    case "expand": {
+      const book = String(payload.book || "最近读的书").slice(0, 40);
+      const topic = String(payload.topic || "").slice(0, 240);
+      return {
+        systemPrompt: `${base}${expertise}你正在做阅读知识拓展。把「书里的内容 / 背景与关键概念 / 现实例子」分开讲，明确区分书中原意、公认背景和你的推断；不编造原文、页码或来源。内容要让用户读完就能理解这个概念，而不是泛泛鼓励。`,
+        prompt: `围绕《${book}》里的「${topic || "今天读到的内容"}」，给用户一段可以直接读的拓展内容。\n只输出 JSON：{"title":"知识点标题（20字内）","summary":"一句话概括（40字内）","sections":[{"heading":"书里怎么说","content":"120-180字"},{"heading":"背景与关键概念","content":"120-180字"},{"heading":"一个现实例子","content":"120-180字"}],"takeaway":"可以带走的一句话（40字内）","question":"一个继续想想的问题（30字内）"}。\n如果用户给的是问题而不是概念，就围绕问题回答；不要输出 Markdown 或代码块。`,
+      };
+    }
     case "feature": {
       const feature = buddyMeta.feature || {};
       const message = String(payload.message || "").trim().slice(0, 3000);
@@ -1656,8 +1681,12 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
             .map((m) => `${m.role === "user" ? "用户" : buddyName}：${String(m.content || "").slice(0, 500)}`)
             .join("\n")
         : "";
+      const userLanguage = String(payload.language || "").slice(0, 16);
+      const languageRule = userLanguage
+        ? `用户刚用语音输入，语言代码 ${userLanguage}；请用同一种语言自然回复，不要先翻译成中文。`
+        : "如果用户使用外语，直接用同一种语言自然回复，不要先翻译成中文。";
       return {
-        systemPrompt: `${base}${expertise}用户此刻的真实上下文：${context || "（暂无）"}。回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
+        systemPrompt: `${base}${expertise}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
         prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进度指出一个具体事实，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom))}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"}}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出。`,
       };
     }
@@ -1872,6 +1901,9 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     abilities: customBuddy.abilities,
     actions: customBuddy.actions,
     memory: customBuddy.memory,
+    home: customBuddy.home && typeof customBuddy.home === "object"
+      ? customBuddy.home
+      : buildCustomHomeFallback(customBuddy),
     materialContext,
     webContext,
     feature: feature ? {
@@ -1889,7 +1921,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     : Array.isArray(payload.messages)
       ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
       : "";
-  const isInteractive = ["chat", "greeting", "talk", "feature"].includes(parsed.data.mode);
+  const isInteractive = ["chat", "greeting", "talk", "feature", "expand"].includes(parsed.data.mode);
 
   // 搭子对话/解题支持图片与文件：先提取图片 OCR / 文件文本，再交给领域提示词
   const attachments = Array.isArray(payload.attachments) ? payload.attachments.slice(0, 3) : [];
@@ -1924,6 +1956,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   // 行程/灵感是结构化生成：K2.7 code-highspeed 通常 6-10 秒出 JSON；
   // 行程信息更丰富，单独给更大的输出预算和稍长超时；超时/失败自动切 DeepSeek。
   const isItinerary = parsed.data.mode === "itinerary";
+  const isExpand = parsed.data.mode === "expand";
   const isStructured = ["itinerary", "inspiration"].includes(parsed.data.mode);
   const structuredMaxTokens = isItinerary ? 8000 : 4000;
   // K2.7 在长 JSON 上经常想很久；给 Kimi 3 秒先试，超时立刻走 DeepSeek。
@@ -1952,12 +1985,12 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         models: isStructured ? STRUCTURED_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
         // Kimi K3 / K2.7 的推理 token 也占输出预算，预算太小会返回空内容；
         // 留足预算，失败时再由 callKimiChat 切 DeepSeek
-        maxTokens: isStructured ? structuredMaxTokens : useFast ? 1500 : 2500,
-        fetchTimeout: isStructured ? structuredFetchTimeout : useFast ? 20000 : 45000,
+        maxTokens: isStructured ? structuredMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
+        fetchTimeout: isStructured ? structuredFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
         endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : undefined,
       }),
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("AGENT_TIMEOUT")), isStructured ? structuredOuterTimeout : useFast ? 28000 : 60000)
+        setTimeout(() => reject(new Error("AGENT_TIMEOUT")), isStructured ? structuredOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000)
       ),
     ]);
     if (parsed.data.mode === "solve_locate" && payload.attachment_text) {

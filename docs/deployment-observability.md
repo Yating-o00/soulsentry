@@ -39,11 +39,23 @@
 
 采用原子目录锁及 PID/进程启动时间/系统 boot ID，避免并发部署；无法确认锁状态时停止发布。后端使用 systemd 重启；静态文件通过 rsync 校验内容同步，避免相同大小/时间戳误用旧入口。只有本地及公网健康检查、`/api/version` 和公网 `/release-identity.json` 均匹配部署身份才标记成功。
 
+## 发布入口与覆盖范围
+
+| 发布方式 | 留档方式 |
+| --- | --- |
+| 本地或 CI 构建，经 SSH、阿里云命令助手或 CI 执行服务器 `deploy.sh` | 同一发布脚本记录开始、阶段、最终结果和回滚。构建单独产生的产物不计为上线 |
+| 手工更新前端、切换后端、或用其他脚本发布到同一个国内生产站 | 独立巡检对照本机和公网的后端版本、前端版本和健康检查。身份完全一致后补记一条 `observed` |
+| 旧版或绕过脚本发布，目标缺少版本身份、版本不一致或检查失败 | 保留最近一次覆盖状态 `unverified`，避免把无法确认的发布记成成功 |
+| Base44 海外站、微信小程序审核和发布 | 由各平台控制，当前国内站巡检无法观测。应从各平台成功发布事件接入独立 GitHub 环境 |
+
+`observed` 表示巡检当时确认了当前发布身份。实际开始和结束时间保持未知，已有发布记录优先。巡检按部署 ID 去重，同一产物的重复上线沿用该 ID。短于巡检间隔的临时切换、失败或回滚，仍要经发布入口才能留下完整记录。
+
 版本切换后出现任何失败，会恢复上一 symlink、完整前端文件及后端服务，再核验上一发布身份。回滚失败或历史 release 缺少身份时记录 `failed` / `unverified`，不会将 HTTP 200 当作版本证明。第一次引入版本接口的旧 release 可能无法完整验证回滚，需要人工检查。
 
 ```bash
 sudo node scripts/deployment/status.mjs --reconcile
 sudo node scripts/deployment/status.mjs prod-YYYYMMDDTHHMMSSZ-COMMIT-UNIQUE
+sudo node scripts/deployment/status.mjs --coverage
 ```
 
 `--reconcile` 只把进程已不存在或服务器已重启的遗留记录标为 `interrupted`、`needsVerification=true`，不改服务、不回滚、不猜测成功。SIGTERM/SIGHUP 会记录中断并尽可能回滚；SIGKILL/断电无法执行回滚。日志与记录保留 90 天；运行中、待核实或 GitHub 同步待重试的记录应保留。
@@ -70,6 +82,10 @@ sudo node scripts/deployment/status.mjs prod-YYYYMMDDTHHMMSSZ-COMMIT-UNIQUE --pu
 ```
 
 重试复用已保存的 GitHub deployment ID；若创建响应丢失，会按 SHA 和 payload 中的部署 ID 查询后复用。原始记录以服务器为准。未配置 GitHub 时显示 `disabled`；待配置后可重试已有完整记录。公开仓库需自行审阅公开报告内容，原始日志留在服务器。
+
+国内服务器可使用 [systemd 巡检模板](../config/systemd/soulsentry-deployment-observer.service)和[定时器](../config/systemd/soulsentry-deployment-observer.timer)。将模板中的源码目录、Node 路径和记录目录与实际服务器保持一致，并预先创建权限为 0700 的记录目录。用 [环境示例](../config/deployment-observer.env.example)在 `/opt/soulsentry/shared/deployment-observer.env` 配置正确的后端端口、站点 URL 和 GitHub 凭据，凭据文件权限为 0600。安装并启用定时器后，每分钟巡检一次。也可单次执行 `sudo node scripts/deployment/observe.mjs` 验证版本，或在配置同步环境后附加 `--retry-github`。
+
+配置 GitHub 后，巡检每次最多补传三条已终结记录，包括早先因缺配置而未同步的记录。补记记录在 GitHub 上标为已验证在线，摘要保留 `status=observed` 和 `observedAt`。`status.mjs --coverage` 显示最近一次身份核验和 GitHub 配置是否存在，单条记录显示实际同步状态。
 
 API 参数依据 [GitHub Deployments](https://docs.github.com/en/rest/deployments/deployments#create-a-deployment) 与 [Deployment Statuses](https://docs.github.com/en/rest/deployments/statuses#create-a-deployment-status)，使用 Deployments 写权限，无需仓库源码写权限。
 

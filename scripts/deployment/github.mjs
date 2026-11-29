@@ -7,6 +7,7 @@ export function publicSummary(m) {
   return {
     deploymentId: m.deploymentId, commitSha: m.commitSha, artifactSha256: m.artifactSha256,
     startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, phase: m.phase,
+    recordSource: m.recordSource === 'observed' ? 'observed' : 'deploy_script', observedAt: m.observedAt ?? null,
     previousDeploymentId: m.previousIdentity?.deploymentId || 'unknown',
     previousCommitSha: m.previousIdentity?.commitSha || 'unknown',
     health: health(m.health), rollbackStatus: m.rollbackStatus, rollbackHealth: health(m.rollbackHealth),
@@ -30,7 +31,7 @@ async function publishGithub(dir, file, m, fetchImpl, env) {
     const latest = readJson(file);
     atomicJson(file, { ...latest, ...fields });
   }
-  saveGithubFields({ githubSync: 'pending' });
+  saveGithubFields({ githubSync: 'pending', githubLastAttemptAt: now() });
   try {
     if (!/^[\w.-]+\/[\w.-]+$/.test(env.DEPLOY_GITHUB_REPOSITORY) || !env.DEPLOY_GITHUB_TOKEN || !/^[a-f0-9]{40}$/.test(m.commitSha || '')) throw new Error('github_configuration_missing');
     const base = `https://api.github.com/repos/${env.DEPLOY_GITHUB_REPOSITORY}`;
@@ -60,7 +61,7 @@ async function publishGithub(dir, file, m, fetchImpl, env) {
       }
       saveGithubFields({ githubDeploymentId: m.githubDeploymentId });
     }
-    const state = m.status === 'success' ? 'success' : m.status === 'running' ? 'in_progress' : m.status === 'interrupted' ? 'error' : 'failure';
+    const state = ['success', 'observed'].includes(m.status) ? 'success' : m.status === 'interrupted' ? 'error' : 'failure';
     const body = { state, environment: 'production', auto_inactive: false, description: `${m.deploymentId} ${m.status}; rollback ${m.rollbackStatus}`.slice(0, 140) };
     if (env.DEPLOY_PUBLIC_REPORT_URL) {
       const url = new URL(env.DEPLOY_PUBLIC_REPORT_URL);

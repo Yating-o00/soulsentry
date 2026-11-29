@@ -1,0 +1,17 @@
+[Unit]
+Description=Observe SoulSentry production release identity and retry deployment summaries
+After=network-online.target
+ConditionPathExists=/opt/soulsentry/china-app/scripts/deployment/observe.mjs
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/soulsentry/china-app
+EnvironmentFile=-/opt/soulsentry/shared/deployment-observer.env
+ExecStart=/usr/bin/node scripts/deployment/observe.mjs --retry-github
+TimeoutStartSec=3min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/soulsentry/shared/deployments

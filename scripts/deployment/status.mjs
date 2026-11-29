@@ -7,6 +7,11 @@ import { syncGithub, publicSummary } from './github.mjs';
 const args = process.argv.slice(2);
 const shared = process.env.SHARED_DIR || path.join(process.env.APP_ROOT || '/opt/soulsentry', 'shared');
 const records = path.join(shared, 'deployments');
+if (args.includes('--coverage')) {
+  const snapshot = path.join(records, 'coverage.json');
+  console.log(JSON.stringify(fs.existsSync(snapshot) ? readJson(snapshot) : { state: 'not_observed' }));
+  process.exit(0);
+}
 // --reconcile only classifies dead owners. It never changes releases, services or databases.
 if (args.includes('--reconcile')) reconcile(records);
 const id = args.find((a) => !a.startsWith('--'));

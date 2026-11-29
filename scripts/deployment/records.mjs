@@ -36,6 +36,7 @@ export function appendEvent(dir, event) {
   finally { fs.closeSync(fd); }
 }
 export function deploymentFinished(m) {
+  if (m.status === 'observed') return m.recordSource === 'observed' && Boolean(m.observedAt);
   return ['success', 'failed', 'interrupted'].includes(m.status)
     && Boolean(m.finishedAt) && m.rollbackStatus !== 'running';
 }
@@ -119,7 +120,7 @@ export function acquireLock(sharedDir, owner) {
 export function pruneRecords(recordsDir, retentionDays = 90) {
   const cutoff = Date.now() - retentionDays * 86400000;
   const expired = m => deploymentFinished(m) && !m.needsVerification
-    && m.githubSync !== 'pending' && Date.parse(m.finishedAt) < cutoff;
+    && m.githubSync !== 'pending' && Date.parse(m.finishedAt ?? m.observedAt) < cutoff;
   for (const e of fs.readdirSync(recordsDir, { withFileTypes: true })) {
     if (!e.isDirectory()) continue;
     const dir = path.join(recordsDir, e.name);

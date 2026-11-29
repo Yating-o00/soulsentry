@@ -3,15 +3,28 @@ import { stableHash } from '../assistantReplay.js';
 import { nextOccurrence } from './schedule.js';
 import { ruleConfigSchema } from './capabilities.js';
 
+async function requireRuleReconfirmation(tx,rule,event){
+ const changed=await tx.assistantRule.updateMany({where:{id:rule.id,userId:rule.userId,version:rule.version,enabled:true},data:{enabled:false,nextAt:null,version:{increment:1}}});
+ if(!changed.count)return {status:'blocked',code:'RULE_CHANGED'};
+ const result={code:'RULE_RECONFIRM_REQUIRED',ruleId:rule.id,ruleVersion:rule.version};
+ const id=event?.id??stableHash([rule.userId,rule.id,rule.version,'invalid']);
+ if(event)await tx.assistantEvent.update({where:{id},data:{status:'blocked',result,leaseToken:null,leaseUntil:null}});
+ else await tx.assistantEvent.upsert({where:{id},create:{id,userId:rule.userId,ruleId:rule.id,ruleVersion:rule.version,occurrence:rule.nextAt??new Date(),status:'blocked',result},update:{}});
+ await tx.companionMessage.upsert({where:{id:`automation-invalid:${id}`},create:{id:`automation-invalid:${id}`,userId:rule.userId,role:'assistant',kind:'proactive',content:`规则「${rule.title}」已暂停：配置需要重新确认。请确认物品范围、时区和检查条件后再启用。`,meta:{automation:result}},update:{}});
+ return {status:'blocked',...result};
+}
+
 export async function enqueueDue(db,now=new Date()) {
   const due=await db.assistantRule.findMany({where:{enabled:true,nextAt:{lte:now}},take:50,orderBy:{nextAt:'asc'}});
-  for(const rule of due) await db.$transaction(async tx=>{
-    const nextAt=nextOccurrence(rule.config.schedule,now); // skip old backlog; one useful check now
+  for(const rule of due)try{await db.$transaction(async tx=>{
+    const checked=ruleConfigSchema.safeParse(rule.config);
+    if(!checked.success)return requireRuleReconfirmation(tx,rule);
+    const nextAt=nextOccurrence(checked.data.schedule,now); // skip old backlog; one useful check now
     const changed=await tx.assistantRule.updateMany({where:{id:rule.id,version:rule.version,enabled:true,nextAt:rule.nextAt},data:{nextAt}});
     if(!changed.count)return;
     const id=stableHash([rule.userId,rule.id,rule.version,rule.nextAt.toISOString()]);
     await tx.assistantEvent.create({data:{id,userId:rule.userId,ruleId:rule.id,ruleVersion:rule.version,occurrence:rule.nextAt}});
-  });
+  });}catch(error){console.error('[assistantWorker] enqueue',rule.id,error.code??error.name);}
 }
 
 export async function runRuleOccurrence(db,{id,leaseToken},now=new Date()) {
@@ -20,7 +33,9 @@ export async function runRuleOccurrence(db,{id,leaseToken},now=new Date()) {
     if(!event)return {status:'blocked',code:'LEASE_LOST'};
     const rule=await tx.assistantRule.findFirst({where:{id:event.ruleId,userId:event.userId,version:event.ruleVersion,enabled:true}});
     if(!rule){await tx.assistantEvent.update({where:{id},data:{status:'cancelled',leaseToken:null,leaseUntil:null}});return {status:'blocked',code:'RULE_CHANGED'};}
-    const config=ruleConfigSchema.parse(rule.config);
+    const checked=ruleConfigSchema.safeParse(rule.config);
+    if(!checked.success)return requireRuleReconfirmation(tx,rule,event);
+    const config=checked.data;
     const operationId=stableHash([event.userId,event.id,'notify']);
     let content=config.message;
     if(config.mode==='inventory_check'){
@@ -65,7 +80,8 @@ export async function tickAutomations(db,{now=new Date(),run,hooks={},enqueue=tr
     const claimed=await db.assistantEvent.updateMany({where:{id:event.id,OR:[{status:'pending'},{status:'processing',leaseUntil:{lte:now}}]},data:{status:'processing',leaseToken,leaseUntil:new Date(+now+60000)}});
     if(!claimed.count)continue;
     await hooks.afterClaim?.(event);
-    await (run??(input=>runRuleOccurrence(db,input,now)))({type:'trigger',id:event.id,leaseToken});
+    try{await (run??(input=>runRuleOccurrence(db,input,now)))({type:'trigger',id:event.id,leaseToken});}
+    catch(error){console.error('[assistantWorker] occurrence',event.id,error.code??error.name);continue;}
     await hooks.afterEffect?.(event);
   }
   await hooks.beforeDelivery?.();

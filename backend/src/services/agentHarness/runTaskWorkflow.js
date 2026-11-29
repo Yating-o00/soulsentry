@@ -46,7 +46,7 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
     const state = task.data;
     const continuation = input.type === "reply" ? {
       request: state.request, replies: state.replies, question: state.question, choices: state.choices,
-      proposal: state.proposal?.actions, artifact: state.artifact, artifactVersion: state.artifactVersion, contract:state.contract,
+      lastVerifiedResult:state.lastVerifiedResult,verifiedReceipts:state.verifiedReceipts,proposal: state.proposal?.actions, artifact: state.artifact, artifactVersion: state.artifactVersion, contract:state.contract,
     } : undefined;
     const decision = await runHarnessDecision({
       actorId: input.actorId, taskId: task.id, input: input.text, continuation, capabilities, decide, allowProposal: true, allowContent, context,
@@ -59,6 +59,7 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
     const artifacts=outcome.artifact ? [...(state.artifacts??[]).filter(item=>item.id!==artifactId),{id:artifactId,version:artifactVersion,title:outcome.artifact.title,kind:outcome.artifact.kind}] : state.artifacts;
     const next = {
       artifactId,artifacts,
+      lastVerifiedResult:state.lastVerifiedResult,verifiedReceipts:state.verifiedReceipts,
       request: state.request,
       contract:outcome.contract ?? state.contract,
       replies: input.type === "reply" ? [...(state.replies ?? []), input.text].slice(-8) : [],
@@ -75,7 +76,7 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
   }
 
   async function settle(task, result) {
-    return store.replace(task, { ...task.data, status: result.status, result,checkpoint:{taskId:task.id,runId:randomUUID(),revision:task.revision+1,...result,...(context.usageSummary?{usage:structuredClone(context.usageSummary)}:{})} });
+    return store.replace(task, { ...task.data, status: result.status, result,...(result.status==="completed"&&result.receipt?{lastVerifiedResult:result,verifiedReceipts:[...(task.data.verifiedReceipts??[]).filter(item=>item.operationId!==result.operationId),result].slice(-8)}:{}),checkpoint:{taskId:task.id,runId:randomUUID(),revision:task.revision+1,...result,...(context.usageSummary?{usage:structuredClone(context.usageSummary)}:{})} });
   }
 
   async function confirm(input, task, answer) {
@@ -90,18 +91,18 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
     const deadline = performance.now() + REPLAY_WAIT_MS;
     while (task?.data.proposal?.version === expected.version) {
       const state = task.data;
-      if (state.result?.status === "completed" || state.result?.status === "blocked") return answer(state.result);
+      if (state.result?.status === "completed" || state.result?.status === "blocked") return answer({...state.result,revision:task.revision});
       if (state.result?.status === "unverified" || (state.status === "applying" && now() - state.claimedAt >= CLAIM_EXPIRY_MS)) {
         const result = receiptOutcome(await verify(capability, args, executionContext), executionContext.operationId);
-        await settle(task, result);
-        return answer(result);
+        const saved=await settle(task, result);
+        return answer({...result,revision:saved?.revision??task.revision});
       }
       if (state.status === "awaiting_confirmation") {
         const claimed = await store.replace(task, { ...state, status: "applying", claimedAt: now() });
         if (claimed) {
           const result = await applyAndVerify(capability, args, executionContext);
-          await settle(claimed, result);
-          return answer(result);
+          const saved=await settle(claimed, result);
+          return answer({...result,revision:saved?.revision??claimed.revision});
         }
       } else if (state.status === "applying") {
         if (performance.now() >= deadline) return answer({ status: "unverified", operationId: executionContext.operationId });

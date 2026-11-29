@@ -40,3 +40,20 @@ export function hasUnverifiedClaims(artifact) {
   const text=clauses.filter(clause=>!/(?:尚未|没有|未能|无法|未成功|未提交|失败)/.test(clause)).join('。');
   return /(?:已经?|成功)(?:为你|替你|帮你)?(?:启用|购买|下单|保存|创建|安排|发送|提交|开通)|(?:你(?:家|的)?(?:上次|目前|当前)|您(?:上次|目前|当前)|你家).{0,40}(?:购买|库存(?:为|是)|还剩|花了|余额)|your (?:last purchase|current (?:inventory|balance)) (?:was|is)|\b(?:I(?:'ve| have)?|we(?:'ve| have)?) (?:enabled|purchased|ordered|submitted|sent)\b/i.test(text);
 }
+
+// Protected account cells are populated from already-verified facts. The model
+// supplies layout/bindings; it cannot supply the final sourced values.
+const bindingsSchema=z.array(z.object({row:z.number().int().nonnegative(),column:z.number().int().nonnegative(),factId:z.string().min(1),field:z.string().min(1)}).strict()).min(1).max(500);
+export function bindArtifactFacts(raw,rawBindings,facts){
+ const artifact=normalizeArtifact(raw),freeContent=structuredClone(artifact),bindings=bindingsSchema.parse(rawBindings),seen=new Set(),used=new Set();
+ if(artifact.kind!=='table')throw new Error('Grounded bindings require a table');
+ for(const {row,column,factId,field} of bindings){
+  const fact=facts.find(item=>item.id===factId),key=`${row}:${column}`;
+  if(!fact||!Object.hasOwn(fact,field)||!artifact.rows[row]||column>=artifact.columns.length||seen.has(key))throw new Error('Invalid fact binding');
+  freeContent.rows[row][column]='';
+  artifact.rows[row][column]=typeof fact[field]==='string'?fact[field]:JSON.stringify(fact[field]);seen.add(key);used.add(factId);
+ }
+ if(hasUnverifiedClaims(freeContent))throw Object.assign(new Error('Unverified free content'),{code:'UNVERIFIED_CLAIM'});
+ if(facts.some(fact=>!used.has(fact.id)))throw new Error('Unbound account fact');
+ return artifact;
+}

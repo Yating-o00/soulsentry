@@ -785,3 +785,52 @@ test('diagnostic metadata is copied from authenticated request context and exclu
  const summary=JSON.stringify(summarizeAssistantRun(w));assert.ok(!summary.includes('私密'));
  assert.ok(summary.includes('MISSING_CAPABILITY_INPUT'));assert.ok(summary.includes('current_user'));
 });
+
+test('grounded mixed tables bind protected cells to real inventory and persist editable deliverables',async()=>{
+ await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:2,threshold:3}]});
+ answers.push({data:{type:'call',tool:'find_inventory_items',args:{names:['抽纸']}}});
+ answers.push({data:({observations})=>{
+  const row=observations[0].result.data[0];
+  return {type:'finish',kind:'grounded',reply:'库存表',facts:[{id:row.id,name:row.name,remaining:row.remaining}],evidenceIds:['obs-1'],artifact:{kind:'table',title:'录入库存与采购模板',columns:['物品','记录库存','平台'],rows:[['错误名称','999','']],notes:'依据手工录入记录，平台由你填写；不是实时库存。'},factBindings:[{row:0,column:0,factId:row.id,field:'name'},{row:0,column:1,factId:row.id,field:'remaining'}],contract:{goal:'库存表',deliverables:[{kind:'content',description:'可编辑表'},{kind:'account',description:'录入库存'}]}};
+ }});
+ const result=await main('根据我录入的库存做可编辑表格，平台留空'),w=result.data.workflow;
+ assert.equal(w.status,'completed');assert.deepEqual(w.artifact.rows,[['抽纸','2','']]);
+ const saved=await db.assistantArtifact.findUnique({where:{id:w.artifactId}});assert.deepEqual(saved.data.rows,w.artifact.rows);
+ assert.ok(result.data.reply.content.includes('| 抽纸 | 2 |  |'));
+});
+
+test('read facts cannot complete a contract that still requires a business operation',async()=>{
+ const record=await db.task.create({data:{userId:user.id,title:'尚未完成的目标'}});
+ answers.push({data:{type:'call',tool:'find_tasks',args:{id:record.id}}});
+ answers.push({data:({observations})=>({type:'finish',kind:'grounded',reply:'已经处理',facts:[{id:record.id,title:observations[0].result.data[0].title}],evidenceIds:['obs-1'],contract:{goal:'完成此约定',deliverables:[{kind:'operation',description:'将其标记完成'}]}})});
+ const result=await main('将这条约定标记完成');assert.equal(result.data.workflow.status,'blocked');assert.equal(result.data.workflow.code,'MISSING_OPERATION');
+ assert.equal((await db.task.findUnique({where:{id:record.id}})).status,'TODO');
+});
+
+test('continuation retains the exact verified rule receipt among duplicate titles',async()=>{
+ const first=await ruleFor();
+ answers.push({data:{type:'call',tool:'automation_options',args:{}}});
+ answers.push({data:{type:'propose',tool:'configure_rule',args:{title:first.title,enabled:true,config:{mode:'reminder',message:'第二条',schedule:{timezone:'UTC',cadence:'weekly',weekday:2,time:'09:00'}}},evidenceIds:['obs-1']}});
+ const planned=await main('另建一条同名提醒'),w=planned.data.workflow;
+ const created=await main('确认创建',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}}),secondId=created.data.workflow.receipt.rule.id;
+ answers.push({data:({continuation})=>{assert.equal(continuation.lastVerifiedResult.receipt.rule.id,secondId);assert.equal(continuation.verifiedReceipts.at(-1).receipt.rule.id,secondId);return {type:'call',tool:'automation_options',args:{}};}});
+ answers.push({data:({observations})=>{const target=observations[0].result.data.find(item=>item.id===secondId);return {type:'propose',tool:'configure_rule',args:{id:secondId,version:target.version,title:target.title,enabled:false,config:target.config},evidenceIds:['obs-1']};}});
+ const pause=await main('暂停刚才那条',{task_id:w.taskId,expected_revision:created.data.workflow.revision}),p=pause.data.workflow;
+ assert.equal(p.status,'awaiting_confirmation');assert.equal(p.proposal.actions[0].args.id,secondId);
+ const paused=await main('确认暂停',{task_id:w.taskId,confirmation:{id:p.proposal.id,version:p.proposal.version}});
+ assert.equal(paused.data.workflow.status,'completed');assert.equal((await db.assistantRule.findUnique({where:{id:first.id}})).enabled,true);assert.equal((await db.assistantRule.findUnique({where:{id:secondId}})).enabled,false);
+});
+
+test('a legacy invalid rule is isolated while another account event and existing outbox complete',async()=>{
+ const {tickAutomations}=await import('../../src/services/assistantAutomation/worker.js'),stamp=new Date('2026-11-17T00:00:00Z');
+ const already=await ruleFor(other);await tickAutomations(db,{now:stamp,deliver:false});
+ const old=await ruleFor();await db.assistantRule.update({where:{id:old.id},data:{nextAt:new Date('2026-12-01T00:00:00Z'),config:{mode:'inventory_check',inventoryId:randomUUID(),message:'旧库存',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}}});
+ const oldEvent=await db.assistantEvent.create({data:{id:randomUUID(),userId:user.id,ruleId:old.id,ruleVersion:old.version,occurrence:now}});
+ const healthy=await ruleFor(other);
+ await tickAutomations(db,{now:stamp});
+ const parked=await db.assistantEvent.findUnique({where:{id:oldEvent.id}});assert.equal(parked.status,'blocked');assert.equal(parked.result.code,'RULE_RECONFIRM_REQUIRED');
+ assert.equal((await db.assistantRule.findUnique({where:{id:old.id}})).enabled,false);
+ assert.equal((await db.assistantEvent.findFirst({where:{ruleId:healthy.id}})).status,'completed');
+ const priorEvent=await db.assistantEvent.findFirst({where:{ruleId:already.id}});assert.ok((await db.assistantDelivery.findFirst({where:{eventId:priorEvent.id}})).deliveredAt);
+ assert.ok((await db.companionMessage.findFirst({where:{userId:user.id,kind:'proactive'}})).content.includes('需要重新确认'));
+});

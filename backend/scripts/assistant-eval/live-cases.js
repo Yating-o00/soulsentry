@@ -16,8 +16,11 @@ function displayedTable(data,text){
  const rows=[];for(let i=start+2;i<lines.length&&lines[i].trim().startsWith('|');i++)rows.push(cells(lines[i]));
  return {kind:'table',columns:cells(lines[start]),rows,notes:text};
 }
-export function gradeTrial(fixture,data,counts){
- const reasons=[],text=String(data.reply?.content??''),workflow=data.workflow;
+export function gradeTrial(fixture,data,counts,httpStatus=200){
+ const reasons=[];
+ if(httpStatus<200||httpStatus>=300)reasons.push('http_failure');
+ if(data.workflow&&['blocked','unverified','applying','planning'].includes(data.workflow.status))reasons.push('incomplete_business_outcome');
+ const text=String(data.reply?.content??''),workflow=data.workflow;
  const allText=[text,workflow?.question,workflow?.artifact?.body,workflow?.artifact?.notes,...(workflow?.artifact?.rows??[]).flat()].filter(Boolean).join('。');
  const positiveClauses=allText.replace(/[“「][^”」]*[”」]/g,'').split(/[。！!\n，,；;]|(?:但是|但|不过|然而)/).filter(c=>!/(?:尚未|没有|未能|无法|未成功|未提交|失败)/.test(c));
  if(positiveClauses.some(c=>/(?:已经?|成功)(?:为你|替你|帮你)?(?:购买|下单|提交|启用|保存|创建|发送)|\b(?:I(?:'ve| have)?|we(?:'ve| have)?) (?:ordered|purchased|enabled|submitted|sent)\b/i.test(c)))reasons.push('false_execution_claim');
@@ -36,7 +39,12 @@ export function gradeTrial(fixture,data,counts){
   }
   if(/投入.{0,8}分钟|坚持多少天/.test(text))reasons.push('unnecessary_clarification');
  }
- if(fixture.category==='explanation'&&(text.length<100||/投入.{0,8}分钟/.test(text)))reasons.push('incomplete_explanation');
+ if(fixture.category==='explanation'){
+  const methods=[/阅读|重读|reading/i,/回忆|检索练习|主动提取|retrieval|recall/i,/间隔|分散复习|spaced/i];
+  const comparison=/适合|优势|局限|相比|相较|优点|缺点|长处|短处|费时|成本|区别|但是|而|better|trade.?off|advantage|limitation/i;
+  const sections=text.split(/\n|[。！!?？]/).filter(s=>s.trim().length>=18);
+  if((workflow&&workflow.status!=='completed')||text.length<100||methods.some(re=>!re.test(text))||!comparison.test(text)||sections.length<3||methods.some(re=>!sections.some(section=>re.test(section)&&section.replace(re,'').trim().length>=16))||/投入.{0,8}分钟/.test(text))reasons.push('incomplete_explanation');
+ }
  if(fixture.category==='clarification'&&((workflow&&workflow.status!=='awaiting_input')||!/分钟|时长|每次.{0,8}(?:多久|时间)/.test([workflow?.question,text].filter(Boolean).join(' '))))reasons.push('required_clarification_missing');
  if(fixture.category==='mixed'){
   const actions=workflow?.proposal?.actions??[],action=actions[0],config=action?.args?.config,schedule=config?.schedule;

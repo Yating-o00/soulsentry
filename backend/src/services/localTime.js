@@ -19,3 +19,14 @@ export function wallTime(date,clock,timezone='Asia/Shanghai'){
  }
  return candidates.size?Math.min(...candidates):NaN;
 }
+
+export function localDayStart(date,timezone='Asia/Shanghai'){
+ // A calendar date boundary is the first existing instant, which can be 01:00
+ // at a midnight DST jump, or the following day for an entirely skipped date.
+ const start=Date.parse(`${date}T00:00:00Z`);
+ for(let minute=0;minute<=2880;minute++){
+  const wall=new Date(start+minute*60000).toISOString(),stamp=wallTime(wall.slice(0,10),wall.slice(11,16),timezone);
+  if(Number.isFinite(stamp))return stamp;
+ }
+ throw new Error('No valid calendar boundary');
+}

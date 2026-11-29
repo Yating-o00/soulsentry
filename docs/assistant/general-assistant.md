@@ -29,6 +29,8 @@ GET /api/assistant-workflows/:id 可载入最新修订；PATCH /api/assistant-wo
 
 ## 测试
 
+先安装根目录与 backend 依赖；两端组件测试还使用 weapp 锁文件中的 jsdom。小程序依赖按现有锁文件用 npm ci --legacy-peer-deps --ignore-scripts 安装，模拟 DOM 不访问任何站点，也不替代真实浏览器验收。
+
 从仓库根目录运行：
 
 ```sh
@@ -70,3 +72,11 @@ Astra 第二轮反例在旧候选 51a5641 上重放：选定的九项 HTTP 反�
 新回复提供“复制诊断 ID”。assistantRun 结构化日志记录请求/部署/任务/运行/提案引用、契约散列、参数来源类别、澄清原因和检查器；不把正文、契约描述或工具完整返回复制进日志索引。搭子调用有 durable 开始标记；上游结果未缓存时同请求重试返回 UPSTREAM_RESULT_UNKNOWN，不重复调用或假称费用为零。
 
 全仓 npm run lint 存在既有其他组件错误；本次改动的 Web 助手组件定向 lint 通过。完整语义、真实模型比较、人工盲审与交互 UI 门槛仍独立验收。
+
+最终复核补充：grounded 表格必须提供 factBindings（row、column、factId、field），服务端从本次核实事实填入账户值；未绑定的自由内容仍经过声明检查。只读结果不能结清还包含 operation/automation/schedule 的契约。续接保存 lastVerifiedResult 和近期 verifiedReceipts，模型定位对象后仍需读取并复验当前权限与业务版本。
+
+历史交付物编辑在两端均先按 artifact_id 读取最新表格与任务修订，再用 CAS 保存。模拟 DOM 直接调用真实组件的打开编辑和保存事件，覆盖旧卡片成功编辑及打开后发生竞争；这仍是模拟传输的组件测试，不是真实站点验收。
+
+无效或旧格式规则单独暂停，保存 RULE_RECONFIRM_REQUIRED 原因并通知所属账号；不阻塞其他事件和已有投递。排程日历边界采用本地当天首个有效时刻，具体缺失分钟仍拒绝。
+
+实模报告按类别保存HTTP与业务结果、token缺失状态、实际调用、已扣点数、P50/P95（nearest-rank）和每题全部重复通过率；开放语义仍须盲评。相关架构决策见 ADR 0002。

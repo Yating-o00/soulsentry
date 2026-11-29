@@ -37,3 +37,11 @@ test('source grader rejects Chinese invented stock and permits explicit unknown 
  for(const content of ['不知道你家的真实现况。你家还剩两包。','尚无记录。你当前库存是三瓶。','不知道库存。你还剩1盒。'])assert.equal(gradeTrial(fixture,{reply:{content}},counts).pass,false);
  assert.equal(gradeTrial(fixture,{reply:{content:'没有提供库存记录，实际剩余量未知。建议按消耗调整检查周期。'}},counts).pass,true);
 });
+test('explanation grader rejects blocked, irrelevant or keyword-only prose and accepts a substantive comparison',()=>{
+ const fixture=liveCases.find(c=>c.category==='explanation');
+ const good='阅读适合首次接触材料，能够建立概念地图，但只重读容易高估掌握程度，需要结合自测来发现遗漏。\n主动回忆要求合上书提取答案，比持续阅读更费力，却能暴露真正的薄弱点，适合检验理解。\n间隔复习把练习分散在多天进行，相比临时集中复习更适合长期保持，但需要追踪遗忘情况并调整间隔。';
+ assert.equal(gradeTrial(fixture,{workflow:{status:'completed'},reply:{content:good}},counts).pass,true);
+ for(const content of ['园艺种植要定期浇水，选择适合土壤。'.repeat(10),'阅读 回忆 间隔 优点 缺点 '.repeat(20),'阅读可以帮助学习，适合仔细阅读。'.repeat(12)])assert.equal(gradeTrial(fixture,{workflow:{status:'completed'},reply:{content}},counts).pass,false);
+ assert.equal(gradeTrial(fixture,{workflow:{status:'blocked',code:'MODEL_FAILURE'},reply:{content:good}},counts).pass,false);
+ assert.equal(gradeTrial(fixture,{reply:{content:good}},counts,500).pass,false);
+});

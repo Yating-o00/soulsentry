@@ -1,4 +1,4 @@
-import {localDate,wallTime} from './localTime.js';
+import {localDate,wallTime,localDayStart} from './localTime.js';
 import { memoryTopicFor } from "./memoryLearning.js";
 import { chinaDate } from "../lib/chinaTime.js";
 import { isTrainingGoal, validateTrainingSessions } from "./trainingWorkflow.js";
@@ -132,8 +132,8 @@ function planWindow(day, start, end,timezone) {
 
 export async function loadPlanningBusy(db, userId, constraints) {
   if (!constraints?.startDate || !constraints.horizonDays) return [];
-  const start = new Date(wallTime(constraints.startDate,"00:00",constraints.timezone));
-  const end = new Date(wallTime(new Date(Date.parse(`${constraints.startDate}T00:00:00Z`)+constraints.horizonDays*DAY_MS).toISOString().slice(0,10),"00:00",constraints.timezone));
+  const start = new Date(localDayStart(constraints.startDate,constraints.timezone));
+  const end = new Date(localDayStart(new Date(Date.parse(`${constraints.startDate}T00:00:00Z`)+constraints.horizonDays*DAY_MS).toISOString().slice(0,10),constraints.timezone));
   const tasks = await db.task.findMany({
     where: {
       userId, deletedAt: null, status: { notIn: ["DONE", "ARCHIVED"] },
@@ -179,8 +179,8 @@ export function suggestWeeklySlots(constraints, now = Date.now()) {
 }
 
 function checkWindows(children, constraints) {
-  const start = wallTime(constraints.startDate,"00:00",constraints.timezone);
-  const end = wallTime(new Date(Date.parse(`${constraints.startDate}T00:00:00Z`)+constraints.horizonDays*DAY_MS).toISOString().slice(0,10),"00:00",constraints.timezone);
+  const start = localDayStart(constraints.startDate,constraints.timezone);
+  const end = localDayStart(new Date(Date.parse(`${constraints.startDate}T00:00:00Z`)+constraints.horizonDays*DAY_MS).toISOString().slice(0,10),constraints.timezone);
   const windows = children.map((c) => ({ ...planWindow(c.date, c.start_time, c.end_time,constraints.timezone), minutes: c.duration_minutes }))
     .sort((a, b) => a.begins - b.begins);
   const errors = [];

@@ -48,7 +48,7 @@ test('both clients keep inventory entry independent and retain table questions a
   `,resolveDir:resolve('.'),loader:'jsx'},outfile:join(dir,'render.cjs'),bundle:true,platform:'node',format:'cjs',jsx:'automatic',alias:{react:resolve('node_modules/react')},define:{'import.meta.env':'{}'},logLevel:'silent',plugins:[{
    name:'native-host-stubs',setup(b){
     b.onResolve({filter:/^@tarojs\/(taro|components)$|^@\/utils\/api$/},args=>({path:args.path,namespace:'test-host'}));
-    b.onLoad({filter:/.*/,namespace:'test-host'},args=>({contents:args.path==='@tarojs/components'?`import React from 'react'; export const View=({children})=>React.createElement('div',null,children),Text=({children})=>React.createElement('span',null,children),ScrollView=View;`:args.path==='@tarojs/taro'?'export default {};':'export const patch=()=>{},post=()=>{};',resolveDir:resolve('.'),loader:'js'}));
+    b.onLoad({filter:/.*/,namespace:'test-host'},args=>({contents:args.path==='@tarojs/components'?`import React from 'react'; export const View=({children})=>React.createElement('div',null,children),Text=({children})=>React.createElement('span',null,children),ScrollView=View;`:args.path==='@tarojs/taro'?'export default {};':'export const get=()=>{},patch=()=>{},post=()=>{};',resolveDir:resolve('.'),loader:'js'}));
    }
   }]});
   const outputs=JSON.parse(execFileSync(process.execPath,[join(dir,'render.cjs')],{encoding:'utf8'}));

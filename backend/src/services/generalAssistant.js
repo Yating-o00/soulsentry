@@ -37,5 +37,5 @@ export function presentOutcome(outcome) {
   if(outcome.status==='awaiting_input') return `${outcome.artifact?renderArtifact(outcome.artifact)+"\n\n":""}${outcome.question}`;
   if(outcome.status==='awaiting_confirmation') return `${outcome.artifact?renderArtifact(outcome.artifact)+"\n\n":""}请核对这项变化后确认：\n\n${outcome.proposal.preview?.summary??outcome.proposal.preview?.markdown??"请检查预览中的操作内容。"}`;
   if(outcome.status==='unverified') return '操作结果待核实，请勿重复提交。';
-  return `本轮尚未完成：${outcome.code ?? 'UNKNOWN'}。请调整要求后继续。`;
+  return `${outcome.artifact?renderArtifact(outcome.artifact)+"\n\n":""}${outcome.factsReply?"本次读取记录：\n"+outcome.factsReply+"\n\n":""}本轮尚未完成：${outcome.code ?? 'UNKNOWN'}。请调整要求后继续。`;
 }

@@ -56,10 +56,12 @@ test('refresh chooses persisted source identity independently of read order',asy
  const wallet=defineCapability({name:'wallet',description:'Synthetic credits',effect:'read',outputTitle:'额度',outputFields:{remaining:'额度余额'},input:z.object({}),modelInput:{type:'object'},execute:async()=>[{id:'shared',remaining:2}]});
  const layout={kind:'document',title:'来源',columns:[{role:'source',key:'remaining',label:'记录库存',field:'remaining'}],rows:[{factId:'shared',suggestions:{}}]};
  const current=createGroundedView(layout,[{id:'shared',remaining:1}],{shared:{capability:'inventory',title:'库存',fields:inventory.outputFields}});
- async function refresh(order,withCurrent=true){let step=0;return runHarnessDecision({actorId:'owner',input:'刷新库存报告',allowContent:true,continuation:withCurrent?{artifact:current}:undefined,capabilities:[inventory,wallet],decide:async()=>step<order.length?{type:'call',tool:order[step++],args:{}}:{type:'finish',kind:'grounded',reply:'刷新',facts:[{id:'shared',remaining:2}],evidenceIds:order.map((_,i)=>`obs-${i+1}`),...(withCurrent?{factPatches:[{factId:'shared',field:'remaining'}]}:{groundedView:layout})}});}
+ async function refresh(order,withCurrent=true,createNew=false){let step=0;return runHarnessDecision({actorId:'owner',input:'刷新库存报告',allowContent:true,continuation:withCurrent?{artifact:current}:undefined,capabilities:[inventory,wallet],decide:async()=>step<order.length?{type:'call',tool:order[step++],args:{}}:{type:'finish',kind:'grounded',reply:'刷新',facts:[{id:'shared',remaining:2}],evidenceIds:order.map((_,i)=>`obs-${i+1}`),...(createNew?{disposition:'new',groundedView:layout}:withCurrent?{factPatches:[{factId:'shared',field:'remaining'}]}:{groundedView:layout})}});}
  for(const order of [['inventory','wallet'],['wallet','inventory']]){
   const result=await refresh(order);assert.equal(result.status,'completed');assert.equal(result.artifact.sourceTable.rows[0][0],'2');assert.equal(result.artifact.provenance.sources.shared.capability,'inventory');
  }
  assert.equal((await refresh(['wallet'])).status,'blocked');
  assert.equal((await refresh(['wallet','inventory'],false)).code,'AMBIGUOUS_SOURCE');
+ const newWallet=await refresh(['wallet'],true,true);assert.equal(newWallet.status,'completed');assert.equal(newWallet.artifact.provenance.sources.shared.capability,'wallet');assert.equal(newWallet.artifact.title,'额度');
+ assert.equal((await refresh(['wallet','inventory'],true,true)).code,'AMBIGUOUS_SOURCE');
 });

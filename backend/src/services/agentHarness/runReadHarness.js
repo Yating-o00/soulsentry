@@ -153,7 +153,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       let ambiguousSource=false;
       const sourceSpecs=Object.fromEntries((decision.facts??[]).map(fact=>{
         const matches=observations.filter(o=>decision.evidenceIds.includes(o.id)&&o.result.ok&&[].concat(o.result.data??[]).some(record=>record&&Object.entries(fact).every(([key,value])=>Object.hasOwn(record,key)&&isDeepStrictEqual(record[key],value))));
-        const expected=continuation?.artifact?.provenance?.sources?.[fact.id]?.capability;
+        const expected=decision.disposition!=='new'?continuation?.artifact?.provenance?.sources?.[fact.id]?.capability:undefined;
         const names=new Set(matches.map(o=>o.tool));
         const observation=expected?matches.find(o=>o.tool===expected):names.size===1?matches[0]:undefined;
         if(!expected&&names.size>1)ambiguousSource=true;

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { base44 } from "@/api/base44Client";
+import { httpRequest } from "@/api/httpClient";
 import {
   Dialog,
   DialogContent,
@@ -31,44 +31,29 @@ export default function FeedbackDialog({ open, onOpenChange }) {
 
     setIsSubmitting(true);
     try {
-      // 1. Save to Database
-      await base44.entities.Feedback.create({
-        type,
-        content,
-        contact_info: contactInfo,
-        status: "pending"
+      // 后端统一保存反馈并发送邮件；email_sent=false 时不谎称已发信。
+      const res = await httpRequest("/api/feedback", {
+        method: "POST",
+        body: {
+          type,
+          content: content.trim(),
+          contact_info: contactInfo.trim(),
+          page: `${window.location.pathname}${window.location.search}`.slice(0, 300),
+        },
       });
 
-      // 2. Send Email Notification
-      try {
-        const currentUser = await base44.auth.me().catch(() => ({ email: 'Anonymous' }));
-        const emailBody = `
-新用户反馈 (${type})
-------------------------
-用户: ${currentUser?.email || '未登录用户'}
-联系方式: ${contactInfo}
-
-内容:
-${content}
-        `;
-        
-        await base44.integrations.Core.SendEmail({
-          to: "dengyating0330@gmail.com",
-          subject: `[心灵存放站反馈] ${type} - ${contactInfo}`,
-          body: emailBody
-        });
-      } catch (emailError) {
-        console.error("Failed to send email notification", emailError);
+      if (res?.email_sent) {
+        toast.success("反馈已提交，邮件通知已发送");
+      } else {
+        toast.warning("反馈已保存，邮件通知暂未发出，我们会尽快处理");
       }
-
-      toast.success("反馈已提交，我们会尽快联系您！");
       onOpenChange(false);
       setContent("");
       setContactInfo("");
       setType("feature");
     } catch (error) {
       console.error(error);
-      toast.error("提交失败，请稍后重试");
+      toast.error(error?.data?.message || error?.message || "提交失败，请稍后重试");
     } finally {
       setIsSubmitting(false);
     }

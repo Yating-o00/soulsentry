@@ -534,8 +534,39 @@ function createEntityProxy() {
           return createStandardEntity("/api/notifications");
         }
 
+        // 反馈：独立后端负责落库并发送邮件，不能再用静默 mock 假装提交成功
+        if (entityName === "Feedback") {
+          return {
+            async create(data) {
+              await ensureStandaloneSession();
+              return httpRequest("/api/feedback", {
+                method: "POST",
+                body: data
+              });
+            },
+            async list() {
+              unsupported("entities.Feedback", "list");
+            },
+            async filter() {
+              unsupported("entities.Feedback", "filter");
+            },
+            async get() {
+              unsupported("entities.Feedback", "get");
+            },
+            async update() {
+              unsupported("entities.Feedback", "update");
+            },
+            async delete() {
+              unsupported("entities.Feedback", "delete");
+            },
+            subscribe() {
+              return () => {};
+            }
+          };
+        }
+
         // 后端暂无独立路由的实体：先给静默空实现，避免前端崩溃
-        if (["Device", "UserDataPoint", "Feedback", "TaskDeferralLog", "TaskTemplate"].includes(entityName)) {
+        if (["Device", "UserDataPoint", "TaskDeferralLog", "TaskTemplate"].includes(entityName)) {
           return createMockEntity(entityName);
         }
 

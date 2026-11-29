@@ -24,10 +24,11 @@ export async function runRuleOccurrence(db,{id,leaseToken},now=new Date()) {
     const operationId=stableHash([event.userId,event.id,'notify']);
     let content=config.message;
     if(config.mode==='inventory_check'){
-      const stale=config.items.some(item=>+now-Date.parse(item.observedAt)>86400000 || Date.parse(item.observedAt)>+now);
+      const inventory=await tx.assistantInventory.findFirst({where:{id:config.inventoryId,userId:event.userId}});
+      const stale=!inventory || +now-+inventory.observedAt>86400000 || +inventory.observedAt>+now;
       if(stale) content=`${rule.title}：库存记录已过期，请更新库存后再判断是否补货。`;
       else {
-        const low=config.items.filter(item=>item.remaining<=item.threshold);
+        const low=inventory.items.filter(item=>item.remaining<=item.threshold);
         content=low.length?`${config.message}\n需检查：${low.map(item=>`${item.name}（记录库存 ${item.remaining}）`).join('；')}`:null;
       }
     }
@@ -40,14 +41,14 @@ export async function runRuleOccurrence(db,{id,leaseToken},now=new Date()) {
 }
 
 export async function deliverOutbox(db,now=new Date()) {
-  const pending=await db.assistantDelivery.findMany({where:{deliveredAt:null},take:50});
+  const pending=await db.assistantDelivery.findMany({where:{deliveredAt:null,cancelledAt:null},take:50});
   for(const entry of pending)await db.$transaction(async tx=>{
-    const current=await tx.assistantDelivery.findFirst({where:{id:entry.id,deliveredAt:null}});
+    const current=await tx.assistantDelivery.findFirst({where:{id:entry.id,deliveredAt:null,cancelledAt:null}});
     if(!current)return;
     const event=await tx.assistantEvent.findUnique({where:{id:entry.eventId}});
     const rule=event&&await tx.assistantRule.findFirst({where:{id:event.ruleId,userId:entry.userId,version:event.ruleVersion,enabled:true}});
     if(rule)await tx.companionMessage.upsert({where:{id:`automation:${entry.id}`},create:{id:`automation:${entry.id}`,userId:entry.userId,role:'assistant',kind:'proactive',content:entry.content,meta:{automation:{ruleId:rule.id,version:rule.version,eventId:entry.eventId,operationId:entry.id}}},update:{}});
-    await tx.assistantDelivery.update({where:{id:entry.id},data:{deliveredAt:now}});
+    await tx.assistantDelivery.update({where:{id:entry.id},data:rule?{deliveredAt:now}:{cancelledAt:now}});
   });
 }
 

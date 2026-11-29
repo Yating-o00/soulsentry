@@ -18,14 +18,17 @@ export function renderArtifact(artifact) {
 }
 
 export const editsSchema=z.array(z.object({row:z.number().int().nonnegative(),column:z.number().int().nonnegative(),value:z.string().max(10000)}).strict()).min(1).max(500);
-export function editArtifact(current,rawEdits) {
+export function editArtifact(current,rawEdits,appendRows=[]) {
   if(current?.kind!=='table')throw new Error('A table is required');
-  const edits=editsSchema.parse(rawEdits), artifact=structuredClone(current),seen=new Set();
+  const edits=rawEdits?.length?editsSchema.parse(rawEdits):[], artifact=structuredClone(current),seen=new Set();
   for(const {row,column,value} of edits){
     const key=`${row}:${column}`;
     if(row>=artifact.rows.length||column>=artifact.columns.length||seen.has(key))throw new Error('Invalid or duplicate cell');
     seen.add(key);artifact.rows[row][column]=value;
   }
+  if(!Array.isArray(appendRows)||appendRows.length>100||appendRows.some(row=>!Array.isArray(row)||row.length!==artifact.columns.length||row.some(value=>typeof value!=="string"||value.length>10000)))throw new Error('Invalid appended rows');
+  if(!edits.length&&!appendRows.length)throw new Error('No changes');
+  artifact.rows.push(...appendRows);
   return artifact;
 }
 
@@ -33,6 +36,7 @@ export function editArtifact(current,rawEdits) {
 // is supplemental: open prose still needs semantic evals; actual action state
 // is rendered solely from server receipts.
 export function hasUnverifiedClaims(artifact) {
-  const text=renderArtifact(artifact);
+  const clauses=renderArtifact(artifact).replace(/[“「][^”」]*[”」]/g,'').split(/[。！!\n]/);
+  const text=clauses.filter(clause=>!/(?:尚未|没有|未能|无法|未成功|未提交|失败)/.test(clause)).join('。');
   return /(?:已经?|成功)(?:为你|替你|帮你)?(?:启用|购买|下单|保存|创建|安排|发送|提交|开通)|(?:你(?:家|的)?(?:上次|目前|当前)|您(?:上次|目前|当前)|你家).{0,40}(?:购买|库存(?:为|是)|还剩|花了|余额)|your (?:last purchase|current (?:inventory|balance)) (?:was|is)|\b(?:I(?:'ve| have)?|we(?:'ve| have)?) (?:enabled|purchased|ordered|submitted|sent)\b/i.test(text);
 }

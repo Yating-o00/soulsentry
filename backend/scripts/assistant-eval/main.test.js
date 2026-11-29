@@ -245,7 +245,7 @@ test('cell edits have CAS, preserve every other value and invalidate obsolete co
 });
 
 test('plain conversation and read attachments reach the actual provider context',async()=>{
- answers.push({data:({context})=>{assert.equal(context.history.at(-1).content,'第一条需要记得的上下文XYZ');return {type:'finish',kind:'content',reply:'收到',artifact:{kind:'document',title:'回复',body:'收到XYZ'}};}});
+ answers.push({data:({context,input})=>{assert.equal(input,'第一条需要记得的上下文XYZ');assert.ok(context.currentTime);assert.ok(context.timezone);return {type:'finish',kind:'content',reply:'收到',artifact:{kind:'document',title:'回复',body:'收到XYZ'}};}});
  await main('第一条需要记得的上下文XYZ');
  answers.push({data:({context})=>{assert.ok(context.history.some(m=>m.content.includes('XYZ')));return {type:'finish',kind:'content',reply:'第二条',artifact:{kind:'document',title:'回复',body:'接着XYZ'}};}});
  const next=await main('第二条怎么做');assert.ok(next.data.reply.content.includes('XYZ'));
@@ -321,4 +321,192 @@ test('resuming after reservation and task creation does not create a second task
  finish();const recovered=await post('/api/companion/messages',body);
  assert.equal(recovered.data.workflow.status,'completed');
  assert.equal(await db.harnessTask.count({where:{userId:user.id}}),1);assert.equal(calls.length,1);
+});
+
+test('declared account-result contract cannot be satisfied by an unsupported content assertion',async()=>{
+ answers.push({data:{type:'finish',kind:'content',reply:'库存为2',artifact:table,contract:{goal:'查询本人库存',deliverables:[{kind:'account',description:'库存事实'}],requirements:[]}}});
+ const result=await main('查我的实际库存');assert.equal(result.data.workflow.code,'MISSING_EVIDENCE');
+});
+
+test('editing an artifact never resets the proposal sequence or revives an old confirmation',async()=>{
+ finish();const first=await main(original);let w=first.data.workflow;
+ answers.push({data:{type:'propose',tool:'create_record',args:{title:'旧提醒',kind:'task'},evidenceIds:[]}});
+ const old=await main('另外保存一条提醒',{task_id:w.taskId,expected_revision:w.revision});w=old.data.workflow;
+ const changed=await post(`/api/assistant-workflows/${w.taskId}/artifact`,{expected_revision:w.revision,edits:[{row:0,column:2,value:'品牌'}],request_id:randomUUID()},user,'PATCH');
+ answers.push({data:{type:'propose',tool:'create_record',args:{title:'新提醒',kind:'task'},evidenceIds:[]}});
+ const newer=await main('保存新提醒',{task_id:w.taskId,expected_revision:changed.data.workflow.revision});
+ assert.ok(newer.data.workflow.proposal.version>w.proposal.version);
+ const stale=await main('确认旧提醒',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}});
+ assert.equal(stale.status,409);assert.equal(await db.task.count({where:{userId:user.id}}),0);
+});
+
+test('manual edits cannot erase an unresolved action and its receipt',async()=>{
+ finish();const first=await main(original),w=first.data.workflow;
+ const current=await db.harnessTask.findUnique({where:{id:w.taskId}});
+ await db.harnessTask.update({where:{id:w.taskId},data:{data:{...current.data,status:'unverified',result:{status:'unverified',operationId:'pending-op'}}}});
+ const edit=await post(`/api/assistant-workflows/${w.taskId}/artifact`,{expected_revision:w.revision,edits:[{row:0,column:2,value:'品牌'}],request_id:randomUUID()},user,'PATCH');
+ assert.equal(edit.status,409);
+ assert.equal((await db.harnessTask.findUnique({where:{id:w.taskId}})).data.result.operationId,'pending-op');
+});
+
+test('fabricated inventory is not accepted as an observed stock source',async()=>{
+ answers.push({data:{type:'call',tool:'automation_options',args:{}}});
+ answers.push({data:{type:'propose',tool:'configure_rule',args:{title:'库存检查',enabled:true,config:{mode:'inventory_check',message:'补货',schedule:{timezone:'UTC',cadence:'daily',time:'10:00'},items:[{name:'抽纸',remaining:2,threshold:3,observedAt:'2026-11-16T00:00:00Z'}]}},evidenceIds:['obs-1']}});
+ const result=await main('监控我的库存，我没有提供库存数据');
+ assert.notEqual(result.data.workflow.status,'awaiting_confirmation');
+});
+
+test('mixed deliverable and rule proposal preserve both requested outputs',async()=>{
+ answers.push({data:{type:'call',tool:'automation_options',args:{}}});
+ answers.push({data:{type:'propose',tool:'configure_rule',artifact:table,args:{title:'每月检查',enabled:true,config:{mode:'reminder',message:'检查库存',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}},evidenceIds:['obs-1']}});
+ const result=await main('先列补货清单，再设置每月检查提醒');
+ assert.equal(result.data.workflow.status,'awaiting_confirmation');
+ assert.deepEqual(result.data.workflow.artifact?.rows,table.rows);
+ assert.ok(result.data.reply.content.includes('抽纸'));
+});
+
+test('long unrelated history is budgeted without blocking a new topic',async()=>{
+ for(let i=0;i<25;i++)await db.companionMessage.create({data:{userId:user.id,role:i%2?'assistant':'user',content:'旧资料'.repeat(5000)}});
+ answers.push({data:({context,input})=>{assert.equal(input,'新话题，请简短回答');assert.ok(context.historyOmitted>0);assert.ok(JSON.stringify(context.history).length<40000);return {type:'finish',kind:'content',reply:'可以开始新话题'};}});
+ const result=await main('新话题，请简短回答');assert.equal(result.data.workflow.status,'completed');
+});
+
+test('a second document can be added to the same task after a table',async()=>{
+ finish();const first=await main(original),w=first.data.workflow;
+ answers.push({data:({continuation})=>{assert.deepEqual(continuation.artifact.rows,table.rows);return {type:'finish',kind:'content',disposition:'new',reply:'检查说明',artifact:{kind:'document',title:'检查说明',body:'先核对库存，再更新用量。'}};}});
+ const second=await main('基于表格，再写一份检查说明',{task_id:w.taskId,expected_revision:w.revision});
+ assert.equal(second.data.workflow.status,'completed');assert.equal(second.data.workflow.artifact.kind,'document');
+});
+
+test('both documents remain selectable and editing the original table preserves the newer document',async()=>{
+ finish();const first=await main(original),w=first.data.workflow;
+ answers.push({data:{type:'finish',kind:'content',disposition:'new',reply:'说明',artifact:{kind:'document',title:'检查说明',body:'保留独立文档末句XYZ'}}});
+ const second=await main('再写独立检查说明',{task_id:w.taskId,expected_revision:w.revision});
+ assert.equal(second.data.workflow.artifacts.length,2);
+ const result=await post(`/api/assistant-workflows/${w.taskId}/artifact`,{expected_revision:second.data.workflow.revision,artifact_id:w.artifactId,edits:[{row:0,column:2,value:'重新编辑原表'}],request_id:randomUUID()},user,'PATCH');
+ assert.equal(result.status,200);assert.equal(result.data.workflow.artifact.rows[0][2],'重新编辑原表');
+ const document=await db.assistantArtifact.findUnique({where:{id:second.data.workflow.artifactId}});
+ assert.equal(document.data.body,'保留独立文档末句XYZ');
+});
+
+test('appending a row preserves all existing cells',async()=>{
+ finish();const first=await main(original),w=first.data.workflow;
+ answers.push({data:{type:'finish',kind:'content',reply:'增加一行',appendRows:[['垃圾袋','每月检查','','']]}});
+ const next=await main('增加一行垃圾袋',{task_id:w.taskId,expected_revision:w.revision});
+ assert.deepEqual(next.data.workflow.artifact.rows.slice(0,3),table.rows);
+ assert.deepEqual(next.data.workflow.artifact.rows[3],['垃圾袋','每月检查','','']);
+});
+
+test('a superseded request lease cannot overwrite the new owner checkpoint or append a fallback',async()=>{
+ let release,entered;const waiting=new Promise(resolve=>{release=resolve;}),seen=new Promise(resolve=>{entered=resolve;});
+ answers.push({wait:async()=>{entered();await waiting;},data:{type:'finish',kind:'content',reply:'旧持有者'}});
+ const body={content:'并发恢复测试',request_id:randomUUID()};
+ const older=post('/api/companion/messages',body);await seen;
+ const {stableHash}=await import('../../src/services/assistantReplay.js');const key=stableHash([user.id,body.request_id]);
+ await db.assistantRequest.update({where:{id:key},data:{leaseUntil:new Date('2020-01-01')}});
+ answers.push({data:{type:'finish',kind:'content',reply:'新持有者'}});
+ const newer=await post('/api/companion/messages',body);release();const stale=await older;
+ assert.equal(newer.data.workflow.status,'completed');assert.equal(stale.status,409);
+ const row=await db.assistantRequest.findUnique({where:{id:key}});
+ assert.ok(row.response.reply.content.includes('新持有者'));
+ assert.equal(await db.companionMessage.count({where:{userId:user.id,role:'assistant'}}),1);
+});
+
+test('outbox paused after effect is cancelled rather than reported delivered',async()=>{
+ const rule=await ruleFor();await worker('2026-11-17T00:00:00Z','afterEffect');
+ await db.assistantRule.update({where:{id:rule.id},data:{enabled:false,version:{increment:1}}});
+ await worker('2026-11-17T00:02:00Z');
+ const delivery=await db.assistantDelivery.findFirst({where:{userId:user.id}});
+ assert.equal(delivery.deliveredAt,null);assert.ok(delivery.cancelledAt);
+ assert.equal(await db.companionMessage.count({where:{userId:user.id,kind:'proactive'}}),0);
+});
+
+test('existing note and agreement edits use actual owned records and versioned previews',async()=>{
+ const task=await db.task.create({data:{userId:user.id,title:'采购约定',description:'原描述'}});
+ const note=await db.note.create({data:{userId:user.id,title:'采购心签',content:'原正文'}});
+ const foreign=await db.note.create({data:{userId:other.id,title:'采购心签',content:'他人正文'}});
+ for(const [kind,id,changes] of [['task',task.id,{title:'新约定标题'}],['note',note.id,{delete:true}]]){
+  answers.push({data:{type:'call',tool:'find_records',args:{kind,query:kind==='task'?'采购约定':'采购心签'}}});
+  answers.push({data:({observations})=>{const source=observations[0].result.data;assert.equal(source.length,1);assert.equal(source[0].id,id);return {type:'propose',tool:'update_record',args:{kind,id,version:source[0].version,changes},evidenceIds:['obs-1']};}});
+  const first=await main(kind==='task'?'修改采购约定标题':'删除采购心签');const w=first.data.workflow;
+  assert.equal(w.status,'awaiting_confirmation');
+  const done=await main('确认修改',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}});assert.equal(done.data.workflow.status,'completed');
+ }
+ assert.equal((await db.task.findUnique({where:{id:task.id}})).title,'新约定标题');
+ assert.ok((await db.note.findUnique({where:{id:note.id}})).deletedAt);
+ assert.equal((await db.note.findUnique({where:{id:foreign.id}})).content,'他人正文');
+});
+
+test('a record changed after preview is rejected instead of silently overwriting new content',async()=>{
+ const note=await db.note.create({data:{userId:user.id,title:'版本心签',content:'初始'}});
+ answers.push({data:{type:'call',tool:'find_records',args:{kind:'note',query:'版本心签'}}});
+ answers.push({data:({observations})=>({type:'propose',tool:'update_record',args:{kind:'note',id:note.id,version:observations[0].result.data[0].version,changes:{content:'旧提案'}},evidenceIds:['obs-1']})});
+ const first=await main('修改版本心签正文'),w=first.data.workflow;
+ await db.note.update({where:{id:note.id},data:{content:'其他设备新内容'}});
+ const done=await main('确认旧版',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}});
+ assert.equal(done.data.workflow.status,'blocked');assert.equal(done.data.workflow.code,'precondition_changed');
+ assert.equal((await db.note.findUnique({where:{id:note.id}})).content,'其他设备新内容');
+});
+
+test('capability group switches do not allow calls outside the active catalog',async()=>{
+ process.env.GENERAL_ASSISTANT_CAPABILITIES='records';
+ try{
+  answers.push({data:({capabilities})=>{assert.ok(!capabilities.some(c=>c.name==='configure_rule'));return {type:'call',tool:'automation_options',args:{}};}});
+  answers.push({data:{type:'ask',question:'当前自动化能力未启用，先给你框架？'}});
+  const result=await main('设置定时检查');assert.equal(result.data.workflow.status,'awaiting_input');
+  assert.equal(await db.assistantRule.count({where:{userId:user.id}}),0);
+ }finally{delete process.env.GENERAL_ASSISTANT_CAPABILITIES;}
+});
+
+test('clock and user timezone reach the same relative-time request at two dates',async()=>{
+ const expected=[['2026-11-16T00:00:00Z','Asia/Shanghai','2026-11-20T02:00:00.000Z'],['2026-11-23T00:00:00Z','America/Los_Angeles','2026-11-27T18:00:00.000Z']];
+ try{for(const [stamp,timezone,target] of expected){
+  mock.timers.reset();mock.timers.enable({apis:['Date'],now:new Date(stamp)});
+  await db.userPreference.upsert({where:{userId:user.id},create:{userId:user.id,timezone},update:{timezone}});
+  answers.push({data:({context})=>{assert.equal(context.currentTime,new Date(stamp).toISOString());assert.equal(context.timezone,timezone);return {type:'propose',tool:'create_record',args:{kind:'task',title:'检查库存',reminderAt:target},evidenceIds:[]};}});
+  const first=await main('周五上午十点提醒我检查库存'),w=first.data.workflow;
+  const done=await main('确认',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}});
+  assert.equal((await db.task.findUnique({where:{id:done.data.workflow.receipt.record.id}})).reminderTime.toISOString(),target);
+ }}finally{mock.timers.reset();mock.timers.enable({apis:['Date'],now});}
+});
+
+test('schedule adapter uses pure generation and confirmation rather than chat side effects',async()=>{
+ answers.push({data:{type:'call',tool:'schedule_draft',args:{goal:'单词复习',horizon_days:7,daily_minutes:20}}});
+ answers.push({data:{parent:{title:'单词复习',description:'每周三次'},patterns:[{plan_group:'复习',session_type:'session',applies_to:'周一,周三,周六',start_time:'10:00',duration_minutes:20,title:'纸质词卡',description:'自测20个词汇'}]}});
+ answers.push({data:({observations})=>{const item=observations[0].result.data[0];assert.ok(item.extracted?.plan);return {type:'propose',tool:'confirm_schedule',args:{id:item.id,version:item.version},evidenceIds:['obs-1']};}});
+ const first=await main('帮我规划一周单词复习，每周三次，每次20分钟'),w=first.data.workflow;
+ assert.equal(w.status,'awaiting_confirmation');assert.equal(await db.task.count({where:{userId:user.id}}),0);
+ const done=await main('确认日程',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}});
+ assert.equal(done.data.workflow.status,'completed');
+ const tasks=await db.task.findMany({where:{userId:user.id}});
+ assert.equal(tasks.length,4);
+ assert.deepEqual(tasks.filter(t=>t.parentTaskId).map(t=>t.reminderTime.toISOString().slice(0,10)).sort(),['2026-11-16','2026-11-18','2026-11-21']);
+ assert.equal(await db.taskExecution.count({where:{userId:user.id}}),0);
+});
+
+test('schedule provider failure never invokes the old chat browser fallback',async()=>{
+ answers.push({data:{type:'call',tool:'schedule_draft',args:{goal:'项目安排',horizon_days:7,daily_minutes:45}}});
+ answers.push({status:503});
+ answers.push({data:({observations})=>{assert.equal(observations[0].result.ok,false);return {type:'ask',question:'规划服务暂不可用，需要稍后继续吗？'};}});
+ const result=await main('请打开 https://example.invalid 办理，另规划项目安排');
+ assert.equal(result.data.workflow.status,'awaiting_input');
+ assert.equal(await db.taskExecution.count({where:{userId:user.id}}),0);assert.equal(await db.task.count({where:{userId:user.id}}),0);
+});
+
+test('inventory conditions reference a real account-owned manual record with server timestamp',async()=>{
+ const saved=await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:2,threshold:3}]});
+ assert.equal(saved.status,201);const inventory=saved.data.inventory;assert.ok(inventory.observedAt);
+ answers.push({data:{type:'call',tool:'automation_options',args:{}}});
+ answers.push({data:({observations})=>{assert.ok(observations[0].result.data.some(item=>item.id===inventory.id));return {type:'propose',tool:'configure_rule',args:{title:'按录入库存检查',enabled:true,config:{mode:'inventory_check',message:'检查补货',inventoryId:inventory.id,schedule:{timezone:'UTC',cadence:'daily',time:'10:00'}}},evidenceIds:['obs-1']};}});
+ const result=await main('按刚录入的库存每天检查一次');assert.equal(result.data.workflow.status,'awaiting_confirmation');
+});
+
+test('rule pause remains available after message capability rollout is disabled',async()=>{
+ const rule=await ruleFor();process.env.GENERAL_ASSISTANT_ENABLED='0';
+ try{
+  const body={request_id:randomUUID(),version:rule.version},path=`/api/assistant-workflows/rules/${rule.id}/pause`;
+  const a=await post(path,body);const b=await post(path,body);
+  assert.equal(a.status,200);assert.equal(b.data.rule.version,a.data.rule.version);
+  assert.equal((await db.assistantRule.findUnique({where:{id:rule.id}})).enabled,false);
+ }finally{process.env.GENERAL_ASSISTANT_ENABLED='1';}
 });

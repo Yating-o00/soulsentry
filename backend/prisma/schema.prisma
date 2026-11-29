@@ -1074,6 +1074,7 @@ model AssistantDelivery {
   eventId     String   @unique
   content     String
   deliveredAt DateTime?
+  cancelledAt DateTime?
   createdAt   DateTime @default(now())
   @@index([deliveredAt])
 }
@@ -1085,4 +1086,23 @@ model AssistantOperation {
   result    Json
   createdAt DateTime @default(now())
   @@index([userId])
+}
+
+model AssistantInventory {
+  id         String   @id
+  userId     String
+  version    Int      @default(1)
+  items      Json
+  observedAt DateTime @default(now())
+  @@index([userId])
+}
+
+model AssistantArtifact {
+  id        String   @id
+  userId    String
+  taskId    String
+  version   Int
+  data      Json
+  updatedAt DateTime @updatedAt
+  @@index([userId, taskId])
 }

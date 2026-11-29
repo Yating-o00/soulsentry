@@ -52,24 +52,29 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
       actorId: input.actorId, taskId: task.id, input: input.text, continuation, capabilities, decide, allowProposal: true, allowContent, context,
     });
     const { action, preview, ...outcome } = decision;
-    const proposal = action ? { id: task.id, version: (state.proposal?.version ?? 0) + 1, actions: [action], preview } : undefined;
+    const proposal = action ? { id: task.id, version: (state.proposalSequence ?? state.proposal?.version ?? 0) + 1, actions: [action], preview } : undefined;
+    const artifactId=outcome.artifact ? (outcome.disposition === "new" || !state.artifactId ? randomUUID() : state.artifactId) : state.artifactId;
+    const artifactVersion=outcome.artifact ? (outcome.disposition === "new" ? 1 : (state.artifactVersion??0)+1) : state.artifactVersion;
+    const artifacts=outcome.artifact ? [...(state.artifacts??[]).filter(item=>item.id!==artifactId),{id:artifactId,version:artifactVersion,title:outcome.artifact.title,kind:outcome.artifact.kind}] : state.artifacts;
     const next = {
+      artifactId,artifacts,
       request: state.request,
       contract:outcome.contract ?? state.contract,
       replies: input.type === "reply" ? [...(state.replies ?? []), input.text].slice(-8) : [],
       status: outcome.status, question: outcome.question, choices: outcome.choices,
       proposal: proposal ?? state.proposal,
+      proposalSequence:proposal?.version ?? state.proposalSequence ?? state.proposal?.version ?? 0,
       artifact: outcome.artifact ?? state.artifact,
-      artifactVersion: outcome.artifact ? (state.artifactVersion ?? 0) + 1 : state.artifactVersion,
+      artifactVersion,
     };
-    next.checkpoint = { ...outcome,revision:task.revision+1,artifactVersion:next.artifactVersion,...(proposal?{proposal}:{}) };
+    next.checkpoint = { ...outcome,...(context.usageSummary?{usage:structuredClone(context.usageSummary)}:{}),revision:task.revision+1,artifactVersion:next.artifactVersion,artifactId:next.artifactId,artifacts:next.artifacts,...(proposal?{proposal}:{}) };
     const saved = await store.replace(task, next);
     if (!saved) return { taskId: task.id, runId: outcome.runId, status: "blocked", code: "task_changed" };
-    return { ...outcome, revision:saved.revision, artifactVersion:next.artifactVersion, ...(proposal ? { proposal } : {}) };
+    return { ...outcome, revision:saved.revision, artifactVersion:next.artifactVersion,artifactId:next.artifactId,artifacts:next.artifacts, ...(proposal ? { proposal } : {}) };
   }
 
   async function settle(task, result) {
-    return store.replace(task, { ...task.data, status: result.status, result,checkpoint:{taskId:task.id,runId:randomUUID(),revision:task.revision+1,...result} });
+    return store.replace(task, { ...task.data, status: result.status, result,checkpoint:{taskId:task.id,runId:randomUUID(),revision:task.revision+1,...result,...(context.usageSummary?{usage:structuredClone(context.usageSummary)}:{})} });
   }
 
   async function confirm(input, task, answer) {
@@ -121,7 +126,7 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
       }else task = await store.create({ id: input.newTaskId ?? randomUUID(), actorId: input.actorId, data: { request: input.text, status: "planning" } });
       return plan(input, task);
     }
-    const task = await store.get(input.taskId, input.actorId);
+    const task = await store.get(input.taskId, input.actorId,input.artifactId);
     if (!task) return answer({ status: "blocked", code: "forbidden" });
     if (input.type === "confirm") return confirm(input, task, answer);
     if (input.type === "reply" && allowContent && input.expectedRevision !== task.revision && !(context.requestKey && task.data.planningRequestKey === context.requestKey && task.data.sourceRevision === input.expectedRevision)) return answer({status:"blocked",code:"task_changed"});

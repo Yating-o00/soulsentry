@@ -19,6 +19,7 @@ export function withAssistantReplay(db, handler, enabled) {
       catch(error){if(error.code==='P2002')return res.status(409).json({error:'REQUEST_IN_PROGRESS'});throw error;}
     }
     req.assistantRequestId=id;
+    req.assistantLeaseToken=leaseToken;
     req.assistantReplayOutcome=prior?.outcome;
     let statusCode=200,response;
     const capture={status(code){statusCode=code;return this;},json(body){response=body;return this;}};
@@ -31,4 +32,10 @@ export function withAssistantReplay(db, handler, enabled) {
     if(!saved.count)return res.status(409).json({error:'REQUEST_LEASE_LOST'});
     return res.status(statusCode).json(response);
   };
+}
+
+export async function assertRequestLease(db,{requestKey,requestLeaseToken}={}) {
+ if(!requestKey)return;
+ const current=await db.assistantRequest.findFirst({where:{id:requestKey,leaseToken:requestLeaseToken,leaseUntil:{gt:new Date()}}});
+ if(!current)throw Object.assign(new Error('Request lease lost'),{code:'precondition_changed'});
 }

@@ -1,3 +1,4 @@
+import {assertRequestLease} from "../assistantReplay.js";
 import {z} from 'zod';
 import {defineCapability} from './capability.js';
 
@@ -6,9 +7,10 @@ export function createCapabilities(db){
  return [defineCapability({name:'create_record',effect:'write',requiresEvidence:false,input,
   description:'按用户明确请求创建一条约定、心签或资料链接。单次提醒使用 reminderAt，不需要每日分钟数。内容草案无需创建业务记录。',
   modelInput:{type:'object',required:['title','kind'],properties:{title:{type:'string'},description:{type:'string'},kind:{enum:['task','note','link']},reminderAt:{type:'string',description:'带显式时区的ISO时间，仅用户要求提醒时填写'}}},
-  prepare(args){return {title:args.title,kind:args.kind,description:args.description,reminderAt:args.reminderAt??null};},
-  async execute(args,{actorId,operationId}){
+  prepare(args){return {title:args.title,summary:`创建${args.kind==='task'?'约定':'心签'}「${args.title}」${args.reminderAt?`，提醒时间 ${args.reminderAt}`:''}。\n${args.description}`,kind:args.kind,description:args.description,reminderAt:args.reminderAt??null};},
+  async execute(args,{actorId,operationId,...requestContext}){
    await db.$transaction(async tx=>{
+    await assertRequestLease(tx,requestContext);
     if(await tx.assistantOperation.findFirst({where:{id:operationId,userId:actorId,kind:'create_record'}}))return;
     let record;
     if(args.kind==='task')record=await tx.task.create({data:{userId:actorId,title:args.title,description:args.description,reminderTime:args.reminderAt?new Date(args.reminderAt):null,dueAt:args.reminderAt?new Date(args.reminderAt):null}});

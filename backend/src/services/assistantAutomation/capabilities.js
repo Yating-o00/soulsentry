@@ -1,15 +1,15 @@
+import {assertRequestLease} from "../assistantReplay.js";
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { defineCapability } from '../agentHarness/capability.js';
 import { scheduleSchema, nextOccurrence } from './schedule.js';
-export const ruleConfigSchema=z.object({schedule:scheduleSchema,mode:z.enum(['reminder','inventory_check']),message:z.string().trim().min(1).max(3000),
-  items:z.array(z.object({name:z.string().min(1).max(200),remaining:z.number().nonnegative(),threshold:z.number().nonnegative(),observedAt:z.string().datetime()})).max(100).optional(),
-}).strict().superRefine((v,ctx)=>{if(v.mode==='inventory_check'&&!v.items?.length)ctx.addIssue({code:'custom',message:'Inventory source required; use reminder until recorded'});});
+export const ruleConfigSchema=z.object({schedule:scheduleSchema,mode:z.enum(['reminder','inventory_check']),message:z.string().trim().min(1).max(3000),inventoryId:z.string().uuid().optional(),
+}).strict().superRefine((v,ctx)=>{if(v.mode==='inventory_check'&&!v.inventoryId)ctx.addIssue({code:'custom',message:'Verified inventory record required; use reminder until recorded'});});
 const argsSchema=z.object({id:z.string().uuid().optional(),version:z.number().int().positive().optional(),title:z.string().trim().min(1).max(200),config:ruleConfigSchema,enabled:z.boolean()}).strict();
 const reject=code=>{throw Object.assign(new Error(code),{code});};
 export function automationCapabilities(db,{now=()=>new Date()}={}) {
   const read=defineCapability({name:'automation_options',effect:'read',description:'读取本人自动化规则与支持能力：提醒或已录入库存检查。没有商家自动采购和实时库存接入。',input:z.object({}).strict(),modelInput:{type:'object',properties:{},additionalProperties:false},
-    async execute(_args,{actorId}){return [{id:'automation-options',modes:['reminder','inventory_check'],purchases:false},...await db.assistantRule.findMany({where:{userId:actorId}})];}});
+    async execute(_args,{actorId}){return [{id:'automation-options',modes:['reminder','inventory_check'],purchases:false},...await db.assistantRule.findMany({where:{userId:actorId}}),...await db.assistantInventory.findMany({where:{userId:actorId}})];}});
   const write=defineCapability({name:'configure_rule',effect:'write',description:'保存或启停一个版本化自动化规则，确认后生效。需要先读 automation_options；启用与草案不同。支持每日、每周或每月用户时区提醒。',input:argsSchema,
     modelInput: {
       type:'object', required:['title','enabled','config'],
@@ -18,19 +18,22 @@ export function automationCapabilities(db,{now=()=>new Date()}={}) {
         config:{type:'object',required:['schedule','mode','message'],properties:{
           schedule:{type:'object',required:['timezone','cadence','time'],properties:{timezone:{type:'string'},cadence:{enum:['daily','weekly','monthly']},time:{type:'string'},weekday:{type:'integer'},day:{type:'integer'}}},
           mode:{enum:['reminder','inventory_check']},message:{type:'string'},
-          items:{type:'array',items:{type:'object',properties:{name:{type:'string'},remaining:{type:'number'},threshold:{type:'number'},observedAt:{type:'string'}}}}
+          inventoryId:{type:'string',description:'该账号已录入的库存记录ID，不能编造数量'}
         }}
       }
     },
     async prepare(args,{actorId,evidence}){
       if(!evidence.some(e=>e.id==='automation-options'))reject('precondition_changed');
+      if(args.config.mode==='inventory_check'&&!evidence.some(e=>e.id===args.config.inventoryId&&e.userId===actorId&&e.items))reject('precondition_changed');
       if(args.id&&!evidence.some(e=>e.id===args.id&&e.userId===actorId&&e.version===args.version))reject('precondition_changed');
-      return {title:args.title,enabled:args.enabled,config:args.config,nextAt:args.enabled?nextOccurrence(args.config.schedule,now()).toISOString():null};
+      return {summary:`${args.enabled?"启用":"保存并停用"}规则「${args.title}」；${args.config.schedule.cadence}，${args.config.schedule.time}，时区 ${args.config.schedule.timezone}。${args.config.message}`,title:args.title,enabled:args.enabled,config:args.config,nextAt:args.enabled?nextOccurrence(args.config.schedule,now()).toISOString():null};
     },
-    async execute(args,{actorId,operationId,signal}){
+    async execute(args,{actorId,operationId,signal,...requestContext}){
       signal?.throwIfAborted();
       await db.$transaction(async tx=>{
+    await assertRequestLease(tx,requestContext);
         if(await tx.assistantOperation.findFirst({where:{id:operationId,userId:actorId}}))return;
+        if(args.config.mode==='inventory_check'&&!await tx.assistantInventory.findFirst({where:{id:args.config.inventoryId,userId:actorId}}))reject('precondition_changed');
         let rule;
         const data={title:args.title,config:args.config,enabled:args.enabled,nextAt:args.enabled?nextOccurrence(args.config.schedule,now()):null};
         if(args.id){

@@ -1,3 +1,4 @@
+import {assertRequestLease} from "../assistantReplay.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { defineCapability } from "./capability.js";
@@ -37,8 +38,9 @@ export function ownedTaskCapabilities(db) {
       if (!record) reject("precondition_changed");
       return { title: record.title, from: record.status, to: args.status };
     },
-    async execute(args, { actorId, operationId, signal }) {
+    async execute(args, { actorId, operationId, signal, ...requestContext }) {
       await db.$transaction(async (tx) => {
+        await assertRequestLease(tx,requestContext);
         const prior = await tx.taskChangeLog.findFirst({ where: { id: operationId, userId: actorId, taskId: args.id, changeType: "harness_status" } });
         if (prior) return;
         const where = { ...scope(actorId), id: args.id };

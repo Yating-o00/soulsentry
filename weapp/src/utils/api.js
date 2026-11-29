@@ -54,7 +54,8 @@ export function request(options = {}) {
 
       const message = data?.message || data?.error || `请求失败 (${statusCode})`;
       if (!silent) showError(message);
-      return Promise.reject(new Error(message));
+      const error=new Error(message);error.status=statusCode;error.data=data;
+      return Promise.reject(error);
     })
     .catch((err) => {
       if (silent) return Promise.reject(err);

@@ -1052,7 +1052,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             body: {
               content: optimistic.content,
               request_id:requestId,
-              ...(workflow ? {task_id:workflow.taskId,expected_revision:workflow.revision}:{}),
+              ...(workflow ? {task_id:workflow.taskId,artifact_id:workflow.artifactId,expected_revision:workflow.revision}:{}),
               ...(options.confirmation ? {confirmation:options.confirmation}:{}),
               last_extracted: lastExtracted || undefined,
               ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
@@ -1116,13 +1116,13 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
           }
           return true;
         } catch (err) {
-          if (err?.status !== 404) throw err;
+          if (err?.status !== 404 || err?.data?.workflow || options.workflow || activeWorkflow) throw err;
           markUnsupported();
         }
       }
       return await sendViaLegacyChat(t, lastExtracted);
     } catch (_err) {
-      appendMessage({ id: `local-err-${Date.now()}`, role: "assistant", content: "网络好像不太顺…等下再跟我说一次好吗？", kind: "chat", created_date: new Date().toISOString() });
+      appendMessage({ id: `local-err-${Date.now()}`, role: "assistant", content: _err?.status===409 ? "此项已有新版本或请求正在处理中，请刷新后继续。" : _err?.status===404 ? "这项内容不可用，请重新选择要继续的任务。" : "网络好像不太顺…等下再跟我说一次好吗？", kind: "chat", created_date: new Date().toISOString() });
       scrollToBottom();
       return false;
     } finally {
@@ -1407,7 +1407,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
           >
             {mine ? m.content : m.meta?.workflow ? <AssistantResult workflow={m.meta.workflow} content={m.content}
               onUpdate={reply=>{appendMessage(reply);scrollToBottom();}}
-              onContinue={async workflow=>{try{const latest=await httpRequest(`/api/assistant-workflows/${workflow.taskId}`);setActiveWorkflow(latest);toast.message("下一条消息将继续此项");}catch{toast.error("无法载入任务");}}}
+              onContinue={async workflow=>{try{const latest=await httpRequest(`/api/assistant-workflows/${workflow.taskId}${workflow.artifactId?`?artifact_id=${workflow.artifactId}`:""}`);setActiveWorkflow(latest);toast.message("下一条消息将继续此项");}catch{toast.error("无法载入任务");}}}
               onConfirm={workflow=>sendText("确认这项操作",null,{workflow,confirmation:{id:workflow.proposal.id,version:workflow.proposal.version}})}
             /> : withoutProviderBrand(m.content)}
             {sentAttachments.length > 0 && (

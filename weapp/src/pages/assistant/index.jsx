@@ -199,7 +199,7 @@ export default function AssistantPage() {
           retryRequestRef.current={id:requestId,signature};
           const res = await post("/companion/messages", {
             content: t,request_id:requestId,
-            ...(workflow?{task_id:workflow.taskId,expected_revision:workflow.revision}:{}),
+            ...(workflow?{task_id:workflow.taskId,artifact_id:workflow.artifactId,expected_revision:workflow.revision}:{}),
             ...(options.confirmation?{confirmation:options.confirmation}:{}),
             last_extracted: lastExtracted || undefined
           }, { silent: true, timeout: 100000 });
@@ -217,7 +217,7 @@ export default function AssistantPage() {
           scrollToBottom();
           return true;
         } catch (err) {
-          if (!is404(err)) throw err;
+          if (!is404(err) || err?.data?.workflow || options.workflow || activeWorkflowRef.current) throw err;
           markUnsupported(); // 老后端：降级到旧版 /chat，本次消息走降级通道
         }
       }
@@ -227,7 +227,7 @@ export default function AssistantPage() {
         const next = [
           ...prev.filter((m) => m.id !== optimistic.id),
           optimistic,
-          { id: `local-err-${Date.now()}`, role: "assistant", content: "网络好像不太顺…等下再跟我说一次好吗？", kind: "chat", created_date: new Date().toISOString() }
+          { id: `local-err-${Date.now()}`, role: "assistant", content: _err?.status===409 ? "此项已有新版本或正在处理中，请刷新后继续。" : _err?.status===404 ? "这项内容不可用，请重新选择任务。" : "网络好像不太顺…等下再跟我说一次好吗？", kind: "chat", created_date: new Date().toISOString() }
         ];
         messagesRef.current = next;
         return next;
@@ -491,7 +491,7 @@ export default function AssistantPage() {
             }}
           >
             {!mine && m.meta?.workflow ? <AssistantWorkflow message={m} onUpdate={reply=>appendMessage(reply)}
-              onContinue={async w=>{try{activeWorkflowRef.current=await get(`/assistant-workflows/${w.taskId}`);Taro.showToast({title:'下一条消息继续此项',icon:'none'});}catch{Taro.showToast({title:'载入失败',icon:'none'});}}}
+              onContinue={async w=>{try{activeWorkflowRef.current=await get(`/assistant-workflows/${w.taskId}${w.artifactId?`?artifact_id=${w.artifactId}`:""}`);Taro.showToast({title:'下一条消息继续此项',icon:'none'});}catch{Taro.showToast({title:'载入失败',icon:'none'});}}}
               onConfirm={w=>sendText('确认这项操作',null,{workflow:w,confirmation:{id:w.proposal.id,version:w.proposal.version}})}
             /> : <Text selectable style={{ fontSize: "29rpx", color: mine ? "#fff" : T.ink, lineHeight: "44rpx", wordBreak: "break-all" }}>{m.content}</Text>}
           </View>

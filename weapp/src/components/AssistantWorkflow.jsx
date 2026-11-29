@@ -7,7 +7,16 @@ export default function AssistantWorkflow({message,onUpdate,onContinue,onConfirm
  const [busy,setBusy]=useState(false);
  const retry=useRef(null),mutations=useRef(new Map());
  async function stablePost(url,body){const key=JSON.stringify([url,body]);if(!mutations.current.has(key))mutations.current.set(key,assistantRequestId());const result=await post(url,{...body,request_id:mutations.current.get(key)});mutations.current.delete(key);return result;}
- async function pause(){try{await stablePost(`/assistant-workflows/rules/${w.receipt.rule.id}/pause`,{version:w.receipt.rule.version});Taro.showToast({title:'规则已暂停',icon:'success'});}catch(error){Taro.showToast({title:error.message,icon:'none'});}}
+ async function pause(){
+  if(busy)return;setBusy(true);
+  try{
+   const rules=await get('/assistant-workflows/rules/list'),current=rules.find(rule=>rule.id===w.receipt.rule.id);
+   if(!current){Taro.showToast({title:'这条规则已不可用',icon:'none'});return;}
+   if(current.enabled)await stablePost(`/assistant-workflows/rules/${current.id}/pause`,{version:current.version});
+   Taro.showToast({title:'规则已暂停',icon:'success'});
+  }catch(error){Taro.showToast({title:error.status===409?'规则刚有新变化，请再点一次暂停':error.message,icon:'none'});}finally{setBusy(false);}
+ }
+
 
  const w=message.meta.workflow,a=w.artifact;
  async function edit(row,column){

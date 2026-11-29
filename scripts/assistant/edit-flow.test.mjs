@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
 
-test('both real components load a historical artifact before editing and retain CAS conflicts',async()=>{
+test('both real components load current versions for historical edits and rule pauses',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'assistant-edit-flow-'));
  try{
   await build({stdin:{contents:`
@@ -67,12 +67,30 @@ test('both real components load a historical artifact before editing and retain 
    await act(async()=>{root.unmount();});requests=[];
    await act(async()=>{root=createRoot(document.getElementById('root'));root.render(React.createElement(Mini,{message:{content:'来源表',meta:{workflow:sourced}},onContinue(){},onConfirm(){}}));});
    await act(async()=>{[...document.querySelectorAll('span')].find(s=>s.textContent==='抽纸').click();});assert.equal(requests.length,0);await act(async()=>{root.unmount();});
+   for(const client of ['web','mini']){
+    const original={status:'completed',receipt:{rule:{id:'rule-1',version:1,enabled:true}}};
+    let currentRule={id:'rule-1',version:2,enabled:true},posts=0;requests=[];
+    transport=async(url,options={})=>{
+     requests.push({url,options});
+     if(!options.method)return [structuredClone(currentRule)];
+     assert.equal(options.method,'POST');assert.equal(options.body.version,currentRule.version);
+     posts++;currentRule={...currentRule,version:3,enabled:false};return {rule:currentRule};
+    };
+    for(let reload=0;reload<2;reload++){
+     await act(async()=>{root=createRoot(document.getElementById('root'));root.render(client==='web'?React.createElement(Web,{workflow:original,content:'历史规则回执',onContinue(){},onConfirm(){}}):React.createElement(Mini,{message:{content:'历史规则回执',meta:{workflow:original}},onContinue(){},onConfirm(){}}));});
+     await act(async()=>{[...document.querySelectorAll(client==='web'?'button':'span')].find(el=>el.textContent==='暂停规则').click();});
+     assert.ok(requests[0].url.endsWith('/rules/list'));assert.equal(posts,1);
+     if(client==='web')assert.ok(document.body.textContent.includes('规则已暂停'));
+     else assert.equal(toast,'规则已暂停');
+     await act(async()=>{root.unmount();});requests=[];
+    }
+   }
    console.log('four edit scenarios passed');dom.window.close();process.exit(0);
    })().catch(error=>{console.error(error);process.exit(1);});
   `,resolveDir:resolve('.'),loader:'jsx'},outfile:join(dir,'edit.cjs'),bundle:true,platform:'node',format:'cjs',jsx:'automatic',alias:{react:resolve('node_modules/react')},define:{'import.meta.env':'{}'},logLevel:'silent',plugins:[{
    name:'mock-transport-native-host',setup(b){
     b.onResolve({filter:/^@tarojs\/(taro|components)$|^@\/utils\/api$|^@\/api\/httpClient$/},args=>({path:args.path,namespace:'test-host'}));
-    b.onLoad({filter:/.*/,namespace:'test-host'},args=>({contents:args.path==='@tarojs/components'?`import React,{act} from 'react';export const View=({children,onClick,style})=>React.createElement('div',{onClick,style},children),Text=({children,onClick,style})=>React.createElement('span',{onClick,style},children),ScrollView=View;`:args.path==='@tarojs/taro'?`export default {showModal:o=>globalThis.assistantModal(o),showToast:o=>globalThis.assistantToast(o)};`:args.path==='@/api/httpClient'?`export const httpRequest=(url,options)=>globalThis.assistantTransport(url,options);`:`export const get=url=>globalThis.assistantTransport(url),patch=(url,body)=>globalThis.assistantTransport(url,{method:'PATCH',body}),post=()=>{};`,resolveDir:resolve('.'),loader:'js'}));
+    b.onLoad({filter:/.*/,namespace:'test-host'},args=>({contents:args.path==='@tarojs/components'?`import React,{act} from 'react';export const View=({children,onClick,style})=>React.createElement('div',{onClick,style},children),Text=({children,onClick,style})=>React.createElement('span',{onClick,style},children),ScrollView=View;`:args.path==='@tarojs/taro'?`export default {showModal:o=>globalThis.assistantModal(o),showToast:o=>globalThis.assistantToast(o)};`:args.path==='@/api/httpClient'?`export const httpRequest=(url,options)=>globalThis.assistantTransport(url,options);`:`export const get=url=>globalThis.assistantTransport(url),patch=(url,body)=>globalThis.assistantTransport(url,{method:'PATCH',body}),post=(url,body)=>globalThis.assistantTransport(url,{method:'POST',body});`,resolveDir:resolve('.'),loader:'js'}));
    }
   }]});
   const output=execFileSync(process.execPath,[join(dir,'edit.cjs')],{encoding:'utf8',timeout:30000});assert.ok(output.includes('four edit scenarios passed'));

@@ -35,7 +35,17 @@ export default function AssistantResult({workflow,content,onUpdate,onContinue,on
    onUpdate(result.reply);setChanges({});setEditing(false);
   }catch(e){setError(e.status===409?'这份表格已有新版本，请取消后重新打开编辑。':e.message??'保存失败');}finally{setBusy(false);}
  }
- async function pauseRule(){setBusy(true);try{await stablePost(`/api/assistant-workflows/rules/${workflow.receipt.rule.id}/pause`,{version:workflow.receipt.rule.version});setNotice('规则已暂停。');}catch(e){setError(e.status===409?'规则已有新版本，请刷新后操作。':e.message);}finally{setBusy(false);}}
+ async function pauseRule(){
+  setBusy(true);setError('');
+  try{
+   const rules=await httpRequest('/api/assistant-workflows/rules/list');
+   const current=rules.find(rule=>rule.id===workflow.receipt.rule.id);
+   if(!current){setNotice('这条规则已不可用。');return;}
+   if(current.enabled)await stablePost(`/api/assistant-workflows/rules/${current.id}/pause`,{version:current.version});
+   setNotice('规则已暂停。');
+  }catch(e){setError(e.status===409?'规则刚有新变化，请再点一次暂停。':e.message);}finally{setBusy(false);}
+ }
+
  return <div className="min-w-0 max-w-full">
   {workflow.kind==='content'&&<p className="mb-2 text-xs text-slate-500">内容草案</p>}
   {editing && artifact?.kind==='table' ? <div className="max-w-full overflow-x-auto"><table className="border-collapse"><thead><tr>{artifact.columns.map((c,i)=><th className="border p-2" key={i}>{c}</th>)}</tr></thead><tbody>{artifact.rows.map((row,r)=><tr key={r}>{row.map((value,c)=><td className="border p-1" key={c}><input title={artifact.provenance?.columns[c]?.role==='source'?'来源字段请先更新原记录':undefined} readOnly={artifact.provenance?.columns[c]?.role==='source'} aria-label={`${r+1}行 ${artifact.columns[c]}`} className="w-36 rounded p-1" value={changes[`${r}:${c}`]??value} onChange={e=>setChanges({...changes,[`${r}:${c}`]:e.target.value})}/></td>)}</tr>)}</tbody></table></div> : <AssistantMarkdown text={content}/>}

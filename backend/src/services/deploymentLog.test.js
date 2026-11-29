@@ -144,6 +144,23 @@ test("能从 Git 仓库提取两次发布之间的提交", (t) => {
   assert.deepEqual(collectCommits(repo, second, second), []);
 });
 
+test("tail 模式优先返回范围内最新的提交", (t) => {
+  const { repo, first } = makeRepo(t);
+  fs.writeFileSync(path.join(repo, "app.txt"), "three");
+  execFileSync("git", ["-C", repo, "add", "."], { encoding: "utf8" });
+  execFileSync("git", ["-C", repo, "commit", "-qm", "fix: third release"], { encoding: "utf8" });
+  const third = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+
+  assert.deepEqual(
+    collectCommits(repo, first, third).map((commit) => commit.subject),
+    ["fix: second release", "fix: third release"]
+  );
+  assert.deepEqual(
+    collectCommits(repo, first, third, { tail: true }).map((commit) => commit.subject),
+    ["fix: third release", "fix: second release"]
+  );
+});
+
 test("上线日志只返回 release 名、提交内容和统计，不泄露完整路径或日志", (t) => {
   const root = tempDir(t);
   const { repo, first, second } = makeRepo(t);

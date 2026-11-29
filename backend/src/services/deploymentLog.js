@@ -184,8 +184,12 @@ function countCommits(repoDir, fromSha, toSha) {
   }
 }
 
-/** 取两次发布之间的提交；没有前置版本时至少展示本次部署的提交。 */
-export function collectCommits(repoDir, fromSha, toSha) {
+/**
+ * 取两次发布之间的提交；没有前置版本时至少展示本次部署的提交。
+ * tail=true 时取范围内最新的提交（历史版本跨度大时优先展示发布前最近的改动），
+ * 否则按时间正序返回，适合提交量小的新编排记录。
+ */
+export function collectCommits(repoDir, fromSha, toSha, { tail = false } = {}) {
   if (!repoDir || !toSha) return [];
   const current = resolveCommit(repoDir, toSha);
   if (!current) return [];
@@ -194,7 +198,7 @@ export function collectCommits(repoDir, fromSha, toSha) {
   try {
     const raw = runGit(repoDir, [
       "log",
-      "--reverse",
+      ...(tail ? [] : ["--reverse"]),
       "--format=%H%x1f%s%x1f%an%x1f%aI%x1f%b%x1e",
       `${fromSha}..${toSha}`,
     ]);
@@ -314,7 +318,7 @@ export function buildDeploymentOverview({
     const previous = index > 0 ? legacyAsc[index - 1] : null;
     const fromSha = previous?.commit_sha || null;
     const toSha = item.commit_sha || null;
-    const commits = collectCommits(repoDir, fromSha, toSha);
+    const commits = collectCommits(repoDir, fromSha, toSha, { tail: true });
     const totalCommits = countCommits(repoDir, fromSha, toSha);
     return {
       id: `legacy-${item.name}`,

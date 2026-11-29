@@ -181,10 +181,8 @@ function CommitList({ item }) {
   if (!item.commits || item.commits.length === 0) {
     return <p className="text-[12px] text-[#384877]/55">提交信息不可用（旧版本或仓库不可达）。</p>;
   }
-  // 新编排按部署顺序展示前 5 个提交；旧记录按相邻保留版本估算，优先展示最接近发布时点的提交。
-  const visible = item.legacy
-    ? item.commits.slice(-5).reverse()
-    : item.commits.slice(0, 5);
+  // 新编排按部署顺序展示前 5 个提交；旧记录由后端返回范围内最新的提交，按最近发布优先展示。
+  const visible = item.commits.slice(0, 5);
   const hidden = Math.max(0, (item.commit_count || visible.length) - visible.length);
   return (
     <div className="space-y-1.5">

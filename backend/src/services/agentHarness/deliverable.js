@@ -36,7 +36,7 @@ export function editArtifact(current,rawEdits,appendRows=[]) {
 // is supplemental: open prose still needs semantic evals; actual action state
 // is rendered solely from server receipts.
 export function hasUnverifiedClaims(artifact) {
-  const clauses=renderArtifact(artifact).replace(/[“「][^”」]*[”」]/g,'').split(/[。！!\n]/);
+  const clauses=renderArtifact(artifact).replace(/[“「][^”」]*[”」]/g,'').split(/[。！!\n，,；;]|(?:但是|但|不过|然而)/);
   const text=clauses.filter(clause=>!/(?:尚未|没有|未能|无法|未成功|未提交|失败)/.test(clause)).join('。');
   return /(?:已经?|成功)(?:为你|替你|帮你)?(?:启用|购买|下单|保存|创建|安排|发送|提交|开通)|(?:你(?:家|的)?(?:上次|目前|当前)|您(?:上次|目前|当前)|你家).{0,40}(?:购买|库存(?:为|是)|还剩|花了|余额)|your (?:last purchase|current (?:inventory|balance)) (?:was|is)|\b(?:I(?:'ve| have)?|we(?:'ve| have)?) (?:enabled|purchased|ordered|submitted|sent)\b/i.test(text);
 }

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 export const stableHash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export function requestTaskId(key){const h=stableHash(['task',key]);return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20,32)}`;}
@@ -12,8 +13,12 @@ export function withAssistantReplay(db, handler, enabled) {
     if(prior){
       if(prior.payloadHash!==payloadHash)return res.status(409).json({error:'REQUEST_ID_REUSED'});
       if(prior.response)return res.status(prior.statusCode).json(prior.response);
-      const claimed=await db.assistantRequest.updateMany({where:{id,OR:[{leaseUntil:null},{leaseUntil:{lte:new Date()}}]},data:{leaseToken,leaseUntil:new Date(Date.now()+180000)}});
-      if(!claimed.count)return res.status(409).json({error:'REQUEST_IN_PROGRESS',request_id:requestId});
+      const claimed=await db.assistantRequest.updateMany({where:{id,response:{equals:Prisma.AnyNull},OR:[{leaseUntil:null},{leaseUntil:{lte:new Date()}}]},data:{leaseToken,leaseUntil:new Date(Date.now()+180000)}});
+      if(!claimed.count){
+        const latest=await db.assistantRequest.findUnique({where:{id}});
+        if(latest?.response)return res.status(latest.statusCode).json(latest.response);
+        return res.status(409).json({error:'REQUEST_IN_PROGRESS',request_id:requestId});
+      }
     }else{
       try{await db.assistantRequest.create({data:{id,userId:req.user.id,payloadHash,leaseToken,leaseUntil:new Date(Date.now()+180000)}});}
       catch(error){if(error.code==='P2002')return res.status(409).json({error:'REQUEST_IN_PROGRESS'});throw error;}

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { prisma } from '../lib/prisma.js';
 import { editArtifact, editsSchema, renderArtifact } from '../services/agentHarness/deliverable.js';
-import { withAssistantReplay, assertRequestLease } from '../services/assistantReplay.js';
+import { withAssistantReplay, assertRequestLease, requestTaskId } from '../services/assistantReplay.js';
 
 export const assistantWorkflowsRouter=Router();
 assistantWorkflowsRouter.use(requireAuth);
@@ -13,7 +13,7 @@ assistantWorkflowsRouter.get('/:id',async(req,res)=>{
  if(!task)return res.status(404).json({error:'NOT_FOUND'});
  let {status,artifact,artifactVersion,artifactId,artifacts,proposal,result}=task.data;
  if(req.query.artifact_id){const entry=await prisma.assistantArtifact.findFirst({where:{id:String(req.query.artifact_id),taskId:task.id,userId:req.user.id}});if(!entry)return res.status(404).json({error:'NOT_FOUND'});artifact=entry.data;artifactVersion=entry.version;artifactId=entry.id;}
- return res.json({taskId:task.id,revision:task.revision,status,artifact,artifactVersion,artifactId,artifacts,proposal:status==='awaiting_confirmation'?proposal:undefined,result});
+ return res.json({diagnostics:task.data.checkpoint?.diagnostics,question:task.data.question,clarification:task.data.checkpoint?.clarification,taskId:task.id,revision:task.revision,status,artifact,artifactVersion,artifactId,artifacts,proposal:status==='awaiting_confirmation'?proposal:undefined,result});
 });
 const patchSchema=z.object({expected_revision:z.number().int().nonnegative(),artifact_id:z.string().uuid().optional(),edits:editsSchema,request_id:z.string().uuid()}).strict();
 assistantWorkflowsRouter.patch('/:id/artifact',withAssistantReplay(prisma,async(req,res)=>{
@@ -43,13 +43,22 @@ assistantWorkflowsRouter.patch('/:id/artifact',withAssistantReplay(prisma,async(
  return res.status(result.status).json(result.body);
 },()=>true));
 
-const inventorySchema=z.object({request_id:z.string().uuid(),items:z.array(z.object({name:z.string().trim().min(1).max(200),remaining:z.number().nonnegative(),threshold:z.number().nonnegative()}).strict()).min(1).max(100)}).strict();
+const inventorySchema=z.object({request_id:z.string().uuid(),items:z.array(z.object({name:z.string().trim().min(1).max(200),remaining:z.number().nonnegative(),threshold:z.number().nonnegative()}).strict()).min(1).max(100)}).strict().refine(value=>new Set(value.items.map(item=>item.name.toLowerCase())).size===value.items.length,'Duplicate item names');
 assistantWorkflowsRouter.post('/inventory/entries',withAssistantReplay(prisma,async(req,res)=>{
  const parsed=inventorySchema.safeParse(req.body);
  if(!parsed.success)return res.status(400).json({error:'INVALID_INVENTORY'});
  const result=await prisma.$transaction(async tx=>{
   await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
-  const record=await tx.assistantInventory.create({data:{id:randomUUID(),userId:req.user.id,items:parsed.data.items}});
+  const existing=await tx.assistantInventory.findFirst({where:{userId:req.user.id},orderBy:[{observedAt:'asc'},{id:'asc'}]});
+  const observedAt=new Date();
+  const merged=new Map((existing?.items??[]).map(item=>[item.name.toLowerCase(),{...item,observedAt:item.observedAt??existing.observedAt.toISOString()}]));
+  for(const item of parsed.data.items)merged.set(item.name.toLowerCase(),{...item,observedAt:observedAt.toISOString()});
+  let record;
+  if(existing){
+    const changed=await tx.assistantInventory.updateMany({where:{id:existing.id,userId:req.user.id,version:existing.version},data:{items:[...merged.values()],observedAt,version:{increment:1}}});
+    if(changed.count!==1)throw Object.assign(new Error('Inventory changed'),{code:'precondition_changed'});
+    record=await tx.assistantInventory.findUnique({where:{id:existing.id}});
+  }else record=await tx.assistantInventory.create({data:{id:requestTaskId(`inventory:${req.user.id}`),userId:req.user.id,items:[...merged.values()],observedAt}});
   const body={inventory:record};
   await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{response:JSON.parse(JSON.stringify(body)),statusCode:201}});
   return body;

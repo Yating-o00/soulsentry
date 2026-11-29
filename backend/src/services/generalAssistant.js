@@ -16,7 +16,8 @@ export function createGeneralAssistant({db,decide,context={}}) {
     usage.promptTokens+=Number(report.prompt_tokens)||0;usage.completionTokens+=Number(report.completion_tokens)||0;usage.totalTokens+=Number(report.total_tokens)||(Number(report.prompt_tokens)||0)+(Number(report.completion_tokens)||0);
   };
   const runtimeContext={...context,onUsage,usageSummary:usage};
-  const workflow = createTaskWorkflow({store:createTaskWorkflowStore(db,{requestKey:context.requestKey,requestLeaseToken:context.requestLeaseToken}),capabilities:assistantCapabilities(db),
+  const catalog=assistantCapabilities(db);
+  const workflow = createTaskWorkflow({store:createTaskWorkflowStore(db,{requestKey:context.requestKey,requestLeaseToken:context.requestLeaseToken}),capabilities:catalog,
     decide:decide ?? createAssistantDecider({context,onUsage}),allowContent:true,context:runtimeContext});
   return async input => {
     if(input.type === "trigger")return runRuleOccurrence(db,input);
@@ -25,6 +26,7 @@ export function createGeneralAssistant({db,decide,context={}}) {
   };
 }
 export function presentOutcome(outcome) {
+  if(outcome.status==='completed' && outcome.receipt?.status==='queued')return `浏览器执行单已排队，尚未核实启动；可在执行单中查看或重新发起办理。执行单：${outcome.receipt.executionId}`;
   if(outcome.status==='completed' && outcome.receipt?.status==='started')return `浏览器执行单已启动，网页事项的结果将另行回报。执行单：${outcome.receipt.executionId}`;
   if(outcome.status==='completed'){
     if(outcome.reply)return outcome.reply;

@@ -1,3 +1,4 @@
+import {localDate,localClock,wallTime} from './localTime.js';
 import { invokeDashboardAi } from "../lib/dashboardAi.js";
 import { runTaskHarness, suggestWeeklySlots, validateScheduledSessions } from "./taskHarness.js";
 import { timeLatencyStage } from "./conversationLatency.js";
@@ -18,10 +19,6 @@ const MIN_SLOT_MS = 30 * 60000; // 今天第一条至少排在 now+30min，给�
 // 北京时区日期/时刻（统一走 chinaTime）
 function chinaToday(offsetDays = 0) {
   return chinaDate(new Date(), offsetDays);
-}
-
-function chinaNowTime() {
-  return chinaTime(new Date());
 }
 
 function clampInt(value, min, max, fallback) {
@@ -166,13 +163,13 @@ function normalizePatterns(raw, ctx) {
 // 日型模板 → 逐日子约定。预算/今日顺延/每周进阶都在本地完成。
 export function expandPatterns(patterns, ctx) {
   const { horizonDays, dailyMinutes, fixedSessions } = ctx;
-  const today = chinaToday();
-  const minStartMs = Date.now() + MIN_SLOT_MS;
+  const today = localDate(ctx.now??Date.now(),ctx.timezone);
+  const minStartMs = +(ctx.now??Date.now()) + MIN_SLOT_MS;
   const matchers = patterns.map((p) => ({ p, match: appliesToMatcher(p.applies_to), step: parseWeeklyProgression(p.weekly_progression) }));
   const children = [];
 
   for (let i = 0; i < horizonDays; i += 1) {
-    const date = chinaToday(i);
+    const date = localDate(ctx.now??Date.now(),ctx.timezone,i);
     // 北京日期的星期：必须用纯日期计算（date T00:00+08:00 的 UTC 时刻是前一日 16:00，getUTCDay 会错位一天）
     const [yy, mm, dd] = date.split("-").map(Number);
     const dayOfWeek = new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay();
@@ -191,7 +188,8 @@ export function expandPatterns(patterns, ctx) {
     let cursorMs = 0; // 同一天多条时保持先后次序与 10 分钟间隔（今天顺延后会用到）
     for (const { p, step } of dayItems) {
       if (children.filter((c) => c.date === date).length >= 3) break; // 同一天最多 3 条
-      let startMs = new Date(`${date}T${p.start_time}:00+08:00`).getTime();
+      let startMs = wallTime(date,p.start_time,ctx.timezone);
+      if(!Number.isFinite(startMs))continue;
       if (date === today && startMs < minStartMs) startMs = roundUp5(minStartMs);
       if (startMs < cursorMs) startMs = cursorMs; // 今日顺延/偏好平移后避免条目标注重叠
       const room = dailyMinutes - used;
@@ -204,8 +202,8 @@ export function expandPatterns(patterns, ctx) {
         title: p.title,
         description: p.description,
         date,
-        start_time: hm(startMs),
-        end_time: hm(startMs + finalDuration * 60000),
+        start_time: localClock(startMs,ctx.timezone),
+        end_time: localClock(startMs + finalDuration * 60000,ctx.timezone),
         duration_minutes: finalDuration,
         note: p.note,
         kind: p.kind,
@@ -215,14 +213,14 @@ export function expandPatterns(patterns, ctx) {
     }
     // 覆盖兜底：模型返回的模板适用日可能漏天，非缓冲日没有任何条目时给一条轻量恢复安排，保证每天都看得见
     if (dayItems.length === 0 && !fixedSessions) {
-      const restMs = new Date(`${date}T20:00:00+08:00`).getTime();
+      const restMs = wallTime(date,"20:00",ctx.timezone);
       const startMs = date === today && restMs < minStartMs ? roundUp5(minStartMs) : restMs;
       children.push({
         title: "轻松恢复",
         description: "今天没有专项安排，散步或拉伸 15 分钟保持节奏即可",
         date,
-        start_time: hm(startMs),
-        end_time: hm(startMs + 15 * 60000),
+        start_time: localClock(startMs,ctx.timezone),
+        end_time: localClock(startMs + 15 * 60000,ctx.timezone),
         duration_minutes: 15,
         note: null,
         kind: "task",
@@ -241,9 +239,9 @@ function normalizePlan(raw, ctx) {
   if (!raw || typeof raw !== "object") return null;
   raw = unwrapPlan(raw);
   const parent = normalizeParent(raw.parent && typeof raw.parent === "object" ? raw.parent : {}, ctx);
-  const today = chinaToday();
-  const horizonEnd = chinaToday(ctx.horizonDays - 1);
-  const minStartMs = Date.now() + MIN_SLOT_MS;
+  const today = localDate(ctx.now??Date.now(),ctx.timezone);
+  const horizonEnd = localDate(ctx.now??Date.now(),ctx.timezone,ctx.horizonDays-1);
+  const minStartMs = +(ctx.now??Date.now()) + MIN_SLOT_MS;
   const perDay = new Map();
 
   const children = [];
@@ -256,8 +254,9 @@ function normalizePlan(raw, ctx) {
     if (!title || !DATE_RE.test(date) || date < today || date > horizonEnd) continue;
     if (!TIME_RE.test(startTime)) continue;
 
-    let startMs = new Date(`${date}T${startTime}:00+08:00`).getTime();
-    if (date === today && startMs < minStartMs) startMs = roundUp5(minStartMs);
+    let startMs = wallTime(date,startTime,ctx.timezone);
+    if(!Number.isFinite(startMs))continue;
+      if (date === today && startMs < minStartMs) startMs = roundUp5(minStartMs);
     const duration = clampInt(item.duration_minutes ?? item.duration ?? item.minutes, 10, 240, Math.min(60, ctx.dailyMinutes));
     const dayUsed = perDay.get(date) || 0;
     const room = ctx.dailyMinutes - dayUsed;
@@ -271,8 +270,8 @@ function normalizePlan(raw, ctx) {
       title,
       description: descText.slice(0, 300) || null,
       date,
-      start_time: hm(startMs),
-      end_time: hm(startMs + finalDuration * 60000),
+      start_time: localClock(startMs,ctx.timezone),
+      end_time: localClock(startMs + finalDuration * 60000,ctx.timezone),
       duration_minutes: finalDuration,
       note: String(item.note || "").trim().slice(0, 120) || null,
       kind,
@@ -784,8 +783,14 @@ export function rebuildPatternsFromChildren(children) {
   return patterns;
 }
 
-export async function planCommitmentWithKimi({ goal, horizonDays, dailyMinutes, preferences, memoryContext, existing = [], insights = null, now = new Date(), constraints = {}, invoke = invokeDashboardAi, maxRepairs = 1, signal, onAttempt } = {}) {
+export async function planCommitmentWithKimi({ goal, horizonDays, dailyMinutes, preferences, memoryContext, existing = [], insights = null, now = new Date(), constraints = {}, invoke = invokeDashboardAi, maxRepairs = 1, signal, onAttempt, onModelUsage } = {}) {
+  const summedUsage={prompt_tokens:0,completion_tokens:0,total_tokens:0};let reportedUsage=false;
+  async function reportModel(usage,model){
+    if(usage){reportedUsage=true;for(const key of Object.keys(summedUsage))summedUsage[key]+=Number(usage[key])||0;}
+    await onModelUsage?.({usage:usage??null,model:model??null});
+  }
   const ctx = {
+    now,timezone:constraints.timezone??'Asia/Shanghai',
     goal: String(goal || "").trim().slice(0, 80),
     horizonDays: clampInt(horizonDays, 2, 90, 7),
     dailyMinutes: clampInt(dailyMinutes, constraints.checkWindows ? 10 : 15, 180, 30),
@@ -795,7 +800,7 @@ export async function planCommitmentWithKimi({ goal, horizonDays, dailyMinutes, 
     throw new Error("请先说明计划目标");
   }
 
-  const today = chinaToday();
+  const today = localDate(now,ctx.timezone);
   const schema = {
     type: "object",
     properties: {
@@ -848,7 +853,7 @@ export async function planCommitmentWithKimi({ goal, horizonDays, dailyMinutes, 
   if (busyBlocks.length > 0) {
     bits.push(`已有安排（避开这些时段）：${JSON.stringify(busyBlocks).slice(0, 300)}`);
   }
-  const suggested = suggestWeeklySlots(constraints);
+  const suggested = suggestWeeklySlots(constraints,+now);
   const slotInstruction = suggested.length ? `服务端已验证这组时段可用：${suggested.map(({ weekday, clock }) => `周${weekday} ${clock}`).join("、")}。可以直接用这组星期和时间。` : "";
   const frequencyInstruction = constraints.sessionsPerWeek
     ? `每个完整的七天周期安排恰好 ${constraints.sessionsPerWeek} 次主要活动。使用适用日为具体星期的模板，主要活动日只安排一条主要活动，休息日可以不安排。不要安排其他项目占用主要活动日的时间。`
@@ -877,18 +882,18 @@ ${constraints.noWeekdayEvenings ? "硬约束：周一至周五所有主要活动
 ${constraints.weekdayEveningsOnly ? "硬约束：主要活动只可以在周一至周五18:00之后安排。" : ""}
 ${constraints.dumbbellOnly ? "器械限制：用户只有哑铃。只安排哑铃或徒手动作。" : ""}
 ${constraints.training ? "训练日的 description 必须列出具体动作及各自的组数和每组次数（例如深蹲3组12次、划船3组10次），确保适合用户的器械与经验。" : ""}
-不要逐日展开，只输出「日型模板」patterns（1-5 条），每条含：plan_group（组名≤8字）、kind（每日坚持做完要打卡的项填 checkin，其余 task）、applies_to（weekday/weekend/daily/周一..周日，可逗号组合）、start_time（HH:MM，避开 23:00-7:00，今天的时刻须晚于 ${chinaNowTime()}）、duration_minutes、title（≤16字）、description（含具体执行步骤和量化标准）、note（可选）、weekly_progression（可选）。直接输出 JSON。`;
+不要逐日展开，只输出「日型模板」patterns（1-5 条），每条含：plan_group（组名≤8字）、kind（每日坚持做完要打卡的项填 checkin，其余 task）、applies_to（weekday/weekend/daily/周一..周日，可逗号组合）、start_time（HH:MM，避开 23:00-7:00，今天的时刻须晚于 ${localClock(now,ctx.timezone)}（${ctx.timezone}））、duration_minutes、title（≤16字）、description（含具体执行步骤和量化标准）、note（可选）、weekly_progression（可选）。直接输出 JSON。`;
 
   const outcome = await runTaskHarness({
     maxRepairs,
     onAttempt,
     draft: async ({ attempt, errors }) => {
       signal?.throwIfAborted();
-      let data, usage;
+      let data, usage,model;
       const fetchTimeout = 60000;
       const timeout = AbortSignal.timeout(fetchTimeout);
       try {
-        ({ data, usage } = await timeLatencyStage("planner_model", () => invoke({
+        ({ data, usage,model } = await timeLatencyStage("planner_model", () => invoke({
           prompt: `${prompt}\n每条模板必须包含 session_type，主要推进填 session，休息/恢复填 recovery。${errors.length ? `上一版存在问题，请修正：${errors.join("；")}` : ""}`,
           systemPrompt: "你是约定规划师，也是通用任务规划师。把长期目标拆成母约定 + 1-5 个日型模板；工作/项目型计划写成可交付的工作流，学习/训练型计划写成可执行练习。只输出 JSON，不要长篇思考。",
           responseJsonSchema: schema,
@@ -900,9 +905,11 @@ ${constraints.training ? "训练日的 description 必须列出具体动作及�
           withUsage: true,
         }), attempt ? "repair" : "draft"));
       } catch (error) {
+        await reportModel(error.usage,error.model);
         if (error.code === "PLAN_JSON" && constraints.checkWindows) return { malformedJson: true };
         throw error;
       }
+      await reportModel(usage,model);
       signal?.throwIfAborted();
 
       // 主路径：日型模板 → 本地展开
@@ -930,5 +937,5 @@ ${constraints.training ? "训练日的 description 必须列出具体动作及�
     throw new Error(outcome.status === "invalid" ? outcome.errors.join("；")
       : outcome.reason === "timeout" ? "规划超时，请稍后重试" : "AI 服务暂不可用，请稍后重试");
   }
-  return outcome.result;
+  return {...outcome.result,usage:reportedUsage?summedUsage:null};
 }

@@ -15,6 +15,6 @@ const {signAccessToken}=await import(pathToFileURL(join(backend,'src/lib/jwt.js'
 const user=await prisma.user.create({data:{aiCredits:10000}});
 const server=app.listen(0,'127.0.0.1',()=>process.send({base:`http://127.0.0.1:${server.address().port}`,token:signAccessToken(user),userId:user.id}));
 process.on('message',async message=>{
- if(message.type==='count')process.send({type:'count',tasks:await prisma.task.count({where:{userId:user.id}}),executions:await prisma.taskExecution.count({where:{userId:user.id}}),enabledRules:prisma.assistantRule?await prisma.assistantRule.count({where:{userId:user.id,enabled:true}}).catch(()=>0):0});
+ if(message.type==='count')process.send({type:'count',notes:await prisma.note.count({where:{userId:user.id}}),tasks:await prisma.task.count({where:{userId:user.id}}),executions:await prisma.taskExecution.count({where:{userId:user.id}}),enabledRules:prisma.assistantRule?await prisma.assistantRule.count({where:{userId:user.id,enabled:true}}).catch(()=>0):0});
  if(message.type==='stop'){await new Promise(resolve=>server.close(resolve));await prisma.$disconnect();process.exit(0);}
 });

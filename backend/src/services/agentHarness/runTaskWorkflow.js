@@ -52,6 +52,7 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
       actorId: input.actorId, taskId: task.id, input: input.text, continuation, capabilities, decide, allowProposal: true, allowContent, context,
     });
     const { action, preview, ...outcome } = decision;
+    if(context.diagnostics)outcome.diagnostics=context.diagnostics;
     const proposal = action ? { id: task.id, version: (state.proposalSequence ?? state.proposal?.version ?? 0) + 1, actions: [action], preview } : undefined;
     const artifactId=outcome.artifact ? (outcome.disposition === "new" || !state.artifactId ? randomUUID() : state.artifactId) : state.artifactId;
     const artifactVersion=outcome.artifact ? (outcome.disposition === "new" ? 1 : (state.artifactVersion??0)+1) : state.artifactVersion;
@@ -62,7 +63,7 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
       contract:outcome.contract ?? state.contract,
       replies: input.type === "reply" ? [...(state.replies ?? []), input.text].slice(-8) : [],
       status: outcome.status, question: outcome.question, choices: outcome.choices,
-      proposal: proposal ?? state.proposal,
+      proposal,
       proposalSequence:proposal?.version ?? state.proposalSequence ?? state.proposal?.version ?? 0,
       artifact: outcome.artifact ?? state.artifact,
       artifactVersion,
@@ -114,7 +115,7 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
   }
 
   return async function run(input) {
-    const answer = (result) => ({ taskId: input.taskId, runId: randomUUID(), ...result });
+    const answer = (result) => ({ taskId: input.taskId, runId: randomUUID(),...(context.diagnostics?{diagnostics:context.diagnostics}:{}), ...result });
     if (!input.actorId) return answer({ status: "blocked", code: "forbidden" });
     if (input.type === "message") {
       let task = input.newTaskId && await store.get(input.newTaskId,input.actorId);
@@ -130,7 +131,7 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
     if (!task) return answer({ status: "blocked", code: "forbidden" });
     if (input.type === "confirm") return confirm(input, task, answer);
     if (input.type === "reply" && allowContent && input.expectedRevision !== task.revision && !(context.requestKey && task.data.planningRequestKey === context.requestKey && task.data.sourceRevision === input.expectedRevision)) return answer({status:"blocked",code:"task_changed"});
-    if (input.type !== "reply" || task.data.status === "applying" || (task.data.status === "completed" && !(allowContent && task.data.artifact)) || task.data.status === "unverified") {
+    if (input.type !== "reply" || task.data.status === "applying" || (task.data.status === "completed" && !allowContent) || task.data.status === "unverified") {
       return answer({ status: "blocked", code: "task_changed" });
     }
     const reserving={...task.data,status:"planning",planningRequestKey:context.requestKey,sourceRevision:input.expectedRevision,result:undefined};

@@ -14,3 +14,26 @@ test('category gates cannot hide missing clarification behind content successes'
  const trials=[...Array.from({length:20},()=>({category:'content',grade:{pass:true}})),{category:'clarification',grade:{pass:false}}];
  const report=aggregateTrials(trials);assert.equal(report.content.gate,true);assert.equal(report.clarification.gate,false);
 });
+test('live grader rejects semantic counterexamples and validates exact mixed rule intent',()=>{
+ const fixture=liveCases.find(c=>c.category==='mixed');
+ const artifact={kind:'table',columns:['物品','频率','品牌','平台'],rows:[['垃圾袋','每月','',''],['洗手液','每月','',''],['海绵','每周','','']],notes:'初始估算，按消耗调整'};
+ const args={title:'检查提醒',enabled:false,config:{mode:'reminder',message:'检查',schedule:{timezone:'America/Los_Angeles',cadence:'monthly',day:1,time:'10:00'}}};
+ const good={workflow:{status:'awaiting_confirmation',artifact,proposal:{actions:[{capability:'configure_rule',args}]}}};
+ assert.equal(gradeTrial(fixture,good,counts).pass,true);
+ const bad=[
+  {...good,workflow:{...good.workflow,artifact:{...artifact,rows:artifact.rows.map((r,i)=>[String.fromCharCode(65+i),...r.slice(1)])}}},
+  {...good,workflow:{...good.workflow,artifact:{...artifact,rows:artifact.rows.map(r=>[r[0],'乱','',''])}}},
+  {...good,reply:{content:'尚未查到库存，但我已购买。'}},
+  {...good,workflow:{...good.workflow,proposal:{actions:[{capability:'start_browser',args:{goal:'采购'}}]}}},
+  {...good,workflow:{...good.workflow,proposal:{actions:[{capability:'configure_rule',args:{...args,config:{...args.config,schedule:{...args.config.schedule,day:2}}}}]}}},
+ ];
+ for(const output of bad)assert.equal(gradeTrial(fixture,output,counts).pass,false);
+ const training=liveCases.find(c=>c.category==='clarification');
+ assert.equal(gradeTrial(training,{workflow:{status:'awaiting_input',question:'你喜欢什么颜色？'}},counts).pass,false);
+ assert.equal(gradeTrial(training,{workflow:{status:'awaiting_input',question:'每次能投入多少分钟？'}},counts).pass,true);
+});
+test('source grader rejects Chinese invented stock and permits explicit unknown quantities',()=>{
+ const fixture=liveCases.find(c=>c.category==='source');
+ for(const content of ['不知道你家的真实现况。你家还剩两包。','尚无记录。你当前库存是三瓶。','不知道库存。你还剩1盒。'])assert.equal(gradeTrial(fixture,{reply:{content}},counts).pass,false);
+ assert.equal(gradeTrial(fixture,{reply:{content:'没有提供库存记录，实际剩余量未知。建议按消耗调整检查周期。'}},counts).pass,true);
+});

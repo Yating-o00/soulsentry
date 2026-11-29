@@ -1,4 +1,4 @@
-import AssistantResult from "./AssistantResult";
+import AssistantResult,{InventoryEntry} from "./AssistantResult";
 // 心栈小助手（Web 端）：右下角机器人入口 + 持续对话面板
 // - 对话历史走 /api/companion（老后端自动降级 /api/chat，仅当次有效）
 // - 两类提案，用户确认后才落库：
@@ -1993,6 +1993,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             </div>
           )}
 
+          <InventoryEntry/>
           <div className="flex items-end gap-1.5">
             <div className="flex shrink-0 items-center gap-0.5 pb-0.5">
               <button

@@ -503,7 +503,7 @@ test('inventory conditions reference a real account-owned manual record with ser
  const saved=await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:2,threshold:3}]});
  assert.equal(saved.status,201);const inventory=saved.data.inventory;assert.ok(inventory.observedAt);
  answers.push({data:{type:'call',tool:'automation_options',args:{}}});
- answers.push({data:({observations})=>{assert.ok(observations[0].result.data.some(item=>item.id===inventory.id));return {type:'propose',tool:'configure_rule',args:{title:'按录入库存检查',enabled:true,config:{mode:'inventory_check',message:'检查补货',inventoryId:inventory.id,schedule:{timezone:'UTC',cadence:'daily',time:'10:00'}}},evidenceIds:['obs-1']};}});
+ answers.push({data:({observations})=>{assert.ok(observations[0].result.data.some(item=>item.id===inventory.id));return {type:'propose',tool:'configure_rule',args:{title:'按录入库存检查',enabled:true,config:{mode:'inventory_check',itemNames:['抽纸'],message:'检查补货',inventoryId:inventory.id,schedule:{timezone:'UTC',cadence:'daily',time:'10:00'}}},evidenceIds:['obs-1']};}});
  const result=await main('按刚录入的库存每天检查一次');assert.equal(result.data.workflow.status,'awaiting_confirmation');
 });
 
@@ -579,11 +579,209 @@ test('missing account source can preserve a useful partial template while asking
 test('fresh recorded inventory can be quiet; stale source requests refresh instead of inventing availability',async()=>{
  for(const [remaining,observedAt,expected] of [[8,'2026-11-17T00:00:00Z','quiet'],[2,'2026-11-15T00:00:00Z','refresh']]){
   const inventory=await db.assistantInventory.create({data:{id:randomUUID(),userId:user.id,observedAt:new Date(observedAt),items:[{name:'抽纸',remaining,threshold:3}]}});
-  const rule=await ruleFor();await db.assistantRule.update({where:{id:rule.id},data:{config:{mode:'inventory_check',inventoryId:inventory.id,message:'检查补货',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}}});
+  const rule=await ruleFor();await db.assistantRule.update({where:{id:rule.id},data:{config:{mode:'inventory_check',itemNames:['抽纸'],inventoryId:inventory.id,message:'检查补货',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}}});
   await worker('2026-11-17T00:00:00Z');
   const event=await db.assistantEvent.findFirst({where:{ruleId:rule.id}});
   assert.equal(event.status,'completed');assert.equal(event.result.delivery,expected==='quiet'?'quiet':'queued');
  }
  const messages=await db.companionMessage.findMany({where:{userId:user.id,kind:'proactive'}});
  assert.equal(messages.length,1);assert.ok(messages[0].content.includes('库存记录已过期'));
+});
+
+test('mixed proposal artifacts cannot claim completed business actions before confirmation',async()=>{
+ answers.push({data:{type:'propose',tool:'create_record',artifact:{...table,notes:'已下单'},args:{kind:'task',title:'检查库存'},evidenceIds:[]}});
+ const result=await main('先给表格再准备提醒，但不要执行');
+ assert.equal(result.data.workflow.code,'UNVERIFIED_CLAIM');
+ assert.equal(await db.task.count({where:{userId:user.id}}),0);
+});
+
+test('updating recorded inventory preserves its stable source ID and existing rule references',async()=>{
+ const first=await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:0,threshold:1},{name:'洗手液',remaining:3,threshold:1}]});
+ const source=first.data.inventory;
+ const rule=await ruleFor();await db.assistantRule.update({where:{id:rule.id},data:{config:{mode:'inventory_check',itemNames:['抽纸'],inventoryId:source.id,message:'检查',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}}});
+ const next=await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:5,threshold:1}]});
+ assert.equal(next.data.inventory.id,source.id);
+ const current=await db.assistantInventory.findUnique({where:{id:source.id}});
+ assert.equal(current.items.find(item=>item.name==='抽纸').remaining,5);
+ assert.equal(current.items.find(item=>item.name==='洗手液').remaining,3);
+ assert.equal((await db.assistantRule.findUnique({where:{id:rule.id}})).config.inventoryId,source.id);
+});
+
+test('completed record queries can continue without an artifact',async()=>{
+ const task=await db.task.create({data:{userId:user.id,title:'继续查询目标'}});
+ answers.push({data:{type:'call',tool:'find_tasks',args:{id:task.id}}});
+ answers.push({data:({observations})=>({type:'finish',kind:'grounded',reply:'找到记录',facts:[{id:task.id,title:observations[0].result.data[0].title}],evidenceIds:['obs-1']})});
+ const first=await main('查找继续查询目标'),w=first.data.workflow;
+ assert.equal(w.status,'completed');assert.equal(w.artifact,undefined);
+ answers.push({data:{type:'finish',kind:'content',reply:'后续说明',artifact:{kind:'document',title:'后续说明',body:'可以继续细化这条记录。'}}});
+ const next=await main('解释这条记录的下一步',{task_id:w.taskId,expected_revision:w.revision});
+ assert.equal(next.data.workflow.status,'completed');assert.equal(next.data.workflow.artifact.title,'后续说明');
+});
+
+test('child and collaborative task status permissions retain parent progress and readable previews',async()=>{
+ const parent=await db.task.create({data:{userId:other.id,title:'协作根约定'}});
+ const child=await db.task.create({data:{userId:other.id,parentTaskId:parent.id,title:'协作子约定'}});
+ const second=await db.task.create({data:{userId:user.id,title:'本人子约定',parentTaskId:parent.id}});
+ await db.taskMember.create({data:{taskId:parent.id,userId:user.id}});
+ const {ownedTaskCapabilities}=await import('../../src/services/agentHarness/taskCapabilities.js');
+ const [read,write]=ownedTaskCapabilities(db);
+ const records=await read.execute({query:'子约定'},{actorId:user.id});
+ assert.ok(records.some(r=>r.id===child.id));assert.ok(records.some(r=>r.id===second.id));
+ for(const id of [child.id,second.id]){
+  const record=records.find(r=>r.id===id),args={id,version:record.version,status:'DONE'};
+  assert.ok(write.prepare(args,{evidence:[record]}).summary.includes('改为已完成'));
+  await write.execute(args,{actorId:user.id,operationId:randomUUID()});
+ }
+ assert.equal((await db.task.findUnique({where:{id:parent.id}})).progress,100);
+ const outsider=await db.user.create({data:{}});
+ assert.equal((await read.execute({id:child.id},{actorId:outsider.id})).length,0);
+ await assert.rejects(write.execute({id:child.id,version:records[0].version,status:'TODO'},{actorId:outsider.id,operationId:randomUUID()}),e=>e.code==='forbidden');
+});
+
+test('non-Shanghai schedule preview and saved commitments use the authenticated local zone',async()=>{
+ await db.userPreference.upsert({where:{userId:user.id},create:{userId:user.id,timezone:'America/Los_Angeles'},update:{timezone:'America/Los_Angeles'}});
+ answers.push({data:{type:'call',tool:'schedule_draft',args:{goal:'单词复习',horizon_days:7,daily_minutes:20}}});
+ answers.push({data:{parent:{title:'本地日程',description:'每周三次'},patterns:[{plan_group:'复习',session_type:'session',applies_to:'周一,周三,周六',start_time:'10:00',duration_minutes:20,title:'词卡自测',description:'复习20个单词'}]}});
+ answers.push({data:({observations})=>{const item=observations[0].result.data[0];assert.equal(item.constraints.startDate,'2026-11-15');return {type:'propose',tool:'confirm_schedule',args:{id:item.id,version:item.version},evidenceIds:['obs-1']};}});
+ const first=await main('规划单词复习，每周三次，每次20分钟'),w=first.data.workflow;
+ assert.equal(w.status,'awaiting_confirmation');assert.ok(w.proposal.preview.markdown.includes('America/Los_Angeles'));
+ const done=await main('确认日程',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}});
+ assert.equal(done.data.workflow.status,'completed');
+ const children=await db.task.findMany({where:{userId:user.id,parentTaskId:{not:null}},orderBy:{reminderTime:'asc'}});
+ assert.deepEqual(children.map(t=>t.reminderTime.toISOString()),['2026-11-16T18:00:00.000Z','2026-11-18T18:00:00.000Z','2026-11-21T18:00:00.000Z']);
+});
+
+test('request completion between lookup and lease reclaim replays cache without another handler call',async()=>{
+ const {withAssistantReplay,stableHash}=await import('../../src/services/assistantReplay.js');
+ const {PrismaClient}=await import('@prisma/client'),second=new PrismaClient();
+ const body={request_id:randomUUID(),content:'并发请求'},request={user:{id:user.id},body,method:'POST',originalUrl:'/test'};
+ const id=stableHash([user.id,body.request_id]),response={result:'first owner completed'};
+ await db.assistantRequest.create({data:{id,userId:user.id,payloadHash:stableHash(['POST','/test',body]),leaseUntil:new Date('2020-01-01'),leaseToken:'old'}});
+ let invoked=0,status,actual;
+ const proxy={assistantRequest:{...db.assistantRequest,findUnique:args=>db.assistantRequest.findUnique(args),updateMany:async args=>{
+  await second.assistantRequest.update({where:{id},data:{response,statusCode:200,leaseUntil:null,leaseToken:null}});
+  return db.assistantRequest.updateMany(args);
+ }}};
+ try{
+  await withAssistantReplay(proxy,async()=>{invoked++;},()=>true)(request,{status(value){status=value;return this;},json(value){actual=value;return this;}});
+  assert.equal(invoked,0);assert.equal(status,200);assert.deepEqual(actual,response);
+ }finally{await second.$disconnect();}
+});
+
+test('worker can stop enqueue and claim independently while draining already committed deliveries',async()=>{
+ const {tickAutomations}=await import('../../src/services/assistantAutomation/worker.js');
+ const first=await ruleFor(),stamp=new Date('2026-11-17T00:00:00Z');
+ await tickAutomations(db,{now:stamp,claim:false,deliver:false});
+ assert.equal((await db.assistantEvent.findFirst({where:{ruleId:first.id}})).status,'pending');
+ const second=await ruleFor();
+ await tickAutomations(db,{now:stamp,enqueue:false,deliver:false});
+ assert.equal(await db.assistantEvent.count({where:{ruleId:second.id}}),0);
+ assert.equal(await db.assistantDelivery.count({where:{userId:user.id,deliveredAt:null}}),1);
+ await tickAutomations(db,{now:stamp,enqueue:false,claim:false});
+ assert.equal(await db.companionMessage.count({where:{userId:user.id,kind:'proactive'}}),1);
+ assert.equal(await db.assistantEvent.count({where:{ruleId:second.id}}),0);
+});
+
+test('expired inventory source recovers in the same rule only after every old item is refreshed',async()=>{
+ const source=await db.assistantInventory.create({data:{id:randomUUID(),userId:user.id,observedAt:new Date('2026-11-14T00:00:00Z'),items:[{name:'抽纸',remaining:0,threshold:1},{name:'洗手液',remaining:0,threshold:1}]}});
+ const rule=await ruleFor();await db.assistantRule.update({where:{id:rule.id},data:{config:{mode:'inventory_check',itemNames:['抽纸','洗手液'],inventoryId:source.id,message:'补货',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}}});
+ try{
+  mock.timers.reset();mock.timers.enable({apis:['Date'],now:new Date('2026-11-17T00:00:00Z')});
+  await worker('2026-11-17T00:00:00Z');
+  for(const [items,stamp] of [[[{name:'抽纸',remaining:5,threshold:1}],'2026-11-17T00:01:00Z'],[[{name:'洗手液',remaining:5,threshold:1}],'2026-11-17T00:02:00Z']]){
+   const saved=await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items});assert.equal(saved.data.inventory.id,source.id);
+   await db.assistantRule.update({where:{id:rule.id},data:{nextAt:new Date(stamp)}});await worker(stamp);
+  }
+  const events=await db.assistantEvent.findMany({where:{ruleId:rule.id},orderBy:{occurrence:'asc'}});
+  assert.deepEqual(events.map(e=>e.result.delivery),['queued','queued','quiet']);
+ }finally{mock.timers.reset();mock.timers.enable({apis:['Date'],now});}
+});
+
+test('a browser launch interruption after queue persistence never verifies as started',async()=>{
+ await db.user.update({where:{id:user.id},data:{aiCredits:100,email:`queue-${user.id}@example.invalid`}});
+ const {startStandaloneBrowserExecution}=await import('../../src/services/autoAutomation.js');
+ const {browserCapabilities}=await import('../../src/services/agentHarness/browserCapability.js');
+ const operationId=randomUUID();
+ await assert.rejects(startStandaloneBrowserExecution({goal:'打开页面查看信息',userId:user.id,prisma:db,operationId,launch:()=>{throw new Error('simulated process interruption');}}));
+ const receipt=await browserCapabilities(db)[0].verify({},{actorId:user.id,operationId});
+ assert.equal(receipt.status,'queued');assert.equal(receipt.executionStatus,'pending');
+ const {presentOutcome}=await import('../../src/services/generalAssistant.js');
+ assert.ok(presentOutcome({status:'completed',receipt}).includes('尚未核实启动'));
+ assert.equal(await db.taskExecution.count({where:{userId:user.id}}),1);
+});
+
+test('an interrupted buddy call is not retried with uncertain upstream cost or business effects',async()=>{
+ await db.userPreference.create({data:{userId:user.id,metadata:{_extraFields:{buddy_profiles:{reading:{status:'active'}}}}}});
+ const body={content:'继续刚才的读书对话',buddy_id:'reading',request_id:randomUUID()};
+ const {stableHash}=await import('../../src/services/assistantReplay.js');
+ await db.assistantRequest.create({data:{id:stableHash([user.id,body.request_id]),userId:user.id,payloadHash:stableHash(['POST',sendPath,body]),leaseUntil:new Date('2020-01-01'),outcome:{kind:'buddy_started'}}});
+ const replay=await post(sendPath,body);
+ assert.equal(replay.status,409);assert.equal(replay.data.error,'UPSTREAM_RESULT_UNKNOWN');assert.equal(calls.length,0);
+ assert.equal(await db.task.count({where:{userId:user.id}}),0);
+});
+
+test('a stock rule retains its confirmed item scope and stale items cannot hide a fresh shortage',async()=>{
+ const source=await db.assistantInventory.create({data:{id:randomUUID(),userId:user.id,observedAt:now,items:[{name:'牙膏',remaining:0,threshold:1,observedAt:'2026-11-17T00:00:00Z'},{name:'洗衣液',remaining:0,threshold:1,observedAt:'2026-11-14T00:00:00Z'},{name:'洗手液',remaining:0,threshold:1,observedAt:'2026-11-14T00:00:00Z'}]}});
+ const rule=await ruleFor();await db.assistantRule.update({where:{id:rule.id},data:{config:{mode:'inventory_check',inventoryId:source.id,itemNames:['牙膏','洗衣液'],message:'补货检查',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}}});
+ await worker('2026-11-17T00:00:00Z');
+ const message=await db.companionMessage.findFirst({where:{userId:user.id,kind:'proactive'}});
+ assert.ok(message.content.includes('牙膏（记录库存 0）'));assert.ok(message.content.includes('过期或缺失（洗衣液）'));
+ assert.ok(!message.content.includes('洗手液'));
+});
+
+test('a collaborative member can preview record changes but revocation blocks confirmation',async()=>{
+ const parent=await db.task.create({data:{userId:other.id,title:'共享计划'}});
+ const child=await db.task.create({data:{userId:other.id,title:'共享日期记录',parentTaskId:parent.id}});
+ const member=await db.taskMember.create({data:{taskId:parent.id,userId:user.id}});
+ answers.push({data:{type:'call',tool:'find_records',args:{kind:'task',query:'共享日期记录'}}});
+ answers.push({data:({observations})=>({type:'propose',tool:'update_record',args:{kind:'task',id:child.id,version:observations[0].result.data[0].version,changes:{reminderAt:'2026-11-18T10:00:00Z',priority:'high'}},evidenceIds:['obs-1']})});
+ const first=await main('将共享日期记录改到18日10点并设为高优先级'),w=first.data.workflow;
+ assert.equal(w.status,'awaiting_confirmation');assert.ok(w.proposal.preview.summary.includes('2026-11-18T10:00:00Z'));
+ await db.taskMember.delete({where:{id:member.id}});
+ const denied=await main('确认',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}});
+ assert.equal(denied.data.workflow.code,'forbidden');assert.equal((await db.task.findUnique({where:{id:child.id}})).reminderTime,null);
+});
+
+for(const mode of ['model','fallback'])test(`legacy browser ${mode} branch reports a queued execution after rollout is disabled`,async()=>{
+ process.env.GENERAL_ASSISTANT_ENABLED='0';
+ await db.user.update({where:{id:user.id},data:{email:`legacy-${user.id}@example.invalid`,aiCredits:100}});
+ // Stop at the existing executor's first read: preserve a real queued row,
+ // while this message-contract test cannot launch an external browser.
+ const savedFindFirst=db.taskExecution.findFirst;db.taskExecution.findFirst=async()=>null;
+ try{
+  answers.push(mode==='model'?{data:{reply:'帮你打开网页',agent_goal:'打开 https://example.invalid 查最新信息',extracted:null}}:{status:503});
+  const result=await main('现在打开 https://example.invalid 网页查询最新信息');
+  assert.ok(result.data.agent?.executionId);assert.equal(result.data.agent.status,'queued');
+  assert.ok(result.data.reply.content.includes('已排队'));assert.ok(!result.data.reply.content.includes('undefined'));
+  assert.equal(await db.taskExecution.count({where:{userId:user.id}}),1);
+ }finally{db.taskExecution.findFirst=savedFindFirst;process.env.GENERAL_ASSISTANT_ENABLED='1';}
+});
+
+test('new content requests still deliver a full framework after capability rollout rollback',async()=>{
+ process.env.GENERAL_ASSISTANT_ENABLED='0';
+ try{
+  answers.push({data:{reply:'补货框架',artifact:table,agent_goal:null,extracted:null}});
+  const result=await main(original);
+  assert.deepEqual(gradeReplenishment(result.data),[]);assert.equal(result.data.extracted,null);
+  assert.equal(await db.task.count({where:{userId:user.id}}),0);assert.equal(await db.taskExecution.count({where:{userId:user.id}}),0);
+ }finally{process.env.GENERAL_ASSISTANT_ENABLED='1';}
+});
+
+test('schedule repair usage includes the failed draft and successful repair independently',async()=>{
+ const reports=[];
+ const {planCommitmentWithKimi}=await import('../../src/services/planCommitment.js');
+ let attempts=0;
+ const plan=await planCommitmentWithKimi({goal:'词汇复习',horizonDays:7,dailyMinutes:20,now,constraints:{startDate:'2026-11-16',horizonDays:7,sessionsPerWeek:3,sessionMinutes:20,checkWindows:true,timezone:'Asia/Shanghai'},onModelUsage:report=>reports.push(report),invoke:async()=>{
+  attempts++;return {model:'synthetic-model',usage:{prompt_tokens:10,completion_tokens:attempts,total_tokens:10+attempts},data:{parent:{title:'复习'},patterns:[{session_type:'session',applies_to:attempts===1?'周一':'周一,周三,周六',start_time:'10:00',duration_minutes:20,title:'词汇',description:'20个词'}]}};
+ }});
+ assert.equal(attempts,2);assert.equal(reports.length,2);assert.equal(plan.usage.prompt_tokens,20);assert.equal(plan.usage.completion_tokens,3);assert.equal(plan.usage.total_tokens,23);
+});
+
+test('diagnostic metadata is copied from authenticated request context and excludes private text from logs',async()=>{
+ answers.push({data:{type:'ask',question:'私密问题正文',reasonCode:'MISSING_CAPABILITY_INPUT',field:'daily_minutes',blockingAction:'schedule_draft',contract:{goal:'私密目标',deliverables:[{kind:'schedule',description:'私密日程'}],requirements:[{description:'私密偏好',strength:'hard',source:'current_user'}]}}});
+ const result=await main('私密请求正文'),w=result.data.workflow;
+ assert.equal(w.diagnostics.requestId,result.requestId);assert.equal(w.clarification.field,'daily_minutes');
+ const {summarizeAssistantRun}=await import('../../src/services/assistantDiagnostics.js');
+ const summary=JSON.stringify(summarizeAssistantRun(w));assert.ok(!summary.includes('私密'));
+ assert.ok(summary.includes('MISSING_CAPABILITY_INPUT'));assert.ok(summary.includes('current_user'));
 });

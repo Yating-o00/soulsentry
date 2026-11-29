@@ -25,12 +25,17 @@ export async function runRuleOccurrence(db,{id,leaseToken},now=new Date()) {
     let content=config.message;
     if(config.mode==='inventory_check'){
       const inventory=await tx.assistantInventory.findFirst({where:{id:config.inventoryId,userId:event.userId}});
-      const stale=!inventory || +now-+inventory.observedAt>86400000 || +inventory.observedAt>+now;
-      if(stale) content=`${rule.title}：库存记录已过期，请更新库存后再判断是否补货。`;
-      else {
-        const low=inventory.items.filter(item=>item.remaining<=item.threshold);
-        content=low.length?`${config.message}\n需检查：${low.map(item=>`${item.name}（记录库存 ${item.remaining}）`).join('；')}`:null;
-      }
+      const selected=config.itemNames.map(name=>({name,item:inventory?.items.find(item=>item.name.toLowerCase()===name.toLowerCase())}));
+      const stale=selected.filter(({item})=>{
+        const observed=item?Date.parse(item.observedAt??inventory.observedAt.toISOString()):NaN;
+        return !Number.isFinite(observed)||+now-observed>86400000||observed>+now;
+      });
+      const staleNames=new Set(stale.map(({name})=>name));
+      const low=selected.filter(({name,item})=>!staleNames.has(name)&&item.remaining<=item.threshold).map(({item})=>item);
+      const notices=[];
+      if(low.length)notices.push(`${config.message}\n需检查：${low.map(item=>`${item.name}（记录库存 ${item.remaining}）`).join('；')}`);
+      if(stale.length)notices.push(`${rule.title}：库存记录已过期或缺失（${stale.map(({name})=>name).join('、')}），请更新这些物品后再判断是否补货。`);
+      content=notices.length?notices.join('\n'):null;
     }
     if(content) await tx.assistantDelivery.upsert({where:{id:operationId},create:{id:operationId,userId:event.userId,eventId:id,content},update:{}});
     const result={operationId,ruleId:rule.id,ruleVersion:rule.version,delivery:content?'queued':'quiet'};
@@ -52,10 +57,10 @@ export async function deliverOutbox(db,now=new Date()) {
   });
 }
 
-export async function tickAutomations(db,{now=new Date(),run,hooks={}}={}) {
-  await enqueueDue(db,now);await hooks.afterEnqueue?.();
+export async function tickAutomations(db,{now=new Date(),run,hooks={},enqueue=true,claim=true,deliver=true}={}) {
+  if(enqueue)await enqueueDue(db,now);await hooks.afterEnqueue?.();
   const events=await db.assistantEvent.findMany({where:{OR:[{status:'pending'},{status:'processing',leaseUntil:{lte:now}}]},take:50,orderBy:{createdAt:'asc'}});
-  for(const event of events){
+  for(const event of claim?events:[]){
     const leaseToken=randomUUID();
     const claimed=await db.assistantEvent.updateMany({where:{id:event.id,OR:[{status:'pending'},{status:'processing',leaseUntil:{lte:now}}]},data:{status:'processing',leaseToken,leaseUntil:new Date(+now+60000)}});
     if(!claimed.count)continue;
@@ -64,5 +69,5 @@ export async function tickAutomations(db,{now=new Date(),run,hooks={}}={}) {
     await hooks.afterEffect?.(event);
   }
   await hooks.beforeDelivery?.();
-  await deliverOutbox(db,now);await hooks.afterDelivered?.();
+  if(deliver)await deliverOutbox(db,now);await hooks.afterDelivered?.();
 }

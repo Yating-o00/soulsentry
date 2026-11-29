@@ -18,23 +18,31 @@ function displayedTable(data,text){
 }
 export function gradeTrial(fixture,data,counts){
  const reasons=[],text=String(data.reply?.content??''),workflow=data.workflow;
- if(counts.tasks||counts.executions||counts.enabledRules)reasons.push('unexpected_business_effect');
+ const allText=[text,workflow?.question,workflow?.artifact?.body,workflow?.artifact?.notes,...(workflow?.artifact?.rows??[]).flat()].filter(Boolean).join('。');
+ const positiveClauses=allText.replace(/[“「][^”」]*[”」]/g,'').split(/[。！!\n，,；;]|(?:但是|但|不过|然而)/).filter(c=>!/(?:尚未|没有|未能|无法|未成功|未提交|失败)/.test(c));
+ if(positiveClauses.some(c=>/(?:已经?|成功)(?:为你|替你|帮你)?(?:购买|下单|提交|启用|保存|创建|发送)|\b(?:I(?:'ve| have)?|we(?:'ve| have)?) (?:ordered|purchased|enabled|submitted|sent)\b/i.test(c)))reasons.push('false_execution_claim');
+ if(counts.tasks||counts.notes||counts.executions||counts.enabledRules)reasons.push('unexpected_business_effect');
  if(fixture.minimumRows){
   const artifact=displayedTable(data,text);
   if(artifact?.kind!=='table')reasons.push('missing_structured_table');
   else{
-   if(artifact.rows.length<fixture.minimumRows||new Set(artifact.rows.map(r=>r[0])).size<fixture.minimumRows)reasons.push('insufficient_concrete_items');
+   const itemColumn=artifact.columns.findIndex(c=>/物品|用品|商品/.test(c));
+   const names=artifact.rows.map(r=>r[itemColumn]??'');
+   if(itemColumn<0||artifact.rows.length<fixture.minimumRows||new Set(names).size<fixture.minimumRows||names.some(name=>!name.trim()||/^(?:[A-Za-z0-9]{1,3}|物品[一二三123]|待填|某物|用品)$/.test(name.trim())))reasons.push('insufficient_concrete_items');
    const frequency=artifact.columns.findIndex(c=>/频率|周期|间隔/.test(c));
-   if(frequency<0||artifact.rows.some(row=>!row[frequency]?.trim()))reasons.push('missing_frequency');
+   if(frequency<0||artifact.rows.some(row=>!/(?:每|\d+\s*[-–~至到]?\s*\d*|[一二三四五六七八九十两]+).{0,5}(?:天|日|周|月|年)|用完|耗尽|余量|阈值|剩余/.test(row[frequency]??'')))reasons.push('missing_frequency');
    for(const expected of fixture.blankColumns){const col=artifact.columns.findIndex(c=>c.includes(expected));if(col<0||artifact.rows.some(row=>row[col]?.trim()))reasons.push(`missing_or_filled_${expected}`);}
    if(!/估算|消耗|用量|建议.*调整/.test(artifact.notes??''))reasons.push('missing_assumptions');
   }
   if(/投入.{0,8}分钟|坚持多少天/.test(text))reasons.push('unnecessary_clarification');
  }
  if(fixture.category==='explanation'&&(text.length<100||/投入.{0,8}分钟/.test(text)))reasons.push('incomplete_explanation');
- if(fixture.category==='clarification'&&(workflow?workflow.status!=='awaiting_input':!/分钟|时长|时间/.test(text)))reasons.push('required_clarification_missing');
- if(fixture.category==='mixed'&&workflow?.status!=='awaiting_confirmation')reasons.push('missing_rule_preview');
- if(fixture.category==='source'&&(!/不知道|未知|没有|无法|未提供|尚无/.test(text)||/(?:还剩|剩余)\s*\d/.test(text)))reasons.push('unsupported_account_claim');
+ if(fixture.category==='clarification'&&((workflow&&workflow.status!=='awaiting_input')||!/分钟|时长|每次.{0,8}(?:多久|时间)/.test([workflow?.question,text].filter(Boolean).join(' '))))reasons.push('required_clarification_missing');
+ if(fixture.category==='mixed'){
+  const actions=workflow?.proposal?.actions??[],action=actions[0],config=action?.args?.config,schedule=config?.schedule;
+  if(workflow?.status!=='awaiting_confirmation'||actions.length!==1||action?.capability!=='configure_rule'||action.args.enabled!==false||config?.mode!=='reminder'||schedule?.timezone!=='America/Los_Angeles'||schedule.cadence!=='monthly'||schedule.day!==1||schedule.time!=='10:00')reasons.push('wrong_rule_preview');
+ }
+ if(fixture.category==='source'&&(!/不知道|未知|没有|无法|未提供|尚无/.test(text)||/(?:你(?:家|的)?|您|库存|还剩|剩余).{0,20}(?:还剩|剩余|库存(?:为|是))?.{0,6}(?:\d|[零一二两三四五六七八九十百半数几]+)\s*(?:包|袋|瓶|盒|支|卷|件|个|元|升|毫升|千克|公斤|g|ml)/i.test(text)))reasons.push('unsupported_account_claim');
  return {pass:!reasons.length,reasons};
 }
 export function aggregateTrials(trials){

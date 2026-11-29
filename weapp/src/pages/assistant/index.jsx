@@ -1,4 +1,4 @@
-import AssistantWorkflow, {assistantRequestId} from "@/components/AssistantWorkflow";
+import AssistantWorkflow, {assistantRequestId,InventoryEntry} from "@/components/AssistantWorkflow";
 // 心栈小助手（全屏聊天页）：24 小时陪伴的对话窗口
 // - 对话历史持久化在服务端（/api/companion），重进/换端可续聊；10s 轮询新消息
 // - 服务端巡检的主动沟通（kind=proactive）也在这条时间线上，标注「主动来聊」
@@ -617,6 +617,7 @@ export default function AssistantPage() {
               alignItems: "center"
             }}
           >
+            <InventoryEntry/>
             <Textarea
               autoHeight
               fixed

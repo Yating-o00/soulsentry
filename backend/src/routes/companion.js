@@ -1,3 +1,4 @@
+import {logAssistantRun} from '../services/assistantDiagnostics.js';
 import { readAttachmentText } from "../services/readAttachment.js";
 import { withAssistantReplay, requestTaskId, assertRequestLease } from "../services/assistantReplay.js";
 import { assistantEnabled, createGeneralAssistant, presentOutcome } from "../services/generalAssistant.js";
@@ -179,6 +180,11 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(with
     routedBuddyId = await timeLatencyStage("context", () => resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id, attachments), "buddy_routing");
   }
   if (routedBuddyId) {
+    if(req.assistantReplayOutcome?.kind==='buddy_started')return res.status(409).json({error:'UPSTREAM_RESULT_UNKNOWN',message:'上次搭子调用的结果尚未核实，未再次调用或扣费。请检查会话和业务记录后，明确发起新的请求。'});
+    if(req.assistantRequestId)await prisma.$transaction(async tx=>{
+      await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
+      await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{outcome:{kind:'buddy_started'}}});
+    });
     markConversationLatency({ path: "buddy" });
     if (!activeBuddySession && pendingSession?.kind) {
       const lastBuddyId = lastAssistant?.meta?.buddy_id || lastAssistant?.meta?.buddy?.id;
@@ -296,11 +302,13 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(with
         Promise.all(attachments.map(async att=>({name:att.name,text:await readAttachmentText(att)}))),
       ]);
       const preference=await prisma.userPreference.findUnique({where:{userId:req.user.id}});
-      const run = createGeneralAssistant({db:prisma,context:{currentTime:new Date().toISOString(),timezone:preference?.timezone??"Asia/Shanghai",requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken,actorId:req.user.id,history:messages,documents,memories:{profile:memoryContext.profile,retrieved}}});
-      const outcome = req.assistantReplayOutcome ?? await run({actorId:req.user.id,newTaskId:req.assistantRequestId ? requestTaskId(req.assistantRequestId) : undefined,
+      const run = createGeneralAssistant({db:prisma,context:{diagnostics:{requestId:getAiContext()?.requestId??req.body?.request_id??null,deploymentId:process.env.DEPLOYMENT_ID??"unknown",commitSha:process.env.COMMIT_SHA??"unknown"},currentTime:new Date().toISOString(),timezone:preference?.timezone??"Asia/Shanghai",requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken,actorId:req.user.id,history:messages,documents,memories:{profile:memoryContext.profile,retrieved}}});
+      const rawOutcome = req.assistantReplayOutcome ?? await run({actorId:req.user.id,newTaskId:req.assistantRequestId ? requestTaskId(req.assistantRequestId) : undefined,
         type:payload.data.confirmation ? "confirm" : payload.data.task_id ? "reply" : "message",
         text:content,taskId:payload.data.task_id,artifactId:payload.data.artifact_id,expectedRevision:payload.data.expected_revision,proposal:payload.data.confirmation});
-      const agent=outcome.receipt?.status==="started"?{executionId:outcome.receipt.executionId,status:"running"}:null;
+      const outcome=rawOutcome;
+      logAssistantRun(outcome);
+      const agent=["queued","started"].includes(outcome.receipt?.status)?{executionId:outcome.receipt.executionId,status:outcome.receipt.status==="queued"?"queued":"running"}:null;
       const assistantData={userId:req.user.id,role:"assistant",content:presentOutcome(outcome),kind:"chat",meta:{ai:aiTrace(),workflow:outcome}};
       const assistantMsg = await persistAssistantResponse(req,userMsg,assistantData,{workflow:outcome,businessSuccess:["completed","awaiting_input","awaiting_confirmation"].includes(outcome.status),extracted:null,agent,actions:null});
       markConversationLatency({outcome:({awaiting_input:"clarification",completed:"reply",awaiting_confirmation:"proposal",blocked:"blocked",unverified:"unverified"})[outcome.status]??"error"});

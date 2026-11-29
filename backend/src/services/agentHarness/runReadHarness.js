@@ -11,7 +11,7 @@ const RUN_TIMEOUT_MS = 60_000;
 const id = z.string().min(1).max(128);
 const decisionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("call"), tool: id, args: z.record(z.unknown()) }),
-  z.object({ type: z.literal("ask"), question: z.string().trim().min(1).max(3000), choices: z.array(id).max(20).optional() }),
+  z.object({ type: z.literal("ask"), question: z.string().trim().min(1).max(3000), choices: z.array(id).max(20).optional(),reasonCode:z.enum(["NECESSARY_INPUT","MISSING_CAPABILITY_INPUT","MISSING_SOURCE","AMBIGUOUS_TARGET","CONFLICTING_REQUIREMENTS"]).default("NECESSARY_INPUT"),field:z.string().regex(/^[a-zA-Z_]{1,64}$/).optional(),blockingAction:id.optional() }),
   z.object({ type: z.literal("propose"), artifact:z.unknown().optional(), tool: id, args: z.record(z.unknown()), evidenceIds: z.array(id).max(MAX_STEPS).default([]) }),
   z.object({
     type: z.literal("finish"), reply: z.string().trim().min(1).max(100000),
@@ -125,8 +125,8 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
 
     if (decision.type === "ask") {
       if (!timeLatencyStage("validation", () => groundedChoices(decision.choices, observations), "evidence", Boolean)) return blocked("MISSING_EVIDENCE");
-      trace.push({ step, type: "ask" });
-      return outcome("awaiting_input", { question: decision.question, choices: decision.choices });
+      trace.push({ step, type: "ask",reasonCode:decision.reasonCode,field:decision.field,tool:decision.blockingAction });
+      return outcome("awaiting_input", { question: decision.question, choices: decision.choices,clarification:{reasonCode:decision.reasonCode,field:decision.field,blockingAction:decision.blockingAction} });
     }
     if (decision.type === "finish") {
       if (!allowContent && !decision.evidenceIds.length) return blocked("INVALID_DECISION");
@@ -142,7 +142,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
         }
         catch { return blocked("INVALID_ARTIFACT"); }
         if(hasUnverifiedClaims(artifact))return blocked("UNVERIFIED_CLAIM");
-        trace.push({step,type:"finish",kind:"content"});
+        trace.push({step,type:"finish",kind:"content",checker:"artifact_structure_and_unverified_claims"});
         return outcome(decision.partial && decision.question ? "awaiting_input" : "completed",{...(decision.partial&&decision.question?{question:decision.question,partial:true}:{}),kind:"content",artifact,disposition:decision.disposition ?? ((decision.edits||decision.appendRows)?"edit":"new"),reply:renderArtifact(artifact),evidenceIds:[]});
       }
       if (!decision.evidenceIds.length || (allowContent && !decision.facts?.length)) return blocked("MISSING_EVIDENCE");
@@ -179,6 +179,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
           trace.push({ step, type: "propose", tool, evidenceIds: decision.evidenceIds });
           let artifact;
           if(allowContent && decision.artifact){try{artifact=normalizeArtifact(decision.artifact);}catch{return blocked("INVALID_ARTIFACT");}}
+          if(artifact && hasUnverifiedClaims(artifact))return blocked("UNVERIFIED_CLAIM");
           return outcome("awaiting_confirmation", { ...(artifact?{artifact,disposition:"new"}:{}),action: { capability: tool, args: preview?.preparedArgs ? capability.input.parse(preview.preparedArgs) : normalized }, preview:preview?.preparedArgs ? preview.preview : preview });
         }
         const value = await timeLatencyStage("capability", () => withSignal(() => {

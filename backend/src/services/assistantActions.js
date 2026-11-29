@@ -1,3 +1,5 @@
+import {canTouchTask as canAccessTask} from './taskAccess.js';
+const canTouchTask=(task,userId)=>canAccessTask(prisma,task,userId);
 // 小助手动作提案：从对话中识别「对现有约定/心签的修改意图」（勾掉子约定、改标题/内容等），
 // 产出待确认动作列表；用户在客户端确认后，executeActions 校验权限并落库。
 // 提取优先走 Kimi（扣点，失败/余额不足自动降级本地规则），本地规则覆盖最常见的标题匹配场景。
@@ -243,21 +245,6 @@ export async function extractActions({ messages, userId }) {
 }
 
 // ── 确认执行：校验权限后落库，返回每个动作的结果 ──
-async function canTouchTask(task, userId) {
-  if (!task) return false;
-  if (task.userId === userId) return true;
-  // 协同空间成员可操作其下子约定：沿父链找到根约定，查成员关系
-  let cursor = task;
-  for (let depth = 0; depth < 4 && cursor?.parentTaskId; depth += 1) {
-    cursor = await prisma.task.findUnique({ where: { id: cursor.parentTaskId }, select: { id: true, userId: true, parentTaskId: true } });
-    if (cursor?.userId === userId) return true;
-  }
-  const rootId = cursor?.id || task.id;
-  const membership = await prisma.taskMember.findUnique({
-    where: { taskId_userId: { taskId: rootId, userId } }
-  });
-  return Boolean(membership);
-}
 
 export async function executeActions({ actions, userId }) {
   const results = [];

@@ -11,17 +11,18 @@ export function scheduleCapabilities(db){
  const request=z.object({goal:z.string().min(1).max(200),horizon_days:z.number().int().min(2).max(90).nullable(),daily_minutes:z.number().int().min(10).max(180).nullable(),preferences:z.string().max(2000).nullable().optional()}).strict();
  const draft=defineCapability({name:'schedule_draft',effect:'read',description:'仅在用户要把活动排入具体日期时生成个人执行日程。方法、方案和周期机制不调用。缺必要时长时返回澄清，不写约定。',input:request,
  modelInput:{type:'object',required:['goal','horizon_days','daily_minutes'],properties:{goal:{type:'string'},horizon_days:{type:['integer','null']},daily_minutes:{type:['integer','null']},preferences:{type:['string','null']}}},
- async execute(args,{actorId,signal,history=[],memories={},currentTime,onUsage}){
+ async execute(args,{actorId,signal,history=[],memories={},currentTime,timezone='Asia/Shanghai',onUsage}){
   await assertAICredits(actorId,1,'schedule_draft');
   const now=currentTime?new Date(currentTime):new Date();
   const texts=history.filter(m=>m.role==='user').map(m=>m.content);
-  const resolved=resolvePlanningRequest(args,texts.length?texts:[args.goal],[...(memories.profile??[]),...(memories.retrieved??[])],now);
-  if(resolved.clarification)return [{id:'schedule-clarification',question:resolved.clarification.fallback}];
+  const resolved=resolvePlanningRequest(args,texts.length?texts:[args.goal],[...(memories.profile??[]),...(memories.retrieved??[])],now,timezone);
+  if(resolved.clarification)return [{id:'schedule-clarification',question:resolved.clarification.fallback,reasonCode:'MISSING_CAPABILITY_INPUT',field:resolved.clarification.field,blockingAction:'schedule_draft'}];
   const constraints={...resolved.constraints,busy:await loadPlanningBusy(db,actorId,resolved.constraints)};
-  const planned=await planCommitmentWithKimi({goal:args.goal,horizonDays:args.horizon_days,dailyMinutes:resolved.request.daily_minutes,preferences:args.preferences,constraints,now,signal}).catch(error=>{onUsage?.({usage:error.usage??null,model:null});throw error;});
-  onUsage?.({usage:planned.usage,model:planned.model});
+  const planned=await planCommitmentWithKimi({goal:args.goal,horizonDays:args.horizon_days,dailyMinutes:resolved.request.daily_minutes,preferences:args.preferences,constraints,now,signal,onModelUsage:async report=>{
+    onUsage?.(report);
+    if(report.usage){const {cost}=usageCost(report.usage);await chargeAICredits({userId:actorId,cost,feature:'schedule_draft'});}
+  }});
   if(planned.source==='fallback'||validateScheduledSessions(planned,constraints).length)throw Object.assign(new Error('Schedule invalid'),{code:'INVALID_PLAN'});
-  if(planned.usage){const {cost}=usageCost(planned.usage);await chargeAICredits({userId:actorId,cost,feature:'schedule_draft'});}
   const value={extracted:{type:'plan',plan_request:resolved.request,plan:planned},constraints};
   const version=stableHash(value);return [{id:version,version,...value}];
  }
@@ -33,7 +34,7 @@ export function scheduleCapabilities(db){
   if(!found)throw Object.assign(new Error('Missing draft'),{code:'precondition_changed'});
   const {errors}=await checkSchedule({plan:found.extracted.plan,constraints:found.constraints},{db,actorId});
   if(errors.length)throw Object.assign(new Error('Schedule changed'),{code:'precondition_changed'});
-  return {preparedArgs:{id:args.id,version:args.version,draft:{extracted:found.extracted,constraints:found.constraints}},preview:{...found.extracted.plan,markdown:`${found.extracted.plan.parent.title}\n\n${found.extracted.plan.children.map(child=>`${child.date} ${child.start_time}–${child.end_time} ${child.title}`).join("\n")}`}};
+  return {preparedArgs:{id:args.id,version:args.version,draft:{extracted:found.extracted,constraints:found.constraints}},preview:{...found.extracted.plan,markdown:`时区 ${found.constraints.timezone??'Asia/Shanghai'}\n${found.extracted.plan.parent.title}\n\n${found.extracted.plan.children.map(child=>`${child.date} ${child.start_time}–${child.end_time} ${child.title}`).join("\n")}`}};
  },
  async execute(args,{actorId,operationId,...requestContext}){
   if(!args.draft)throw new Error('Missing prepared draft');

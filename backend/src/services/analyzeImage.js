@@ -26,6 +26,7 @@ const MIME_BY_EXT = {
 const SYSTEM_PROMPT = `你是「心栈 SoulSentry」的图片识别助手。用户拍照或上传了一张图片，请你：
 1. 忠实转录图片中的全部文字（OCR），保持原有结构和数字准确；
 2. 判断这张图最适合沉淀成什么内容，并把关键信息整理成结构化草稿。
+手写/纸面识别规则（重要）：逐字识别，特别注意 0 与 O、1 与 7、5 与 S、小数点、负号、涂改和划掉的内容；看不清的字用 [?] 标注，绝不猜测或用常见词补全；表格按行列保留，金额保持图中原始小数位，合计/总计行不要当成明细。
 
 只输出 JSON，格式：
 {
@@ -78,20 +79,21 @@ function percentEncode(str) {
     .replace(/%7E/g, "~");
 }
 
-// 阿里云 RPC API V1 签名（HMAC-SHA1）；图片二进制作为 POST body
-async function ocrWithAliyun(filePath, type = "Advanced") {
+// 阿里云 RPC API V1 签名（HMAC-SHA1）；图片二进制作为 POST body。
+// action=RecognizeHandwriting 时走手写体识别（不传 Type）；默认走 RecognizeAllText。
+export async function ocrWithAliyun(filePath, type = "Advanced", action = "RecognizeAllText") {
   const creds = getAliyunOcrCredentials();
   if (!creds) return null;
 
   const params = {
     AccessKeyId: creds.keyId,
-    Action: process.env.ALIYUN_OCR_ACTION || "RecognizeAllText",
+    Action: action === "RecognizeAllText" ? (process.env.ALIYUN_OCR_ACTION || action) : action,
     Format: "JSON",
     SignatureMethod: "HMAC-SHA1",
     SignatureNonce: crypto.randomUUID(),
     SignatureVersion: "1.0",
     Timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-    Type: type,
+    ...(action === "RecognizeAllText" ? { Type: type } : {}),
     Version: process.env.ALIYUN_OCR_VERSION || "2021-07-07"
   };
 

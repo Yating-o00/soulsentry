@@ -18,6 +18,7 @@ import {
   sanitizeHandoffItems,
   sanitizeHandoffSuggestion,
 } from "../services/buddyHandoff.js";
+import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision.js";
 
 /**
  * 搭子（Buddy）L1 底座：
@@ -1542,6 +1543,184 @@ buddiesRouter.post("/:id/handoff", async (req, res) => {
   });
 });
 
+const ledgerEntrySchema = z.object({
+  line: z.number().optional(),
+  item: z.string().trim().max(60).optional(),
+  name: z.string().trim().max(60).optional(),
+  category: z.string().trim().max(12).optional(),
+  amount: z.union([z.number(), z.string().max(30)]).optional(),
+  type: z.enum(["expense", "income"]).optional(),
+  date: z.string().trim().max(20).optional(),
+  note: z.string().trim().max(80).optional(),
+  needs_review: z.boolean().optional(),
+});
+
+const ledgerSaveSchema = z.object({
+  entries: z.array(ledgerEntrySchema).min(1).max(100),
+  document: z
+    .object({
+      date: z.string().trim().max(20).optional(),
+      title: z.string().trim().max(60).optional(),
+      currency: z.string().trim().max(8).optional(),
+    })
+    .optional(),
+  declared: z
+    .object({
+      total_expense: z.union([z.number(), z.string()]).optional(),
+      total_income: z.union([z.number(), z.string()]).optional(),
+      balance: z.union([z.number(), z.string()]).optional(),
+    })
+    .optional(),
+  warnings: z.array(z.string().max(120)).max(8).optional(),
+  extracted_text: z.string().max(6000).optional(),
+  source_image: z.string().max(500).optional(),
+});
+
+function formatLedgerMoney(value) {
+  const number = Number(value) || 0;
+  return number.toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
+}
+
+// POST /api/buddies/:id/ledger —— 把用户确认后的纸面账单保存为一条账本心签。
+// 服务端重新归一化并重算合计；同一张图片/同一批明细重复保存时返回已有账单。
+buddiesRouter.post("/:id/ledger", async (req, res) => {
+  const parsed = ledgerSaveSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
+  }
+  const { profile, extra } = await getActiveProfile(req.user.id, req.params.id);
+  if (!isKnownBuddyId(BUDDY_IDS, extra, req.params.id)) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "这颗搭子还没有来到货架" });
+  }
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经收起" });
+  }
+
+  const sourceImage = String(parsed.data.source_image || "").slice(0, 500);
+  const ledger = normalizeLedgerDraft(
+    {
+      entries: parsed.data.entries,
+      document: parsed.data.document || {},
+      declared: parsed.data.declared || {},
+      warnings: parsed.data.warnings || [],
+      extracted_text: parsed.data.extracted_text || "",
+      confidence: 1,
+    },
+    { source: "buddy_save", sourceImage }
+  );
+  const items = ledger.entries.filter((entry) => entry.amount > 0);
+  if (items.length === 0) {
+    return res.status(422).json({ error: "NO_ENTRIES", message: "没有可入账的明细，请先核对金额" });
+  }
+
+  const customBuddy = getCustomBuddy(extra, req.params.id);
+  const buddyName = customBuddy?.name || profile.buddy_name || BUDDY_NAMES[req.params.id] || "搭子";
+  const dedupeKey = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        buddyId: req.params.id,
+        sourceImage,
+        entries: items.map((entry) => ({
+          item: entry.item,
+          amount: entry.amount,
+          type: entry.type,
+          date: entry.date,
+        })),
+      })
+    )
+    .digest("hex");
+
+  const recent = await prisma.note.findMany({
+    where: { userId: req.user.id, sourceType: "ledger", deletedAt: null },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    select: { id: true, title: true, metadata: true },
+  });
+  const existing = recent.find(
+    (note) => note.metadata?._extraFields?.ledger_source_key === dedupeKey
+  );
+  if (existing) {
+    return res.json({
+      ok: true,
+      note_id: existing.id,
+      note_title: existing.title,
+      totals: ledger.totals,
+      warnings: ledger.warnings,
+      already_saved: true,
+    });
+  }
+
+  const dateLabel = ledger.document.date || beijingToday();
+  const title = `账单 · ${dateLabel}（${items.length} 笔）`.slice(0, 60);
+  const content = [
+    `${dateLabel} 账单：支出 ${formatLedgerMoney(ledger.totals.expense)}，收入 ${formatLedgerMoney(ledger.totals.income)}，结余 ${formatLedgerMoney(ledger.totals.balance)}`,
+    "",
+    ...items.map(
+      (entry) =>
+        `${entry.date ? `${entry.date} ` : ""}${entry.item} ${entry.type === "income" ? "+" : "-"}${formatLedgerMoney(entry.amount)}${entry.category ? ` · ${entry.category}` : ""}`
+    ),
+    ...(ledger.warnings.length > 0 ? ["", `需要核对：${ledger.warnings.slice(0, 3).join("；")}`] : []),
+  ]
+    .join("\n")
+    .slice(0, 6000);
+
+  const note = await prisma.note.create({
+    data: {
+      userId: req.user.id,
+      title,
+      content,
+      plainText: content,
+      sourceType: "ledger",
+      aiStatus: "completed",
+      tags: ["账本", "手写记账", buddyName],
+      metadata: {
+        ai_analysis: {
+          category: "账本",
+          summary: `从纸面记账单识别，共 ${items.length} 笔`,
+          key_points: [],
+          emotional_response: ledger.warnings.length
+            ? `已识别 ${items.length} 笔账目，有 ${ledger.warnings.length} 处需要你核对。`
+            : `已识别 ${items.length} 笔账目，核对无误后即可作为本期账单。`,
+          response_tag: "理性补充",
+          analyzed_at: new Date().toISOString(),
+          source: "buddy_ledger_vision",
+          ledger: {
+            items: items.map((entry) => ({
+              name: entry.item,
+              category: entry.category,
+              amount: entry.amount,
+              type: entry.type,
+            })),
+            total_expense: ledger.totals.expense,
+            total_income: ledger.totals.income,
+            balance: ledger.totals.balance,
+            advice: ledger.warnings.length
+              ? `有 ${ledger.warnings.length} 处需要核对：${ledger.warnings.slice(0, 2).join("；")}`
+              : "",
+          },
+        },
+        ledger_entries: ledger.entries,
+        _extraFields: {
+          source_buddy: req.params.id,
+          buddy_name: buddyName,
+          ledger_source_key: dedupeKey,
+          ...(sourceImage ? { ledger_source_image: sourceImage } : {}),
+        },
+      },
+    },
+  });
+
+  return res.status(201).json({
+    ok: true,
+    note_id: note.id,
+    note_title: note.title,
+    totals: ledger.totals,
+    warnings: ledger.warnings,
+    already_saved: false,
+  });
+});
+
 // POST /api/buddies/:id/persona —— 单独切换某颗搭子的陪伴人格（不影响全局小助手人格）
 buddiesRouter.post("/:id/persona", async (req, res) => {
   const buddyId = req.params.id;
@@ -1660,6 +1839,39 @@ function buildHandoffSpec(targets = []) {
     .map((item) => `${item.id}=${item.name}${item.hint ? `（${item.hint}）` : ""}`)
     .join("；");
   return `其他搭子接力：用户还可以让你把内容交给别的搭子，可选目标：${targetLine}。当用户明确说「交给 / 转给 / 让 XX 搭子记录 / 安排」，或你的回复里出现了另一个搭子负责、需要它继续跟进的具体条目（例如学习计划里指定要读的书 → 读书搭子；书里要求做的练习 → 学习搭子；行程里需要打包或预订的事项 → 旅游搭子），在 handoff 里提出一次接力：{"to_buddy_id":"目标 id","title":"交接标题（16字内）","summary":"一句说明（40字内）","items":[{"title":"真实出现的条目（40字内）","note":"可选补充（40字内）"}]}。items 必须来自你的回复或用户消息，不能编造；一次最多 8 条；没有合适目标时 handoff 固定为 null，不要为了接力而接力。`;
+}
+
+const LEDGER_CONTEXT_RE = /(记账|账本|账单|账目|收支|流水|消费|报销|小票|发票|手写账|开支|收入支出|花了多少|花销|财务)/;
+
+function isImageAttachment(att) {
+  return String(att?.type || att?.file_type || "").startsWith("image/")
+    || /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(att?.name || att?.file_name || ""));
+}
+
+/** 记账搭子，或用户明确要求整理账单/小票时，才走专用手写账单识别。 */
+function shouldParseLedgerImage({ customBuddy, text }) {
+  const corpus = [
+    customBuddy?.name,
+    customBuddy?.description,
+    customBuddy?.expertise,
+    ...(Array.isArray(customBuddy?.abilities) ? customBuddy.abilities : []),
+    ...(Array.isArray(customBuddy?.actions) ? customBuddy.actions : []),
+    text,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return LEDGER_CONTEXT_RE.test(corpus);
+}
+
+/** 把结构化账单压成一句提示词上下文，让搭子回复时金额与明细不跑偏。 */
+function buildLedgerContext(ledger) {
+  if (!ledger) return "";
+  const entries = (ledger.entries || [])
+    .slice(0, 10)
+    .map((entry) => `${entry.item} ${entry.type === "income" ? "+" : "-"}${entry.amount}`)
+    .join("；");
+  const warnings = (ledger.warnings || []).slice(0, 2).join("；");
+  return `系统刚从用户上传的纸面记账单里识别出结构化账单：共 ${ledger.entries.length} 笔，支出 ${ledger.totals.expense} 元，收入 ${ledger.totals.income} 元，结余 ${ledger.totals.balance} 元；明细：${entries || "无"}${warnings ? `；需要提醒用户核对：${warnings}` : ""}。回复必须以这份识别结果为准，绝对不要自行改动金额；有不确定项时提醒用户核对后再保存。`;
 }
 
 function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMeta = {}) {
@@ -1850,6 +2062,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
     }
     case "chat": {
       const context = String(payload.context || "").slice(0, 800);
+      const ledgerContext = String(payload.ledger_context || "").slice(0, 1200);
       const attachmentText = String(payload.attachment_text || "").trim().slice(0, 6000);
       const history = Array.isArray(payload.messages)
         ? payload.messages
@@ -1862,7 +2075,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
         ? `用户刚用语音输入，语言代码 ${userLanguage}；请用同一种语言自然回复，不要先翻译成中文。`
         : "如果用户使用外语，直接用同一种语言自然回复，不要先翻译成中文。";
       return {
-        systemPrompt: `${base}${expertise}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
+        systemPrompt: `${base}${expertise}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
         prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进度指出一个具体事实，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom))}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
@@ -2124,9 +2337,15 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   // 搭子对话/解题支持图片与文件：先提取图片 OCR / 文件文本，再交给领域提示词
   const attachments = Array.isArray(payload.attachments) ? payload.attachments.slice(0, 3) : [];
   const hasAttachments = attachments.some((att) => att?.url || att?.file_url);
+  const imageAttachments = attachments.filter(isImageAttachment);
+  const wantsLedger = parsed.data.mode === "chat"
+    && imageAttachments.length > 0
+    && shouldParseLedgerImage({ customBuddy, text: lastUserText });
   if (hasAttachments && ["chat", "solve_locate", "run_parse", "read_parse"].includes(parsed.data.mode)) {
     const parts = [];
     for (const att of attachments) {
+      // 记账单走专用视觉链路，避免再用通用 analyzeImage 重复识别一次图片
+      if (wantsLedger && isImageAttachment(att)) continue;
       const text = await readAttachmentText({
         url: att.url || att.file_url,
         name: att.name || att.file_name,
@@ -2136,6 +2355,43 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     }
     const attachmentText = parts.join("\n\n").slice(0, 6000);
     if (attachmentText) payload = { ...payload, attachment_text: attachmentText };
+  }
+
+  // 纸面/手写记账单：用专用视觉链路结构化，而不是把 OCR 文本直接丢给闲聊模型。
+  let ledgerDraft = null;
+  if (wantsLedger) {
+    let ledgerTimeout = null;
+    try {
+      ledgerDraft = await Promise.race([
+        parseLedgerImage({
+          fileUrl: imageAttachments[0].url || imageAttachments[0].file_url,
+          hint: lastUserText,
+        }),
+        new Promise((_, reject) => {
+          ledgerTimeout = setTimeout(() => reject(new Error("LEDGER_TIMEOUT")), 30000);
+        }),
+      ]);
+    } catch (error) {
+      console.warn("[buddies/agent] 手写账单识别失败:", error?.message || error);
+    } finally {
+      if (ledgerTimeout) clearTimeout(ledgerTimeout);
+    }
+    if (ledgerDraft) {
+      payload = { ...payload, ledger_context: buildLedgerContext(ledgerDraft) };
+    } else {
+      // 专用识别失败时再退回通用 OCR，至少让搭子能看到图片里的文字
+      const parts = [];
+      for (const att of imageAttachments) {
+        const text = await readAttachmentText({
+          url: att.url || att.file_url,
+          name: att.name || att.file_name,
+          type: att.type || att.file_type,
+        }).catch(() => null);
+        if (text) parts.push(text);
+      }
+      const attachmentText = parts.join("\n\n").slice(0, 6000);
+      if (attachmentText) payload = { ...payload, attachment_text: attachmentText };
+    }
   }
 
   // 成立小组 / 拉伙伴一起做：本地秒回一个可确认的协同小组提案，不走慢模型
@@ -2209,7 +2465,11 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     // 模型提出的接力建议过白名单：目标必须是用户已认领的搭子，条目不能为空。
     if (parsed.data.mode === "chat" && data && typeof data === "object") {
       return res.json({
-        data: { ...data, handoff: sanitizeHandoffSuggestion(data.handoff, handoffTargets) },
+        data: {
+          ...data,
+          handoff: sanitizeHandoffSuggestion(data.handoff, handoffTargets),
+          ledger: ledgerDraft || null,
+        },
       });
     }
     return res.json({ data });
@@ -2218,11 +2478,19 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     if (isInteractive) {
       // 兜底也要接住用户刚才说的话，而不是给一句通用话术
       const snippet = String(lastUserText || "").trim().slice(0, 24);
+      const ledgerFallback = ledgerDraft
+        ? {
+            reply: ledgerDraft.entries.length
+              ? `账单我看清了：${ledgerDraft.entries.length} 笔，支出 ${ledgerDraft.totals.expense} 元，收入 ${ledgerDraft.totals.income} 元。${ledgerDraft.warnings.length ? "有几处需要你核对，确认无误后保存到账本。" : "核对明细后可以保存到账本。"}`
+              : "这张记账单我没看清，能不能重拍一张完整、正面、没有反光的照片？",
+            ledger: ledgerDraft,
+          }
+        : null;
       return res.json({
         data:
           parsed.data.mode === "greeting"
             ? { text: "我在。今天先挑一件最想推进的事，我们从最小的一步开始。" }
-            : {
+            : ledgerFallback || {
                 reply: snippet
                   ? `我在。刚才没来得及把「${snippet}${lastUserText.length > 24 ? "…" : ""}」完整展开——你先告诉我最想先解决哪一步，我马上接着答。`
                   : "我在。刚才想得有点久——先告诉我你现在最想先解决哪一步，我马上接着答。"

@@ -8,6 +8,7 @@ import { httpRequest } from "@/api/httpClient";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
+import LedgerPreviewCard from "@/components/buddy/LedgerPreviewCard";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { VOICE_LANGUAGES, cleanSpeechText, detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
 import { BuddyMsg, useBuddyAgent, useBuddyState, todayKey } from "./shared";
@@ -60,6 +61,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [handoffSource, setHandoffSource] = useState("");
   const [sendingHandoff, setSendingHandoff] = useState(false);
+  const [savingLedgerIndex, setSavingLedgerIndex] = useState(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [creatingProposal, setCreatingProposal] = useState(false);
@@ -290,19 +292,28 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         },
       });
       const reply = String(data?.reply || "").trim();
-      if (reply) {
+      const ledger = data?.ledger && typeof data.ledger === "object" ? data.ledger : null;
+      const replyText =
+        reply ||
+        (ledger
+          ? ledger.entries?.length
+            ? `账单识别好了：${ledger.entries.length} 笔，支出 ${ledger.totals?.expense ?? 0} 元，收入 ${ledger.totals?.income ?? 0} 元。请核对明细后保存到账本。`
+            : "这张记账单我没看清，能重拍一张完整、正面、没有反光的照片吗？"
+          : "");
+      if (replyText) {
         const proposal = data?.proposal?.type === "create_collab" ? data.proposal : null;
         // 先把搭子的回复上屏，再做数据提取/兜底识别——上传截图时不让用户干等第二次识别
         const replyMsg = {
           role: "buddy",
-          content: reply,
+          content: replyText,
           at: new Date().toISOString(),
           ...(proposal ? { proposal } : {}),
           ...(data?.handoff ? { handoff: data.handoff } : {}),
+          ...(ledger ? { ledger } : {}),
         };
         await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
         // 用户刚用语音说话：AI 回复自动朗读，形成真正的语音往返。
-        if (usedVoice) speak(reply, speakLanguage, { silent: true });
+        if (usedVoice) speak(replyText, speakLanguage, { silent: true });
         // 对话里随手报的数据（跑量 / 读书 / 学习 / 早起…）直接落进搭子的日常记录
         let captureReceipt = null;
         const tryApply = async (capture) => {
@@ -450,6 +461,45 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       toast.error(error?.message || "切换人格失败，再试一次");
     } finally {
       setSwitchingPersona(null);
+    }
+  };
+
+  // 手写账单：用户核对后保存为一条账本心签；重复保存由后端按图片+明细幂等
+  const saveLedger = async (ledger, index) => {
+    if (!ledger || savingLedgerIndex != null) return;
+    setSavingLedgerIndex(index);
+    try {
+      const res = await httpRequest(`/api/buddies/${buddy.id}/ledger`, {
+        method: "POST",
+        body: {
+          entries: ledger.entries,
+          document: ledger.document,
+          declared: ledger.declared,
+          warnings: ledger.warnings,
+          extracted_text: ledger.extracted_text,
+          source_image: ledger.source_image,
+        },
+      });
+      const next = chat.map((message, messageIndex) =>
+        messageIndex === index
+          ? {
+              ...message,
+              ledger: {
+                ...message.ledger,
+                saved_note_id: res?.note_id || null,
+                saved_note_title: res?.note_title || "",
+                warnings: res?.warnings || message.ledger?.warnings || [],
+              },
+            }
+          : message
+      );
+      await patchAsync({ chat: next }).catch(() => {});
+      queryClient.invalidateQueries({ queryKey: ["notes"] });
+      toast.success(res?.already_saved ? "这张账单已经保存过了" : "账单已保存到心签账本");
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "账单保存失败，再试一次");
+    } finally {
+      setSavingLedgerIndex(null);
     }
   };
 
@@ -659,6 +709,16 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                       <span className="font-medium">{m.capture.title}</span>
                       {m.capture.detail && <span className="opacity-80"> · {m.capture.detail}</span>}
                     </div>
+                  </div>
+                )}
+                {m.ledger && (
+                  <div className="ml-10 mt-2">
+                    <LedgerPreviewCard
+                      ledger={m.ledger}
+                      tint={tint}
+                      saving={savingLedgerIndex === i}
+                      onSave={() => saveLedger(m.ledger, i)}
+                    />
                   </div>
                 )}
                 {m.proposal && (

@@ -883,10 +883,14 @@ test('a sourced document refreshes in the same persisted artifact with other con
  answers.push({data:({observations})=>{const {id,name,remaining}=observations[0].result.data[0];return {type:'finish',kind:'grounded',reply:'来源文档',facts:[{id,name,remaining}],evidenceIds:['obs-1'],groundedView:{kind:'document',title:'库存建议',columns:[{role:'source',key:'name',label:'物品',field:'name'},{role:'source',key:'remaining',label:'录入库存',field:'remaining'},{role:'suggestion',key:'frequency',label:'检查频率'},{role:'input',key:'platform',label:'平台'}],rows:[{factId:id,suggestions:{frequency:'建议每月检查，按用量调整'}}]}};}});
  const first=await main('给我来源文档和检查建议'),a=first.data.workflow;
  assert.equal(a.status,'completed');assert.ok(a.artifact.sourceTable);
+ answers.push({data:{type:'finish',kind:'content',reply:'只改标题',disposition:'edit',artifact:{kind:'document',title:'改名后的报告',body:'抽纸录入库存999'}}});
+ const overwrite=await main('改报告标题但保留数据',{task_id:a.taskId,artifact_id:a.artifactId,expected_revision:a.revision});
+ assert.equal(overwrite.data.workflow.code,'SOURCE_EDIT_REQUIRED');
+ const preserved=await db.assistantArtifact.findUnique({where:{id:a.artifactId}});assert.equal(preserved.data.sourceTable.rows[0][1],'2');assert.deepEqual(preserved.data.provenance,a.artifact.provenance);
  await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:5,threshold:3}]});
  answers.push({data:{type:'call',tool:'find_inventory_items',args:{names:['抽纸']}}});
  answers.push({data:({observations})=>{const {id,remaining}=observations[0].result.data[0];return {type:'finish',kind:'grounded',reply:'刷新记录',facts:[{id,remaining}],evidenceIds:['obs-1'],factPatches:[{factId:id,field:'remaining'}]};}});
- const refreshed=await main('刷新文档中的已录入数量',{task_id:a.taskId,artifact_id:a.artifactId,expected_revision:a.revision}),b=refreshed.data.workflow;
+ const refreshed=await main('刷新文档中的已录入数量',{task_id:a.taskId,artifact_id:a.artifactId,expected_revision:overwrite.data.workflow.revision}),b=refreshed.data.workflow;
  assert.equal(b.status,'completed');assert.equal(b.artifactId,a.artifactId);assert.equal(b.artifactVersion,a.artifactVersion+1);
  const stored=await db.assistantArtifact.findUnique({where:{id:a.artifactId}});
  assert.ok(stored.data.body.includes('| 抽纸 | 5 | 建议每月检查'));assert.equal(stored.data.sourceTable.rows[0][3],'');assert.equal(stored.data.title,a.artifact.title);

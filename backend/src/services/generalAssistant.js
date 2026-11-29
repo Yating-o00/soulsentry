@@ -37,5 +37,6 @@ export function presentOutcome(outcome) {
   if(outcome.status==='awaiting_input') return `${outcome.artifact?renderArtifact(outcome.artifact)+"\n\n":""}${outcome.question}`;
   if(outcome.status==='awaiting_confirmation') return `${outcome.artifact?renderArtifact(outcome.artifact)+"\n\n":""}请核对这项变化后确认：\n\n${outcome.proposal.preview?.summary??outcome.proposal.preview?.markdown??"请检查预览中的操作内容。"}`;
   if(outcome.status==='unverified') return '操作结果待核实，请勿重复提交。';
-  return `${outcome.artifact?renderArtifact(outcome.artifact)+"\n\n":""}${outcome.factsReply?"本次读取记录：\n"+outcome.factsReply+"\n\n":""}本轮尚未完成：${outcome.code ?? 'UNKNOWN'}。请调整要求后继续。`;
+  const reasons={SOURCE_EDIT_REQUIRED:'这份报告保留了核实来源。请刷新来源数据，或另建一份说明。',PATCH_REQUIRED:'请只更新指定字段，原有其他内容已保留。',MISSING_ARTIFACT:'内容还未完整交付，请继续生成完整结果。',MISSING_OPERATION:'这项操作还未执行，请先核对具体变化。',AMBIGUOUS_SOURCE:'需要再核对数据来源，原结果已保留。',INVALID_GROUNDED_EDIT:'来源更新尚未通过核对，原结果已保留。',INVALID_GROUNDED_VIEW:'来源展示尚未通过核对，请重新读取后继续。'};
+  return `${outcome.artifact?renderArtifact(outcome.artifact)+"\n\n":""}${outcome.factsReply?"本次读取记录：\n"+outcome.factsReply+"\n\n":""}${reasons[outcome.code]??'本轮未能完成，请稍后重试或调整要求。'}`;
 }

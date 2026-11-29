@@ -134,6 +134,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       if (allowContent && decision.kind === "content") {
         if (contract?.deliverables?.some(item=>["account","operation","automation","schedule"].includes(item.kind)) && !(decision.partial && decision.question))return blocked("MISSING_EVIDENCE");
         if (decision.facts?.length || decision.evidenceIds.length) return blocked("INVALID_CONTENT_CLAIMS");
+        if(continuation?.artifact?.provenance&&decision.disposition!=='new'&&(continuation.artifact.kind!=='table'||!decision.edits||decision.artifact||decision.appendRows))return blocked('SOURCE_EDIT_REQUIRED');
         let artifact;
         try {
           if(continuation?.artifact?.kind === "table" && decision.disposition !== "new") {
@@ -149,13 +150,19 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       if (!decision.evidenceIds.length || (allowContent && !decision.facts?.length)) return blocked("MISSING_EVIDENCE");
       if (!timeLatencyStage("validation", () => grounded(decision, observations), "evidence", Boolean)) return blocked("MISSING_EVIDENCE");
       const evidenceIds = [...new Set(decision.evidenceIds)];
+      let ambiguousSource=false;
       const sourceSpecs=Object.fromEntries((decision.facts??[]).map(fact=>{
-        const observation=observations.find(o=>decision.evidenceIds.includes(o.id)&&o.result.ok&&[].concat(o.result.data??[]).some(record=>record&&Object.entries(fact).every(([key,value])=>Object.hasOwn(record,key)&&isDeepStrictEqual(record[key],value))));
+        const matches=observations.filter(o=>decision.evidenceIds.includes(o.id)&&o.result.ok&&[].concat(o.result.data??[]).some(record=>record&&Object.entries(fact).every(([key,value])=>Object.hasOwn(record,key)&&isDeepStrictEqual(record[key],value))));
+        const expected=continuation?.artifact?.provenance?.sources?.[fact.id]?.capability;
+        const names=new Set(matches.map(o=>o.tool));
+        const observation=expected?matches.find(o=>o.tool===expected):names.size===1?matches[0]:undefined;
+        if(!expected&&names.size>1)ambiguousSource=true;
         const capability=observation&&registry.get(observation.tool);
         return [fact.id,{capability:capability?.name,title:capability?.outputTitle??'已核实记录',fields:capability?.outputFields??{}}];
       }));
       let artifact,disposition=decision.disposition??(continuation?.artifact?'edit':'new');
       if(allowContent){
+        if(ambiguousSource&&(decision.groundedView||decision.factPatches))return blocked('AMBIGUOUS_SOURCE');
         if(decision.artifact)return blocked(continuation?.artifact&&disposition!=='new'?'PATCH_REQUIRED':'GROUNDED_VIEW_REQUIRED');
         if(decision.factBindings||decision.edits||decision.appendRows)return blocked('SOURCE_IDENTITY_REQUIRED');
         if(continuation?.artifact&&disposition!=='new'){
@@ -164,8 +171,9 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
         }else if(decision.groundedView){try{artifact=createGroundedView(decision.groundedView,decision.facts,sourceSpecs);}catch{return blocked('INVALID_GROUNDED_VIEW');}}
         if(contract?.deliverables?.some(item=>item.kind==='content')&&!artifact)return blocked('MISSING_ARTIFACT');
       }
-      const factsReply=allowContent?decision.facts.map(fact=>Object.entries(fact).map(([key,value])=>`${key}: ${JSON.stringify(value)}`).join("；")).join("\n"):decision.reply;
-      const details={kind:"grounded",...(artifact?{artifact,disposition}:{}),reply:artifact?`${renderArtifact(artifact)}\n\n本次读取记录：\n${factsReply}`:factsReply,factsReply,facts:decision.facts,evidenceIds};
+      const hiddenFields=new Set(['id','userId','owner','version','sourceId']);
+      const factsReply=artifact?'':allowContent?decision.facts.map(fact=>Object.entries(fact).filter(([key])=>!hiddenFields.has(key)).map(([key,value])=>`${sourceSpecs[fact.id]?.fields[key]??key}: ${typeof value==='string'?value:JSON.stringify(value)}`).join("；")).filter(Boolean).join("\n")||'已找到对应记录。':decision.reply;
+      const details={kind:"grounded",...(artifact?{artifact,disposition}:{}),reply:artifact?renderArtifact(artifact):factsReply,factsReply,facts:decision.facts,evidenceIds};
       trace.push({step,type:"finish",evidenceIds,checker:"grounded_facts_and_artifact"});
       const actionPending=contract?.deliverables?.some(item=>["operation","automation","schedule"].includes(item.kind));
       if(actionPending&&!(decision.partial&&decision.question))return outcome("blocked",{...details,code:"MISSING_OPERATION"});

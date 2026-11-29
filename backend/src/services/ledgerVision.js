@@ -198,7 +198,10 @@ export function normalizeLedgerDraft(draft = {}, { source = "vision", sourceImag
   const rawWarnings = Array.isArray(draft?.warnings) ? draft.warnings : [];
   for (const warning of rawWarnings) {
     const text = cleanText(warning, 120);
-    if (text) warnings.push(text);
+    if (!text) continue;
+    // 模型常把「合计与明细一致」「金额核对无误」也放进 warnings；这些是正向说明，不当作告警。
+    if (/一致|相符|无误/.test(text) && !/不一致|不符|有误/.test(text)) continue;
+    warnings.push(text);
     if (warnings.length >= 5) break;
   }
   const reviewCount = entries.filter((entry) => entry.needs_review).length;

@@ -64,6 +64,17 @@ test("图片合计与明细合计不一致时给出核对提醒", () => {
   assert.ok(result.warnings.some((warning) => /结余/.test(warning)));
 });
 
+test("正向的「合计一致」说明不会当作告警", () => {
+  const result = normalizeLedgerDraft({
+    entries: [{ item: "早饭", amount: 10, type: "expense" }],
+    declared: { total_expense: 10 },
+    warnings: ["合计支出 10 与明细支出合计 10.00 一致", "日期只写了月日，按当前年份补全"],
+    confidence: 0.95,
+  });
+  assert.equal(result.warnings.some((warning) => /一致/.test(warning)), false);
+  assert.equal(result.warnings.some((warning) => /日期/.test(warning)), true);
+});
+
 test("没有明细时不编造账单，并返回重拍提示", () => {
   const result = normalizeLedgerDraft({ entries: [], warnings: ["照片模糊"], confidence: 0.2 });
   assert.deepEqual(result.entries, []);

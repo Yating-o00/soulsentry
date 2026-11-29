@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { invokeCapability } from "./capability.js";
-import { normalizeArtifact, renderArtifact, editArtifact, hasUnverifiedClaims, bindArtifactFacts } from "./deliverable.js";
+import { normalizeArtifact, renderArtifact, editArtifact, hasUnverifiedClaims, bindArtifactFacts, boundFactEdits } from "./deliverable.js";
 import { timeLatencyStage } from "../conversationLatency.js";
 
 const MAX_STEPS = 12;
@@ -148,13 +148,25 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       if (!decision.evidenceIds.length || (allowContent && !decision.facts?.length)) return blocked("MISSING_EVIDENCE");
       if (!timeLatencyStage("validation", () => grounded(decision, observations), "evidence", Boolean)) return blocked("MISSING_EVIDENCE");
       const evidenceIds = [...new Set(decision.evidenceIds)];
-      let artifact;
-      if(allowContent&&decision.artifact){
-        try{artifact=decision.artifact.kind==='table'?bindArtifactFacts(decision.artifact,decision.factBindings,decision.facts):normalizeArtifact(decision.artifact);}catch(error){return blocked(error.code??"INVALID_GROUNDED_ARTIFACT");}
-        if(artifact.kind!=='table'&&hasUnverifiedClaims(artifact))return blocked("UNVERIFIED_CLAIM");
+      let artifact,disposition=decision.disposition??(continuation?.artifact?'edit':'new');
+      if(allowContent){
+        if(continuation?.artifact&&disposition!=='new'){
+          if(decision.artifact)return blocked('PATCH_REQUIRED');
+          if(decision.factBindings){
+            try{artifact=editArtifact(continuation.artifact,boundFactEdits(decision.factBindings,decision.facts));}catch{return blocked('INVALID_GROUNDED_EDIT');}
+          }
+        }else if(decision.artifact){
+          try{
+            const normalized=normalizeArtifact(decision.artifact);
+            artifact=normalized.kind==='table'?bindArtifactFacts(normalized,decision.factBindings,decision.facts):normalized;
+          }catch(error){return blocked(error.code??'INVALID_GROUNDED_ARTIFACT');}
+          if(artifact.kind!=='table'&&hasUnverifiedClaims(artifact))return blocked('UNVERIFIED_CLAIM');
+        }
+        if(decision.edits||decision.appendRows)return blocked('PATCH_REQUIRED');
+        if(contract?.deliverables?.some(item=>item.kind==='content')&&!artifact)return blocked('MISSING_ARTIFACT');
       }
       const factsReply=allowContent?decision.facts.map(fact=>Object.entries(fact).map(([key,value])=>`${key}: ${JSON.stringify(value)}`).join("；")).join("\n"):decision.reply;
-      const details={kind:"grounded",...(artifact?{artifact,disposition:decision.disposition??"new"}:{}),reply:artifact?`${renderArtifact(artifact)}\n\n本次读取记录：\n${factsReply}`:factsReply,factsReply,facts:decision.facts,evidenceIds};
+      const details={kind:"grounded",...(artifact?{artifact,disposition}:{}),reply:artifact?`${renderArtifact(artifact)}\n\n本次读取记录：\n${factsReply}`:factsReply,factsReply,facts:decision.facts,evidenceIds};
       trace.push({step,type:"finish",evidenceIds,checker:"grounded_facts_and_artifact"});
       const actionPending=contract?.deliverables?.some(item=>["operation","automation","schedule"].includes(item.kind));
       if(actionPending&&!(decision.partial&&decision.question))return outcome("blocked",{...details,code:"MISSING_OPERATION"});

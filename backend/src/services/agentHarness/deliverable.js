@@ -44,16 +44,23 @@ export function hasUnverifiedClaims(artifact) {
 // Protected account cells are populated from already-verified facts. The model
 // supplies layout/bindings; it cannot supply the final sourced values.
 const bindingsSchema=z.array(z.object({row:z.number().int().nonnegative(),column:z.number().int().nonnegative(),factId:z.string().min(1),field:z.string().min(1)}).strict()).min(1).max(500);
-export function bindArtifactFacts(raw,rawBindings,facts){
- const artifact=normalizeArtifact(raw),freeContent=structuredClone(artifact),bindings=bindingsSchema.parse(rawBindings),seen=new Set(),used=new Set();
- if(artifact.kind!=='table')throw new Error('Grounded bindings require a table');
- for(const {row,column,factId,field} of bindings){
+export function boundFactEdits(rawBindings,facts){
+ const bindings=bindingsSchema.parse(rawBindings),seen=new Set(),covered=new Set();
+ const edits=bindings.map(({row,column,factId,field})=>{
   const fact=facts.find(item=>item.id===factId),key=`${row}:${column}`;
-  if(!fact||!Object.hasOwn(fact,field)||!artifact.rows[row]||column>=artifact.columns.length||seen.has(key))throw new Error('Invalid fact binding');
-  freeContent.rows[row][column]='';
-  artifact.rows[row][column]=typeof fact[field]==='string'?fact[field]:JSON.stringify(fact[field]);seen.add(key);used.add(factId);
- }
- if(hasUnverifiedClaims(freeContent))throw Object.assign(new Error('Unverified free content'),{code:'UNVERIFIED_CLAIM'});
- if(facts.some(fact=>!used.has(fact.id)))throw new Error('Unbound account fact');
- return artifact;
+  if(!fact||!Object.hasOwn(fact,field)||seen.has(key))throw new Error('Invalid fact binding');
+  seen.add(key);covered.add(`${factId}:${field}`);
+  return {row,column,value:typeof fact[field]==='string'?fact[field]:JSON.stringify(fact[field])};
+ });
+ const metadata=new Set(['id','version','owner','userId','sourceId']);
+ if(facts.some(fact=>Object.keys(fact).some(field=>!metadata.has(field)&&!covered.has(`${fact.id}:${field}`))))throw new Error('Unbound account field');
+ return edits;
+}
+export function bindArtifactFacts(raw,rawBindings,facts){
+ const source=normalizeArtifact(raw);
+ if(source.kind!=='table')throw new Error('Grounded bindings require a table');
+ // Unbound columns are user-fillable placeholders, never model account values.
+ const artifact={...source,rows:source.rows.map(()=>source.columns.map(()=>'')),notes:'账户字段来自本次读取记录；空白项由你填写。'};
+ if(hasUnverifiedClaims({...source,rows:artifact.rows,notes:''}))throw Object.assign(new Error('Unverified free content'),{code:'UNVERIFIED_CLAIM'});
+ return editArtifact(artifact,boundFactEdits(rawBindings,facts));
 }

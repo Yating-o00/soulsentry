@@ -135,7 +135,10 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
     if (input.type !== "reply" || task.data.status === "applying" || (task.data.status === "completed" && !allowContent) || task.data.status === "unverified") {
       return answer({ status: "blocked", code: "task_changed" });
     }
-    const reserving={...task.data,status:"planning",planningRequestKey:context.requestKey,sourceRevision:input.expectedRevision,result:undefined};
+    const legacyVerified=task.data.result?.status==='completed'&&task.data.result.receipt?task.data.result:undefined;
+    const lastVerifiedResult=task.data.lastVerifiedResult??legacyVerified;
+    const verifiedReceipts=task.data.verifiedReceipts??(lastVerifiedResult?[lastVerifiedResult]:[]);
+    const reserving={...task.data,lastVerifiedResult,verifiedReceipts,status:"planning",planningRequestKey:context.requestKey,sourceRevision:input.expectedRevision,result:undefined};
     delete reserving.checkpoint;
     const reserved = await store.replace(task,reserving);
     return reserved ? plan(input, reserved) : answer({ status: "blocked", code: "task_changed" });

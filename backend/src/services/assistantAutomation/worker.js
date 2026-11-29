@@ -10,7 +10,7 @@ async function requireRuleReconfirmation(tx,rule,event){
  const id=event?.id??stableHash([rule.userId,rule.id,rule.version,'invalid']);
  if(event)await tx.assistantEvent.update({where:{id},data:{status:'blocked',result,leaseToken:null,leaseUntil:null}});
  else await tx.assistantEvent.upsert({where:{id},create:{id,userId:rule.userId,ruleId:rule.id,ruleVersion:rule.version,occurrence:rule.nextAt??new Date(),status:'blocked',result},update:{}});
- await tx.companionMessage.upsert({where:{id:`automation-invalid:${id}`},create:{id:`automation-invalid:${id}`,userId:rule.userId,role:'assistant',kind:'proactive',content:`规则「${rule.title}」已暂停：配置需要重新确认。请确认物品范围、时区和检查条件后再启用。`,meta:{automation:result}},update:{}});
+ await tx.assistantDelivery.upsert({where:{id:`invalid-notice:${id}`},create:{id:`invalid-notice:${id}`,eventId:id,userId:rule.userId,content:`规则「${rule.title}」已暂停：配置需要重新确认。请确认物品范围、时区和检查条件后再启用。`},update:{}});
  return {status:'blocked',...result};
 }
 
@@ -66,9 +66,10 @@ export async function deliverOutbox(db,now=new Date()) {
     const current=await tx.assistantDelivery.findFirst({where:{id:entry.id,deliveredAt:null,cancelledAt:null}});
     if(!current)return;
     const event=await tx.assistantEvent.findUnique({where:{id:entry.eventId}});
-    const rule=event&&await tx.assistantRule.findFirst({where:{id:event.ruleId,userId:entry.userId,version:event.ruleVersion,enabled:true}});
-    if(rule)await tx.companionMessage.upsert({where:{id:`automation:${entry.id}`},create:{id:`automation:${entry.id}`,userId:entry.userId,role:'assistant',kind:'proactive',content:entry.content,meta:{automation:{ruleId:rule.id,version:rule.version,eventId:entry.eventId,operationId:entry.id}}},update:{}});
-    await tx.assistantDelivery.update({where:{id:entry.id},data:rule?{deliveredAt:now}:{cancelledAt:now}});
+    const rule=event&&await tx.assistantRule.findFirst({where:{id:event.ruleId,userId:entry.userId}});
+    const allowed=rule&&((rule.enabled&&rule.version===event.ruleVersion)||(!rule.enabled&&rule.version===event.ruleVersion+1&&event.status==='blocked'&&event.result?.code==='RULE_RECONFIRM_REQUIRED'));
+    if(allowed)await tx.companionMessage.upsert({where:{id:`automation:${entry.id}`},create:{id:`automation:${entry.id}`,userId:entry.userId,role:'assistant',kind:'proactive',content:entry.content,meta:{automation:{ruleId:rule.id,version:rule.version,eventId:entry.eventId,operationId:entry.id}}},update:{}});
+    await tx.assistantDelivery.update({where:{id:entry.id},data:allowed?{deliveredAt:now}:{cancelledAt:now}});
   });
 }
 

@@ -834,3 +834,40 @@ test('a legacy invalid rule is isolated while another account event and existing
  const priorEvent=await db.assistantEvent.findFirst({where:{ruleId:already.id}});assert.ok((await db.assistantDelivery.findFirst({where:{eventId:priorEvent.id}})).deliveredAt);
  assert.ok((await db.companionMessage.findFirst({where:{userId:user.id,kind:'proactive'}})).content.includes('需要重新确认'));
 });
+
+test('grounded edits preserve the old table identity and every unrequested cell',async()=>{
+ const before={kind:'table',title:'已填写采购表',columns:['物品','记录库存','平台'],rows:[['抽纸','0','用户平台A'],['洗衣液','8','用户平台B']],notes:'依据手工记录。'};
+ finish(before);const first=await main('生成采购记录表'),a=first.data.workflow;
+ await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:2,threshold:3}]});
+ function decision(replace){
+  answers.push({data:{type:'call',tool:'find_inventory_items',args:{names:['抽纸']}}});
+  answers.push({data:({observations})=>{const item=observations[0].result.data[0];return {type:'finish',kind:'grounded',reply:'校正余量',disposition:'edit',facts:[{id:item.id,remaining:item.remaining}],evidenceIds:['obs-1'],factBindings:[{row:0,column:1,factId:item.id,field:'remaining'}],...(replace?{artifact:{...before,rows:[['抽纸','2','']]}}:{})};}});
+ }
+ decision(true);const rejected=await main('只校正抽纸数量',{task_id:a.taskId,expected_revision:a.revision});assert.equal(rejected.data.workflow.code,'PATCH_REQUIRED');
+ assert.deepEqual((await db.assistantArtifact.findUnique({where:{id:a.artifactId}})).data.rows,before.rows);
+ decision(false);const updated=await main('只改数量，保留平台和其他行',{task_id:a.taskId,artifact_id:a.artifactId,expected_revision:rejected.data.workflow.revision});
+ assert.equal(updated.data.workflow.status,'completed');assert.equal(updated.data.workflow.artifactId,a.artifactId);
+ const saved=await db.assistantArtifact.findUnique({where:{id:a.artifactId}});assert.deepEqual(saved.data.rows,[['抽纸','2','用户平台A'],['洗衣液','8','用户平台B']]);
+});
+
+test('legacy completed workflow results migrate their verified receipt before continuation',async()=>{
+ const first=await ruleFor(),second=await ruleFor();
+ const task=await db.harnessTask.create({data:{id:randomUUID(),userId:user.id,data:{request:'创建同名提醒',status:'completed',result:{status:'completed',operationId:'legacy-op',receipt:{operationId:'legacy-op',rule:second}}}}});
+ answers.push({data:({continuation})=>{assert.equal(continuation.lastVerifiedResult.receipt.rule.id,second.id);assert.equal(continuation.verifiedReceipts[0].receipt.rule.id,second.id);return {type:'call',tool:'automation_options',args:{}};}});
+ answers.push({data:({observations})=>{const target=observations[0].result.data.find(row=>row.id===second.id);return {type:'propose',tool:'configure_rule',args:{id:target.id,version:target.version,title:target.title,config:target.config,enabled:false},evidenceIds:['obs-1']};}});
+ const paused=await main('暂停刚才那条',{task_id:task.id,expected_revision:task.revision}),p=paused.data.workflow;
+ assert.equal(p.status,'awaiting_confirmation');assert.equal(p.proposal.actions[0].args.id,second.id);
+ const stored=await db.harnessTask.findUnique({where:{id:task.id}});assert.equal(stored.data.lastVerifiedResult.receipt.rule.id,second.id);
+ assert.equal((await db.assistantRule.findUnique({where:{id:first.id}})).enabled,true);
+});
+
+test('invalid-rule warnings respect delivery shutdown and drain only once on restart',async()=>{
+ const {tickAutomations}=await import('../../src/services/assistantAutomation/worker.js'),stamp=new Date('2026-11-17T00:00:00Z');
+ const rule=await ruleFor();await db.assistantRule.update({where:{id:rule.id},data:{config:{mode:'inventory_check',inventoryId:randomUUID(),message:'旧配置',schedule:{timezone:'UTC',cadence:'daily',time:'10:00'}}}});
+ await tickAutomations(db,{now:stamp,claim:false,deliver:false});
+ assert.equal((await db.assistantRule.findUnique({where:{id:rule.id}})).enabled,false);
+ assert.equal(await db.companionMessage.count({where:{userId:user.id,kind:'proactive'}}),0);
+ assert.equal(await db.assistantDelivery.count({where:{userId:user.id,deliveredAt:null}}),1);
+ for(let i=0;i<2;i++)await tickAutomations(db,{now:stamp,enqueue:false,claim:false});
+ assert.equal(await db.companionMessage.count({where:{userId:user.id,kind:'proactive'}}),1);
+});

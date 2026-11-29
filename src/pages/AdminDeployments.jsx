@@ -29,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { httpRequest } from "@/api/httpClient";
 import { createPageUrl } from "@/utils";
 import { useAuth } from "@/lib/AuthContext";
-import AdminMembersCard from "@/components/admin/AdminMembersCard";
+import DeploymentLogMembersCard from "@/components/admin/DeploymentLogMembersCard";
 
 const BRAND = "#384877";
 const QUERY_OPTIONS = { refetchInterval: 30000, retry: 1 };
@@ -305,12 +305,13 @@ function DeploymentCard({ item }) {
 export default function AdminDeployments() {
   const { user, isLoadingAuth } = useAuth();
   const isAdmin = user?.role === "admin";
+  const canView = isAdmin || user?.deployment_log_access === true;
 
   const query = useQuery({
     queryKey: ["admin-deployments"],
     queryFn: () => httpRequest("/api/admin/deployments?limit=50"),
     ...QUERY_OPTIONS,
-    enabled: isAdmin,
+    enabled: canView,
   });
 
   const data = query.data;
@@ -339,12 +340,14 @@ export default function AdminDeployments() {
     );
   }
 
-  if (!isAdmin) {
+  if (!canView) {
     return (
       <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-4 text-center">
         <ShieldAlert className="h-10 w-10 text-[#384877]/40" />
-        <div className="text-lg font-semibold text-[#384877]">需要管理员权限</div>
-        <div className="text-sm text-[#384877]/60">当前账号无权访问上线日志，请使用管理员账号登录。</div>
+        <div className="text-lg font-semibold text-[#384877]">需要上线日志权限</div>
+        <div className="text-sm text-[#384877]/60">
+          请联系管理员把你加入上线日志协作成员；数据看板仍然仅管理员可见。
+        </div>
       </div>
     );
   }
@@ -359,6 +362,9 @@ export default function AdminDeployments() {
                 <Rocket className="h-5 w-5" />
               </span>
               <h1 className="text-xl font-bold text-[#384877] sm:text-2xl">上线日志</h1>
+              {!isAdmin && (
+                <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10px] text-[#384877]">协作成员</span>
+              )}
             </div>
             <p className="mt-1 text-sm text-[#384877]/60">每次代码发布的版本、更新内容、耗时与健康状态 · 30 秒自动刷新</p>
             <p className="mt-1 text-[11px] text-[#384877]/45">
@@ -370,12 +376,14 @@ export default function AdminDeployments() {
               <RefreshCw className={`mr-1 h-3.5 w-3.5 ${query.isFetching ? "animate-spin" : ""}`} />
               刷新
             </Button>
-            <Link
-              to={createPageUrl("AdminStats")}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#c9d5ef] bg-white px-3 py-2 text-xs font-medium text-[#384877] transition-colors hover:bg-[#F4F6FB]"
-            >
-              数据看板 <ArrowUpRight className="h-3.5 w-3.5" />
-            </Link>
+            {isAdmin && (
+              <Link
+                to={createPageUrl("AdminStats")}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#c9d5ef] bg-white px-3 py-2 text-xs font-medium text-[#384877] transition-colors hover:bg-[#F4F6FB]"
+              >
+                数据看板 <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            )}
           </div>
         </div>
 
@@ -538,7 +546,13 @@ export default function AdminDeployments() {
           </div>
         </div>
 
-        <AdminMembersCard />
+        {!isAdmin && (
+          <div className="rounded-2xl border border-[#c9d5ef] bg-white px-4 py-3 text-[12px] leading-5 text-[#384877]/60">
+            你以协作成员身份查看上线日志，可以查看发布记录、更新内容、耗时和故障，但不能访问数据看板。
+            如需调整成员权限，请联系管理员。
+          </div>
+        )}
+        {isAdmin && <DeploymentLogMembersCard />}
       </div>
     </div>
   );

@@ -21,8 +21,8 @@ function MemberAvatar({ name }) {
 }
 
 /**
- * 看板成员管理：管理员把已注册用户提升为管理员，共享数据看板与上线日志。
- * 只允许添加已注册账号；移除自己或最后一名管理员会被后端拒绝。
+ * 数据看板管理员管理：只有管理员能进入本页，管理员拥有数据看板与上线日志的完整权限。
+ * 如果只想共享上线日志，请使用「上线日志」页的协作成员管理，不会授予管理员或数据看板权限。
  */
 export default function AdminMembersCard({ className = "" }) {
   const { user } = useAuth();
@@ -83,10 +83,10 @@ export default function AdminMembersCard({ className = "" }) {
           <div>
             <CardTitle className="flex items-center gap-2 text-base text-[#384877]">
               <Users className="h-4 w-4" />
-              看板成员
+              管理员成员
             </CardTitle>
             <CardDescription className="mt-1 text-xs leading-5 text-[#384877]/60">
-              管理员可共享数据看板与上线日志；加入后拥有完整管理员权限。
+              管理员拥有数据看板与上线日志的完整权限。只想共享上线日志，请到「上线日志」页添加协作成员。
             </CardDescription>
           </div>
           <span className="shrink-0 rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] text-[#384877]">
@@ -101,7 +101,7 @@ export default function AdminMembersCard({ className = "" }) {
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="搜索邮箱 / 手机号 / 姓名，添加看板成员"
+            placeholder="搜索邮箱 / 手机号 / 姓名，添加管理员"
             className="h-10 rounded-xl border-[#c9d5ef] pl-9 text-[16px] sm:text-sm"
           />
           {membersQuery.isFetching && (
@@ -220,7 +220,7 @@ export default function AdminMembersCard({ className = "" }) {
         </div>
 
         <p className="rounded-xl bg-[#F7F4EC] px-3 py-2 text-[11px] leading-5 text-[#6b5c45]">
-          加入后会立刻获得管理员 API 权限；对方刷新页面后，侧边栏会出现「数据看板」和「上线日志」。请只添加信任的成员。
+          加入后会立刻获得完整管理员权限；对方刷新页面后，侧边栏会出现「数据看板」和「上线日志」。请只添加信任的成员。
         </p>
       </CardContent>
     </Card>

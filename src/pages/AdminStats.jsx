@@ -196,7 +196,7 @@ export default function AdminStats() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-[#384877]">数据看板</h1>
-            <p className="mt-1 text-sm text-[#384877]/60">30 秒自动刷新</p>
+            <p className="mt-1 text-sm text-[#384877]/60">仅管理员可见 · 30 秒自动刷新</p>
           </div>
           <Link
             to={createPageUrl("AdminDeployments")}

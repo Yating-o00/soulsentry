@@ -100,7 +100,17 @@ const getNavigationItems = (t) => [
   },
 ];
 
-const ADMIN_PAGES = new Set(["AdminStats", "AdminDeployments"]);
+// 数据看板暂只对管理员开放；上线日志可以由管理员单独添加协作成员，不授予管理员身份。
+const ADMIN_ONLY_PAGES = new Set(["AdminStats"]);
+const DEPLOYMENT_LOG_PAGES = new Set(["AdminDeployments"]);
+
+function canSeeAdminPage(page, user) {
+  if (ADMIN_ONLY_PAGES.has(page)) return user?.role === "admin";
+  if (DEPLOYMENT_LOG_PAGES.has(page)) {
+    return user?.role === "admin" || user?.deployment_log_access === true;
+  }
+  return true;
+}
 
 function AppSidebar({ setSearchOpen, setFeedbackOpen, onNavigate }) {
   const location = useLocation();
@@ -118,9 +128,7 @@ function AppSidebar({ setSearchOpen, setFeedbackOpen, onNavigate }) {
   });
   const hasUnreadMention = Boolean(mentionStatus?.has_unread);
   const notificationUrl = createPageUrl("Notifications");
-  const navigationItems = getNavigationItems(t).filter(
-    (item) => !ADMIN_PAGES.has(item.page) || user?.role === "admin"
-  );
+  const navigationItems = getNavigationItems(t).filter((item) => canSeeAdminPage(item.page, user));
 
   const currentPath = normalizedPath(location.pathname).replace(/\/+$/, "") || "/";
 

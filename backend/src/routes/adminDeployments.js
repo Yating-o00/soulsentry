@@ -5,12 +5,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { requireAuth } from "../middleware/auth.js";
 import { buildDeploymentOverview } from "../services/deploymentLog.js";
+import { hasDeploymentLogAccess } from "../services/deploymentAccess.js";
 
 export const adminDeploymentsRouter = Router();
 
 adminDeploymentsRouter.use(requireAuth, (req, res, next) => {
-  if (req.user.role !== "ADMIN") {
-    return res.status(403).json({ error: "FORBIDDEN", message: "需要管理员权限" });
+  // 上线日志权限独立于数据看板：管理员或管理员单独添加的协作成员可查看。
+  if (!hasDeploymentLogAccess(req.user)) {
+    return res.status(403).json({ error: "FORBIDDEN", message: "需要管理员或上线日志协作权限" });
   }
   next();
 });

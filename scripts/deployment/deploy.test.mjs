@@ -24,6 +24,9 @@ function fixture(t) {
   fs.cpSync(source, path.join(repo, 'scripts/deployment'), { recursive: true });
   fs.mkdirSync(path.join(repo, 'backend/prisma'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'backend/prisma/schema.prisma'), '// same schema\n');
+  fs.mkdirSync(path.join(repo, 'backend/src/config'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'backend/src/config/env.js'), 'export const sourceConfig = true;\n');
+  fs.writeFileSync(path.join(repo, 'backend/.env.local'), 'PRIVATE_LOCAL=never-copy\n');
   fs.writeFileSync(path.join(repo, 'backend.env'), 'PRIVATE_CONFIG=never-copy\n');
   const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
   git('init', '-q'); git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'Test');
@@ -124,6 +127,8 @@ test('prebuilt deployment records identity and verifies both front/backend witho
   assert.equal(fs.readFileSync(path.join(f.root, 'web/index.html'), 'utf8'), 'new frontend');
   assert.equal(fs.readFileSync(path.join(f.app, 'shared/uploads/user-photo'), 'utf8'), 'keep-user-data');
   assert.equal(fs.existsSync(path.join(m.targetRelease, 'backend.env')), false);
+  assert.equal(fs.existsSync(path.join(m.targetRelease, 'backend/.env.local')), false);
+  assert.equal(fs.readFileSync(path.join(m.targetRelease, 'backend/src/config/env.js'), 'utf8'), 'export const sourceConfig = true;\n');
   assert.equal(fs.readFileSync(path.join(m.targetRelease, 'backend/.env'), 'utf8'), 'DATABASE_URL=file:/private/user.db\n');
   const mode = file => fs.statSync(file).mode & 0o777;
   assert.equal(mode(path.join(f.app, 'shared')), 0o710);

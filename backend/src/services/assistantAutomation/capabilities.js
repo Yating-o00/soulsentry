@@ -51,7 +51,7 @@ export function automationCapabilities(db,{now=()=>new Date()}={}) {
       const receipt=await db.assistantOperation.findFirst({where:{id:operationId,userId:actorId,kind:'configure_rule'}});
       return receipt?{operationId,rule:receipt.result}:null;
     }});
-  const inventory=defineCapability({name:'find_inventory_items',effect:'read',description:'查询本人手工录入的库存物品及逐项观测时间。它是历史记录，不是实时库存；用于有来源的表格或回答。',input:z.object({names:z.array(z.string().min(1)).max(100).optional()}).strict(),modelInput:{type:'object',properties:{names:{type:'array',items:{type:'string'}}}},
+  const inventory=defineCapability({name:'find_inventory_items',effect:'read',outputTitle:'库存记录',outputFields:{name:'物品',remaining:'记录库存',threshold:'补货阈值',observedAt:'记录时间'},description:'查询本人手工录入的库存物品及逐项观测时间。它是历史记录，不是实时库存；用于有来源的表格或回答。',input:z.object({names:z.array(z.string().min(1)).max(100).optional()}).strict(),modelInput:{type:'object',properties:{names:{type:'array',items:{type:'string'}}}},
     async execute({names},{actorId}){
       const records=await db.assistantInventory.findMany({where:{userId:actorId},orderBy:{observedAt:'desc'}});
       return records.flatMap(source=>source.items.filter(item=>!names||names.some(name=>name.toLowerCase()===item.name.toLowerCase())).map(item=>({id:stableHash([source.id,item.name.toLowerCase()]),name:item.name,remaining:item.remaining,threshold:item.threshold,observedAt:item.observedAt??source.observedAt.toISOString(),sourceId:source.id})));

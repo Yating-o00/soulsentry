@@ -5,7 +5,7 @@ import {stableHash,assertRequestLease} from '../assistantReplay.js';
 const version=record=>stableHash(record);
 const invalid=()=>{throw Object.assign(new Error('Record changed'),{code:'precondition_changed'});};
 export function recordCapabilities(db){
- const read=defineCapability({name:'find_records',effect:'read',description:'查找本人约定或心签，用于修改标题、正文、提醒或删除。返回记录版本；不查询其他账号。',input:z.object({kind:z.enum(['task','note']),query:z.string().min(1).max(200)}).strict(),modelInput:{type:'object',properties:{kind:{enum:['task','note']},query:{type:'string'}},required:['kind','query']},
+ const read=defineCapability({name:'find_records',effect:'read',outputTitle:'记录',outputFields:{title:'标题',content:'正文',kind:'记录类型'},description:'查找本人约定或心签，用于修改标题、正文、提醒或删除。返回记录版本；不查询其他账号。',input:z.object({kind:z.enum(['task','note']),query:z.string().min(1).max(200)}).strict(),modelInput:{type:'object',properties:{kind:{enum:['task','note']},query:{type:'string'}},required:['kind','query']},
  async execute({kind,query},{actorId}){
   const table=kind==='task'?db.task:db.note;
   const access=kind==='task'?{id:{in:await accessibleTaskIds(db,actorId)}}:{userId:actorId};

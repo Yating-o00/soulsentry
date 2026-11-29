@@ -4,8 +4,9 @@ import {z} from 'zod';
 import {defineCapability} from './capability.js';
 import {runHarnessDecision} from './runReadHarness.js';
 import {createGroundedView,editGroundedView} from './groundedView.js';
-const facts=[{id:'paper',name:'抽纸',remaining:2},{id:'soap',name:'洗手液',remaining:12}];
-const read=defineCapability({name:'read_test_inventory',description:'Synthetic owned records',effect:'read',input:z.object({}),modelInput:{type:'object'},execute:async()=>facts});
+const facts=[{id:'paper',name:'抽纸',remaining:2,threshold:12},{id:'soap',name:'洗手液',remaining:12,threshold:2}];
+const read=defineCapability({name:'read_test_inventory',description:'Synthetic owned records',effect:'read',outputFields:{name:'物品',remaining:'记录库存',threshold:'补货阈值'},input:z.object({}),modelInput:{type:'object'},execute:async()=>facts});
+const sources=Object.fromEntries(facts.map(f=>[f.id,{capability:'read_test_inventory',fields:read.outputFields}]));
 const view=kind=>({kind,title:'记录和建议',columns:[{role:'source',key:'item',label:'物品',field:'name'},{role:'source',key:'stock',label:'记录库存',field:'remaining'},{role:'suggestion',key:'frequency',label:'建议检查频率'},{role:'input',key:'platform',label:'平台'}],rows:[{factId:'paper',suggestions:{frequency:'建议每月检查，按用量调整'}},{factId:'soap',suggestions:{frequency:'建议每两周检查，按用量调整'}}]});
 async function run(extra,deliverables=[{kind:'content',description:'来源展示'},{kind:'account',description:'记录'}]){
  let step=0;return runHarnessDecision({actorId:'owner',input:'记录、建议频率和留空平台',allowContent:true,capabilities:[read],decide:async()=>step++===0?{type:'call',tool:read.name,args:{}}:{type:'finish',kind:'grounded',reply:'结果',facts,evidenceIds:['obs-1'],contract:{goal:'混合交付',deliverables},...extra}});
@@ -17,15 +18,30 @@ for(const kind of ['table','document'])test(`server-generated ${kind} keeps sour
 });
 test('raw account prose, cross-record coordinate bindings and missing artifacts cannot finish',async()=>{
  for(const extra of [{artifact:{kind:'document',title:'库存',body:'| 物品 | 库存 |\n| 抽纸 | 999 |'}},{artifact:{title:'库存',columns:['物品','数量'],rows:[['抽纸','12'],['洗手液','2']]},factBindings:[{row:0,column:0,factId:'paper',field:'name'},{row:0,column:1,factId:'soap',field:'remaining'}]},{}])assert.equal((await run(extra)).status,'blocked');
- assert.throws(()=>createGroundedView({...view('document'),body:'抽纸库存999'},facts));
- const crossed=view('table');crossed.rows[0].suggestions.stock='12';assert.throws(()=>createGroundedView(crossed,facts));
+ assert.throws(()=>createGroundedView({...view('document'),body:'抽纸库存999'},facts,sources));
+ const crossed=view('table');crossed.rows[0].suggestions.stock='12';assert.throws(()=>createGroundedView(crossed,facts,sources));
 });
 test('operation contracts cannot finish from verified reads alone',async()=>{
  const result=await run({},[{kind:'operation',description:'提交动作'}]);assert.equal(result.code,'MISSING_OPERATION');
 });
 test('source patches resolve the record and field after reordering and retain user values',()=>{
- const reordered=view('table');reordered.rows.reverse();const current=createGroundedView(reordered,facts);current.rows[0][3]='用户平台B';current.rows[1][3]='用户平台A';
- assert.throws(()=>editGroundedView(current,[{row:0,column:1,factId:'paper',field:'remaining'}],[{id:'paper',remaining:3}]));
- const next=editGroundedView(current,[{factId:'paper',field:'remaining'}],[{id:'paper',remaining:3}]);
+ const reordered=view('table');reordered.rows.reverse();const current=createGroundedView(reordered,facts,sources);current.rows[0][3]='用户平台B';current.rows[1][3]='用户平台A';
+ assert.throws(()=>editGroundedView(current,[{row:0,column:1,factId:'paper',field:'remaining'}],[{id:'paper',remaining:3}],sources));
+ const next=editGroundedView(current,[{factId:'paper',field:'remaining'}],[{id:'paper',remaining:3}],sources);
  assert.deepEqual(next.rows,[['洗手液','12','建议每两周检查，按用量调整','用户平台B'],['抽纸','3','建议每月检查，按用量调整','用户平台A']]);
+});
+for(const kind of ['table','document'])test(`trusted field names and heading claims are enforced for ${kind}`,async()=>{
+ const mismatched=view(kind);mismatched.title='抽纸库存999';mismatched.columns[1]={role:'source',key:'stock',label:'库存数量',field:'threshold'};
+ const result=await run({groundedView:mismatched});assert.equal(result.status,'completed');assert.ok(!result.artifact.title.includes('999'));
+ if(kind==='table'){assert.equal(result.artifact.columns[1],'补货阈值');assert.equal(result.artifact.rows[0][1],'12');}
+ else{assert.ok(result.artifact.body.includes('补货阈值'));assert.ok(!result.artifact.body.includes('库存数量'));}
+ for(const modify of [v=>{v.title='已为你下单';},v=>{v.columns[2].label='已帮你启用';}]){
+  const bad=view(kind);modify(bad);assert.equal((await run({groundedView:bad})).status,'blocked');
+ }
+});
+test('source documents retain structure for same-document refreshes',()=>{
+ const current=createGroundedView(view('document'),facts,sources);
+ const next=editGroundedView(current,[{factId:'paper',field:'remaining'}],[{id:'paper',remaining:5}],sources);
+ assert.equal(next.kind,'document');assert.ok(next.body.includes('| 抽纸 | 5 | 建议每月检查'));
+ assert.ok(next.body.includes('| 洗手液 | 12 | 建议每两周检查'));assert.deepEqual(next.provenance.rows,current.provenance.rows);
 });

@@ -16,7 +16,7 @@ const reject = (code) => { throw Object.assign(new Error(code), { code }); };
 
 export function ownedTaskCapabilities(db) {
   const findTasks = defineCapability({
-    name: "find_tasks", effect: "read", description: "按标题片段或 ID 查找有权限的普通约定（包括子约定与协同约定）。返回状态和版本。",
+    name: "find_tasks", effect: "read", outputTitle:"约定记录",outputFields:{title:"标题",status:"状态"}, description: "按标题片段或 ID 查找有权限的普通约定（包括子约定与协同约定）。返回状态和版本。",
     input: z.object({ query: z.string().trim().min(1).max(100).optional(), id: id.optional() }).strict(),
     modelInput: { type: "object", properties: { query: text, id: text }, additionalProperties: false },
     authorize: hasActor,

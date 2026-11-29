@@ -95,8 +95,8 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
     || (allowProposal && typeof capability.prepare === "function" && typeof capability.verify === "function")));
   const registry = new Map(visible.map((capability) => [capability.name, capability]));
   if (registry.size !== visible.length) return blocked("DUPLICATE_CAPABILITY");
-  const tools = visible.map(({ name, description, effect, modelInput }) => ({
-    name, description, input: modelInput, ...(allowProposal ? { effect } : {}),
+  const tools = visible.map(({ name, description, effect, modelInput,outputFields }) => ({
+    name, description, input: modelInput,...(outputFields?{outputFields}:{}), ...(allowProposal ? { effect } : {}),
   }));
   const deadline = AbortSignal.timeout(RUN_TIMEOUT_MS);
   const activeSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -149,14 +149,19 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       if (!decision.evidenceIds.length || (allowContent && !decision.facts?.length)) return blocked("MISSING_EVIDENCE");
       if (!timeLatencyStage("validation", () => grounded(decision, observations), "evidence", Boolean)) return blocked("MISSING_EVIDENCE");
       const evidenceIds = [...new Set(decision.evidenceIds)];
+      const sourceSpecs=Object.fromEntries((decision.facts??[]).map(fact=>{
+        const observation=observations.find(o=>decision.evidenceIds.includes(o.id)&&o.result.ok&&[].concat(o.result.data??[]).some(record=>record&&Object.entries(fact).every(([key,value])=>Object.hasOwn(record,key)&&isDeepStrictEqual(record[key],value))));
+        const capability=observation&&registry.get(observation.tool);
+        return [fact.id,{capability:capability?.name,title:capability?.outputTitle??'已核实记录',fields:capability?.outputFields??{}}];
+      }));
       let artifact,disposition=decision.disposition??(continuation?.artifact?'edit':'new');
       if(allowContent){
         if(decision.artifact)return blocked(continuation?.artifact&&disposition!=='new'?'PATCH_REQUIRED':'GROUNDED_VIEW_REQUIRED');
         if(decision.factBindings||decision.edits||decision.appendRows)return blocked('SOURCE_IDENTITY_REQUIRED');
         if(continuation?.artifact&&disposition!=='new'){
           if(decision.groundedView)return blocked('PATCH_REQUIRED');
-          if(decision.factPatches){try{artifact=editGroundedView(continuation.artifact,decision.factPatches,decision.facts);}catch{return blocked('INVALID_GROUNDED_EDIT');}}
-        }else if(decision.groundedView){try{artifact=createGroundedView(decision.groundedView,decision.facts);}catch{return blocked('INVALID_GROUNDED_VIEW');}}
+          if(decision.factPatches){try{artifact=editGroundedView(continuation.artifact,decision.factPatches,decision.facts,sourceSpecs);}catch{return blocked('INVALID_GROUNDED_EDIT');}}
+        }else if(decision.groundedView){try{artifact=createGroundedView(decision.groundedView,decision.facts,sourceSpecs);}catch{return blocked('INVALID_GROUNDED_VIEW');}}
         if(contract?.deliverables?.some(item=>item.kind==='content')&&!artifact)return blocked('MISSING_ARTIFACT');
       }
       const factsReply=allowContent?decision.facts.map(fact=>Object.entries(fact).map(([key,value])=>`${key}: ${JSON.stringify(value)}`).join("；")).join("\n"):decision.reply;

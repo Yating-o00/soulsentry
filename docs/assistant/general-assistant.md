@@ -83,3 +83,5 @@ Astra 第二轮反例在旧候选 51a5641 上重放：选定的九项 HTTP 反�
 
 
 来源展示最终采用 groundedView：列显式为 source / suggestion / input，每行引用唯一 factId。服务端按该行ID取source字段，保留带建议标识的频率，input始终留空；表格和Markdown文档共用同一渲染，不接受自由账户正文或坐标绑定。表格保存服务器provenance，后续factPatches按factId+field定位，重排后仍修改同一记录；source列不能通过普通草稿编辑改写。坐标形式的来源绑定和自由账户正文不会被当作核实交付接受。
+
+来源视图的字段名和标题来自读取能力的可信outputFields/outputTitle声明，与字段值一起生成；模型不能把threshold重命名成库存。标题和自由列名仍经过未核实执行声明检查。来源文档保存sourceTable结构与provenance，刷新按同一记录和字段更新原文档、保留建议与填写栏。

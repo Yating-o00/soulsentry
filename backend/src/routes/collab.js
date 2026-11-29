@@ -14,6 +14,7 @@ import { collectSubtasks, logCollabChange, nestSubtasks } from "../services/coll
 import { AGENT_DOMAINS, AGENT_TEMPLATES, findAgentTemplate } from "../services/agentStore.js";
 import { normalizeAgentSettings, normalizeCustomRule, parseCustomRuleWithAI, sendCollabWelcome } from "../services/collabAutomation.js";
 import { BUDDY_NAMES } from "./buddies.js";
+import { shareCustomBuddyWithUser } from "../services/customBuddySharing.js";
 
 export const collabRouter = Router();
 
@@ -453,19 +454,38 @@ collabRouter.post("/:taskId/members", async (req, res) => {
     include: { user: true }
   });
   if (existing) {
+    const sharedBuddy = await shareCustomBuddyWithUser({
+      task,
+      recipientUserId: user.id,
+      sharedByUserId: req.user.id,
+    }).catch((error) => {
+      console.warn("[collab/members] 共享自定义搭子失败:", error?.message || error);
+      return null;
+    });
     return res.json({
       member: {
         id: existing.id, user_id: existing.userId, display_name: actorName(existing.user),
         email: existing.user?.email || null, phone: existing.user?.phone || null,
         avatar: null, role: "member", invited_by: existing.invitedBy, created_date: existing.createdAt
       },
-      already_member: true
+      already_member: true,
+      shared_buddy: sharedBuddy,
     });
   }
 
   const member = await prisma.taskMember.create({
     data: { taskId: task.id, userId: user.id, invitedBy: req.user.id },
     include: { user: true }
+  });
+
+  // 搭子所有者直接邀请成员时，同步把自定义搭子的共享副本放进对方 Store。
+  const sharedBuddy = await shareCustomBuddyWithUser({
+    task,
+    recipientUserId: user.id,
+    sharedByUserId: req.user.id,
+  }).catch((error) => {
+    console.warn("[collab/members] 共享自定义搭子失败:", error?.message || error);
+    return null;
   });
 
   await notifyTaskParties(task, req.user, {
@@ -483,7 +503,8 @@ collabRouter.post("/:taskId/members", async (req, res) => {
       email: member.user?.email || null, phone: member.user?.phone || null,
       avatar: null, role: "member", invited_by: member.invitedBy, created_date: member.createdAt
     },
-    already_member: false
+    already_member: false,
+    shared_buddy: sharedBuddy,
   });
 });
 

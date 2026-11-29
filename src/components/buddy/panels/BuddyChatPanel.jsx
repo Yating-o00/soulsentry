@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Users2, Volume2, X } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { AlertCircle, ArrowRightLeft, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Users2, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
+import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
+import { listHandoffTargets } from "@/lib/buddyHandoff";
+import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { VOICE_LANGUAGES, cleanSpeechText, detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
 import { BuddyMsg, useBuddyAgent, useBuddyState, todayKey } from "./shared";
@@ -46,6 +50,16 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const { call } = useBuddyAgent(buddy.id);
   const { state, patch, patchAsync } = useBuddyState(buddy.id);
   const queryClient = useQueryClient();
+  // 接力目标：其他已经认领的搭子。缓存与 useBuddyState 共用，不会额外请求。
+  const { data: mine } = useQuery({
+    queryKey: ["buddies", "mine"],
+    queryFn: () => httpRequest("/api/buddies/mine"),
+    staleTime: 30 * 1000,
+  });
+  const handoffTargets = useMemo(() => listHandoffTargets(mine, buddy.id), [mine, buddy.id]);
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffSource, setHandoffSource] = useState("");
+  const [sendingHandoff, setSendingHandoff] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [creatingProposal, setCreatingProposal] = useState(false);
@@ -108,6 +122,14 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   }, [input]);
 
   const chat = useMemo(() => (Array.isArray(state.chat) ? state.chat : []), [state.chat]);
+  // 别的搭子交来、还没点「知道了」的接力卡
+  const inboxItems = useMemo(
+    () =>
+      (Array.isArray(state.inbox) ? state.inbox : [])
+        .filter((item) => item && item.status !== "dismissed" && Array.isArray(item.items) && item.items.length > 0)
+        .slice(0, 2),
+    [state.inbox]
+  );
   const quickAsks = QUICK_ASKS[buddy.id] || (Array.isArray(buddy.quickAsks) ? buddy.quickAsks : []);
   const today = todayKey();
 
@@ -276,6 +298,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           content: reply,
           at: new Date().toISOString(),
           ...(proposal ? { proposal } : {}),
+          ...(data?.handoff ? { handoff: data.handoff } : {}),
         };
         await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
         // 用户刚用语音说话：AI 回复自动朗读，形成真正的语音往返。
@@ -430,6 +453,51 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     }
   };
 
+  // 对话里的接力提案：确认后才写入目标搭子，成功后把这张卡改成已交接状态
+  const sendSuggestedHandoff = async (handoff, index) => {
+    if (!handoff || sendingHandoff) return;
+    setSendingHandoff(true);
+    try {
+      const res = await httpRequest(`/api/buddies/${buddy.id}/handoff`, {
+        method: "POST",
+        body: {
+          to_buddy_id: handoff.to_buddy_id,
+          title: handoff.title,
+          summary: handoff.summary,
+          items: handoff.items,
+        },
+      });
+      const next = chat.map((message, messageIndex) =>
+        messageIndex === index
+          ? { ...message, handoff: { ...handoff, sent: true, applied: res?.applied || {} } }
+          : message
+      );
+      await patchAsync({ chat: next }).catch(() => {});
+      queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+      toast.success(
+        res?.applied?.reading_books > 0
+          ? `已交给${handoff.to_buddy_name || "搭子"}，${res.applied.reading_books} 本排进了想读`
+          : `已交给${handoff.to_buddy_name || "搭子"}`
+      );
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "交接失败，再试一次");
+    } finally {
+      setSendingHandoff(false);
+    }
+  };
+
+  const openHandoff = (content) => {
+    setHandoffSource(String(content || ""));
+    setHandoffOpen(true);
+  };
+
+  const dismissInbox = (id) => {
+    const list = Array.isArray(state.inbox) ? state.inbox : [];
+    patch({
+      inbox: list.map((item) => (item?.id === id ? { ...item, status: "dismissed" } : item)),
+    });
+  };
+
   // 对话里的协同小组提案：确认后直接创建一场归属本搭子的协同约定
   const createGroup = async (proposal, index) => {
     if (!proposal || creatingProposal) return;
@@ -550,15 +618,29 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             ) : (
               <div key={i}>
                 <BuddyMsg tint={tint}>{m.content}</BuddyMsg>
-                {!voiceLanguage.startsWith("zh") && (
-                  <button
-                    type="button"
-                    onClick={() => speak(m.content, voiceLanguage)}
-                    className="ml-10 mt-1 inline-flex items-center gap-1 text-[10px] text-stone-400 transition-colors hover:text-stone-600"
-                    aria-label="朗读回复"
-                  >
-                    <Volume2 className="h-3 w-3" /> 朗读
-                  </button>
+                {(handoffTargets.length > 0 || !voiceLanguage.startsWith("zh")) && (
+                  <div className="ml-10 mt-1 flex flex-wrap items-center gap-3">
+                    {!voiceLanguage.startsWith("zh") && (
+                      <button
+                        type="button"
+                        onClick={() => speak(m.content, voiceLanguage)}
+                        className="inline-flex min-h-[22px] items-center gap-1 text-[10px] text-stone-400 transition-colors hover:text-stone-600"
+                        aria-label="朗读回复"
+                      >
+                        <Volume2 className="h-3 w-3" /> 朗读
+                      </button>
+                    )}
+                    {handoffTargets.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openHandoff(m.content)}
+                        className="inline-flex min-h-[22px] items-center gap-1 text-[10px] text-stone-400 transition-colors hover:text-[#384877]"
+                        aria-label="把这段话交给别的搭子"
+                      >
+                        <ArrowRightLeft className="h-3 w-3" /> 交给搭子
+                      </button>
+                    )}
+                  </div>
                 )}
                 {m.capture && (
                   <div
@@ -602,6 +684,57 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                     )}
                   </div>
                 )}
+                {m.handoff && (
+                  <div className="ml-10 mt-2 rounded-2xl border border-[#d9e3f3] bg-[#f5f8fd] p-3">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#384877]">
+                      <ArrowRightLeft className="w-3.5 h-3.5" /> 搭子接力
+                      <span className="ml-auto truncate text-[10px] font-normal text-stone-400">
+                        交给{m.handoff.to_buddy_name || "别的搭子"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-sm font-semibold text-stone-800">{m.handoff.title}</p>
+                    {m.handoff.summary && (
+                      <p className="mt-0.5 text-xs leading-relaxed text-stone-500">{m.handoff.summary}</p>
+                    )}
+                    {(m.handoff.items || []).length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {(m.handoff.items || []).map((item) => (
+                          <span
+                            key={item.title}
+                            className="rounded-full bg-white px-2 py-0.5 text-[10px] text-stone-600 ring-1 ring-stone-100"
+                          >
+                            {m.handoff.to_buddy_id === "reading" ? `《${item.title}》` : item.title}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {m.handoff.sent ? (
+                      <p className="mt-2 text-xs font-medium text-emerald-600">
+                        ✓ 已交给{m.handoff.to_buddy_name || "搭子"}
+                        {m.handoff.applied?.reading_books > 0
+                          ? `，${m.handoff.applied.reading_books} 本排进了想读`
+                          : ""}
+                        <Link
+                          to={`${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(m.handoff.to_buddy_id)}`}
+                          className="ml-1.5 font-normal underline underline-offset-2"
+                        >
+                          去看看
+                        </Link>
+                      </p>
+                    ) : handoffTargets.some((target) => target.id === m.handoff.to_buddy_id) ? (
+                      <button
+                        type="button"
+                        onClick={() => sendSuggestedHandoff(m.handoff, i)}
+                        disabled={sendingHandoff}
+                        className="mt-2 min-h-[36px] w-full rounded-full bg-[#384877] text-xs font-medium text-white disabled:opacity-50"
+                      >
+                        {sendingHandoff ? "正在交接…" : `交给${m.handoff.to_buddy_name || "搭子"}`}
+                      </button>
+                    ) : (
+                      <p className="mt-2 text-xs text-stone-400">目标搭子已经收起，这次先不交接。</p>
+                    )}
+                  </div>
+                )}
               </div>
             )
           )}
@@ -610,6 +743,42 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
               <Loader2 className="w-3 h-3 animate-spin" /> {buddy.name}正在看你的真实进度…
             </div>
           )}
+        </div>
+      )}
+
+      {/* 别的搭子交来的接力卡：目标搭子接住了什么，在这里先让用户看到 */}
+      {inboxItems.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {inboxItems.map((item) => (
+            <div key={item.id} className="rounded-xl border border-emerald-200/70 bg-emerald-50/50 px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2 text-[10px] text-emerald-700">
+                <span className="inline-flex items-center gap-1 font-medium">
+                  <ArrowRightLeft className="h-3 w-3" />
+                  {item.from_buddy_name || "搭子"}交来
+                </span>
+                <button
+                  type="button"
+                  onClick={() => dismissInbox(item.id)}
+                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] text-emerald-700/70 transition-colors hover:bg-emerald-100"
+                >
+                  知道了
+                </button>
+              </div>
+              <p className="mt-1 text-[12px] font-medium text-stone-800">{item.title}</p>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {item.items.slice(0, 8).map((entry) => (
+                  <span key={entry.title} className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] text-stone-600">
+                    {item.to_buddy_id === "reading" ? `《${entry.title}》` : entry.title}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-1 text-[10px] leading-4 text-stone-500">
+                {item.auto_applied?.reading_books > 0
+                  ? `已排进想读 · ${item.auto_applied.reading_books} 本`
+                  : item.summary || "在下面的对话里可以接着聊这些内容"}
+              </p>
+            </div>
+          ))}
         </div>
       )}
 
@@ -784,6 +953,15 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           </ul>
         </details>
       )}
+
+      <BuddyHandoffDialog
+        open={handoffOpen}
+        onClose={() => setHandoffOpen(false)}
+        fromBuddy={buddy}
+        mine={mine}
+        sourceText={handoffSource}
+        onSent={() => queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] })}
+      />
 
       <input
         ref={fileRef}

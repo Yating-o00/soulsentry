@@ -3,12 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
-import { Sparkles, Plus, Pencil, Trash2, Loader2 } from "lucide-react";
+import { Sparkles, Plus, Pencil, Trash2, Loader2, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import Orb from "@/components/buddy/Orb";
 import { BUDDY_TINTS, personaName } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
 import CustomBuddyDesigner from "@/components/buddy/CustomBuddyDesigner";
+import BuddyShareDialog from "@/components/buddy/BuddyShareDialog";
 
 // 搭子Store —— 货架上卖的不是一次性 Agent，而是一段长期关系（六要素知情认领）
 export default function BuddyStore() {
@@ -18,6 +19,7 @@ export default function BuddyStore() {
   const [editingBuddy, setEditingBuddy] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [shareBuddy, setShareBuddy] = useState(null);
   const closeDesigner = () => {
     setDesignerOpen(false);
     setEditingBuddy(null);
@@ -104,7 +106,7 @@ export default function BuddyStore() {
                     )}
                     {buddy.custom && (
                       <span className="rounded-full bg-[#eef2ff] px-2 py-0.5 text-[10px] font-medium text-[#384877]">
-                        我的设计
+                        {buddy.shared_from ? "共享搭子" : "我的设计"}
                       </span>
                     )}
                     {profile?.status === "graduated" && (
@@ -114,6 +116,9 @@ export default function BuddyStore() {
                     )}
                   </div>
                   <p className="mt-0.5 text-sm leading-snug text-stone-500">{buddy.slogan}</p>
+                  {buddy.shared_from?.owner_name && (
+                    <p className="mt-1 text-[10px] text-stone-400">来自 {buddy.shared_from.owner_name} 的协同分享</p>
+                  )}
                 </div>
               </div>
 
@@ -182,6 +187,19 @@ export default function BuddyStore() {
                       <Pencil className="h-3 w-3" />
                       调整设计
                     </button>
+                    {claimed && (
+                      <>
+                        <span className="h-3 w-px bg-stone-200" />
+                        <button
+                          type="button"
+                          onClick={() => setShareBuddy(buddy)}
+                          className="flex items-center gap-1.5 transition-colors hover:text-[#384877]"
+                        >
+                          <Share2 className="h-3 w-3" />
+                          分享搭子
+                        </button>
+                      </>
+                    )}
                     <span className="h-3 w-px bg-stone-200" />
                     <button
                       type="button"
@@ -245,6 +263,12 @@ export default function BuddyStore() {
         editingBuddy={editingBuddy}
         claimed={Boolean(editingBuddy && profiles[editingBuddy.id]?.status === "active")}
         onClose={closeDesigner}
+      />
+
+      <BuddyShareDialog
+        buddy={shareBuddy}
+        open={Boolean(shareBuddy)}
+        onClose={() => setShareBuddy(null)}
       />
 
       {deleteTarget && (

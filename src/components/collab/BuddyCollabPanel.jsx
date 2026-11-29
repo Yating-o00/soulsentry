@@ -58,6 +58,11 @@ export default function BuddyCollabPanel({ taskId, buddy, tint, profile = null, 
     setHighlightMessageId(messageIdParam);
   }, [messageIdParam]);
 
+  // 从 Store 的「协同分享」进来时，直接打开邀请面板。
+  useEffect(() => {
+    if (searchParams.get("invite") === "1") setInviteOpen(true);
+  }, [searchParams]);
+
   const { data: summary, isLoading, error } = useQuery({
     queryKey: ["collab", taskId],
     queryFn: () => httpRequest(`/api/collab/${taskId}/summary`),

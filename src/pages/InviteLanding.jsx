@@ -31,6 +31,7 @@ export default function InviteLanding() {
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [suggestText, setSuggestText] = useState("");
   const [responding, setResponding] = useState(false);
+  const [sharedResult, setSharedResult] = useState(null);
 
   const load = async () => {
     try {
@@ -136,6 +137,10 @@ export default function InviteLanding() {
     return true;
   };
 
+  const openStore = () => {
+    window.location.href = createPageUrl("BuddyStore");
+  };
+
   const respond = async (action) => {
     if (responding) return;
     setResponding(true);
@@ -144,7 +149,19 @@ export default function InviteLanding() {
         method: "POST",
         body: { action, message: action === "suggest" ? suggestText.trim() : null },
       });
-      toast.success(action === "accept" ? "已接受邀请" : action === "suggest" ? "建议已提交" : "已记录");
+      const shared = action === "accept" && ["shared", "already_shared", "limit"].includes(res?.shared_buddy?.status)
+        ? res.shared_buddy
+        : null;
+      setSharedResult(shared);
+      toast.success(
+        action === "accept"
+          ? shared?.status === "shared"
+            ? `已接受邀请，并获得「${shared.name}」的共享版`
+            : shared?.status === "already_shared"
+              ? "已接受邀请，这颗共享搭子已经在你的 Store 里"
+              : "已接受邀请"
+          : action === "suggest" ? "建议已提交" : "已记录"
+      );
       setSuggestOpen(false);
       setSuggestText("");
       if (autoAction) clearAutoParam();
@@ -159,6 +176,13 @@ export default function InviteLanding() {
         },
       }));
       if (action === "accept") {
+        // 有共享搭子结果时先留在邀请页，让用户看到「已放进 Store」，再决定去协同还是去认领。
+        if (shared) {
+          if (shared.status === "limit") {
+            toast.warning("你的搭子 Store 已有 20 颗，整理后可让邀请人重新分享");
+          }
+          return;
+        }
         const taskId = res?.task_id || data?.task_id || data?.pact?.task_id;
         const buddyId = res?.buddy_id || data?.buddy_id || data?.pact?.buddy_id;
         const buddyName = res?.buddy_name || data?.buddy_name || data?.pact?.buddy_name;
@@ -241,6 +265,39 @@ export default function InviteLanding() {
             </div>
           )}
         </section>
+
+        {/* 共享搭子：所有者通过协同邀请把自定义搭子分享给受邀者 */}
+        {data.shared_buddy && !(viewer?.is_member && invite.status === "accepted") && (
+          <section className="rounded-2xl border p-5" style={{ borderColor: "#c9d5ef", backgroundColor: "#f6f8fd" }}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px]" style={{ color: "#6d7fa5" }}>协同共享搭子</p>
+                <h2 className="mt-1 text-lg font-semibold" style={{ color: "#302c2a" }}>{data.shared_buddy.name}</h2>
+                {data.shared_buddy.slogan && (
+                  <p className="mt-1 text-[13px] leading-6" style={{ color: "#57534d" }}>{data.shared_buddy.slogan}</p>
+                )}
+              </div>
+              <span className="shrink-0 rounded-full px-2 py-1 text-[10px]" style={{ backgroundColor: "#eef2ff", color: "#384877" }}>
+                共享版
+              </span>
+            </div>
+            {data.shared_buddy.for_whom && (
+              <p className="mt-2 text-[12px] leading-5" style={{ color: "#77736c" }}>{data.shared_buddy.for_whom}</p>
+            )}
+            {data.shared_buddy.abilities?.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {data.shared_buddy.abilities.map((ability) => (
+                  <span key={ability} className="rounded-full px-2 py-1 text-[10px]" style={{ backgroundColor: "#eef2ff", color: "#4d6180" }}>
+                    {ability}
+                  </span>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 border-t pt-2.5 text-[11px] leading-5" style={{ borderColor: "#dbe3f2", color: "#6d7fa5" }}>
+              接受邀请后，{data.shared_buddy.owner_name || "邀请人"} 会把「{data.shared_buddy.name}」的共享版放进你的搭子 Store，可自由认领和使用；不会共享对方的聊天、个人数据和专属资料。
+            </p>
+          </section>
+        )}
 
         {/* AI 邀请概况 */}
         <section className="rounded-2xl border p-5" style={{ borderColor: "#dcdad3", backgroundColor: "#fdfcf9" }}>
@@ -340,18 +397,42 @@ export default function InviteLanding() {
               {accountLabel && (
                 <p className="mt-1 text-[10px]" style={{ color: "#8a867e" }}>当前账号：{accountLabel}</p>
               )}
-              <button
-                type="button"
-                onClick={() => openCollab(
-                  data?.task_id || data?.pact?.task_id,
-                  data?.buddy_id || data?.pact?.buddy_id,
-                  data?.buddy_name || data?.pact?.buddy_name
+              {sharedResult && ["shared", "already_shared"].includes(sharedResult.status) && (
+                <div className="mx-auto mt-3 max-w-sm rounded-xl border px-3 py-2.5" style={{ borderColor: "#c9d5ef", backgroundColor: "#f6f8fd" }}>
+                  <p className="text-[12px] leading-5" style={{ color: "#384877" }}>
+                    「{sharedResult.name}」的共享版已放进你的搭子 Store，可直接认领和使用。
+                  </p>
+                </div>
+              )}
+              {sharedResult?.status === "limit" && (
+                <p className="mx-auto mt-3 max-w-sm rounded-xl px-3 py-2 text-[11px] leading-5" style={{ backgroundColor: "#fbf7ee", color: "#8a6f48" }}>
+                  你的搭子 Store 已有 20 颗，暂时无法加入共享版；整理后可请邀请人重新分享。
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openCollab(
+                    data?.task_id || data?.pact?.task_id,
+                    data?.buddy_id || data?.pact?.buddy_id,
+                    data?.buddy_name || data?.pact?.buddy_name
+                  )}
+                  className="rounded-full px-4 py-2 text-[12px] font-medium text-white"
+                  style={{ backgroundColor: "#384877" }}
+                >
+                  进入协同空间
+                </button>
+                {sharedResult && ["shared", "already_shared"].includes(sharedResult.status) && (
+                  <button
+                    type="button"
+                    onClick={openStore}
+                    className="rounded-full border px-4 py-2 text-[12px] font-medium"
+                    style={{ borderColor: "#384877", color: "#384877" }}
+                  >
+                    查看共享搭子
+                  </button>
                 )}
-                className="mt-3 rounded-full px-4 py-2 text-[12px] font-medium text-white"
-                style={{ backgroundColor: "#384877" }}
-              >
-                进入协同空间
-              </button>
+              </div>
             </div>
           ) : (
             <>

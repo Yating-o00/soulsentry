@@ -10,6 +10,14 @@ import { readAttachmentText } from "../services/readAttachment.js";
 import { assertAICredits, chargeAICredits, usageCost } from "../services/aiCredits.js";
 import { BUDDY_DEFAULT_PERSONA, pickBuddyPersona } from "../services/buddyPersona.js";
 import { buildCustomBuddyPrompt, buildCustomHomeFallback, buildFallbackCustomBuddy, getCustomBuddy, isKnownBuddyId, sanitizeCustomBuddy } from "../services/customBuddies.js";
+import {
+  applyHandoffToState,
+  buildHandoffRecord,
+  extractHandoffItems,
+  listHandoffTargets,
+  sanitizeHandoffItems,
+  sanitizeHandoffSuggestion,
+} from "../services/buddyHandoff.js";
 
 /**
  * 搭子（Buddy）L1 底座：
@@ -555,6 +563,83 @@ buddiesRouter.delete("/custom/:id", async (req, res) => {
     had_custom: hadCustom,
     already_deleted: !hadCustom && !hadProfile,
     detached_tasks: Number(detachedTasks) || 0,
+  });
+});
+
+/* ---------- 分享自定义搭子：生成协同邀请，接受者获得共享副本 ---------- */
+
+function shareActorName(user) {
+  return user?.displayName || user?.email?.split("@")[0] || user?.phone || "伙伴";
+}
+
+async function findOrCreateBuddyCollabTask(userId, buddyId, buddy) {
+  const candidates = await prisma.task.findMany({
+    where: { userId, deletedAt: null, parentTaskId: null },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+  const existing = candidates.find((t) => t.metadata?._extraFields?.buddy_id === buddyId);
+  if (existing) return existing;
+
+  return prisma.task.create({
+    data: {
+      userId,
+      title: `${buddy.name}的协同约定`,
+      description: "和伙伴一起推进，子约定与沉淀由搭子维护",
+      category: "collab",
+      status: "pending",
+      priority: "medium",
+      metadata: {
+        collab: {
+          scenario: "friends",
+          goal: `和伙伴一起使用「${buddy.name}」`,
+          agent: { enabled: true, paused: false },
+          confirmRule: "owner",
+        },
+        _extraFields: { buddy_id: buddyId, buddy_name: buddy.name },
+      },
+    },
+  });
+}
+
+// POST /api/buddies/:id/share — 把自定义搭子分享给其他用户
+buddiesRouter.post("/:id/share", async (req, res) => {
+  const buddyId = req.params.id;
+  const { extra } = await readExtraFields(req.user.id);
+  const buddy = getCustomBuddy(extra, buddyId);
+  if (!buddy) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "只有自己设计的搭子可以分享" });
+  }
+
+  const note = String(req.body?.note || "").trim().slice(0, 200) || null;
+  const task = await findOrCreateBuddyCollabTask(req.user.id, buddyId, buddy);
+
+  const invite = await prisma.collabInvite.create({
+    data: {
+      taskId: task.id,
+      code: crypto.randomBytes(9).toString("base64url"),
+      inviterId: req.user.id,
+      inviteeName: "伙伴",
+      subtaskIds: JSON.stringify([]),
+      note,
+      summary: null,
+    },
+  });
+
+  return res.status(201).json({
+    invite: {
+      id: invite.id,
+      code: invite.code,
+      invitee_name: invite.inviteeName,
+      note: invite.note,
+      status: invite.status,
+      created_date: invite.createdAt,
+      inviter_name: shareActorName(req.user),
+    },
+    url: `/invite/${invite.code}`,
+    task_id: task.id,
+    buddy_id: buddyId,
+    buddy_name: buddy.name,
   });
 });
 
@@ -1379,6 +1464,84 @@ buddiesRouter.post("/:id/state", async (req, res) => {
   return res.json({ state });
 });
 
+const handoffSchema = z.object({
+  to_buddy_id: z.string().trim().min(1).max(64),
+  title: z.string().trim().max(40).optional(),
+  summary: z.string().trim().max(200).optional(),
+  source_text: z.string().max(8000).optional(),
+  items: z
+    .array(
+      z.union([
+        z.string().trim().min(1).max(80),
+        z.object({
+          title: z.string().trim().min(1).max(80),
+          note: z.string().trim().max(120).optional(),
+        }),
+      ])
+    )
+    .max(12)
+    .optional(),
+});
+
+// POST /api/buddies/:id/handoff —— 把这颗搭子的产出（如学习计划里的书单）交给另一颗搭子。
+// 交接内容由用户确认后写入目标搭子的板块状态：所有搭子收到一条 inbox，
+// 读书搭子额外把书排进「想读」；不读取也不暴露源搭子的聊天和档案。
+buddiesRouter.post("/:id/handoff", async (req, res) => {
+  const parsed = handoffSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
+  }
+  const sourceId = req.params.id;
+  if (parsed.data.to_buddy_id === sourceId) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "不能把搭子交给它自己" });
+  }
+  const { pref, profiles, profile, extra } = await getActiveProfile(req.user.id, sourceId);
+  if (!isKnownBuddyId(BUDDY_IDS, extra, sourceId)) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "这颗搭子还没有来到货架" });
+  }
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+  }
+  const targets = listHandoffTargets(extra, sourceId);
+  const target = targets.find((item) => item.id === parsed.data.to_buddy_id);
+  if (!target) {
+    return res.status(404).json({ error: "TARGET_NOT_ACTIVE", message: "对方搭子还没有认领，或已经收起" });
+  }
+
+  const bodyItems = Array.isArray(parsed.data.items) && parsed.data.items.length > 0
+    ? parsed.data.items
+    : extractHandoffItems(parsed.data.source_text, target.id);
+  const items = sanitizeHandoffItems(bodyItems, target.id);
+  if (items.length === 0) {
+    return res.status(422).json({ error: "NO_ITEMS", message: "没有识别到可以交接的条目，先补充具体内容" });
+  }
+
+  const sourceCustom = getCustomBuddy(extra, sourceId);
+  const sourceName = sourceCustom?.name || profile.buddy_name || BUDDY_NAMES[sourceId] || "搭子";
+  const record = buildHandoffRecord({
+    fromBuddyId: sourceId,
+    fromBuddyName: sourceName,
+    toBuddyId: target.id,
+    toBuddyName: target.name,
+    title: parsed.data.title,
+    summary: parsed.data.summary,
+    items,
+    sourceText: parsed.data.source_text || "",
+  });
+  const targetProfile = profiles[target.id];
+  const { state, applied } = applyHandoffToState(targetProfile?.state, record, target.id);
+  // 自动落进目标搭子的领域数据（如读书想读队列）也要在接力卡上标注，用户知道发生了什么。
+  if (applied.reading_books > 0) record.auto_applied = { reading_books: applied.reading_books };
+  profiles[target.id] = { ...targetProfile, state };
+  await writeExtraFields(req.user.id, pref, { buddy_profiles: profiles });
+
+  return res.status(201).json({
+    handoff: record,
+    target: { id: target.id, name: target.name },
+    applied,
+  });
+});
+
 // POST /api/buddies/:id/persona —— 单独切换某颗搭子的陪伴人格（不影响全局小助手人格）
 buddiesRouter.post("/:id/persona", async (req, res) => {
   const buddyId = req.params.id;
@@ -1484,6 +1647,19 @@ function buildCaptureSpec(buddyId, custom = false) {
     default:
       return `${head}kind="daily_note"，data={"topic":"一句话主题（16字内）","note":"用户提供的可记录信息（80字内）","metrics":{用户明确说出的数值字段}}。`;
   }
+}
+
+/**
+ * 搭子接力的提示词：只把「用户已认领的其他搭子」告诉当前搭子，
+ * 让它知道哪些内容该交给谁；是否接力和具体条目仍由用户确认。
+ */
+function buildHandoffSpec(targets = []) {
+  const list = (Array.isArray(targets) ? targets : []).filter((item) => item?.id);
+  if (list.length === 0) return "handoff 固定为 null：用户还没有其他正在陪伴的搭子。";
+  const targetLine = list
+    .map((item) => `${item.id}=${item.name}${item.hint ? `（${item.hint}）` : ""}`)
+    .join("；");
+  return `其他搭子接力：用户还可以让你把内容交给别的搭子，可选目标：${targetLine}。当用户明确说「交给 / 转给 / 让 XX 搭子记录 / 安排」，或你的回复里出现了另一个搭子负责、需要它继续跟进的具体条目（例如学习计划里指定要读的书 → 读书搭子；书里要求做的练习 → 学习搭子；行程里需要打包或预订的事项 → 旅游搭子），在 handoff 里提出一次接力：{"to_buddy_id":"目标 id","title":"交接标题（16字内）","summary":"一句说明（40字内）","items":[{"title":"真实出现的条目（40字内）","note":"可选补充（40字内）"}]}。items 必须来自你的回复或用户消息，不能编造；一次最多 8 条；没有合适目标时 handoff 固定为 null，不要为了接力而接力。`;
 }
 
 function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMeta = {}) {
@@ -1687,7 +1863,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
         : "如果用户使用外语，直接用同一种语言自然回复，不要先翻译成中文。";
       return {
         systemPrompt: `${base}${expertise}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
-        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进度指出一个具体事实，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom))}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"}}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出。`,
+        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进度指出一个具体事实，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom))}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
     default:
@@ -1776,6 +1952,25 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
         .reverse()
         .map((n) => `《${String(n.book || "在读的书").slice(0, 20)}》${String(n.text || n.quote).slice(0, 30)}`);
       if (recentNotes.length > 0) lines.push(`最近读书笔记：${recentNotes.join("；")}`);
+    }
+
+    // 别的搭子交来的内容：目标搭子要知道自己接了什么，才能接着往下安排
+    const pendingHandoffs = (Array.isArray(profile?.state?.inbox) ? profile.state.inbox : [])
+      .filter((item) => item && item.status !== "dismissed")
+      .slice(0, 2);
+    if (pendingHandoffs.length > 0) {
+      lines.push(
+        `其他搭子交来的内容：${pendingHandoffs
+          .map(
+            (item) =>
+              `${String(item.from_buddy_name || "搭子").slice(0, 12)}「${String(item.title || "接力").slice(0, 20)}」${(Array.isArray(item.items) ? item.items : [])
+                .map((entry) => String(entry?.title || "").slice(0, 20))
+                .filter(Boolean)
+                .slice(0, 5)
+                .join("、")}`
+          )
+          .join("；")}`
+      );
     }
 
     // 对话里随口记下的日常记录（学习 / 早起 / 旅行 / 自定义搭子…），下次对话要接得住
@@ -1916,6 +2111,9 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       mode: feature.mode === "language" ? "language" : "guide",
     } : null,
   } : {};
+  // 用户已认领的其他搭子：让当前搭子知道自己可以把哪些内容接力给谁。
+  const handoffTargets = listHandoffTargets(extra, buddyId);
+  buddyMeta.handoffTargets = handoffTargets;
   const lastUserText = parsed.data.mode === "feature"
     ? String(payload.message || "").slice(0, 2000)
     : Array.isArray(payload.messages)
@@ -2006,6 +2204,12 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
           artifact,
           references: sanitizeFeatureReferences(webReferences),
         },
+      });
+    }
+    // 模型提出的接力建议过白名单：目标必须是用户已认领的搭子，条目不能为空。
+    if (parsed.data.mode === "chat" && data && typeof data === "object") {
+      return res.json({
+        data: { ...data, handoff: sanitizeHandoffSuggestion(data.handoff, handoffTargets) },
       });
     }
     return res.json({ data });
@@ -2121,6 +2325,8 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
         materialContext,
       }
     : {};
+  const handoffTargets = listHandoffTargets(extra, buddyId);
+  buddyMeta.handoffTargets = handoffTargets;
 
   const safeAttachments = (Array.isArray(attachments) ? attachments : []).slice(0, 3);
   const parts = [];
@@ -2224,6 +2430,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
   let reply = String(data?.reply || "").trim();
   let capture = data?.capture && typeof data.capture === "object" ? data.capture : null;
   const proposal = data?.proposal?.type === "create_collab" ? data.proposal : null;
+  const handoff = sanitizeHandoffSuggestion(data?.handoff, handoffTargets);
   const task =
     data?.task && typeof data.task === "object" && String(data.task.title || "").trim()
       ? {
@@ -2320,6 +2527,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
     reply,
     capture: capture?.kind && capture.kind !== "none" ? capture : null,
     proposal,
+    handoff,
     task,
     buddy: buddyInfo,
     project_task: projectTaskInfo,

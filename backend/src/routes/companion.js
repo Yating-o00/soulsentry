@@ -181,6 +181,7 @@ companionRouter.post("/messages", aiRequestContext, async (req, res) => {
       capture: result?.capture || null,
       project_task: result?.project_task || null,
       proposal: result?.proposal || null,
+      handoff: result?.handoff || null,
       task: result?.task || null,
     });
   }

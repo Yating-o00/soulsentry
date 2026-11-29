@@ -4,9 +4,11 @@
 //   创建提案（约定/心签/链接/智能规划）与动作提案（勾掉子约定、改约定/心签内容等）
 // - 确认执行后失效 react-query 缓存，产品各页面数据即时刷新
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { AtSign, FileText, Loader2, Mic, Monitor, Paperclip, X } from "lucide-react";
+import { ArrowRightLeft, AtSign, FileText, Loader2, Mic, Monitor, Paperclip, X } from "lucide-react";
 import { toast } from "sonner";
+import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { getAllBuddies } from "@/lib/customBuddies";
@@ -65,6 +67,81 @@ function captureDisplay(capture) {
     return { title: "已记入旅行手记", detail: data.note || capture.summary || "" };
   }
   return { title: "已记入日常记录", detail: data.note || data.topic || capture.summary || "" };
+}
+
+/** 主聊天里的搭子接力卡：确认后才把内容交给另一颗搭子 */
+function HandoffCard({ handoff, fromBuddyId }) {
+  const [sent, setSent] = useState(Boolean(handoff?.sent));
+  const [sending, setSending] = useState(false);
+  const [applied, setApplied] = useState(handoff?.applied || null);
+  if (!handoff || !fromBuddyId) return null;
+
+  const confirm = async () => {
+    if (sending || sent) return;
+    setSending(true);
+    try {
+      const res = await httpRequest(`/api/buddies/${fromBuddyId}/handoff`, {
+        method: "POST",
+        body: {
+          to_buddy_id: handoff.to_buddy_id,
+          title: handoff.title,
+          summary: handoff.summary,
+          items: handoff.items,
+        },
+      });
+      setApplied(res?.applied || null);
+      setSent(true);
+      toast.success(
+        res?.applied?.reading_books > 0
+          ? `已交给${handoff.to_buddy_name || "搭子"}，${res.applied.reading_books} 本排进了想读`
+          : `已交给${handoff.to_buddy_name || "搭子"}`
+      );
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "交接失败，再试一次");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="mt-1.5 w-full rounded-xl border border-[#d9e3f3] bg-[#f5f8fd] px-3 py-2">
+      <div className="flex items-center gap-1 text-[10px] font-medium text-[#384877]">
+        <ArrowRightLeft className="h-3 w-3" /> 搭子接力
+        <span className="ml-auto truncate font-normal text-[#8a93a6]">交给{handoff.to_buddy_name || "别的搭子"}</span>
+      </div>
+      <p className="mt-0.5 text-[12px] font-medium text-stone-800">{handoff.title}</p>
+      {(handoff.items || []).length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {(handoff.items || []).slice(0, 8).map((item) => (
+            <span key={item.title} className="rounded-full bg-white px-1.5 py-0.5 text-[9px] text-stone-600 ring-1 ring-stone-100">
+              {handoff.to_buddy_id === "reading" ? `《${item.title}》` : item.title}
+            </span>
+          ))}
+        </div>
+      )}
+      {sent ? (
+        <p className="mt-1 text-[10px] font-medium text-emerald-600">
+          ✓ 已交给{handoff.to_buddy_name || "搭子"}
+          {applied?.reading_books > 0 ? `，${applied.reading_books} 本排进了想读` : ""}
+          <Link
+            to={`${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(handoff.to_buddy_id)}`}
+            className="ml-1 font-normal underline underline-offset-2"
+          >
+            去看看
+          </Link>
+        </p>
+      ) : (
+        <button
+          type="button"
+          onClick={confirm}
+          disabled={sending}
+          className="mt-1.5 min-h-[30px] w-full rounded-full bg-[#384877] text-[10px] font-medium text-white disabled:opacity-50"
+        >
+          {sending ? "正在交接…" : `交给${handoff.to_buddy_name || "搭子"}`}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function extractUrl(text) {
@@ -680,6 +757,10 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             }
           });
           if (res?.reply) {
+            // 接力建议只在本次会话里展示，不写进历史消息，刷新后不会重复弹出。
+            if (res.handoff) {
+              res.reply.meta = { ...(res.reply.meta || {}), handoff: res.handoff };
+            }
             const next = [...messagesRef.current.filter((m) => m.id !== optimistic.id), res.message || optimistic, res.reply];
             messagesRef.current = next;
             setMessages(next);
@@ -1033,6 +1114,9 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
                 {receipt.detail && <span className="opacity-80"> · {receipt.detail}</span>}
               </div>
             </div>
+          )}
+          {!mine && m.meta?.handoff && (
+            <HandoffCard handoff={m.meta.handoff} fromBuddyId={buddy?.id} />
           )}
           {!mine && m.meta?.ai && <span className="text-[10px] mt-1" style={{ color: "#9ca0a8" }}>
             {m.meta.ai.source === "ai"

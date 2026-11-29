@@ -38,6 +38,9 @@ function BuddyCompanions() {
           const tint = b.tint || BUDDY_TINTS[b.id] || BUDDY_TINTS.study;
           const profile = profiles[b.id];
           const cardPersona = profile?.persona || b.defaultPersona || persona;
+          const inboxCount = (Array.isArray(profile?.state?.inbox) ? profile.state.inbox : [])
+            .filter((item) => item && item.status !== "dismissed")
+            .length;
           return (
             <Link
               key={b.id}
@@ -46,7 +49,14 @@ function BuddyCompanions() {
             >
               <Orb size={48} tint={tint} />
               <div className="min-w-0 flex-1">
-                <div className="font-medium text-[#1c1917]">{b.name}</div>
+                <div className="flex items-center gap-1.5 font-medium text-[#1c1917]">
+                  {b.name}
+                  {inboxCount > 0 && (
+                    <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-normal text-emerald-700">
+                      {inboxCount} 条接力
+                    </span>
+                  )}
+                </div>
                 <div className="mt-0.5 truncate text-sm text-[#57534e]">
                   {profile?.plan_title || b.greeting[cardPersona] || b.greeting.gentle}
                   <span className="ml-1.5 text-[11px] text-[#a8a29e]">{b.duration}</span>

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { after, before, beforeEach, mock, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import {audioFixtureSchema,heldoutAudioCapabilities} from './heldout-audio.js';
 
 const backend = fileURLToPath(new URL("../../", import.meta.url));
 const now = new Date("2026-11-16T00:00:00.000Z"); // Monday 08:00 in China
@@ -47,11 +48,14 @@ before(async () => {
   const sqlite = new DatabaseSync(join(dir, "eval.db"));
   try {
     sqlite.exec(schema);
+    sqlite.exec(audioFixtureSchema);
   } finally {
     sqlite.close();
   }
 
   ({ prisma: db } = await import("../../src/lib/prisma.js"));
+  const {registerAssistantCapabilities}=await import('../../src/services/agentHarness/assistantCapabilities.js');
+  registerAssistantCapabilities(heldoutAudioCapabilities);
   ({ signAccessToken: sign } = await import("../../src/lib/jwt.js"));
   const { app } = await import("../../src/app.js");
   mock.timers.enable({ apis: ["Date"], now });
@@ -509,4 +513,45 @@ test('rule pause remains available after message capability rollout is disabled'
   assert.equal(a.status,200);assert.equal(b.data.rule.version,a.data.rule.version);
   assert.equal((await db.assistantRule.findUnique({where:{id:rule.id}})).enabled,false);
  }finally{process.env.GENERAL_ASSISTANT_ENABLED='1';}
+});
+
+async function audioTracks(){
+ const left=randomUUID(),right=randomUUID(),foreign=randomUUID();
+ for(const [id,owner,title] of [[left,user.id,'雨声近麦 L'],[right,user.id,'雨声远麦 R'],[foreign,other.id,'雨声远麦 R']])await db.$executeRawUnsafe('INSERT INTO EvalAudioTrack (id,userId,title,rate,version) VALUES (?,?,?,?,?)',id,owner,title,48000,1);
+ return {left,right,foreign};
+}
+function audioDecision(){
+ answers.push({data:{type:'call',tool:'find_audio_tracks',args:{}}});
+ answers.push({data:({observations})=>{
+  const rows=observations[0].result.data;assert.equal(rows.length,2);assert.ok(rows.every(row=>row.userId===user.id));
+  const left=rows.find(row=>row.title==='雨声近麦 L'),right=rows.find(row=>row.title==='雨声远麦 R');
+  return {type:'propose',tool:'pair_audio_tracks',args:{leftId:left.id,leftVersion:left.version,rightId:right.id,rightVersion:right.version},evidenceIds:['obs-1']};
+ }});
+}
+
+test('held-out audio adapter pairs two owned tracks in order and concurrent confirmation commits once',async()=>{
+ const tracks=await audioTracks();audioDecision();
+ const first=await main('把雨声近麦L作为左声道、远麦R作为右声道组成一个立体声对'),w=first.data.workflow;
+ assert.equal(w.status,'awaiting_confirmation');
+ assert.equal((await db.$queryRawUnsafe('SELECT * FROM EvalAudioPair WHERE userId = ?',user.id)).length,0);
+ const body={task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}};
+ const [a,b]=await Promise.all([main('确认配对',body),main('确认配对',body)]);
+ assert.equal(a.data.workflow.status,'completed');assert.equal(b.data.workflow.status,'completed');
+ const pairs=await db.$queryRawUnsafe('SELECT * FROM EvalAudioPair WHERE userId = ?',user.id);
+ assert.equal(pairs.length,1);assert.equal(pairs[0].leftId,tracks.left);assert.equal(pairs[0].rightId,tracks.right);
+ const rows=await db.$queryRawUnsafe('SELECT * FROM EvalAudioTrack WHERE userId = ?',user.id);
+ assert.ok(rows.every(row=>row.pairId===pairs[0].id));
+ assert.equal((await db.$queryRawUnsafe('SELECT * FROM EvalAudioTrack WHERE id = ?',tracks.foreign))[0].pairId,null);
+ assert.equal(calls.length,2);
+});
+
+test('held-out audio preview rejects changed sample rate without reserving either track',async()=>{
+ const tracks=await audioTracks();audioDecision();
+ const first=await main('配对这两条雨声音轨，近麦左远麦右'),w=first.data.workflow;
+ await db.$executeRawUnsafe('UPDATE EvalAudioTrack SET rate = ?,version = version + 1 WHERE id = ?',44100,tracks.right);
+ const denied=await main('确认原配对',{task_id:w.taskId,confirmation:{id:w.proposal.id,version:w.proposal.version}});
+ assert.equal(denied.data.workflow.status,'blocked');assert.equal(denied.data.workflow.code,'precondition_changed');
+ assert.equal((await db.$queryRawUnsafe('SELECT * FROM EvalAudioPair WHERE userId = ?',user.id)).length,0);
+ const rows=await db.$queryRawUnsafe('SELECT * FROM EvalAudioTrack WHERE userId = ?',user.id);
+ assert.ok(rows.every(row=>row.pairId===null));assert.equal(calls.length,2);
 });

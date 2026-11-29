@@ -138,7 +138,9 @@ export function summarizeDeployments(manifests) {
 }
 
 function runGit(repoDir, args) {
-  return execFileSync("git", ["-C", repoDir, ...args], {
+  // 服务以 root 运行、仓库通常属于部署账号；显式声明 safe.directory，
+  // 避免 Git 因 dubious ownership 拒绝读取，导致所有提交内容为空。
+  return execFileSync("git", ["-c", `safe.directory=${repoDir}`, "-C", repoDir, ...args], {
     encoding: "utf8",
     timeout: 6000,
     maxBuffer: 2 * 1024 * 1024,

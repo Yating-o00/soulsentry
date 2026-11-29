@@ -791,12 +791,13 @@ test('grounded mixed tables bind protected cells to real inventory and persist e
  answers.push({data:{type:'call',tool:'find_inventory_items',args:{names:['抽纸']}}});
  answers.push({data:({observations})=>{
   const row=observations[0].result.data[0];
-  return {type:'finish',kind:'grounded',reply:'库存表',facts:[{id:row.id,name:row.name,remaining:row.remaining}],evidenceIds:['obs-1'],artifact:{kind:'table',title:'录入库存与采购模板',columns:['物品','记录库存','平台'],rows:[['错误名称','999','']],notes:'依据手工录入记录，平台由你填写；不是实时库存。'},factBindings:[{row:0,column:0,factId:row.id,field:'name'},{row:0,column:1,factId:row.id,field:'remaining'}],contract:{goal:'库存表',deliverables:[{kind:'content',description:'可编辑表'},{kind:'account',description:'录入库存'}]}};
+  return {type:'finish',kind:'grounded',reply:'库存表',facts:[{id:row.id,name:row.name,remaining:row.remaining}],evidenceIds:['obs-1'],groundedView:{kind:'table',title:'录入库存与采购模板',columns:[{role:'source',key:'name',label:'物品',field:'name'},{role:'source',key:'remaining',label:'记录库存',field:'remaining'},{role:'input',key:'platform',label:'平台'}],rows:[{factId:row.id,suggestions:{}}]},contract:{goal:'库存表',deliverables:[{kind:'content',description:'可编辑表'},{kind:'account',description:'录入库存'}]}};
  }});
  const result=await main('根据我录入的库存做可编辑表格，平台留空'),w=result.data.workflow;
  assert.equal(w.status,'completed');assert.deepEqual(w.artifact.rows,[['抽纸','2','']]);
  const saved=await db.assistantArtifact.findUnique({where:{id:w.artifactId}});assert.deepEqual(saved.data.rows,w.artifact.rows);
  assert.ok(result.data.reply.content.includes('| 抽纸 | 2 |  |'));
+ const forged=await post(`/api/assistant-workflows/${w.taskId}/artifact`,{request_id:randomUUID(),expected_revision:w.revision,artifact_id:w.artifactId,edits:[{row:0,column:1,value:'999'}]},user,'PATCH');assert.equal(forged.status,400);assert.equal((await db.assistantArtifact.findUnique({where:{id:w.artifactId}})).data.rows[0][1],'2');
 });
 
 test('read facts cannot complete a contract that still requires a business operation',async()=>{
@@ -836,12 +837,16 @@ test('a legacy invalid rule is isolated while another account event and existing
 });
 
 test('grounded edits preserve the old table identity and every unrequested cell',async()=>{
- const before={kind:'table',title:'已填写采购表',columns:['物品','记录库存','平台'],rows:[['抽纸','0','用户平台A'],['洗衣液','8','用户平台B']],notes:'依据手工记录。'};
- finish(before);const first=await main('生成采购记录表'),a=first.data.workflow;
+ await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:0,threshold:3},{name:'洗衣液',remaining:8,threshold:2}]});
+ answers.push({data:{type:'call',tool:'find_inventory_items',args:{}}});
+ answers.push({data:({observations})=>{const facts=observations[0].result.data.map(({id,name,remaining})=>({id,name,remaining}));return {type:'finish',kind:'grounded',reply:'来源采购表',facts,evidenceIds:['obs-1'],groundedView:{kind:'table',title:'采购表',columns:[{role:'source',key:'name',label:'物品',field:'name'},{role:'source',key:'remaining',label:'记录库存',field:'remaining'},{role:'input',key:'platform',label:'平台'}],rows:facts.map(f=>({factId:f.id,suggestions:{}}))}};}});
+ const first=await main('生成有来源采购表'),w=first.data.workflow;
+ const filled=await post(`/api/assistant-workflows/${w.taskId}/artifact`,{request_id:randomUUID(),expected_revision:w.revision,artifact_id:w.artifactId,edits:[{row:0,column:2,value:'用户平台A'},{row:1,column:2,value:'用户平台B'}]},user,'PATCH'),a=filled.data.workflow;
+ const before=structuredClone(a.artifact);
  await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:2,threshold:3}]});
  function decision(replace){
   answers.push({data:{type:'call',tool:'find_inventory_items',args:{names:['抽纸']}}});
-  answers.push({data:({observations})=>{const item=observations[0].result.data[0];return {type:'finish',kind:'grounded',reply:'校正余量',disposition:'edit',facts:[{id:item.id,remaining:item.remaining}],evidenceIds:['obs-1'],factBindings:[{row:0,column:1,factId:item.id,field:'remaining'}],...(replace?{artifact:{...before,rows:[['抽纸','2','']]}}:{})};}});
+  answers.push({data:({observations})=>{const item=observations[0].result.data[0];return {type:'finish',kind:'grounded',reply:'校正余量',disposition:'edit',facts:[{id:item.id,remaining:item.remaining}],evidenceIds:['obs-1'],factPatches:[{factId:item.id,field:'remaining'}],...(replace?{artifact:{...before,rows:[['抽纸','2','']]}}:{})};}});
  }
  decision(true);const rejected=await main('只校正抽纸数量',{task_id:a.taskId,expected_revision:a.revision});assert.equal(rejected.data.workflow.code,'PATCH_REQUIRED');
  assert.deepEqual((await db.assistantArtifact.findUnique({where:{id:a.artifactId}})).data.rows,before.rows);

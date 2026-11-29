@@ -3,29 +3,29 @@ import assert from 'node:assert/strict';
 import {z} from 'zod';
 import {defineCapability} from './capability.js';
 import {runHarnessDecision} from './runReadHarness.js';
-const read=defineCapability({name:'read_test_inventory',description:'Synthetic account-owned inventory fixture',effect:'read',input:z.object({}),modelInput:{type:'object'},execute:async(_,{actorId})=>[{id:'stock',name:'抽纸',remaining:2,owner:actorId}]});
-async function run(deliverables,withTable){
- let step=0;
- return runHarnessDecision({actorId:'owner',input:'交付内容和账户信息',allowContent:true,capabilities:[read],decide:async()=>step++===0?{type:'call',tool:read.name,args:{}}:{type:'finish',kind:'grounded',reply:'结果',facts:[{id:'stock',name:'抽纸',remaining:2}],evidenceIds:['obs-1'],contract:{goal:'混合交付',deliverables},...(withTable?{artifact:{kind:'table',title:'通用表格',columns:['物品','录入数量','平台'],rows:[['','999','']],notes:'依据记录，平台留空。'},factBindings:[{row:0,column:0,factId:'stock',field:'name'},{row:0,column:1,factId:'stock',field:'remaining'}]}:{})}});
+import {createGroundedView,editGroundedView} from './groundedView.js';
+const facts=[{id:'paper',name:'抽纸',remaining:2},{id:'soap',name:'洗手液',remaining:12}];
+const read=defineCapability({name:'read_test_inventory',description:'Synthetic owned records',effect:'read',input:z.object({}),modelInput:{type:'object'},execute:async()=>facts});
+const view=kind=>({kind,title:'记录和建议',columns:[{role:'source',key:'item',label:'物品',field:'name'},{role:'source',key:'stock',label:'记录库存',field:'remaining'},{role:'suggestion',key:'frequency',label:'建议检查频率'},{role:'input',key:'platform',label:'平台'}],rows:[{factId:'paper',suggestions:{frequency:'建议每月检查，按用量调整'}},{factId:'soap',suggestions:{frequency:'建议每两周检查，按用量调整'}}]});
+async function run(extra,deliverables=[{kind:'content',description:'来源展示'},{kind:'account',description:'记录'}]){
+ let step=0;return runHarnessDecision({actorId:'owner',input:'记录、建议频率和留空平台',allowContent:true,capabilities:[read],decide:async()=>step++===0?{type:'call',tool:read.name,args:{}}:{type:'finish',kind:'grounded',reply:'结果',facts,evidenceIds:['obs-1'],contract:{goal:'混合交付',deliverables},...extra}});
 }
-test('existing read protocol preserves mixed artifact and binds verified cells',async()=>{
- const result=await run([{kind:'content',description:'表格'},{kind:'account',description:'来源'}],true);
- assert.equal(result.status,'completed');assert.deepEqual(result.artifact.rows,[['抽纸','2','']]);
+for(const kind of ['table','document'])test(`server-generated ${kind} keeps source identity, suggestions and empty inputs`,async()=>{
+ const result=await run({groundedView:view(kind)});assert.equal(result.status,'completed');
+ if(kind==='table')assert.deepEqual(result.artifact.rows,[['抽纸','2','建议每月检查，按用量调整',''],['洗手液','12','建议每两周检查，按用量调整','']]);
+ else{assert.ok(result.artifact.body.includes('| 抽纸 | 2 | 建议每月检查'));assert.ok(result.artifact.body.includes('| 洗手液 | 12 | 建议每两周检查'));}
 });
-test('an operation contract cannot complete from an existing read protocol alone',async()=>{
- const result=await run([{kind:'operation',description:'提交业务动作'}],false);
- assert.equal(result.status,'blocked');assert.equal(result.code,'MISSING_OPERATION');
+test('raw account prose, cross-record coordinate bindings and missing artifacts cannot finish',async()=>{
+ for(const extra of [{artifact:{kind:'document',title:'库存',body:'| 物品 | 库存 |\n| 抽纸 | 999 |'}},{artifact:{title:'库存',columns:['物品','数量'],rows:[['抽纸','12'],['洗手液','2']]},factBindings:[{row:0,column:0,factId:'paper',field:'name'},{row:0,column:1,factId:'soap',field:'remaining'}]},{}])assert.equal((await run(extra)).status,'blocked');
+ assert.throws(()=>createGroundedView({...view('document'),body:'抽纸库存999'},facts));
+ const crossed=view('table');crossed.rows[0].suggestions.stock='12';assert.throws(()=>createGroundedView(crossed,facts));
 });
-
-async function sourcedFinish(extra){
- let step=0;
- return runHarnessDecision({actorId:'owner',input:'交付表格与账户事实',allowContent:true,capabilities:[read],decide:async()=>step++===0?{type:'call',tool:read.name,args:{}}:{type:'finish',kind:'grounded',reply:'结果',facts:[{id:'stock',name:'抽纸',remaining:2}],evidenceIds:['obs-1'],contract:{goal:'交付',deliverables:[{kind:'content',description:'表格'},{kind:'account',description:'库存'}]},...extra}});
-}
-test('sourced output rejects unbound fields and missing promised artifacts',async()=>{
- const artifact={columns:['物品','数量','平台'],rows:[['抽纸','999','虚构平台']],title:'记录'};
- const nameOnly=await sourcedFinish({artifact,factBindings:[{row:0,column:0,factId:'stock',field:'name'}]});
- assert.equal(nameOnly.status,'blocked');assert.equal(nameOnly.code,'INVALID_GROUNDED_ARTIFACT');
- const missing=await sourcedFinish({});assert.equal(missing.code,'MISSING_ARTIFACT');
- const bound=await sourcedFinish({artifact,factBindings:[{row:0,column:0,factId:'stock',field:'name'},{row:0,column:1,factId:'stock',field:'remaining'}]});
- assert.equal(bound.status,'completed');assert.deepEqual(bound.artifact.rows,[['抽纸','2','']]);
+test('operation contracts cannot finish from verified reads alone',async()=>{
+ const result=await run({},[{kind:'operation',description:'提交动作'}]);assert.equal(result.code,'MISSING_OPERATION');
+});
+test('source patches resolve the record and field after reordering and retain user values',()=>{
+ const reordered=view('table');reordered.rows.reverse();const current=createGroundedView(reordered,facts);current.rows[0][3]='用户平台B';current.rows[1][3]='用户平台A';
+ assert.throws(()=>editGroundedView(current,[{row:0,column:1,factId:'paper',field:'remaining'}],[{id:'paper',remaining:3}]));
+ const next=editGroundedView(current,[{factId:'paper',field:'remaining'}],[{id:'paper',remaining:3}]);
+ assert.deepEqual(next.rows,[['洗手液','12','建议每两周检查，按用量调整','用户平台B'],['抽纸','3','建议每月检查，按用量调整','用户平台A']]);
 });

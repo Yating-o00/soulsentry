@@ -59,6 +59,14 @@ test('both real components load a historical artifact before editing and retain 
     assert.equal(!!updated,!conflict);if(client==='mini'&&conflict)assert.equal(toast,'版本冲突');
     await act(async()=>{root.unmount();});
    }
+   const sourced={...old,artifact:{...table,provenance:{rows:['paper'],columns:[{role:'source',field:'name'},{role:'input',key:'brand'}]}}};
+   requests=[];transport=async(url)=>{requests.push(url);return sourced;};
+   await act(async()=>{root=createRoot(document.getElementById('root'));root.render(React.createElement(Web,{workflow:sourced,content:'来源表',onContinue(){},onConfirm(){}}));});
+   await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='编辑表格').click();});
+   assert.equal(document.querySelectorAll('input')[0].readOnly,true);assert.equal(document.querySelectorAll('input')[1].readOnly,false);
+   await act(async()=>{root.unmount();});requests=[];
+   await act(async()=>{root=createRoot(document.getElementById('root'));root.render(React.createElement(Mini,{message:{content:'来源表',meta:{workflow:sourced}},onContinue(){},onConfirm(){}}));});
+   await act(async()=>{[...document.querySelectorAll('span')].find(s=>s.textContent==='抽纸').click();});assert.equal(requests.length,0);await act(async()=>{root.unmount();});
    console.log('four edit scenarios passed');dom.window.close();process.exit(0);
    })().catch(error=>{console.error(error);process.exit(1);});
   `,resolveDir:resolve('.'),loader:'jsx'},outfile:join(dir,'edit.cjs'),bundle:true,platform:'node',format:'cjs',jsx:'automatic',alias:{react:resolve('node_modules/react')},define:{'import.meta.env':'{}'},logLevel:'silent',plugins:[{

@@ -73,7 +73,7 @@ Astra 第二轮反例在旧候选 51a5641 上重放：选定的九项 HTTP 反�
 
 全仓 npm run lint 存在既有其他组件错误；本次改动的 Web 助手组件定向 lint 通过。完整语义、真实模型比较、人工盲审与交互 UI 门槛仍独立验收。
 
-最终复核补充：grounded 表格必须提供 factBindings（row、column、factId、field），服务端从本次核实事实填入账户值；未绑定的自由内容仍经过声明检查。只读结果不能结清还包含 operation/automation/schedule 的契约。续接保存 lastVerifiedResult 和近期 verifiedReceipts，模型定位对象后仍需读取并复验当前权限与业务版本。
+只读结果不能结清还包含 operation/automation/schedule 的契约。续接保存 lastVerifiedResult 和近期 verifiedReceipts，模型定位对象后仍需读取并复验当前权限与业务版本。
 
 历史交付物编辑在两端均先按 artifact_id 读取最新表格与任务修订，再用 CAS 保存。模拟 DOM 直接调用真实组件的打开编辑和保存事件，覆盖旧卡片成功编辑及打开后发生竞争；这仍是模拟传输的组件测试，不是真实站点验收。
 
@@ -81,4 +81,5 @@ Astra 第二轮反例在旧候选 51a5641 上重放：选定的九项 HTTP 反�
 
 实模报告按类别保存HTTP与业务结果、token缺失状态、实际调用、已扣点数、P50/P95（nearest-rank）和每题全部重复通过率；开放语义仍须盲评。相关架构决策见 ADR 0002。
 
-账户表格先归一化，再绑定；每项核实facts的可展示字段都要绑定。未绑定单元格统一为空，不保留模型自填的账户值。明确含content交付要求但没有artifact的grounded结果不能结案。续接编辑使用factBindings坐标补丁，整表替换必须显式新建；已有字段和其他行由服务端保留。旧格式completed.result.receipt在续接前迁移进已核实回执字段。坏规则提示也进入outbox，服从投递停发、版本复验和去重。
+
+来源展示最终采用 groundedView：列显式为 source / suggestion / input，每行引用唯一 factId。服务端按该行ID取source字段，保留带建议标识的频率，input始终留空；表格和Markdown文档共用同一渲染，不接受自由账户正文或坐标绑定。表格保存服务器provenance，后续factPatches按factId+field定位，重排后仍修改同一记录；source列不能通过普通草稿编辑改写。坐标形式的来源绑定和自由账户正文不会被当作核实交付接受。

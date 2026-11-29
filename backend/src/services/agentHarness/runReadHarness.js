@@ -1,9 +1,10 @@
+import {createGroundedView,editGroundedView} from './groundedView.js';
 import { contractSchema } from "./contract.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { invokeCapability } from "./capability.js";
-import { normalizeArtifact, renderArtifact, editArtifact, hasUnverifiedClaims, bindArtifactFacts, boundFactEdits } from "./deliverable.js";
+import { normalizeArtifact, renderArtifact, editArtifact, hasUnverifiedClaims } from "./deliverable.js";
 import { timeLatencyStage } from "../conversationLatency.js";
 
 const MAX_STEPS = 12;
@@ -15,7 +16,7 @@ const decisionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("propose"), artifact:z.unknown().optional(), tool: id, args: z.record(z.unknown()), evidenceIds: z.array(id).max(MAX_STEPS).default([]) }),
   z.object({
     type: z.literal("finish"), reply: z.string().trim().min(1).max(100000),
-    kind: z.enum(["content", "grounded"]).optional(), partial:z.boolean().optional(),question:z.string().min(1).max(3000).optional(), disposition:z.enum(["new","edit"]).optional(), artifact: z.unknown().optional(),factBindings:z.unknown().optional(), edits:z.unknown().optional(),appendRows:z.unknown().optional(),
+    kind: z.enum(["content", "grounded"]).optional(), partial:z.boolean().optional(),question:z.string().min(1).max(3000).optional(), disposition:z.enum(["new","edit"]).optional(), artifact: z.unknown().optional(),groundedView:z.unknown().optional(),factPatches:z.unknown().optional(),factBindings:z.unknown().optional(), edits:z.unknown().optional(),appendRows:z.unknown().optional(),
     evidenceIds: z.array(id).max(MAX_STEPS).default([]),
     facts: z.array(z.record(z.unknown())).max(50).optional(),
   }),
@@ -150,19 +151,12 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       const evidenceIds = [...new Set(decision.evidenceIds)];
       let artifact,disposition=decision.disposition??(continuation?.artifact?'edit':'new');
       if(allowContent){
+        if(decision.artifact)return blocked(continuation?.artifact&&disposition!=='new'?'PATCH_REQUIRED':'GROUNDED_VIEW_REQUIRED');
+        if(decision.factBindings||decision.edits||decision.appendRows)return blocked('SOURCE_IDENTITY_REQUIRED');
         if(continuation?.artifact&&disposition!=='new'){
-          if(decision.artifact)return blocked('PATCH_REQUIRED');
-          if(decision.factBindings){
-            try{artifact=editArtifact(continuation.artifact,boundFactEdits(decision.factBindings,decision.facts));}catch{return blocked('INVALID_GROUNDED_EDIT');}
-          }
-        }else if(decision.artifact){
-          try{
-            const normalized=normalizeArtifact(decision.artifact);
-            artifact=normalized.kind==='table'?bindArtifactFacts(normalized,decision.factBindings,decision.facts):normalized;
-          }catch(error){return blocked(error.code??'INVALID_GROUNDED_ARTIFACT');}
-          if(artifact.kind!=='table'&&hasUnverifiedClaims(artifact))return blocked('UNVERIFIED_CLAIM');
-        }
-        if(decision.edits||decision.appendRows)return blocked('PATCH_REQUIRED');
+          if(decision.groundedView)return blocked('PATCH_REQUIRED');
+          if(decision.factPatches){try{artifact=editGroundedView(continuation.artifact,decision.factPatches,decision.facts);}catch{return blocked('INVALID_GROUNDED_EDIT');}}
+        }else if(decision.groundedView){try{artifact=createGroundedView(decision.groundedView,decision.facts);}catch{return blocked('INVALID_GROUNDED_VIEW');}}
         if(contract?.deliverables?.some(item=>item.kind==='content')&&!artifact)return blocked('MISSING_ARTIFACT');
       }
       const factsReply=allowContent?decision.facts.map(fact=>Object.entries(fact).map(([key,value])=>`${key}: ${JSON.stringify(value)}`).join("；")).join("\n"):decision.reply;

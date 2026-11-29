@@ -26,7 +26,7 @@ export default function AssistantWorkflow({message,onUpdate,onContinue,onConfirm
   {w.kind==='content'&&<Text style={{fontSize:'22rpx',color:'#63666e'}}>内容草案</Text>}
   {a?.kind==='table'?<View><Text>{a.title}</Text><ScrollView scrollX style={{width:'100%'}}><View style={{display:'table',minWidth:'600rpx'}}>
    <View style={{display:'table-row'}}>{a.columns.map((c,i)=><Text key={i} style={{display:'table-cell',minWidth:'180rpx',padding:'12rpx',border:'1rpx solid #ccc'}}>{c}</Text>)}</View>
-   {a.rows.map((row,r)=><View key={r} style={{display:'table-row'}}>{row.map((value,c)=><Text key={c} onClick={()=>!busy&&edit(r,c)} style={{display:'table-cell',minWidth:'180rpx',padding:'12rpx',border:'1rpx solid #ccc'}}>{value||'点击填写'}</Text>)}</View>)}
+   {a.rows.map((row,r)=><View key={r} style={{display:'table-row'}}>{row.map((value,c)=><Text key={c} onClick={()=>!busy&&a.provenance?.columns[c]?.role!=='source'&&edit(r,c)} style={{display:'table-cell',minWidth:'180rpx',padding:'12rpx',border:'1rpx solid #ccc'}}>{value||(a.provenance?.columns[c]?.role==='source'?'—':'点击填写')}</Text>)}</View>)}
   </View></ScrollView><Text>{a.notes}</Text></View>:<Text selectable>{message.content}</Text>}
   {a?.kind==='table'&&w.factsReply&&<Text selectable>{`本次读取记录：\n${w.factsReply}`}</Text>}
   {a?.kind==='table'&&w.status==='awaiting_input'&&<Text selectable>{w.question}</Text>}

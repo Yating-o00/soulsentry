@@ -10,7 +10,8 @@
     "typecheck": "tsc -p ./jsconfig.json",
     "preview": "vite preview",
     "test:observability": "node scripts/test-observability.mjs",
-    "build:release": "node scripts/build-release.mjs"
+    "build:release": "node scripts/build-release.mjs",
+    "test:assistant": "node --test backend/scripts/assistant-eval/*.test.js backend/src/services/agentHarness/*.test.js backend/src/services/assistantAutomation/*.test.js scripts/assistant/*.test.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.32",

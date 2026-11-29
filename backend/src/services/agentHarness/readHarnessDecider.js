@@ -65,12 +65,13 @@ export function createAssistantDecider({invoke = invokeDashboardAi, context = {}
     }
     const prompt=JSON.stringify({input,continuation,capabilities,observations,context:{...background,history:selected,historyOmitted:history.length-selected.length}});
     if(prompt.length>200000)throw Object.assign(new Error('Context exceeds supported size'),{code:'INPUT_LIMIT'});
-    const {data,usage,model} = await invoke({
+    const result = await invoke({
       systemPrompt:ASSISTANT_PROMPT,
       prompt,
       responseJsonSchema:DECISION_SCHEMA,models:DASHBOARD_TEXT_MODELS,
       temperature:0.2,requireComplete:true,maxTokens:16000,fetchTimeout:45000,signal,singleAttempt:true,withUsage:true,
-    });
+    }).catch(error=>{onUsage?.({usage:error.usage??null,model:null});throw error;});
+    const {data,usage,model}=result;
     onUsage?.({usage,model});
     if(actorId && usage){
       const {cost}=usageCost(usage);

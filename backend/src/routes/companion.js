@@ -142,8 +142,12 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(with
 
   // 回执消息：提案「确认生成」后客户端追加的助手话术
   if (payload.data.assistant_echo && !payload.data.content) {
-    const echo = await prisma.companionMessage.create({
-      data: { userId: req.user.id, role: "assistant", content: payload.data.assistant_echo, kind: "chat", meta: { ai: aiTrace("local") } }
+    const echo = await prisma.$transaction(async tx=>{
+      await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
+      const data={ userId:req.user.id,role:"assistant",content:payload.data.assistant_echo,kind:"chat",meta:{ai:aiTrace("local"),clientEcho:true} };
+      const row=req.assistantRequestId ? await tx.companionMessage.upsert({where:{id:`request:${req.assistantRequestId}:assistant`},create:{id:`request:${req.assistantRequestId}:assistant`,...data},update:{}}) : await tx.companionMessage.create({data});
+      if(req.assistantRequestId)await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{response:JSON.parse(JSON.stringify({message:serialize(row)})),statusCode:201}});
+      return row;
     });
     return res.status(201).json({ message: serialize(echo) });
   }
@@ -300,7 +304,7 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(with
       const assistantData={userId:req.user.id,role:"assistant",content:presentOutcome(outcome),kind:"chat",meta:{ai:aiTrace(),workflow:outcome}};
       const assistantMsg = await persistAssistantResponse(req,userMsg,assistantData,{workflow:outcome,businessSuccess:["completed","awaiting_input","awaiting_confirmation"].includes(outcome.status),extracted:null,agent,actions:null});
       markConversationLatency({outcome:({awaiting_input:"clarification",completed:"reply",awaiting_confirmation:"proposal",blocked:"blocked",unverified:"unverified"})[outcome.status]??"error"});
-      const status=outcome.code === "forbidden" ? 404 : outcome.code === "task_changed" || outcome.code === "stale_proposal" ? 409 : 200;
+      const status=outcome.code === "forbidden" ? 404 : ["task_changed","stale_proposal","precondition_changed"].includes(outcome.code) ? 409 : 200;
       return res.status(status).json({message:serialize(userMsg),reply:serialize(assistantMsg),workflow:outcome,businessSuccess:outcome.status === "completed" || outcome.status === "awaiting_input" || outcome.status === "awaiting_confirmation",extracted:null,agent,actions:null});
     }
     const supplied = payload.data.last_extracted;

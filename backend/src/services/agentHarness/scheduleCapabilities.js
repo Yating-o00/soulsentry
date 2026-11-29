@@ -18,7 +18,7 @@ export function scheduleCapabilities(db){
   const resolved=resolvePlanningRequest(args,texts.length?texts:[args.goal],[...(memories.profile??[]),...(memories.retrieved??[])],now);
   if(resolved.clarification)return [{id:'schedule-clarification',question:resolved.clarification.fallback}];
   const constraints={...resolved.constraints,busy:await loadPlanningBusy(db,actorId,resolved.constraints)};
-  const planned=await planCommitmentWithKimi({goal:args.goal,horizonDays:args.horizon_days,dailyMinutes:resolved.request.daily_minutes,preferences:args.preferences,constraints,now,signal});
+  const planned=await planCommitmentWithKimi({goal:args.goal,horizonDays:args.horizon_days,dailyMinutes:resolved.request.daily_minutes,preferences:args.preferences,constraints,now,signal}).catch(error=>{onUsage?.({usage:error.usage??null,model:null});throw error;});
   onUsage?.({usage:planned.usage,model:planned.model});
   if(planned.source==='fallback'||validateScheduledSessions(planned,constraints).length)throw Object.assign(new Error('Schedule invalid'),{code:'INVALID_PLAN'});
   if(planned.usage){const {cost}=usageCost(planned.usage);await chargeAICredits({userId:actorId,cost,feature:'schedule_draft'});}

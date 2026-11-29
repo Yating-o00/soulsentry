@@ -272,7 +272,9 @@ test('an unrelated read cannot ground omitted or contradictory account facts',as
 
 test('provider output budget exhaustion is explicit rather than a truncated success',async()=>{
  answers.push({finishReason:'length',data:{type:'finish',kind:'content',reply:'部分答案'}});
- const result=await main('生成长文档');assert.equal(result.data.workflow.code,'OUTPUT_LIMIT');
+  const result=await main('生成长文档');assert.equal(result.data.workflow.code,'OUTPUT_LIMIT');
+  assert.equal(result.data.workflow.usage.logicalCalls,1);
+  assert.equal(result.data.workflow.usage.missingUsage,true);
 });
 
 const execAsync=promisify(execFile);
@@ -554,4 +556,34 @@ test('held-out audio preview rejects changed sample rate without reserving eithe
  assert.equal((await db.$queryRawUnsafe('SELECT * FROM EvalAudioPair WHERE userId = ?',user.id)).length,0);
  const rows=await db.$queryRawUnsafe('SELECT * FROM EvalAudioTrack WHERE userId = ?',user.id);
  assert.ok(rows.every(row=>row.pairId===null));assert.equal(calls.length,2);
+});
+
+test('explicit memory and client echo replays do not duplicate state',async()=>{
+ for(const body of [{content:'记住：我喜欢品牌留空的采购模板',request_id:randomUUID()},{assistant_echo:'客户端显示的回执',request_id:randomUUID()}]){
+  const first=await post('/api/companion/messages',body);const twice=await post('/api/companion/messages',body);
+  assert.equal(twice.status,first.status);
+  assert.equal(twice.data.reply?.id??twice.data.message.id,first.data.reply?.id??first.data.message.id);
+ }
+ assert.equal(await db.memoryRecord.count({where:{userId:user.id}}),1);
+ assert.equal(await db.assistantOperation.count({where:{userId:user.id}}),0);
+ assert.equal(calls.length,0);
+});
+
+test('missing account source can preserve a useful partial template while asking for actual data',async()=>{
+ answers.push({data:{type:'finish',kind:'content',partial:true,question:'请提供实际库存记录，是否先手工录入？',reply:'先给通用模板',artifact:table,contract:{goal:'模板和实际库存',deliverables:[{kind:'content',description:'通用模板'},{kind:'account',description:'待提供库存'}],requirements:[]}}});
+ const result=await main('先给通用模板，我还没有提供库存来源');
+ assert.equal(result.data.workflow.status,'awaiting_input');assert.equal(result.data.workflow.partial,true);
+ assert.deepEqual(result.data.workflow.artifact.rows,table.rows);assert.ok(result.data.reply.content.includes('抽纸'));assert.ok(result.data.reply.content.includes('实际库存'));
+});
+
+test('fresh recorded inventory can be quiet; stale source requests refresh instead of inventing availability',async()=>{
+ for(const [remaining,observedAt,expected] of [[8,'2026-11-17T00:00:00Z','quiet'],[2,'2026-11-15T00:00:00Z','refresh']]){
+  const inventory=await db.assistantInventory.create({data:{id:randomUUID(),userId:user.id,observedAt:new Date(observedAt),items:[{name:'抽纸',remaining,threshold:3}]}});
+  const rule=await ruleFor();await db.assistantRule.update({where:{id:rule.id},data:{config:{mode:'inventory_check',inventoryId:inventory.id,message:'检查补货',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}}});
+  await worker('2026-11-17T00:00:00Z');
+  const event=await db.assistantEvent.findFirst({where:{ruleId:rule.id}});
+  assert.equal(event.status,'completed');assert.equal(event.result.delivery,expected==='quiet'?'quiet':'queued');
+ }
+ const messages=await db.companionMessage.findMany({where:{userId:user.id,kind:'proactive'}});
+ assert.equal(messages.length,1);assert.ok(messages[0].content.includes('库存记录已过期'));
 });

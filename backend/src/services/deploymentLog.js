@@ -261,13 +261,14 @@ export function buildDeploymentOverview({
     currentRelease = null;
   }
   const max = Math.min(Math.max(Number(limit) || 50, 1), MAX_DEPLOYMENTS);
-  const limited = deployments.slice(0, max).map((manifest) => {
+  const trackedEntries = deployments.map((manifest) => {
     const toSha = manifest.commitSha || null;
     const fromSha = previousCommitSha(manifest);
     const commits = collectCommits(repoDir, fromSha, toSha);
     const totalCommits = countCommits(repoDir, fromSha, toSha);
     return {
       id: manifest.deploymentId || manifest.record_dir,
+      legacy: false,
       commit_sha: toSha,
       short_sha: toSha ? toSha.slice(0, 7) : null,
       previous_commit_sha: fromSha,
@@ -304,12 +305,68 @@ export function buildDeploymentOverview({
     .map((manifest) => (manifest.targetRelease ? path.basename(manifest.targetRelease) : null))
     .filter(Boolean);
 
+  // 旧 deploy.sh 没有 manifest：从 release 目录恢复版本与提交内容，按时间链补齐每次发布的更新范围。
+  const legacyRaw = readLegacyReleases(releasesDir, knownReleaseNames, currentRelease, repoDir);
+  const legacyAsc = [...legacyRaw].sort(
+    (a, b) => (dateValue(a.deployed_at) ?? 0) - (dateValue(b.deployed_at) ?? 0)
+  );
+  const legacyEntries = legacyAsc.map((item, index) => {
+    const previous = index > 0 ? legacyAsc[index - 1] : null;
+    const fromSha = previous?.commit_sha || null;
+    const toSha = item.commit_sha || null;
+    const commits = collectCommits(repoDir, fromSha, toSha);
+    const totalCommits = countCommits(repoDir, fromSha, toSha);
+    return {
+      id: `legacy-${item.name}`,
+      legacy: true,
+      commit_sha: toSha,
+      short_sha: item.short_sha,
+      previous_commit_sha: fromSha,
+      status: "legacy",
+      phase: null,
+      rollback_status: null,
+      needs_verification: false,
+      started_at: item.deployed_at,
+      finished_at: null,
+      duration_sec: null,
+      actor: null,
+      artifact_sha256: null,
+      release: item.name,
+      previous_release: previous?.name || null,
+      is_current: item.is_current,
+      health: {},
+      failure_phase: null,
+      failure_reason: null,
+      rollback_steps: null,
+      resolution: null,
+      commits,
+      commit_count: totalCommits ?? commits.length,
+      has_more_commits: totalCommits != null ? totalCommits > commits.length : false,
+      redeploy: false,
+      legacy_note: "旧部署脚本未记录耗时、健康与故障",
+    };
+  });
+
+  const allDeployments = [...trackedEntries, ...legacyEntries].sort(
+    (a, b) => (dateValue(b.started_at) ?? 0) - (dateValue(a.started_at) ?? 0)
+  );
+  const allStarted = allDeployments.map((item) => dateValue(item.started_at)).filter((value) => value != null);
+  const now = Date.now();
+
   return {
     generated_at: new Date().toISOString(),
     repo_available: Boolean(repoDir),
     current_release: currentRelease,
-    stats,
-    deployments: limited,
-    legacy_releases: readLegacyReleases(releasesDir, knownReleaseNames, currentRelease, repoDir),
+    stats: {
+      ...stats,
+      // 发布总数包含能从磁盘恢复的历史版本；成功率/耗时/故障仍只统计新编排有 manifest 的记录。
+      total: trackedEntries.length + legacyEntries.length,
+      tracked_total: trackedEntries.length,
+      legacy_total: legacyEntries.length,
+      recent_7d: allStarted.filter((value) => now - value <= 7 * 86400000).length,
+      recent_30d: allStarted.filter((value) => now - value <= 30 * 86400000).length,
+    },
+    deployments: allDeployments.slice(0, max),
+    legacy_releases: legacyRaw,
   };
 }

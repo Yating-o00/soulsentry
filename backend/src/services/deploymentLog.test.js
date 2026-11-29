@@ -150,8 +150,9 @@ test("上线日志只返回 release 名、提交内容和统计，不泄露完�
   const recordsDir = path.join(root, "shared", "deployments");
   const releasesDir = path.join(root, "releases");
   const currentTarget = path.join(releasesDir, "release-prod-20261129T080748Z-b5bd587-248e9466");
+  const legacyName = `release-${first.slice(0, 7)}-20261109-120000`;
   fs.mkdirSync(currentTarget, { recursive: true });
-  fs.mkdirSync(path.join(releasesDir, "release-109fc0f2-20261129-144910"), { recursive: true });
+  fs.mkdirSync(path.join(releasesDir, legacyName), { recursive: true });
   const currentLink = path.join(root, "current");
   fs.symlinkSync(currentTarget, currentLink, "dir");
 
@@ -183,7 +184,9 @@ test("上线日志只返回 release 名、提交内容和统计，不泄露完�
     limit: 10,
   });
 
-  assert.equal(data.stats.total, 2);
+  assert.equal(data.stats.total, 3);
+  assert.equal(data.stats.tracked_total, 2);
+  assert.equal(data.stats.legacy_total, 1);
   assert.equal(data.stats.success, 2);
   assert.equal(data.current_release, "release-prod-20261129T080748Z-b5bd587-248e9466");
   assert.equal(data.deployments[0].is_current, true);
@@ -191,9 +194,13 @@ test("上线日志只返回 release 名、提交内容和统计，不泄露完�
   assert.equal(data.deployments[0].short_sha, second.slice(0, 7));
   assert.equal(data.deployments[0].commits[0].subject, "fix: second release");
   assert.equal(data.deployments[0].commit_count, 1);
+  const legacyDeployment = data.deployments.find((item) => item.legacy);
+  assert.equal(legacyDeployment.status, "legacy");
+  assert.equal(legacyDeployment.release, legacyName);
+  assert.equal(legacyDeployment.commits[0].subject, "feat: first release");
   assert.deepEqual(
     data.legacy_releases.map((item) => item.name),
-    ["release-109fc0f2-20261129-144910"]
+    [legacyName]
   );
   const serialized = JSON.stringify(data);
   assert.equal(serialized.includes(recordsDir), false);

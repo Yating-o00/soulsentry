@@ -75,6 +75,14 @@ const STATUS_META = {
     border: "border-stone-200",
     bar: "#a8a29e",
   },
+  legacy: {
+    label: "历史版本",
+    icon: History,
+    text: "text-[#6b5c45]",
+    bg: "bg-[#F3F0E8]",
+    border: "border-[#e7dfd0]",
+    bar: "#a8a29e",
+  },
 };
 
 const PHASE_LABELS = {
@@ -173,7 +181,10 @@ function CommitList({ item }) {
   if (!item.commits || item.commits.length === 0) {
     return <p className="text-[12px] text-[#384877]/55">提交信息不可用（旧版本或仓库不可达）。</p>;
   }
-  const visible = item.commits.slice(0, 5);
+  // 新编排按部署顺序展示前 5 个提交；旧记录按相邻保留版本估算，优先展示最接近发布时点的提交。
+  const visible = item.legacy
+    ? item.commits.slice(-5).reverse()
+    : item.commits.slice(0, 5);
   const hidden = Math.max(0, (item.commit_count || visible.length) - visible.length);
   return (
     <div className="space-y-1.5">
@@ -197,7 +208,11 @@ function CommitList({ item }) {
           )}
         </div>
       ))}
-      {hidden > 0 && <p className="ml-0 text-[11px] text-[#384877]/45">还有 {hidden} 个提交未展开</p>}
+      {hidden > 0 && (
+        <p className="ml-0 text-[11px] text-[#384877]/45">
+          还有 {hidden} 个提交未展开{item.legacy ? "（旧记录按相邻保留版本估算）" : ""}
+        </p>
+      )}
     </div>
   );
 }
@@ -221,6 +236,7 @@ function HealthDots({ health, failed }) {
 function DeploymentCard({ item }) {
   const meta = STATUS_META[item.status] || STATUS_META.unknown;
   const failed = item.status === "failed";
+  const legacy = item.legacy === true || item.status === "legacy";
   return (
     <div
       className={`rounded-2xl border bg-white p-4 shadow-[0_1px_2px_rgba(36,36,36,0.03)] sm:p-5 ${
@@ -254,12 +270,16 @@ function DeploymentCard({ item }) {
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[#384877]/55">
         <span className="inline-flex items-center gap-1">
-          <Clock3 className="h-3.5 w-3.5" /> 耗时 {fmtDuration(item.duration_sec)}
+          <Clock3 className="h-3.5 w-3.5" /> {legacy ? "耗时 —（旧脚本未记录）" : `耗时 ${fmtDuration(item.duration_sec)}`}
         </span>
-        <span>操作者 {item.actor || "—"}</span>
-        <span className="inline-flex items-center gap-1.5">
-          健康 <HealthDots health={item.health} failed={failed} />
-        </span>
+        <span>操作者 {legacy ? "旧部署脚本" : item.actor || "—"}</span>
+        {legacy ? (
+          <span>健康 —（旧脚本未记录）</span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5">
+            健康 <HealthDots health={item.health} failed={failed} />
+          </span>
+        )}
       </div>
 
       {failed && (
@@ -277,7 +297,7 @@ function DeploymentCard({ item }) {
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#c9d5ef]/50 pt-2 text-[10px] text-[#384877]/35">
-        <span className="truncate">部署 ID {item.id}</span>
+        {legacy ? <span>旧部署脚本</span> : <span className="truncate">部署 ID {item.id}</span>}
         {item.release && <span className="truncate">版本 {item.release}</span>}
       </div>
     </div>
@@ -298,7 +318,6 @@ export default function AdminDeployments() {
   const data = query.data;
   const stats = data?.stats;
   const deployments = data?.deployments || [];
-  const legacy = data?.legacy_releases || [];
 
   const durationData = useMemo(
     () =>
@@ -378,39 +397,52 @@ export default function AdminDeployments() {
           </div>
         )}
 
+        {stats?.legacy_total > 0 && (
+          <div className="flex items-start gap-2 rounded-lg border border-[#e7dfd0] bg-[#F7F4EC] px-4 py-3 text-sm text-[#6b5c45]">
+            <History className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <p className="font-medium">已合并 {stats.legacy_total} 个旧部署脚本留下的历史版本</p>
+              <p className="mt-0.5 text-[12px] leading-5 text-[#6b5c45]/80">
+                发布总数包含这些版本；成功率、平均耗时和故障只统计新编排有 manifest 的记录。
+                更早的版本可能已被旧脚本的保留策略清理，无法恢复。
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <KpiCard
             icon={Rocket}
             label="发布总数"
             value={stats?.total ?? "—"}
-            sub={`近 30 天 ${stats?.recent_30d ?? 0} 次`}
+            sub={`新编排 ${stats?.tracked_total ?? 0} · 历史 ${stats?.legacy_total ?? 0}`}
           />
           <KpiCard
             icon={CheckCircle2}
             label="成功率"
             value={stats?.success_rate != null ? `${stats.success_rate}%` : "—"}
-            sub={`成功 ${stats?.success ?? 0} · 失败 ${stats?.failed ?? 0}`}
+            sub={`仅新编排 · 成功 ${stats?.success ?? 0} · 失败 ${stats?.failed ?? 0}`}
             accent="#059669"
           />
           <KpiCard
             icon={Clock3}
             label="平均成功耗时"
             value={fmtDuration(stats?.avg_duration_sec)}
-            sub={`中位数 ${fmtDuration(stats?.median_duration_sec)}`}
+            sub={`仅新编排 · 中位数 ${fmtDuration(stats?.median_duration_sec)}`}
             accent="#3b5aa2"
           />
           <KpiCard
             icon={AlertTriangle}
             label="故障"
             value={stats?.problems ?? "—"}
-            sub={`失败 ${stats?.failed ?? 0} · 中断 ${stats?.interrupted ?? 0}`}
+            sub={`仅新编排 · 失败 ${stats?.failed ?? 0} · 中断 ${stats?.interrupted ?? 0}`}
             accent="#e11d48"
           />
           <KpiCard
             icon={Activity}
             label="近 7 天发布"
             value={stats?.recent_7d ?? "—"}
-            sub={`运行中 ${stats?.running ?? 0} 次`}
+            sub={`近 30 天 ${stats?.recent_30d ?? 0} 次 · 运行中 ${stats?.running ?? 0}`}
             accent="#d97706"
           />
         </div>
@@ -505,35 +537,6 @@ export default function AdminDeployments() {
               </CardContent>
             </Card>
 
-            {legacy.length > 0 && (
-              <Card className="border-[#c9d5ef] bg-white">
-                <CardHeader className="pb-2">
-                  <CardTitle className="flex items-center gap-2 text-base text-[#384877]">
-                    <History className="h-4 w-4" />
-                    历史版本
-                  </CardTitle>
-                  <CardDescription className="text-xs text-[#384877]/60">
-                    旧部署脚本留下的 release，只有版本与提交信息
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  {legacy.map((item) => (
-                    <div key={item.name} className="rounded-xl bg-[#F7F8FC] px-3 py-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <code className="truncate text-[11px] text-[#384877]">{item.short_sha || item.name}</code>
-                        {item.is_current && (
-                          <span className="shrink-0 rounded-full bg-[#384877] px-2 py-0.5 text-[9px] text-white">当前</span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 line-clamp-2 text-[12px] leading-5 text-[#384877]/70">
-                        {item.commit?.subject || item.name}
-                      </p>
-                      <p className="mt-0.5 text-[10px] text-[#384877]/40">{fmtTime(item.deployed_at, { withYear: true })}</p>
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
-            )}
           </div>
         </div>
 

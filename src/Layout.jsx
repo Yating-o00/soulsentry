@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
-import { LayoutDashboard, ListTodo, Calendar, User, Bell, StickyNote, Users, Languages, Heart, ChevronLeft, BarChart3, Store } from "lucide-react";
+import { LayoutDashboard, ListTodo, Calendar, User, Bell, StickyNote, Users, Languages, Heart, ChevronLeft, BarChart3, Store, Rocket } from "lucide-react";
 // 旧版右下角助手已移除：统一由 App.jsx 的 AssistantWidget（机器人形象）提供入口
 import { TranslationProvider, useTranslation } from "@/components/TranslationContext";
 import MobileNavigation from "./components/mobile/MobileNavigation";
@@ -92,7 +92,15 @@ const getNavigationItems = (t) => [
     icon: BarChart3,
     page: "AdminStats",
   },
+  {
+    title: "上线日志",
+    url: createPageUrl("AdminDeployments"),
+    icon: Rocket,
+    page: "AdminDeployments",
+  },
 ];
+
+const ADMIN_PAGES = new Set(["AdminStats", "AdminDeployments"]);
 
 function AppSidebar({ setSearchOpen, setFeedbackOpen, onNavigate }) {
   const location = useLocation();
@@ -111,7 +119,7 @@ function AppSidebar({ setSearchOpen, setFeedbackOpen, onNavigate }) {
   const hasUnreadMention = Boolean(mentionStatus?.has_unread);
   const notificationUrl = createPageUrl("Notifications");
   const navigationItems = getNavigationItems(t).filter(
-    (item) => item.title !== "数据看板" || user?.role === "admin"
+    (item) => !ADMIN_PAGES.has(item.page) || user?.role === "admin"
   );
 
   const currentPath = normalizedPath(location.pathname).replace(/\/+$/, "") || "/";
@@ -285,6 +293,7 @@ const MOBILE_PAGE_TITLES = {
   "/onboarding": "开始使用",
   "/pricing": "会员",
   "/adminstats": "数据看板",
+  "/admindeployments": "上线日志",
   "/invitecollabpreview": "协同邀请",
 };
 

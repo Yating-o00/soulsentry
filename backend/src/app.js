@@ -46,6 +46,8 @@ import { collabRouter } from "./routes/collab.js";
 import { collabInviteRouter } from "./routes/collabInvite.js";
 import { buddiesRouter } from "./routes/buddies.js";
 import { adminStatsRouter } from "./routes/adminStats.js";
+import { adminDeploymentsRouter } from "./routes/adminDeployments.js";
+import { adminMembersRouter } from "./routes/adminMembers.js";
 import { handleWechatNotify } from "./routes/wechatNotify.js";
 
 export const app = express();
@@ -118,6 +120,8 @@ app.use("/api/collab", collabRouter);
 app.use("/api/buddies", buddiesRouter);
 app.use("/api", collabInviteRouter);
 app.use("/api/admin/stats", adminStatsRouter);
+app.use("/api/admin/deployments", adminDeploymentsRouter);
+app.use("/api/admin/members", adminMembersRouter);
 
 // 上传的图片会被小程序/网页跨域嵌入展示：helmet 默认 CORP same-origin 会挡住 <Image> 加载，
 // 对 /uploads 静态资源显式放宽为 cross-origin

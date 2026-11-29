@@ -473,7 +473,7 @@ function confirmTaskPlan(userId, proposalId) {
   });
 }
 
-async function saveTaskPlan(userId, { proposalKey, parent, children, memoryProposalId, draft }) {
+export async function saveTaskPlan(userId, { proposalKey, parent, children, memoryProposalId, draft }) {
   const taskId = createHash("sha256").update(`${userId}:${proposalKey}`).digest("hex");
   const payloadHash = createHash("sha256").update(JSON.stringify({ parent, children })).digest("hex");
   const existingResult = async () => {

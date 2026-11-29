@@ -879,7 +879,7 @@ async function startFlowBrowserAgent(goal, userId, prisma) {
  * agentExecutionId：对话中挂着浏览器小助手会话时，用户消息直接转发给 Agent。
  * 返回 { reply, extracted, agentGoal?, agent?, source }；任何情况下都给出可继续的对话。
  */
-export async function runFlowChat({ messages, lastExtracted = null, userId = null, prisma = null, agentExecutionId = null, attachments = [], memories = [], memoryContext, planRun }) {
+export async function runFlowChat({ messages, lastExtracted = null, userId = null, prisma = null, agentExecutionId = null, attachments = [], memories = [], memoryContext, planRun, initialResponse }) {
   // 附件上下文：图片走视觉识别（本地读文件转 base64，无需公网 URL），文件列名称类型
   let attachmentCtx = "";
   if (Array.isArray(attachments) && attachments.length) {
@@ -982,7 +982,7 @@ export async function runFlowChat({ messages, lastExtracted = null, userId = nul
     if (planRun) planRun.chatCalls += 1;
     // 外层给今日对话的 Kimi 调用和 DeepSeek 兜底留出时间。
     const chatTimeout = AbortSignal.timeout(45000);
-    const out = await timeLatencyStage("dialogue_model", () => chatWithKimi({
+    const out = initialResponse ?? await timeLatencyStage("dialogue_model", () => chatWithKimi({
       messages: safeMessages, lastExtracted: dialogueLastExtracted, attachmentCtx,
       personaTone, userContext, memories, memoryContext,
       signal: planRun ? AbortSignal.any([planRun.signal, chatTimeout]) : chatTimeout,

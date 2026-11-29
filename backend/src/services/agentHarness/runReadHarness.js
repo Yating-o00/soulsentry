@@ -1,7 +1,9 @@
+import { contractSchema } from "./contract.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { invokeCapability } from "./capability.js";
+import { normalizeArtifact, renderArtifact, editArtifact, hasUnverifiedClaims } from "./deliverable.js";
 import { timeLatencyStage } from "../conversationLatency.js";
 
 const MAX_STEPS = 12;
@@ -10,10 +12,11 @@ const id = z.string().min(1).max(128);
 const decisionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("call"), tool: id, args: z.record(z.unknown()) }),
   z.object({ type: z.literal("ask"), question: z.string().trim().min(1).max(3000), choices: z.array(id).max(20).optional() }),
-  z.object({ type: z.literal("propose"), tool: id, args: z.record(z.unknown()), evidenceIds: z.array(id).min(1).max(MAX_STEPS) }),
+  z.object({ type: z.literal("propose"), tool: id, args: z.record(z.unknown()), evidenceIds: z.array(id).max(MAX_STEPS).default([]) }),
   z.object({
-    type: z.literal("finish"), reply: z.string().trim().min(1).max(3000),
-    evidenceIds: z.array(id).min(1).max(MAX_STEPS),
+    type: z.literal("finish"), reply: z.string().trim().min(1).max(100000),
+    kind: z.enum(["content", "grounded"]).optional(), artifact: z.unknown().optional(), edits:z.unknown().optional(),
+    evidenceIds: z.array(id).max(MAX_STEPS).default([]),
     facts: z.array(z.record(z.unknown())).max(50).optional(),
   }),
 ]);
@@ -73,14 +76,15 @@ export function runReadHarness(options) {
 }
 
 /** Writes enter this loop solely as proposals. Applying them requires a separate confirm request. */
-export async function runHarnessDecision({ actorId, taskId, input, continuation, capabilities = [], decide, maxSteps = 6, signal, allowProposal = false }) {
+export async function runHarnessDecision({ actorId, taskId, input, continuation, capabilities = [], decide, maxSteps = 6, signal, allowProposal = false, allowContent = false, context = {} }) {
   const runId = randomUUID();
   const validTaskId = id.safeParse(taskId).success;
   const currentTaskId = validTaskId ? taskId : randomUUID();
   const trace = [];
+  let contract=continuation?.contract;
   let modelCalls = 0;
   let toolCalls = 0;
-  const outcome = (status, details) => ({ taskId: currentTaskId, runId, status, ...details, modelCalls, toolCalls, trace });
+  const outcome = (status, details) => ({ taskId: currentTaskId, runId, status, ...(contract?{contract}:{}), ...details, modelCalls, toolCalls, trace });
   const blocked = (code) => outcome("blocked", { code });
   if (typeof actorId !== "string" || !actorId.trim()) return blocked("UNAUTHENTICATED");
   if (typeof input !== "string" || !input.trim() || (taskId !== undefined && !validTaskId)) return blocked("INVALID_INPUT");
@@ -106,8 +110,8 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
         modelCalls += 1;
         return decide({ input, continuation: structuredClone(continuation), capabilities: structuredClone(tools), observations: structuredClone(observations), signal: activeSignal });
       }, activeSignal));
-    } catch {
-      return activeSignal.aborted ? cancelled() : blocked("MODEL_FAILURE");
+    } catch(error) {
+      return activeSignal.aborted ? cancelled() : blocked(["OUTPUT_LIMIT","INPUT_LIMIT"].includes(error.code)?error.code:"MODEL_FAILURE");
     }
     if (activeSignal.aborted) return cancelled();
     const parsed = timeLatencyStage("validation", () => decisionSchema.safeParse(raw), "decision_schema", (result) => result.success);
@@ -120,10 +124,27 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       return outcome("awaiting_input", { question: decision.question, choices: decision.choices });
     }
     if (decision.type === "finish") {
+      if (!allowContent && !decision.evidenceIds.length) return blocked("INVALID_DECISION");
+      if (allowContent && decision.kind === "content") {
+        if (contract?.deliverables?.some(item=>item.kind === "account" || item.kind === "operation"))return blocked("MISSING_EVIDENCE");
+        if (decision.facts?.length || decision.evidenceIds.length) return blocked("INVALID_CONTENT_CLAIMS");
+        let artifact;
+        try {
+          if(continuation?.artifact?.kind === "table") {
+            if(!decision.edits || decision.artifact) return blocked("PATCH_REQUIRED");
+            artifact=editArtifact(continuation.artifact,decision.edits);
+          } else artifact = normalizeArtifact(decision.artifact ?? {kind:"document",title:"回答",body:decision.reply});
+        }
+        catch { return blocked("INVALID_ARTIFACT"); }
+        if(hasUnverifiedClaims(artifact))return blocked("UNVERIFIED_CLAIM");
+        trace.push({step,type:"finish",kind:"content"});
+        return outcome("completed",{kind:"content",artifact,reply:renderArtifact(artifact),evidenceIds:[]});
+      }
+      if (!decision.evidenceIds.length || (allowContent && !decision.facts?.length)) return blocked("MISSING_EVIDENCE");
       if (!timeLatencyStage("validation", () => grounded(decision, observations), "evidence", Boolean)) return blocked("MISSING_EVIDENCE");
       const evidenceIds = [...new Set(decision.evidenceIds)];
       trace.push({ step, type: "finish", evidenceIds });
-      return outcome("completed", { reply: decision.reply, facts: decision.facts, evidenceIds });
+      return outcome("completed", { reply: allowContent ? decision.facts.map(fact=>Object.entries(fact).map(([key,value])=>`${key}: ${JSON.stringify(value)}`).join("；")).join("\n") : decision.reply, facts: decision.facts, evidenceIds });
     }
 
     const { tool, args } = decision;
@@ -143,18 +164,19 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
     } else {
       try {
         if (decision.type === "propose") {
+          if(!decision.evidenceIds.length && (capability.requiresEvidence || !allowContent))return blocked("MISSING_EVIDENCE");
           const cited = observations.filter((item) => decision.evidenceIds.includes(item.id) && item.result.ok);
           if (cited.length !== new Set(decision.evidenceIds).size) return blocked("MISSING_EVIDENCE");
           const normalized = capability.input.parse(args);
           const preview = await timeLatencyStage("capability", () => withSignal(() => invokeCapability(capability, normalized, {
-            actorId, evidence: structuredClone(cited.flatMap(({ result }) => result.data)),
+            ...context, actorId, evidence: structuredClone(cited.flatMap(({ result }) => result.data)),
           }, { signal: activeSignal, phase: "prepare" }), activeSignal), "prepare");
           trace.push({ step, type: "propose", tool, evidenceIds: decision.evidenceIds });
-          return outcome("awaiting_confirmation", { action: { capability: tool, args: normalized }, preview });
+          return outcome("awaiting_confirmation", { action: { capability: tool, args: preview?.preparedArgs ? capability.input.parse(preview.preparedArgs) : normalized }, preview:preview?.preparedArgs ? preview.preview : preview });
         }
         const value = await timeLatencyStage("capability", () => withSignal(() => {
           toolCalls += 1;
-          return invokeCapability(capability, structuredClone(args), { actorId }, { signal: activeSignal });
+          return invokeCapability(capability, structuredClone(args), { ...context, actorId }, { signal: activeSignal });
         }, activeSignal), "read");
         result = { ok: true, data: JSON.parse(JSON.stringify(value)) };
       } catch (error) {

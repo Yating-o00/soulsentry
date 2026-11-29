@@ -59,6 +59,7 @@ async function invokeDeepSeek(options, internalModel) {
       throw new Error(`DeepSeek upstream failed (${attempt.reason}, HTTP ${response.status})`);
     }
     const result = await response.json();
+    if(options.requireComplete && result.choices?.[0]?.finish_reason === "length")throw Object.assign(new Error("Output limit reached"),{code:"OUTPUT_LIMIT"});
     const content = result.choices?.[0]?.message?.content;
     if (!content) { attempt.reason = "empty_response"; throw Object.assign(new Error("DeepSeek returned an empty response"), { code: "PLAN_JSON", usage: result.usage }); }
     try {

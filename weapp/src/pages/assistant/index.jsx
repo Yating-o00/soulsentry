@@ -1,3 +1,4 @@
+import AssistantWorkflow, {assistantRequestId} from "@/components/AssistantWorkflow";
 // 心栈小助手（全屏聊天页）：24 小时陪伴的对话窗口
 // - 对话历史持久化在服务端（/api/companion），重进/换端可续聊；10s 轮询新消息
 // - 服务端巡检的主动沟通（kind=proactive）也在这条时间线上，标注「主动来聊」
@@ -179,7 +180,9 @@ export default function AssistantPage() {
   };
 
   // 发送一条用户消息，拿回助手回复与提案
-  const sendText = useCallback(async (text, lastExtracted = null) => {
+  const activeWorkflowRef=useRef(null);
+  const retryRequestRef=useRef(null);
+  const sendText = useCallback(async (text, lastExtracted = null, options={}) => {
     const t = String(text || "").trim();
     if (!t || busy) return false;
     setBusy(true);
@@ -190,8 +193,14 @@ export default function AssistantPage() {
     try {
       if (supportedRef.current) {
         try {
+          const workflow=options.workflow??activeWorkflowRef.current;
+          const signature=JSON.stringify([t,lastExtracted,workflow?.taskId,workflow?.revision,options.confirmation]);
+          const requestId=retryRequestRef.current?.signature===signature?retryRequestRef.current.id:assistantRequestId();
+          retryRequestRef.current={id:requestId,signature};
           const res = await post("/companion/messages", {
-            content: t,
+            content: t,request_id:requestId,
+            ...(workflow?{task_id:workflow.taskId,expected_revision:workflow.revision}:{}),
+            ...(options.confirmation?{confirmation:options.confirmation}:{}),
             last_extracted: lastExtracted || undefined
           }, { silent: true, timeout: 100000 });
           if (res?.reply) {
@@ -202,6 +211,8 @@ export default function AssistantPage() {
             });
             lastIdRef.current = res.reply.id;
           }
+          retryRequestRef.current=null;
+          activeWorkflowRef.current=res?.workflow?.status==='awaiting_input'?res.workflow:null;
           setPending(res?.extracted || null);
           scrollToBottom();
           return true;
@@ -479,9 +490,10 @@ export default function AssistantPage() {
               padding: "20rpx 24rpx"
             }}
           >
-            <Text style={{ fontSize: "29rpx", color: mine ? "#fff" : T.ink, lineHeight: "44rpx", wordBreak: "break-all" }}>
-              {m.content}
-            </Text>
+            {!mine && m.meta?.workflow ? <AssistantWorkflow message={m} onUpdate={reply=>appendMessage(reply)}
+              onContinue={async w=>{try{activeWorkflowRef.current=await get(`/assistant-workflows/${w.taskId}`);Taro.showToast({title:'下一条消息继续此项',icon:'none'});}catch{Taro.showToast({title:'载入失败',icon:'none'});}}}
+              onConfirm={w=>sendText('确认这项操作',null,{workflow:w,confirmation:{id:w.proposal.id,version:w.proposal.version}})}
+            /> : <Text selectable style={{ fontSize: "29rpx", color: mine ? "#fff" : T.ink, lineHeight: "44rpx", wordBreak: "break-all" }}>{m.content}</Text>}
           </View>
           <Text style={{ fontSize: "20rpx", color: T.inkQuaternary, marginTop: "6rpx" }}>{fmtTime(m.created_date)}</Text>
         </View>

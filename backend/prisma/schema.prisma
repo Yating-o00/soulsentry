@@ -1026,3 +1026,63 @@ model BuddyMaterial {
 
   @@index([userId, buddyId])
 }
+
+// Separate durable protocol state from calendar tasks and transcript retrieval.
+model AssistantRequest {
+  id          String   @id
+  userId      String
+  payloadHash String
+  response    Json?
+  statusCode  Int?
+  leaseUntil  DateTime?
+  leaseToken  String?
+  outcome     Json?
+  createdAt   DateTime @default(now())
+  @@index([userId, createdAt])
+}
+
+model AssistantRule {
+  id          String   @id
+  userId      String
+  version     Int      @default(1)
+  title       String
+  config      Json
+  enabled     Boolean  @default(false)
+  nextAt      DateTime?
+  updatedAt   DateTime @updatedAt
+  @@index([enabled, nextAt])
+  @@index([userId])
+}
+
+model AssistantEvent {
+  id          String   @id
+  userId      String
+  ruleId      String
+  ruleVersion Int
+  occurrence  DateTime
+  status      String   @default("pending")
+  leaseToken  String?
+  leaseUntil  DateTime?
+  result      Json?
+  createdAt   DateTime @default(now())
+  @@index([status, leaseUntil])
+}
+
+model AssistantDelivery {
+  id          String   @id
+  userId      String
+  eventId     String   @unique
+  content     String
+  deliveredAt DateTime?
+  createdAt   DateTime @default(now())
+  @@index([deliveredAt])
+}
+
+model AssistantOperation {
+  id        String   @id
+  userId    String
+  kind      String
+  result    Json
+  createdAt DateTime @default(now())
+  @@index([userId])
+}

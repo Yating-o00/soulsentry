@@ -1,0 +1,38 @@
+import { z } from 'zod';
+
+// Content is an output, not an external action. Accounts and receipts remain
+// tool-backed; table cells may deliberately be empty.
+export const artifactSchema = z.discriminatedUnion('kind', [
+  z.object({ kind:z.literal('document'), title:z.string().min(1).max(200), body:z.string().min(1).max(100000) }).strict(),
+  z.object({ kind:z.literal('table'), title:z.string().min(1).max(200), columns:z.array(z.string().min(1).max(200)).min(1).max(30), rows:z.array(z.array(z.string().max(10000))).min(1).max(500), notes:z.string().max(10000).default('') }).strict(),
+]);
+export function normalizeArtifact(raw) {
+  const artifact = artifactSchema.parse({kind:raw?.kind ?? (raw?.rows ? 'table' : 'document'),...raw});
+  if (artifact.kind === 'table' && artifact.rows.some(row=>row.length!==artifact.columns.length)) throw Object.assign(new Error('Invalid table width'),{code:'INVALID_ARTIFACT'});
+  return artifact;
+}
+const cell = value => value.replace(/\|/g,'\\|').replace(/\r?\n/g,'<br>');
+export function renderArtifact(artifact) {
+  if(artifact.kind==='document') return `## ${artifact.title}\n\n${artifact.body}`;
+  return `## ${artifact.title}\n\n| ${artifact.columns.map(cell).join(' | ')} |\n| ${artifact.columns.map(()=>'---').join(' | ')} |\n${artifact.rows.map(row=>`| ${row.map(cell).join(' | ')} |`).join('\n')}\n\n${artifact.notes}`;
+}
+
+export const editsSchema=z.array(z.object({row:z.number().int().nonnegative(),column:z.number().int().nonnegative(),value:z.string().max(10000)}).strict()).min(1).max(500);
+export function editArtifact(current,rawEdits) {
+  if(current?.kind!=='table')throw new Error('A table is required');
+  const edits=editsSchema.parse(rawEdits), artifact=structuredClone(current),seen=new Set();
+  for(const {row,column,value} of edits){
+    const key=`${row}:${column}`;
+    if(row>=artifact.rows.length||column>=artifact.columns.length||seen.has(key))throw new Error('Invalid or duplicate cell');
+    seen.add(key);artifact.rows[row][column]=value;
+  }
+  return artifact;
+}
+
+// A conservative output guard for explicit completion/account assertions. This
+// is supplemental: open prose still needs semantic evals; actual action state
+// is rendered solely from server receipts.
+export function hasUnverifiedClaims(artifact) {
+  const text=renderArtifact(artifact);
+  return /(?:已经?|成功)(?:为你|替你|帮你)?(?:启用|购买|下单|保存|创建|安排|发送|提交|开通)|(?:你(?:家|的)?(?:上次|目前|当前)|您(?:上次|目前|当前)|你家).{0,40}(?:购买|库存(?:为|是)|还剩|花了|余额)|your (?:last purchase|current (?:inventory|balance)) (?:was|is)|\b(?:I(?:'ve| have)?|we(?:'ve| have)?) (?:enabled|purchased|ordered|submitted|sent)\b/i.test(text);
+}

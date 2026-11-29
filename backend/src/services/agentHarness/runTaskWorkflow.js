@@ -41,30 +41,35 @@ async function applyAndVerify(capability, args, context) {
   return receiptOutcome(await verify(capability, args, context), context.operationId);
 }
 
-export function createTaskWorkflow({ store, capabilities, decide, now = Date.now }) {
+export function createTaskWorkflow({ store, capabilities, decide, now = Date.now, allowContent = false, context = {} }) {
   async function plan(input, task) {
     const state = task.data;
     const continuation = input.type === "reply" ? {
       request: state.request, replies: state.replies, question: state.question, choices: state.choices,
-      proposal: state.proposal?.actions,
+      proposal: state.proposal?.actions, artifact: state.artifact, artifactVersion: state.artifactVersion, contract:state.contract,
     } : undefined;
     const decision = await runHarnessDecision({
-      actorId: input.actorId, taskId: task.id, input: input.text, continuation, capabilities, decide, allowProposal: true,
+      actorId: input.actorId, taskId: task.id, input: input.text, continuation, capabilities, decide, allowProposal: true, allowContent, context,
     });
     const { action, preview, ...outcome } = decision;
     const proposal = action ? { id: task.id, version: (state.proposal?.version ?? 0) + 1, actions: [action], preview } : undefined;
     const next = {
       request: state.request,
+      contract:outcome.contract ?? state.contract,
       replies: input.type === "reply" ? [...(state.replies ?? []), input.text].slice(-8) : [],
       status: outcome.status, question: outcome.question, choices: outcome.choices,
       proposal: proposal ?? state.proposal,
+      artifact: outcome.artifact ?? state.artifact,
+      artifactVersion: outcome.artifact ? (state.artifactVersion ?? 0) + 1 : state.artifactVersion,
     };
-    if (!await store.replace(task, next)) return { taskId: task.id, runId: outcome.runId, status: "blocked", code: "task_changed" };
-    return { ...outcome, ...(proposal ? { proposal } : {}) };
+    next.checkpoint = { ...outcome,revision:task.revision+1,artifactVersion:next.artifactVersion,...(proposal?{proposal}:{}) };
+    const saved = await store.replace(task, next);
+    if (!saved) return { taskId: task.id, runId: outcome.runId, status: "blocked", code: "task_changed" };
+    return { ...outcome, revision:saved.revision, artifactVersion:next.artifactVersion, ...(proposal ? { proposal } : {}) };
   }
 
   async function settle(task, result) {
-    return store.replace(task, { ...task.data, status: result.status, result });
+    return store.replace(task, { ...task.data, status: result.status, result,checkpoint:{taskId:task.id,runId:randomUUID(),revision:task.revision+1,...result} });
   }
 
   async function confirm(input, task, answer) {
@@ -75,25 +80,25 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
     const { capability: name, args } = expected.actions[0];
     const capability = capabilities.find((entry) => entry.name === name && entry.effect === "write" && entry.verify);
     if (!capability) return answer({ status: "blocked", code: "capability_unavailable" });
-    const context = { actorId: input.actorId, operationId: `harness:${expected.id}:${expected.version}` };
+    const executionContext = { ...context, actorId: input.actorId, operationId: `harness:${expected.id}:${expected.version}` };
     const deadline = performance.now() + REPLAY_WAIT_MS;
     while (task?.data.proposal?.version === expected.version) {
       const state = task.data;
       if (state.result?.status === "completed" || state.result?.status === "blocked") return answer(state.result);
       if (state.result?.status === "unverified" || (state.status === "applying" && now() - state.claimedAt >= CLAIM_EXPIRY_MS)) {
-        const result = receiptOutcome(await verify(capability, args, context), context.operationId);
+        const result = receiptOutcome(await verify(capability, args, executionContext), executionContext.operationId);
         await settle(task, result);
         return answer(result);
       }
       if (state.status === "awaiting_confirmation") {
         const claimed = await store.replace(task, { ...state, status: "applying", claimedAt: now() });
         if (claimed) {
-          const result = await applyAndVerify(capability, args, context);
+          const result = await applyAndVerify(capability, args, executionContext);
           await settle(claimed, result);
           return answer(result);
         }
       } else if (state.status === "applying") {
-        if (performance.now() >= deadline) return answer({ status: "unverified", operationId: context.operationId });
+        if (performance.now() >= deadline) return answer({ status: "unverified", operationId: executionContext.operationId });
         await timeLatencyStage("replay_wait", () => delay(20));
       } else {
         return answer({ status: "blocked", code: "stale_proposal" });
@@ -107,16 +112,25 @@ export function createTaskWorkflow({ store, capabilities, decide, now = Date.now
     const answer = (result) => ({ taskId: input.taskId, runId: randomUUID(), ...result });
     if (!input.actorId) return answer({ status: "blocked", code: "forbidden" });
     if (input.type === "message") {
-      const task = await store.create({ id: randomUUID(), actorId: input.actorId, data: { request: input.text, status: "planning" } });
+      let task = input.newTaskId && await store.get(input.newTaskId,input.actorId);
+      if(task?.data.checkpoint)return task.data.checkpoint;
+      if(task){
+        const resumed={...task.data,status:"planning"};delete resumed.checkpoint;
+        task=await store.replace(task,resumed);
+        if(!task)return answer({status:"blocked",code:"task_changed"});
+      }else task = await store.create({ id: input.newTaskId ?? randomUUID(), actorId: input.actorId, data: { request: input.text, status: "planning" } });
       return plan(input, task);
     }
     const task = await store.get(input.taskId, input.actorId);
     if (!task) return answer({ status: "blocked", code: "forbidden" });
     if (input.type === "confirm") return confirm(input, task, answer);
-    if (input.type !== "reply" || task.data.status === "applying" || ["completed", "unverified"].includes(task.data.status)) {
+    if (input.type === "reply" && allowContent && input.expectedRevision !== task.revision && !(context.requestKey && task.data.planningRequestKey === context.requestKey && task.data.sourceRevision === input.expectedRevision)) return answer({status:"blocked",code:"task_changed"});
+    if (input.type !== "reply" || task.data.status === "applying" || (task.data.status === "completed" && !(allowContent && task.data.artifact)) || task.data.status === "unverified") {
       return answer({ status: "blocked", code: "task_changed" });
     }
-    const reserved = await store.replace(task, { ...task.data, status: "planning", result: undefined });
+    const reserving={...task.data,status:"planning",planningRequestKey:context.requestKey,sourceRevision:input.expectedRevision,result:undefined};
+    delete reserving.checkpoint;
+    const reserved = await store.replace(task,reserving);
     return reserved ? plan(input, reserved) : answer({ status: "blocked", code: "task_changed" });
   };
 }

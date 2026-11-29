@@ -436,6 +436,7 @@ export async function invokeKimiText({
   signal,
   singleAttempt,
   withUsage = false,
+  requireComplete = false,
   allowDeepSeekFallback = true,
   preferDeepSeek = false
 }) {
@@ -460,6 +461,7 @@ export async function invokeKimiText({
     preferDeepSeek
   });
 
+  if(requireComplete && result.finishReason === "length")throw Object.assign(new Error("Output limit reached"),{code:"OUTPUT_LIMIT"});
   const usage = result.raw?.usage || null;
 
   if (withUsage) {

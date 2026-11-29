@@ -1,3 +1,4 @@
+import { assistantWorkflowsRouter } from "./routes/assistantWorkflows.js";
 import path from "node:path";
 import cors from "cors";
 import express from "express";
@@ -127,6 +128,7 @@ app.use("/api/functions", functionsRouter);
 app.use("/api/weather", weatherRouter);
 app.use("/api/chat", chatRouter);
 app.use("/api/companion", companionRouter);
+app.use("/api/assistant-workflows",assistantWorkflowsRouter);
 app.use("/api/collab", collabRouter);
 app.use("/api/buddies", buddiesRouter);
 app.use("/api/destiny", destinyRouter);

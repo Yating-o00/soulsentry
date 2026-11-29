@@ -1,0 +1,49 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { defineCapability } from '../agentHarness/capability.js';
+import { scheduleSchema, nextOccurrence } from './schedule.js';
+export const ruleConfigSchema=z.object({schedule:scheduleSchema,mode:z.enum(['reminder','inventory_check']),message:z.string().trim().min(1).max(3000),
+  items:z.array(z.object({name:z.string().min(1).max(200),remaining:z.number().nonnegative(),threshold:z.number().nonnegative(),observedAt:z.string().datetime()})).max(100).optional(),
+}).strict().superRefine((v,ctx)=>{if(v.mode==='inventory_check'&&!v.items?.length)ctx.addIssue({code:'custom',message:'Inventory source required; use reminder until recorded'});});
+const argsSchema=z.object({id:z.string().uuid().optional(),version:z.number().int().positive().optional(),title:z.string().trim().min(1).max(200),config:ruleConfigSchema,enabled:z.boolean()}).strict();
+const reject=code=>{throw Object.assign(new Error(code),{code});};
+export function automationCapabilities(db,{now=()=>new Date()}={}) {
+  const read=defineCapability({name:'automation_options',effect:'read',description:'读取本人自动化规则与支持能力：提醒或已录入库存检查。没有商家自动采购和实时库存接入。',input:z.object({}).strict(),modelInput:{type:'object',properties:{},additionalProperties:false},
+    async execute(_args,{actorId}){return [{id:'automation-options',modes:['reminder','inventory_check'],purchases:false},...await db.assistantRule.findMany({where:{userId:actorId}})];}});
+  const write=defineCapability({name:'configure_rule',effect:'write',description:'保存或启停一个版本化自动化规则，确认后生效。需要先读 automation_options；启用与草案不同。支持每日、每周或每月用户时区提醒。',input:argsSchema,
+    modelInput: {
+      type:'object', required:['title','enabled','config'],
+      properties: {
+        id:{type:'string'}, version:{type:'integer'},title:{type:'string'},enabled:{type:'boolean'},
+        config:{type:'object',required:['schedule','mode','message'],properties:{
+          schedule:{type:'object',required:['timezone','cadence','time'],properties:{timezone:{type:'string'},cadence:{enum:['daily','weekly','monthly']},time:{type:'string'},weekday:{type:'integer'},day:{type:'integer'}}},
+          mode:{enum:['reminder','inventory_check']},message:{type:'string'},
+          items:{type:'array',items:{type:'object',properties:{name:{type:'string'},remaining:{type:'number'},threshold:{type:'number'},observedAt:{type:'string'}}}}
+        }}
+      }
+    },
+    async prepare(args,{actorId,evidence}){
+      if(!evidence.some(e=>e.id==='automation-options'))reject('precondition_changed');
+      if(args.id&&!evidence.some(e=>e.id===args.id&&e.userId===actorId&&e.version===args.version))reject('precondition_changed');
+      return {title:args.title,enabled:args.enabled,config:args.config,nextAt:args.enabled?nextOccurrence(args.config.schedule,now()).toISOString():null};
+    },
+    async execute(args,{actorId,operationId,signal}){
+      signal?.throwIfAborted();
+      await db.$transaction(async tx=>{
+        if(await tx.assistantOperation.findFirst({where:{id:operationId,userId:actorId}}))return;
+        let rule;
+        const data={title:args.title,config:args.config,enabled:args.enabled,nextAt:args.enabled?nextOccurrence(args.config.schedule,now()):null};
+        if(args.id){
+          const changed=await tx.assistantRule.updateMany({where:{id:args.id,userId:actorId,version:args.version},data:{...data,version:{increment:1}}});
+          if(changed.count!==1)reject('precondition_changed');
+          rule=await tx.assistantRule.findUnique({where:{id:args.id}});
+        }else rule=await tx.assistantRule.create({data:{id:randomUUID(),userId:actorId,...data}});
+        await tx.assistantOperation.create({data:{id:operationId,userId:actorId,kind:'configure_rule',result:JSON.parse(JSON.stringify(rule))}});
+      });
+    },
+    async verify(_args,{actorId,operationId}){
+      const receipt=await db.assistantOperation.findFirst({where:{id:operationId,userId:actorId,kind:'configure_rule'}});
+      return receipt?{operationId,rule:receipt.result}:null;
+    }});
+  return [read,write];
+}

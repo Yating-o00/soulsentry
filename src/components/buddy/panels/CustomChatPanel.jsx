@@ -1,13 +1,18 @@
 import React, { useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Bookmark,
+  CalendarCheck,
   Check,
   ChevronRight,
+  Loader2,
   MessageCircle,
   Mic,
   NotebookPen,
   Sparkles,
 } from "lucide-react";
+import { toast } from "sonner";
+import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
 
@@ -31,9 +36,10 @@ function asActions(value, answers) {
     .map((item) => ({
       label: fillAnswers(item?.label, answers).trim().slice(0, 16),
       prompt: fillAnswers(item?.prompt, answers).trim().slice(0, 220),
+      attach: item?.attach === true,
     }))
     .filter((item) => item.label && item.prompt)
-    .slice(0, 4);
+    .slice(0, 6);
 }
 
 function asScenarios(value, answers) {
@@ -85,7 +91,116 @@ export function normalizeCustomHome(home, buddy, profile) {
   };
 }
 
-function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, onToggleCheck }) {
+/**
+ * 自定义搭子声明了「每日打卡」能力时，认领后首页直接出现可用的打卡卡，
+ * 而不是只在介绍里写一句「每天坚持」。
+ */
+function CustomCheckinCard({ task, tint }) {
+  const queryClient = useQueryClient();
+  const { data } = useCheckins(task?.id || "", { enabled: !!task });
+  const createCheckin = useCreateCheckin(task?.id || "");
+  const todayDone = Boolean(data?.done_today);
+  const total = data?.total ?? 0;
+
+  const week = useMemo(() => {
+    const byDay = new Set(
+      (data?.items || [])
+        .map((item) => {
+          const raw = item.created_at || item.created_date || item.createdAt;
+          const time = new Date(raw);
+          if (!raw || Number.isNaN(time.getTime())) return null;
+          return new Date(time.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+        })
+        .filter(Boolean)
+    );
+    if (data?.done_today) byDay.add(todayKey());
+    return Array.from({ length: 7 }, (_, index) => {
+      const key = todayKey(-(6 - index));
+      return {
+        key,
+        done: byDay.has(key),
+        label: ["日", "一", "二", "三", "四", "五", "六"][new Date(`${key}T00:00:00Z`).getUTCDay()],
+      };
+    });
+  }, [data]);
+
+  const streak = useMemo(() => {
+    let count = 0;
+    for (let index = 0; index < 7; index += 1) {
+      if (index === 0 && !week[6]?.done) continue;
+      if (week[6 - index]?.done) count += 1;
+      else break;
+    }
+    return count;
+  }, [week]);
+
+  const doCheckin = () => {
+    if (!task || todayDone || createCheckin.isPending) return;
+    createCheckin.mutate(
+      {},
+      {
+        onSuccess: () => {
+          toast.success("打卡成功，今天也往前挪了一点");
+          queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        },
+        onError: (error) => toast.error(error?.message || "打卡没成功，再点一下试试"),
+      }
+    );
+  };
+
+  if (!task) return null;
+
+  return (
+    <section className="rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
+      <div className="flex items-start gap-2">
+        <span
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+          style={{ background: tint[0], color: tint[2] }}
+        >
+          <CalendarCheck className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[9px] tracking-widest text-stone-400">
+            每日打卡
+            <span className="rounded-full bg-[#FAF9F7] px-1.5 py-0.5 text-[8px] tracking-normal text-stone-400">
+              累计 {total} 次
+            </span>
+          </div>
+          <p className="mt-0.5 truncate text-[12px] font-medium text-stone-800">{task.title}</p>
+        </div>
+        <button
+          type="button"
+          onClick={doCheckin}
+          disabled={todayDone || createCheckin.isPending}
+          className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full px-3 text-[11px] font-medium text-white transition-transform active:scale-95 disabled:opacity-50"
+          style={{ background: tint[2] }}
+        >
+          {createCheckin.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
+          {todayDone ? "今日已打卡" : createCheckin.isPending ? "打卡中…" : "打卡"}
+        </button>
+      </div>
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          {week.map((day) => (
+            <span
+              key={day.key}
+              title={day.key}
+              className={`flex h-5 w-5 items-center justify-center rounded-full text-[9px] ${
+                day.done ? "text-white" : "bg-[#FAF9F7] text-stone-400"
+              }`}
+              style={day.done ? { background: tint[2] } : undefined}
+            >
+              {day.done ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : day.label}
+            </span>
+          ))}
+        </div>
+        <span className="shrink-0 text-[9px] text-stone-400">连续 {streak} 天</span>
+      </div>
+    </section>
+  );
+}
+
+function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, onAttach, onToggleCheck }) {
   const home = useMemo(() => normalizeCustomHome(buddy?.home, buddy, profile), [buddy, profile]);
   const captures = Array.isArray(state.captures) ? [...state.captures].reverse().slice(0, 3) : [];
   const today = todayKey();
@@ -211,7 +326,14 @@ function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, on
                 <button
                   key={`${action.label}-${action.prompt}`}
                   type="button"
-                  onClick={() => start(action.prompt)}
+                  onClick={() => {
+                    if (action.attach) {
+                      onPrefill?.(action.prompt);
+                      onAttach?.();
+                      return;
+                    }
+                    start(action.prompt);
+                  }}
                   className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[9px] text-stone-600 transition-colors hover:border-stone-300 hover:text-stone-800"
                 >
                   <MessageCircle className="h-2.5 w-2.5" /> {action.label}
@@ -279,6 +401,18 @@ function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, on
  */
 export default function CustomChatPanel({ buddy, profile, tint, projectTask = null }) {
   const { state, patch } = useBuddyState(buddy.id);
+  // 已经上架、但项目约定是在这次能力落地之前创建的旧搭子：
+  // 只要设计里声明了每日打卡，就按打卡约定对待，不再要求任务分类已被迁移。
+  const declaresCheckin = (buddy.capabilities || []).some(
+    (item) => (typeof item === "string" ? item : item?.key) === "checkin"
+  );
+  const isCheckin = Boolean(projectTask) && (projectTask.category === "checkin" || declaresCheckin);
+  const effectiveProjectTask = useMemo(
+    () => (isCheckin && projectTask && projectTask.category !== "checkin"
+      ? { ...projectTask, category: "checkin" }
+      : projectTask),
+    [isCheckin, projectTask]
+  );
 
   const toggleCheck = (item, checked) => {
     const today = todayKey();
@@ -294,17 +428,21 @@ export default function CustomChatPanel({ buddy, profile, tint, projectTask = nu
       buddy={buddy}
       profile={profile}
       tint={tint}
-      projectTask={projectTask}
-      artifacts={({ send, prefill }) => (
-        <CustomHomeArtifact
-          buddy={buddy}
-          profile={profile}
-          state={state}
-          tint={tint}
-          onSend={send}
-          onPrefill={prefill}
-          onToggleCheck={toggleCheck}
-        />
+      projectTask={effectiveProjectTask}
+      artifacts={({ send, prefill, attach }) => (
+        <div className="space-y-3">
+          {isCheckin && <CustomCheckinCard task={effectiveProjectTask} tint={tint} />}
+          <CustomHomeArtifact
+            buddy={buddy}
+            profile={profile}
+            state={state}
+            tint={tint}
+            onSend={send}
+            onPrefill={prefill}
+            onAttach={attach}
+            onToggleCheck={toggleCheck}
+          />
+        </div>
       )}
     />
   );

@@ -4,6 +4,7 @@ import {
   buildCustomBuddyPrompt,
   buildFallbackCustomBuddy,
   getCustomBuddy,
+  hydrateCustomBuddy,
   sanitizeCustomBuddy,
 } from "./customBuddies.js";
 
@@ -55,4 +56,115 @@ test("设计提示词要求领域能力，并吸收上传的参考资料", () =>
   assert.match(built.prompt, /真实工作流/);
   assert.match(built.prompt, /我的菜谱笔记/);
   assert.match(built.systemPrompt, /不要套用/);
+  assert.match(built.prompt, /"capabilities"/);
+  assert.match(built.systemPrompt, /可执行能力清单/);
+});
+
+test("记账搭子的能力会落成账单入口、数值模块和每日打卡", () => {
+  const buddy = sanitizeCustomBuddy(
+    {
+      name: "记账搭子",
+      abilities: ["识别手写记账单并生成可核对的账单", "每月统计支出变化"],
+      actions: ["每天提醒我记账，月底一起复盘"],
+      home: {
+        quick_actions: [
+          { label: "记一笔", prompt: "我想记一笔今天的开销" },
+        ],
+      },
+    },
+    { description: "我想要一个能看手写账单、帮我记账的搭子" }
+  );
+  const keys = buddy.capabilities.map((item) => item.key);
+  assert.ok(keys.includes("ledger_import"));
+  assert.ok(keys.includes("checkin"));
+  assert.ok(keys.includes("tracker"));
+  assert.ok(buddy.modules.some((module) => module.type === "tracker"));
+  assert.ok(buddy.home.quick_actions.some((action) => action.label === "识别账单"));
+  assert.equal(buddy.home.quick_actions.find((action) => action.label === "识别账单").attach, true);
+  assert.ok(buddy.home.quick_actions.some((action) => action.label === "今日打卡"));
+  // 每条专业能力和陪伴动作都要标明由哪个能力或专业对话承接
+  assert.equal(buddy.ability_delivery.length, buddy.abilities.length + buddy.actions.length);
+  assert.ok(buddy.ability_delivery.every((item) => item.capabilities.length > 0));
+  const ledger = buddy.ability_delivery.find((item) => item.text.includes("识别手写"));
+  assert.ok(ledger.capabilities.includes("ledger_import"));
+});
+
+test("AI 生成的能力配置会原样落进模块和首页入口", () => {
+  const buddy = sanitizeCustomBuddy(
+    {
+      name: "搬家搭子",
+      abilities: ["把搬家流程拆成可勾选的清单", "联网比较搬家公司报价"],
+      actions: ["每天提醒我推进搬家进度"],
+      capabilities: [
+        {
+          key: "checklist",
+          label: "搬家清单",
+          description: "从约车到复原逐项核对",
+          config: { items: ["预约电梯", "打包厨房", "确认新家网络"] },
+        },
+        {
+          key: "web_research",
+          label: "搬家公司比价",
+          description: "联网查本地报价和口碑",
+          config: { instructions: "查本地搬家公司的报价、口碑和额外收费项" },
+        },
+        {
+          key: "checkin",
+          label: "搬家打卡",
+          description: "每天推进一件搬家的事",
+          config: { title: "每日搬家进度" },
+        },
+      ],
+      home: { kind: "checklist", title: "今天搬什么" },
+    },
+    { description: "帮我规划搬家并每天推进" }
+  );
+  const checklist = buddy.modules.find((module) => module.id === "cap_checklist");
+  assert.equal(checklist.label, "搬家清单");
+  assert.deepEqual(checklist.items, ["预约电梯", "打包厨房", "确认新家网络"]);
+  const research = buddy.modules.find((module) => module.id === "cap_research");
+  assert.match(research.instructions, /本地搬家公司/);
+  assert.equal(
+    buddy.capabilities.find((item) => item.key === "checkin").config.title,
+    "每日搬家进度"
+  );
+  assert.ok(buddy.home.quick_actions.some((action) => action.label === "今日打卡"));
+  assert.ok(!buddy.home.quick_actions.some((action) => action.label === "识别账单"));
+});
+
+test("旧搭子读取时补上能力入口，重复的账单按钮只保留可直接选图的版本", () => {
+  const buddy = hydrateCustomBuddy({
+    id: "custom_old",
+    name: "记账搭子",
+    abilities: ["识别手写记账单并生成账单"],
+    actions: ["先听你说完再给建议"],
+    home: {
+      kind: "practice",
+      title: "今天记什么",
+      quick_actions: [
+        { label: "识别账单", prompt: "帮我看看这张账单" },
+      ],
+    },
+  });
+  const ledgerActions = buddy.home.quick_actions.filter((item) => item.label === "识别账单");
+  assert.equal(ledgerActions.length, 1);
+  assert.equal(ledgerActions[0].attach, true);
+  assert.ok(buddy.capabilities.some((item) => item.key === "ledger_import"));
+});
+
+test("自定义搭子的能力模块可被页面布局直接接入", () => {
+  const buddy = sanitizeCustomBuddy({
+    name: "搬家搭子",
+    abilities: ["把搬家流程拆成可勾选的清单", "记录每次花销"],
+    capabilities: [
+      { key: "checklist", config: { items: ["确认搬家公司", "打包厨房"] } },
+      { key: "tracker", config: { metric: "花费", unit: "元", aggregate: "sum" } },
+    ],
+  });
+  assert.deepEqual(
+    buddy.modules.map((module) => module.id).sort(),
+    ["cap_checklist", "cap_tracker"]
+  );
+  const checklist = buddy.modules.find((module) => module.id === "cap_checklist");
+  assert.deepEqual(checklist.items, ["确认搬家公司", "打包厨房"]);
 });

@@ -290,6 +290,15 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
   );
   const previewPlan = (value) =>
     String(value || "").replace(/\{([a-z0-9_]+)\}/gi, (_, key) => sampleAnswers[key] || "你的计划");
+  const capabilityLabel = (key) =>
+    (buddy?.capabilities || []).find((item) => item.key === key)?.label || key;
+  // 每条能力/动作都标出它由哪个真实入口承接：能力模块，或专业对话本身。
+  const deliveryTag = (text) => {
+    const item = (buddy?.ability_delivery || []).find((entry) => entry.text === text);
+    if (!item) return null;
+    if (item.delivery === "chat") return "专业对话";
+    return item.capabilities.slice(0, 2).map(capabilityLabel).join(" · ");
+  };
 
   return (
     <div
@@ -415,26 +424,88 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
                   <div>
                     <span className="text-[10px] tracking-widest text-stone-400">它能帮你</span>
                     <ul className="mt-1 space-y-1">
-                      {(buddy.abilities || []).map((ability) => (
-                        <li key={ability} className="flex items-start gap-1.5 text-stone-700">
-                          <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint[1] }} />
-                          {ability}
-                        </li>
-                      ))}
+                      {(buddy.abilities || []).map((ability) => {
+                        const tag = deliveryTag(ability);
+                        return (
+                          <li key={ability} className="flex items-start gap-1.5 text-stone-700">
+                            <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint[1] }} />
+                            <span className="min-w-0 flex-1">{ability}</span>
+                            {tag && (
+                              <span className={`mt-0.5 max-w-[44%] shrink-0 truncate rounded-full px-1.5 py-0.5 text-[9px] ${
+                                tag === "专业对话"
+                                  ? "bg-stone-100 text-stone-400"
+                                  : "bg-[#eef2ff] text-[#384877]/70"
+                              }`}>
+                                {tag}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}
                 <div>
                   <span className="text-[10px] tracking-widest text-stone-400">陪伴动作</span>
                   <ul className="mt-1 space-y-1">
-                    {(buddy.actions || []).map((action) => (
-                      <li key={action} className="flex items-start gap-1.5 text-stone-600">
-                        <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint[2] }} />
-                        {action}
-                      </li>
-                    ))}
+                    {(buddy.actions || []).map((action) => {
+                      const tag = deliveryTag(action);
+                      return (
+                        <li key={action} className="flex items-start gap-1.5 text-stone-600">
+                          <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint[2] }} />
+                          <span className="min-w-0 flex-1">{action}</span>
+                          {tag && (
+                            <span className={`mt-0.5 max-w-[44%] shrink-0 truncate rounded-full px-1.5 py-0.5 text-[9px] ${
+                              tag === "专业对话"
+                                ? "bg-stone-100 text-stone-400"
+                                : "bg-[#eef2ff] text-[#384877]/70"
+                            }`}>
+                              {tag}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
+                {(buddy.capabilities || []).length > 0 && (
+                  <div className="rounded-xl border border-[#dbe3f2] bg-[#f6f8fd] p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[10px] tracking-widest text-[#384877]/70">
+                        <Check className="h-3 w-3" /> 能力落地
+                      </span>
+                      <span className="text-[9px] text-[#384877]/50">
+                        {buddy.modules?.length ? `${buddy.modules.length} 个模块入口` : "聊天/任务入口"}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 space-y-1.5">
+                      {(buddy.capabilities || []).map((capability) => (
+                        <div key={capability.key} className="flex items-start gap-2">
+                          <span className="mt-1 h-1 w-1 shrink-0 rounded-full" style={{ background: tint[2] }} />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-baseline gap-1">
+                              <span className="text-[11px] font-medium text-[#384877]">{capability.label}</span>
+                              <span className="rounded-full bg-white px-1.5 py-0.5 text-[9px] text-[#384877]/50">
+                                {capability.entry}
+                              </span>
+                            </div>
+                            <p className="text-[10px] leading-4 text-stone-500">{capability.description}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {buddy.modules?.length > 0 && (
+                      <p className="mt-1.5 text-[9px] leading-4 text-[#384877]/50">
+                        配套模块：{buddy.modules.map((module) => module.label).join("、")}（可在「模块」里按需添加）
+                      </p>
+                    )}
+                    {buddy.ability_delivery?.some((item) => item.delivery === "chat") && (
+                      <p className="mt-1.5 text-[9px] leading-4 text-amber-700/80">
+                        部分表述通过专业对话提供；如需固定入口，可以继续用一句自然语言调整。
+                      </p>
+                    )}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="rounded-xl bg-[#FAF9F7] p-2.5">
                     <div className="text-[10px] text-stone-400">它会记住</div>

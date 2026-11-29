@@ -2,6 +2,15 @@
 // 配置存在 UserPreference.metadata._extraFields.custom_buddies[id]，不上模板市场，
 // 但认领后仍复用同一套搭子空间、项目约定、人格与协同能力。
 
+import {
+  CAPABILITY_QUICK_ACTION_LABELS,
+  buildCapabilityModules,
+  buildCapabilityPrompt,
+  buildCapabilityQuickActions,
+  describeCapabilityDelivery,
+  normalizeCapabilities,
+} from "./buddyCapabilities.js";
+
 const CUSTOM_TINTS = [
   ["#e7eff8", "#4f7396", "#355a7b"], // 雾蓝
   ["#e8f0ec", "#507a66", "#35604d"], // 松绿
@@ -114,6 +123,24 @@ function list(value, maxItems = 5, maxLen = 80) {
     .slice(0, maxItems);
 }
 
+function dedupeQuickActions(actions = []) {
+  const map = new Map();
+  for (const item of Array.isArray(actions) ? actions : []) {
+    const label = text(item?.label, 14);
+    const prompt = text(item?.prompt, 160);
+    if (!label || !prompt) continue;
+    // 能力入口按名称去重，避免旧配置和新能力各出现一个「识别账单」；
+    // 其他领域动作仍按名称+请求去重，保留同一按钮下的不同问法。
+    const key = CAPABILITY_QUICK_ACTION_LABELS.has(label) ? label : `${label}|${prompt}`;
+    const existing = map.get(key);
+    // 同一个入口优先保留带 attach 的版本，旧配置也能拿到「直接选图」的能力入口
+    if (!existing || (!existing.attach && item.attach === true)) {
+      map.set(key, { ...item, label, prompt });
+    }
+  }
+  return [...map.values()];
+}
+
 function normalizeQuestionKey(key, index) {
   const raw = String(key || "").toLowerCase().replace(/[^a-z0-9_]/g, "");
   const safe = raw && /^[a-z]/.test(raw) ? raw.slice(0, 24) : `question_${index + 1}`;
@@ -157,14 +184,12 @@ export function sanitizeCustomBuddy(raw = {}, { description = "" } = {}) {
     planLines = ["先按「{time}」的节奏来，不把计划排满", "每次只推进一个最小动作，做完就算数", "状态不好就降级，不催你"];
   }
   const actions = list(raw.actions, 4, 90);
-  const finalActions = actions.length >= 2 ? actions : [
-    "先听你说清目标，再一起拆成小步骤",
-    "根据你的状态调整节奏，不硬撑",
-    "每次做完都帮你记下进展和下一步",
-  ];
+  const finalActions = actions.length >= 2
+    ? actions
+    : [...actions, "先听你说清目标，再一起拆成小步骤", "根据你的状态调整节奏，不硬撑", "每次做完都帮你记下进展和下一步"].slice(0, 3);
   // 专业能力是这个搭子区别于通用助手的关键：它到底能替用户交付什么
   const abilities = list(raw.abilities || raw.skills, 5, 90);
-  const finalAbilities = abilities.length >= 2 ? abilities : finalActions.slice(0, 3);
+  const finalAbilities = abilities.length >= 2 ? abilities : [...abilities, ...finalActions].slice(0, 3);
   // 首页功能方案：设计搭子时一并规划聊天框上方/内部的轻量功能，而不是所有领域都套同一张卡。
   const rawHome = raw.home && typeof raw.home === "object" ? raw.home : {};
   const languageCorpus = `${name} ${text(raw.slogan, 40)} ${text(raw.expertise, 300)} ${text(description, 200)}`;
@@ -176,9 +201,10 @@ export function sanitizeCustomBuddy(raw = {}, { description = "" } = {}) {
     .map((item) => ({
       label: text(item?.label, 14),
       prompt: text(item?.prompt, 160),
+      ...(item?.attach === true ? { attach: true } : {}),
     }))
     .filter((item) => item.label && item.prompt)
-    .slice(0, 4);
+    .slice(0, 6);
   const scenarios = (Array.isArray(rawHome.scenarios) ? rawHome.scenarios : [])
     .map((item) => ({
       title: text(item?.title, 24),
@@ -234,12 +260,52 @@ export function sanitizeCustomBuddy(raw = {}, { description = "" } = {}) {
     });
     questions.splice(5);
   }
+  const expertise = text(raw.expertise, 300)
+    || `你是用户的「${name}」：围绕「${text(description, 60) || "用户的目标"}」提供具体、可执行、不过度承诺的陪伴。`;
+  // 能力落地：AI 给出的 capabilities 只允许注册表内的 key；没有明确能力时再按文案兜底推导。
+  const capabilityText = [
+    name,
+    text(raw.slogan, 40),
+    text(raw.forWhom, 100),
+    expertise,
+    ...finalAbilities,
+    ...finalActions,
+    ...list(raw.quickAsks, 4, 40),
+    text(description, 200),
+  ].join(" ");
+  const capabilities = normalizeCapabilities(raw.capabilities, {
+    text: capabilityText,
+    context: {
+      name,
+      description: text(description, 300),
+      expertise,
+      home,
+      planLines,
+      forWhom: text(raw.forWhom, 100),
+    },
+  });
+  const modules = buildCapabilityModules(capabilities, {
+    name,
+    description: text(description, 300),
+    expertise,
+    home,
+    planLines,
+  });
+  const capabilityActions = buildCapabilityQuickActions(capabilities);
+  // 能力入口优先占位：账单识别、打卡、拍照识别、提醒都要能一键开始，再补领域快捷动作。
+  home.quick_actions = dedupeQuickActions([...capabilityActions, ...home.quick_actions]).slice(0, 6);
+  if (capabilities.some((item) => item.key === "language_practice")) home.kind = "language";
+  const abilityDelivery = describeCapabilityDelivery(finalAbilities, finalActions, capabilities);
+
   return {
     name,
     slogan: text(raw.slogan, 40) || "陪你把这件想做的事，慢慢做成",
     forWhom: text(raw.forWhom, 100) || text(description, 100) || "想把一件事长期推进的人",
     actions: finalActions,
     abilities: finalAbilities,
+    capabilities,
+    modules,
+    ability_delivery: abilityDelivery,
     memory: text(raw.memory, 100) || "记住你的目标、偏好、卡点和每次进展",
     duration: text(raw.duration, 40) || "一个项目周期，走完再决定要不要继续",
     story: text(raw.story, 100) || "「它说：今天只做一点点也算数，我们把下一步放小。」",
@@ -256,7 +322,7 @@ export function sanitizeCustomBuddy(raw = {}, { description = "" } = {}) {
     },
     quickAsks: list(raw.quickAsks, 4, 40),
     home,
-    expertise: text(raw.expertise, 300) || `你是用户的「${name}」：围绕「${text(description, 60) || "用户的目标"}」提供具体、可执行、不过度承诺的陪伴。`,
+    expertise,
     sections: ["今天", "协同", "资料", "画像"],
     tint: tintFor(name + description),
     template: "generic",
@@ -335,6 +401,7 @@ export function buildCustomBuddyPrompt({ description, feedback = "", current = n
 - 如果用户提供了参考资料，提炼资料里的术语、流程、标准和偏好，融进 abilities/expertise/plan/quickAsks；名称仍然用领域名，不要复述文件名。
 - 首页方案 home 是搭子空间第一栏的网页嵌入功能，必须和领域工作流一起设计；用户后续要求改水平、加练习场景、换清单或改首页入口时，要同步更新 home，不能只改能力文字。
 - 搭子不是万能助手：明确专业方向、陪伴方式和边界，不承诺医疗/法律/投资等专业结论。厨房方向只给一般营养与食品安全建议，不替代医生或营养师。
+- ${buildCapabilityPrompt()}
 - 说话像真实的人，温柔、克制、不催促；但涉及专业问题时必须给得出具体步骤、参数或示范。
 - 只输出 JSON，不要 markdown、代码块或额外解释。`,
     prompt: `用户想要的搭子：\n「${text(description, 1200)}」\n${currentBlock}${feedbackBlock}${materialBlock}
@@ -343,8 +410,11 @@ export function buildCustomBuddyPrompt({ description, feedback = "", current = n
   "name": "2-8 个字的领域名+搭子，如「厨房搭子」「摄影搭子」，不要用数字或用户原话命名",
   "slogan": "一句主张，≤20 字",
   "forWhom": "适合谁，≤50 字，要具体到场景和困难",
-  "abilities": ["3-5 条它真正能交付的专业能力，每条≤45 字；要具体到用户拿到什么（菜单/菜谱/步骤/点评/练习/模板）"],
-  "actions": ["3 条具体陪伴动作，每条≤40 字；体现提供素材、示范、陪练或复盘"],
+  "abilities": ["3-5 条它真正能交付的专业能力，每条≤45 字；必须对应 capabilities 中已落地的能力，不能承诺清单外的功能"],
+  "actions": ["3 条具体陪伴动作，每条≤40 字；必须能由 capabilities 或聊天实现"],
+  "capabilities": [
+    {"key": "从能力清单中选 key，如 checklist/web_research/ledger_import", "label": "用户看得懂的能力名，≤12 字", "description": "具体交付什么，≤60 字", "config": {"items": ["仅 checklist 需要：3-6 条可勾选步骤"], "metric": "仅 tracker 需要", "unit": "仅 tracker 需要", "instructions": "仅 web_research/guide_generation 需要：这个功能具体做什么", "title": "仅 checkin 需要：打卡名称"}}
+  ],
   "memory": "它会记住什么，≤50 字",
   "duration": "关系时长，如「陪你走完 21 天」",
   "story": "一句带画面的样例对话，≤60 字，要展示专业能力而不是空泛鼓励",
@@ -374,7 +444,7 @@ export function buildCustomBuddyPrompt({ description, feedback = "", current = n
   },
   "expertise": "它的专业身份、擅长的具体知识/方法、会怎么指导用户、明确不做什么，≤220 字"
 }
-要求：questions 3-5 个；greeting 三种人格都要有；abilities 3-5 条；home 必须根据领域设计，不能所有搭子都用同一个模板；语言口语类必须提供 3 个由浅入深的场景，scenarios[].prompt 和 quick_actions[].prompt 要用目标语言写，并在 questions 里包含一个询问当前水平的问题（key=level）；其他领域要提供至少 2 个可点击动作或步骤；如果用户只说了很模糊的想法，也要先给出一个最小可用但有专业方向的设计，再通过问题收集必要信息，不要拒绝。`,
+要求：questions 3-5 个；greeting 三种人格都要有；abilities 3-5 条；capabilities 2-5 个且必须来自能力清单；abilities/actions 每一条都必须能对应到至少一个 capability，不能出现清单外的承诺；home 必须根据领域设计，不能所有搭子都用同一个模板；语言口语类必须提供 3 个由浅入深的场景，scenarios[].prompt 和 quick_actions[].prompt 要用目标语言写，并在 questions 里包含一个询问当前水平的问题（key=level）；其他领域要提供至少 2 个可点击动作或步骤；如果用户只说了很模糊的想法，也要先给出一个最小可用但有专业方向的设计，再通过问题收集必要信息，不要拒绝。`,
   };
 }
 
@@ -460,14 +530,75 @@ export function buildFallbackCustomBuddy(description = "") {
   );
 }
 
+/**
+ * 旧配置读取时补齐能力与落地模块，不写数据库。
+ * 这样之前生成的自定义搭子也能获得能力入口；下次调整保存时会持久化完整配置。
+ */
+export function hydrateCustomBuddy(raw = {}) {
+  if (!raw || typeof raw !== "object") return raw;
+  const home = raw.home && typeof raw.home === "object" ? raw.home : buildCustomHomeFallback(raw);
+  const corpus = [
+    raw.name,
+    raw.slogan,
+    raw.forWhom,
+    raw.expertise,
+    raw.description,
+    ...(Array.isArray(raw.abilities) ? raw.abilities : []),
+    ...(Array.isArray(raw.actions) ? raw.actions : []),
+    ...(Array.isArray(raw.quickAsks) ? raw.quickAsks : []),
+  ].join(" ");
+  const capabilities = normalizeCapabilities(raw.capabilities, {
+    text: corpus,
+    context: {
+      name: raw.name,
+      description: raw.description,
+      expertise: raw.expertise,
+      home,
+      planLines: Array.isArray(raw.plan?.lines) ? raw.plan.lines : [],
+      forWhom: raw.forWhom,
+    },
+  });
+  const modules = Array.isArray(raw.modules) && raw.modules.length > 0
+    ? raw.modules
+    : buildCapabilityModules(capabilities, {
+        name: raw.name,
+        description: raw.description,
+        expertise: raw.expertise,
+        home,
+        planLines: Array.isArray(raw.plan?.lines) ? raw.plan.lines : [],
+      });
+  const quickActions = dedupeQuickActions([
+    ...buildCapabilityQuickActions(capabilities),
+    ...(Array.isArray(home.quick_actions) ? home.quick_actions : []),
+  ]).slice(0, 6);
+  return {
+    ...raw,
+    home: {
+      ...home,
+      quick_actions: quickActions,
+      ...(capabilities.some((item) => item.key === "language_practice") ? { kind: "language" } : {}),
+    },
+    capabilities,
+    modules,
+    ability_delivery: describeCapabilityDelivery(
+      Array.isArray(raw.abilities) ? raw.abilities : [],
+      Array.isArray(raw.actions) ? raw.actions : [],
+      capabilities
+    ),
+  };
+}
+
 export function getCustomBuddies(extra = {}) {
   const map = extra && typeof extra.custom_buddies === "object" ? extra.custom_buddies : {};
-  return Object.values(map).filter((item) => item && typeof item === "object" && item.id);
+  return Object.values(map)
+    .filter((item) => item && typeof item === "object" && item.id)
+    .map(hydrateCustomBuddy);
 }
 
 export function getCustomBuddy(extra = {}, buddyId) {
   const map = extra && typeof extra.custom_buddies === "object" ? extra.custom_buddies : {};
-  return map[buddyId] || null;
+  const buddy = map[buddyId];
+  return buddy && typeof buddy === "object" ? hydrateCustomBuddy(buddy) : null;
 }
 
 export function isKnownBuddyId(staticIds, extra, buddyId) {

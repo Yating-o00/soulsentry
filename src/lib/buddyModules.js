@@ -295,10 +295,23 @@ export function getDefaultModules(buddy) {
 export function moduleCatalogFor(buddy) {
   const defaults = getDefaultModules(buddy);
   const key = buddy?.custom ? "custom" : buddy?.id;
-  const templates = PRO_TEMPLATES[key] || [];
+  const existingIds = new Set(defaults.map((item) => item.id));
+  const seenLabels = new Set(defaults.map((item) => item.label));
+  // 设计阶段生成的能力模块优先于通用模板：同名时保留带真实配置的那个。
+  const capabilityModules = (Array.isArray(buddy?.modules) ? buddy.modules : [])
+    .map(safeCustomModule)
+    .filter((module) => {
+      if (!module || existingIds.has(module.id) || seenLabels.has(module.label)) return false;
+      seenLabels.add(module.label);
+      return true;
+    });
+  const templates = (PRO_TEMPLATES[key] || [])
+    .filter((item) => !seenLabels.has(item.label))
+    .map((item) => ({ ...item, items: Array.isArray(item.items) ? [...item.items] : undefined }));
   return [
     ...defaults.map((item) => ({ ...item, hint: "" })),
-    ...templates.map((item) => ({ ...item, items: Array.isArray(item.items) ? [...item.items] : undefined })),
+    ...capabilityModules,
+    ...templates,
   ];
 }
 
@@ -348,7 +361,32 @@ export function resolveBuddyModules(buddy, profile) {
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;
-  if (!saved || saved.length === 0) return defaults;
+  if (!saved || saved.length === 0) {
+    // 还没自定义布局时，把设计阶段生成的能力模块接在「协同」后面：
+    // 清单/追踪/笔记/查资料/生成方案等能力一认领就能用，而不是只写在介绍里。
+    // 只填进剩余坑位，不挤掉「资料」「画像」等默认入口；没放下的仍可在模块面板里添加。
+    const capabilityModules = (Array.isArray(buddy?.modules) ? buddy.modules : [])
+      .map(safeCustomModule)
+      .filter(Boolean)
+      .slice(0, Math.max(0, MAX_BUDDY_MODULES - defaults.length));
+    if (capabilityModules.length === 0) return defaults;
+    const result = [];
+    let inserted = false;
+    for (const item of defaults) {
+      result.push(item);
+      if (!inserted && (item.type === "collab" || item.id === "协同")) {
+        result.push(...capabilityModules);
+        inserted = true;
+      }
+    }
+    if (!inserted) result.splice(1, 0, ...capabilityModules);
+    const seen = new Set();
+    return result.filter((item) => {
+      if (!item?.id || seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }
 
   const byId = new Map(defaults.map((item) => [item.id, item]));
   const picked = [];

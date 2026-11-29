@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { AlertCircle, ArrowRightLeft, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Users2, Volume2, X } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Users2, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
@@ -19,6 +19,18 @@ import {
   getRunningStatus,
   latestBody,
 } from "@/lib/running";
+
+function formatTaskDue(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
 
 function voiceLanguageForBuddy(buddy) {
   try {
@@ -65,6 +77,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [creatingProposal, setCreatingProposal] = useState(false);
+  const [creatingTaskIndex, setCreatingTaskIndex] = useState(null);
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [switchingPersona, setSwitchingPersona] = useState(null);
@@ -293,6 +306,14 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       });
       const reply = String(data?.reply || "").trim();
       const ledger = data?.ledger && typeof data.ledger === "object" ? data.ledger : null;
+      const taskSuggestion =
+        data?.task && typeof data.task === "object" && String(data.task.title || "").trim()
+          ? {
+              title: String(data.task.title).trim().slice(0, 60),
+              description: String(data.task.description || "").trim().slice(0, 300),
+              due_at: data.task.due_at || null,
+            }
+          : null;
       const replyText =
         reply ||
         (ledger
@@ -309,6 +330,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           at: new Date().toISOString(),
           ...(proposal ? { proposal } : {}),
           ...(data?.handoff ? { handoff: data.handoff } : {}),
+          ...(taskSuggestion ? { task: taskSuggestion } : {}),
           ...(ledger ? { ledger } : {}),
         };
         await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
@@ -585,6 +607,38 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     }
   };
 
+  // 对话里的任务/提醒提案：确认后才真正写进约定，创建后卡片就地变成已创建
+  const createTask = async (task, index) => {
+    if (!task || creatingTaskIndex != null) return;
+    setCreatingTaskIndex(index);
+    try {
+      const due = task.due_at ? new Date(task.due_at) : null;
+      const dueISO = due && !Number.isNaN(due.getTime()) ? due.toISOString() : null;
+      await httpRequest("/api/tasks", {
+        method: "POST",
+        body: {
+          title: task.title,
+          description: task.description || "",
+          category: "personal",
+          status: "pending",
+          priority: "medium",
+          ...(dueISO ? { due_at: dueISO, reminder_time: dueISO } : {}),
+          metadata: { _extraFields: { buddy_id: buddy.id, buddy_name: buddy.name } },
+        },
+      });
+      const next = chat.map((message, messageIndex) =>
+        messageIndex === index ? { ...message, task: { ...message.task, created: true } } : message
+      );
+      await patchAsync({ chat: next }).catch(() => {});
+      queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      toast.success(`约定「${task.title}」已创建，可以在约定页查看`);
+    } catch (error) {
+      toast.error(error?.message || "创建约定失败，再试一次");
+    } finally {
+      setCreatingTaskIndex(null);
+    }
+  };
+
   return (
     <section className="rounded-2xl border border-stone-200 bg-white p-3.5 md:p-4">
       {/* 陪伴人格：对话前先设定，后续对话与协同都按它来 */}
@@ -721,6 +775,39 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                     />
                   </div>
                 )}
+                {m.task && (
+                  <div className="ml-10 mt-2 rounded-2xl border border-[#e6ddc9] bg-[#fbf7ef] p-3">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#7a5c1e]">
+                      <CalendarClock className="w-3.5 h-3.5" /> 约定提案
+                      {formatTaskDue(m.task.due_at) && (
+                        <span className="ml-auto text-[10px] font-normal text-[#7a5c1e]/70">
+                          {formatTaskDue(m.task.due_at)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-sm font-semibold text-stone-800">{m.task.title}</p>
+                    {m.task.description && (
+                      <p className="mt-0.5 text-xs leading-relaxed text-stone-500">{m.task.description}</p>
+                    )}
+                    {m.task.created ? (
+                      <p className="mt-2 text-xs font-medium text-emerald-600">
+                        ✓ 已创建
+                        <Link to={createPageUrl("Tasks")} className="ml-1.5 font-normal underline underline-offset-2">
+                          去约定页查看
+                        </Link>
+                      </p>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => createTask(m.task, i)}
+                        disabled={creatingTaskIndex != null}
+                        className="mt-2 min-h-[36px] w-full rounded-full bg-[#384877] text-xs font-medium text-white disabled:opacity-50"
+                      >
+                        {creatingTaskIndex === i ? "正在创建…" : "创建这条约定"}
+                      </button>
+                    )}
+                  </div>
+                )}
                 {m.proposal && (
                   <div className="ml-10 mt-2 rounded-2xl border border-[#c9d5ef] bg-[#eef2ff]/60 p-3">
                     <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#384877]">
@@ -850,6 +937,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                 send,
                 prefill: prefillInput,
                 focus: () => composerRef.current?.focus(),
+                attach: () => fileRef.current?.click(),
               })
             : artifacts}
         </div>

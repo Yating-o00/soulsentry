@@ -9,7 +9,7 @@ import { invokeKimiText, invokeKimiWebSearch, FAST_TEXT_MODELS, STRUCTURED_TEXT_
 import { readAttachmentText } from "../services/readAttachment.js";
 import { assertAICredits, chargeAICredits, usageCost } from "../services/aiCredits.js";
 import { BUDDY_DEFAULT_PERSONA, pickBuddyPersona } from "../services/buddyPersona.js";
-import { buildCustomBuddyPrompt, buildCustomHomeFallback, buildFallbackCustomBuddy, getCustomBuddy, isKnownBuddyId, sanitizeCustomBuddy } from "../services/customBuddies.js";
+import { buildCustomBuddyPrompt, buildCustomHomeFallback, buildFallbackCustomBuddy, getCustomBuddy, hydrateCustomBuddy, isKnownBuddyId, sanitizeCustomBuddy } from "../services/customBuddies.js";
 import {
   applyHandoffToState,
   buildHandoffRecord,
@@ -79,11 +79,22 @@ function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) {
   const a = (k, d = "") => String(answers[k] || d).slice(0, 60);
   if (customBuddy) {
     const planTitle = fillPlanTemplate(customBuddy.plan?.title, answers) || `${customBuddy.name} · 陪伴计划`;
+    const capabilityKeys = new Set(
+      (Array.isArray(customBuddy.capabilities) ? customBuddy.capabilities : [])
+        .map((item) => (typeof item === "string" ? item : item?.key))
+        .filter(Boolean)
+    );
+    const hasCheckin = capabilityKeys.has("checkin");
     return {
       title: planTitle.slice(0, 60),
       description: `${customBuddy.name}：${customBuddy.slogan || ""}。能帮你：${(customBuddy.abilities || customBuddy.actions || []).slice(0, 2).join("；")}`.slice(0, 500),
-      category: "personal",
-      extra: { buddy_id: buddyId, buddy_name: customBuddy.name },
+      // 有能力之「每日打卡」的搭子，认领时直接创建每日打卡约定，首页/约定页都能打卡
+      category: hasCheckin ? "checkin" : "personal",
+      extra: {
+        ...(hasCheckin ? { repeat_rule: "daily" } : {}),
+        buddy_id: buddyId,
+        buddy_name: customBuddy.name,
+      },
     };
   }
   switch (buddyId) {
@@ -151,9 +162,7 @@ buddiesRouter.get("/mine", async (req, res) => {
   const hydratedCustom = Object.fromEntries(
     Object.entries(customBuddies).map(([id, buddy]) => [
       id,
-      buddy && typeof buddy === "object" && !(buddy.home && typeof buddy.home === "object")
-        ? { ...buddy, home: buildCustomHomeFallback(buddy) }
-        : buddy,
+      buddy && typeof buddy === "object" ? hydrateCustomBuddy(buddy) : buddy,
     ])
   );
   return res.json({
@@ -1292,6 +1301,18 @@ function sanitizeFeatureReferences(refs) {
     .slice(0, 5);
 }
 
+/**
+ * 智能功能入口可能来自两处：用户保存的页面布局，或设计阶段随能力一起生成的模块。
+ * 后者在用户还没打开过「模块」面板时不会写进 layout，但同样是可执行的真实入口。
+ */
+function findCustomFeature(profile, customBuddy, featureId) {
+  const saved = (Array.isArray(profile?.layout?.modules) ? profile.layout.modules : [])
+    .find((item) => item?.id === featureId && item?.type === "assistant");
+  if (saved) return saved;
+  return (Array.isArray(customBuddy?.modules) ? customBuddy.modules : [])
+    .find((item) => item?.id === featureId && item?.type === "assistant") || null;
+}
+
 async function getCustomFeatureContext(req, res) {
   const buddyId = req.params.id;
   const { profile, extra } = await getActiveProfile(req.user.id, buddyId);
@@ -1305,8 +1326,7 @@ async function getCustomFeatureContext(req, res) {
     return null;
   }
   const featureId = String(req.params.featureId || "").trim().slice(0, 48);
-  const modules = Array.isArray(profile.layout?.modules) ? profile.layout.modules : [];
-  const feature = modules.find((item) => item?.id === featureId && item?.type === "assistant");
+  const feature = findCustomFeature(profile, customBuddy, featureId);
   if (!feature) {
     res.status(404).json({ error: "FEATURE_NOT_FOUND", message: "这个功能入口不存在，先在页面模块里添加" });
     return null;
@@ -1806,11 +1826,15 @@ function detectBuddyGroupIntent(text) {
  * 搭子对话里的「随口记录」：用户报的跑量、读到的书、学的内容，直接从对话里结构化提取。
  * 只认用户亲历、可核对的事实；提问、计划、建议一律不记，避免把聊天污染成假数据。
  */
-function buildCaptureSpec(buddyId, custom = false) {
+function buildCaptureSpec(buddyId, custom = false, capabilities = []) {
   const head =
     `同时判断这条消息是否带来了用户亲历的真实数据，需要同步进这个搭子空间的日常记录。只提取用户明确自述或附件里可核对的事实，绝不把提问、假设、计划、建议当成数据；拿不准就 kind="none"。capture 通用格式：{"kind":"...","confidence":0到1,"checkin":true/false,"summary":"给用户看的回执（16字内）","data":{...}}；checkin 表示这件事今天已完成、应记为今日打卡；confidence 低于 0.6 时 kind 必须是 "none"。`;
   if (custom) {
-    return `${head}这颗搭子由用户自己设计：kind="daily_note"，data={"topic":"一句话主题（16字内）","note":"用户提供的可记录信息（80字内）","metrics":{用户明确说出的数值字段}}。`;
+    const keys = new Set((Array.isArray(capabilities) ? capabilities : []).map((item) => (typeof item === "string" ? item : item?.key)));
+    const checkinRule = keys.has("checkin")
+      ? "这颗搭子有每日打卡能力：用户说今天已完成/做完/打卡时 checkin=true；只是计划、提问或建议时 checkin=false。"
+      : "";
+    return `${head}这颗搭子由用户自己设计：kind="daily_note"，data={"topic":"一句话主题（16字内）","note":"用户提供的可记录信息（80字内）","metrics":{用户明确说出的数值字段}}。${checkinRule}`;
   }
   switch (buddyId) {
     case "running":
@@ -1850,6 +1874,9 @@ function isImageAttachment(att) {
 
 /** 记账搭子，或用户明确要求整理账单/小票时，才走专用手写账单识别。 */
 function shouldParseLedgerImage({ customBuddy, text }) {
+  const capabilityKeys = (Array.isArray(customBuddy?.capabilities) ? customBuddy.capabilities : [])
+    .map((item) => (typeof item === "string" ? item : item?.key));
+  if (capabilityKeys.includes("ledger_import")) return true;
   const corpus = [
     customBuddy?.name,
     customBuddy?.description,
@@ -1888,8 +1915,14 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
   const homeLine = customHome
     ? `它的聊天框首页方案是「${customHome.title || "今日练习"}」${customHome.level ? `，按「${customHome.level}」的水平` : ""}${homeScenarios.length ? `；预设练习：${homeScenarios.join("；")}` : ""}。用户点进这些练习时，要沿用同一水平和场景继续，不要重新从头问。`
     : "";
+  const capabilityLabels = (Array.isArray(buddyMeta.capabilities) ? buddyMeta.capabilities : [])
+    .map((item) => (typeof item === "string" ? item : item?.label || item?.key))
+    .filter(Boolean);
+  const capabilityLine = capabilityLabels.length > 0
+    ? `这颗搭子已落地能力：${capabilityLabels.join("、")}。用户需要对应产出时，直接把用户带到对应模块或入口（清单/追踪/笔记/查资料/生成方案/上传图片/识别账单/打卡/约定提醒）；不要承诺清单之外的功能。`
+    : "";
   const customLine = buddyMeta.custom
-    ? `这颗搭子由用户自己设计：主张「${buddyMeta.slogan || ""}」；专业能力是${(buddyMeta.abilities || buddyMeta.actions || []).join("；") || "围绕用户目标给具体指导"}；陪伴动作是${(buddyMeta.actions || []).join("；")}；记忆范围：${buddyMeta.memory || "用户的目标与进展"}。${homeLine}回答专业问题时必须用上这些能力，给出具体步骤、方法或示范，不能只做空泛陪伴。`
+    ? `这颗搭子由用户自己设计：主张「${buddyMeta.slogan || ""}」；专业能力是${(buddyMeta.abilities || buddyMeta.actions || []).join("；") || "围绕用户目标给具体指导"}；陪伴动作是${(buddyMeta.actions || []).join("；")}；记忆范围：${buddyMeta.memory || "用户的目标与进展"}。${homeLine}${capabilityLine}回答专业问题时必须用上这些能力，给出具体步骤、方法或示范，不能只做空泛陪伴。`
     : "";
   const materialLine = buddyMeta.materialContext
     ? `\n用户给这颗搭子上传了专属资料。回答时优先依据这些资料，给出具体的专业判断；资料没有覆盖的内容就说「资料里没写到，我按一般经验说说」，不要编造：\n${buddyMeta.materialContext}\n`
@@ -2076,7 +2109,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
         : "如果用户使用外语，直接用同一种语言自然回复，不要先翻译成中文。";
       return {
         systemPrompt: `${base}${expertise}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
-        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进度指出一个具体事实，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom))}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
+        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进度指出一个具体事实，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
     default:
@@ -2251,8 +2284,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       return res.status(400).json({ error: "INVALID_INPUT", message: "只有自定义搭子可以执行智能功能" });
     }
     const featureId = String(payload.feature_id || "").trim().slice(0, 48);
-    const modules = Array.isArray(profile.layout?.modules) ? profile.layout.modules : [];
-    feature = modules.find((item) => item?.id === featureId && item?.type === "assistant") || null;
+    feature = findCustomFeature(profile, customBuddy, featureId);
     if (!feature) {
       return res.status(404).json({ error: "FEATURE_NOT_FOUND", message: "这个功能入口不存在，先在页面模块里添加" });
     }
@@ -2308,6 +2340,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     slogan: customBuddy.slogan,
     abilities: customBuddy.abilities,
     actions: customBuddy.actions,
+    capabilities: customBuddy.capabilities,
     memory: customBuddy.memory,
     home: customBuddy.home && typeof customBuddy.home === "object"
       ? customBuddy.home
@@ -2589,6 +2622,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
         slogan: customBuddy.slogan,
         abilities: customBuddy.abilities,
         actions: customBuddy.actions,
+        capabilities: customBuddy.capabilities,
         memory: customBuddy.memory,
         materialContext,
       }

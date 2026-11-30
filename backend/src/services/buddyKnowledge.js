@@ -4,6 +4,7 @@
 // 不引入向量库：中文按 2-4 字片段、英文按词做轻量词法匹配，足够在单用户资料量级下工作。
 
 import { prisma } from "../lib/prisma.js";
+import { isPaperDraftRow } from "./paperDrafts.js";
 
 const CHUNK_SIZE = 900;
 const CHUNK_OVERLAP = 120;
@@ -174,10 +175,12 @@ export async function loadBuddyKnowledge({
     },
     orderBy: { createdAt: "desc" },
     take: MAX_MATERIALS,
-    select: { name: true, text: true, buddyId: true, createdAt: true },
+    select: { name: true, text: true, buddyId: true, fileType: true, createdAt: true },
   });
-  if (rows.length === 0) return { text: "", sources: [], total: 0 };
-  const materials = rows.map((row) => ({
+  // 论文工作稿是用户在左侧编辑的草稿，不应当成「参考资料」混进对话上下文。
+  const usableRows = rows.filter((row) => !isPaperDraftRow(row));
+  if (usableRows.length === 0) return { text: "", sources: [], total: 0 };
+  const materials = usableRows.map((row) => ({
     ...row,
     ownerBuddyId: buddyId,
   }));
@@ -185,6 +188,6 @@ export async function loadBuddyKnowledge({
   return {
     text: formatChunks(chunks, maxChars),
     sources,
-    total: rows.length,
+    total: usableRows.length,
   };
 }

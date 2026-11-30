@@ -6,7 +6,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { beijingToday, beijingDayRange } from "../lib/behavior.js";
 import crypto from "node:crypto";
 import { invokeKimiText, invokeKimiWebSearch, FAST_TEXT_MODELS, FEATURE_TEXT_MODELS, STRUCTURED_TEXT_MODELS, DASHBOARD_TEXT_MODELS } from "../lib/kimi.js";
-import { readAttachmentText } from "../services/readAttachment.js";
+import { MATERIAL_MAX_CHARS, readAttachmentText } from "../services/readAttachment.js";
 import { assertAICredits, chargeAICredits, usageCost } from "../services/aiCredits.js";
 import { BUDDY_DEFAULT_PERSONA, pickBuddyPersona } from "../services/buddyPersona.js";
 import { buildCustomBuddyPrompt, buildCustomHomeFallback, buildFallbackCustomBuddy, getCustomBuddy, hydrateCustomBuddy, isKnownBuddyId, sanitizeCustomBuddy } from "../services/customBuddies.js";
@@ -20,6 +20,8 @@ import {
 } from "../services/buddyHandoff.js";
 import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision.js";
 import { loadBuddyKnowledge } from "../services/buddyKnowledge.js";
+import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
+import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 
 /**
  * 搭子（Buddy）L1 底座：
@@ -222,12 +224,51 @@ const materialSchema = z.object({
 
 const DESIGN_MATERIAL_LIMIT = 5;
 
+function readMaterialText(att) {
+  return readAttachmentText(att, { maxChars: MATERIAL_MAX_CHARS, preserveLines: true });
+}
+
 function readableMaterialText(value) {
   const extracted = String(value || "").trim();
   if (!extracted) return "";
-  if (/不支持的文件类型|文件内容为空|文件内容提取失败|文件过大/.test(extracted)) return "";
-  return extracted.slice(0, 12000);
+  if (/暂不支持|不支持的文件类型|文件内容为空|文件内容提取失败|文件过大/.test(extracted)) return "";
+  return extracted.slice(0, MATERIAL_MAX_CHARS);
 }
+
+/** 资料提取失败时，按文件格式给出能照做的下一步，而不是统一一句「换一份」。 */
+function materialExtractionFailure(text, name) {
+  const raw = String(text || "").trim();
+  const display = String(name || "这份资料");
+  if (!raw) return "没有读到文件内容，请重新上传再试一次";
+  if (/暂不支持 CAJ\/知网格式/.test(raw)) {
+    return `「${display}」是知网 CAJ 格式，暂不能直接读取；请在知网导出 PDF 后再上传`;
+  }
+  if (/不支持的文件类型/.test(raw)) {
+    return `暂不能读取「${display}」这种格式；请导出为 PDF、Word（.doc/.docx）、WPS、表格或文本后再上传`;
+  }
+  if (/文件过大/.test(raw)) {
+    return `「${display}」超过 20MB，请压缩或拆分后再上传`;
+  }
+  const fileName = String(name || "");
+  if (/\.pdf$/i.test(fileName)) {
+    return `「${display}」没有读到文字（可能是扫描件、加密或纯图片 PDF）；已尝试 OCR 识别，若仍失败，请换一份带文字层的 PDF，或把关键页转成文字`;
+  }
+  if (/\.(docx?|wps|wpt|rtf|odt)$/i.test(fileName)) {
+    return `「${display}」里没有读到可复制的文字（可能是扫描版、纯图片或加密文档）；已尝试兼容读取，若仍失败，请用 Word/WPS 打开后另存为带文字层的 PDF，或把正文粘贴到工作稿`;
+  }
+  if (/\.(pptx?)$/i.test(fileName)) {
+    return `「${display}」里没有读到文字；请把要点页另存为 PDF 后再上传`;
+  }
+  return `没有从「${display}」里读到可用的文字；请换一份能复制文字的 PDF/Word/文本，扫描件可以先转成文字或粘贴正文`;
+}
+
+/** 依据截断后的资料文本是否可用返回 null；可用则返回清洗后的文本。 */
+function usableMaterialText(text, name) {
+  const extracted = readableMaterialText(text);
+  if (extracted) return extracted;
+  return null;
+}
+
 
 // 设计阶段允许用户先喂参考资料：这里只提取文字，不落库；确认上架时才写入 BuddyMaterial
 buddiesRouter.post("/custom/materials/inspect", async (req, res) => {
@@ -235,16 +276,16 @@ buddiesRouter.post("/custom/materials/inspect", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
   }
-  const text = await readAttachmentText({
+  const text = await readMaterialText({
     url: parsed.data.file_url,
     name: parsed.data.name,
     type: parsed.data.type,
   }).catch(() => "");
-  const extracted = readableMaterialText(text);
+  const extracted = usableMaterialText(text, parsed.data.name);
   if (!extracted) {
     return res.status(400).json({
       error: "EMPTY_CONTENT",
-      message: "没有从这份资料里读到可用的文字；扫描件可以先转成文字，或换一份 PDF/Word/文本",
+      message: materialExtractionFailure(text, parsed.data.name),
     });
   }
   return res.json({
@@ -266,7 +307,7 @@ async function collectMaterialContext(items = []) {
     if (!item || typeof item !== "object") continue;
     let text = readableMaterialText(item.text);
     if (!text && item.file_url) {
-      text = readableMaterialText(await readAttachmentText({
+      text = readableMaterialText(await readMaterialText({
         url: item.file_url,
         name: item.name || "资料",
         type: item.type || item.file_type,
@@ -282,7 +323,7 @@ async function persistCustomMaterials(userId, buddyId, items = []) {
   const list = Array.isArray(items) ? items.slice(0, DESIGN_MATERIAL_LIMIT) : [];
   if (list.length === 0) return { added: 0, skipped: 0 };
   const existingRows = await prisma.buddyMaterial.findMany({
-    where: { userId, buddyId },
+    where: { userId, buddyId, ...excludePaperDrafts() },
     select: { fileUrl: true },
   });
   const seenUrls = new Set(existingRows.map((row) => row.fileUrl).filter(Boolean));
@@ -298,7 +339,7 @@ async function persistCustomMaterials(userId, buddyId, items = []) {
     if (fileUrl && seenUrls.has(fileUrl)) continue;
     let text = readableMaterialText(item.text);
     if (!text && fileUrl) {
-      text = readableMaterialText(await readAttachmentText({
+      text = readableMaterialText(await readMaterialText({
         url: fileUrl,
         name: item.name || "资料",
         type: item.type || item.file_type,
@@ -350,7 +391,7 @@ buddiesRouter.post("/custom/design", async (req, res) => {
       const { extra } = await readExtraFields(req.user.id);
       if (getCustomBuddy(extra, current.id)) {
         const rows = await prisma.buddyMaterial.findMany({
-          where: { userId: req.user.id, buddyId: current.id },
+          where: { userId: req.user.id, buddyId: current.id, ...excludePaperDrafts() },
           orderBy: { createdAt: "desc" },
           take: 5,
           select: { name: true, text: true },
@@ -671,7 +712,7 @@ buddiesRouter.get("/:id/materials", async (req, res) => {
   const ctx = await assertCustomBuddy(req, res);
   if (!ctx) return;
   const rows = await prisma.buddyMaterial.findMany({
-    where: { userId: req.user.id, buddyId: ctx.buddyId },
+    where: { userId: req.user.id, buddyId: ctx.buddyId, ...excludePaperDrafts() },
     orderBy: { createdAt: "desc" },
     select: { id: true, name: true, fileUrl: true, fileType: true, text: true, createdAt: true },
   });
@@ -695,20 +736,22 @@ buddiesRouter.post("/:id/materials", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
   }
-  const count = await prisma.buddyMaterial.count({ where: { userId: req.user.id, buddyId: ctx.buddyId } });
+  const count = await prisma.buddyMaterial.count({
+    where: { userId: req.user.id, buddyId: ctx.buddyId, ...excludePaperDrafts() },
+  });
   if (count >= 5) {
     return res.status(400).json({ error: "LIMIT_REACHED", message: "最多上传 5 份专属资料，先删掉旧的再加" });
   }
-  const text = await readAttachmentText({
+  const text = await readMaterialText({
     url: parsed.data.file_url,
     name: parsed.data.name,
     type: parsed.data.type,
   }).catch(() => "");
-  const extracted = String(text || "").trim();
-  if (!extracted || /不支持的文件类型|文件内容为空|文件内容提取失败|文件过大/.test(extracted)) {
+  const extracted = usableMaterialText(text, parsed.data.name);
+  if (!extracted) {
     return res.status(400).json({
       error: "EMPTY_CONTENT",
-      message: "没有从这份资料里读到可用的文字；扫描件可以先转成文字，或换一份 PDF/Word/文本",
+      message: materialExtractionFailure(text, parsed.data.name),
     });
   }
   const material = await prisma.buddyMaterial.create({
@@ -718,7 +761,7 @@ buddiesRouter.post("/:id/materials", async (req, res) => {
       name: parsed.data.name.slice(0, 200),
       fileUrl: parsed.data.file_url,
       fileType: parsed.data.type || null,
-      text: String(text).slice(0, 12000),
+      text: extracted,
     },
   });
   return res.status(201).json({
@@ -742,6 +785,10 @@ buddiesRouter.delete("/:id/materials/:materialId", async (req, res) => {
   if (deleted.count === 0) {
     return res.status(404).json({ error: "NOT_FOUND", message: "资料不存在" });
   }
+  // 删除资料时把它的论文工作稿一起清掉，避免留下无主的草稿行。
+  await prisma.buddyMaterial.deleteMany({
+    where: { userId: req.user.id, buddyId: ctx.buddyId, name: paperDraftName(req.params.materialId) },
+  });
   return res.json({ ok: true });
 });
 
@@ -1148,50 +1195,137 @@ function cleanFeatureText(value, max = 200) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+/** 案例/法条的完整内容要保留换行，读者才能分清事实、争议焦点和裁判理由。 */
+function cleanFeatureMultiline(value, max = 500) {
+  return String(value || "")
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, max);
+}
+
 function cleanPaperText(value, max = 400) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+function sanitizePaperReference(ref, { conclusionMax = 260 } = {}) {
+  return {
+    title: cleanPaperText(ref?.title, 160),
+    authors: cleanPaperText(ref?.authors, 80),
+    year: cleanPaperText(ref?.year, 20),
+    conclusion: cleanPaperText(ref?.conclusion, conclusionMax),
+    url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
+    source: cleanPaperText(ref?.source, 80),
+  };
+}
+
+function hasPaperReference(ref) {
+  return Boolean(ref.title || ref.authors || ref.conclusion);
+}
+
+const PAPER_STATUS_CODES = {
+  s: "supported",
+  supported: "supported",
+  n: "needs_support",
+  needs_support: "needs_support",
+  x: "stuck",
+  stuck: "stuck",
+};
+
+function parsePaperSentenceKey(value) {
+  const match = String(value || "").trim().match(/^(\d+)\s*[-:]\s*(\d+)$/);
+  if (!match) return null;
+  return { paragraph_index: Number(match[1]), sentence_index: Number(match[2]) };
+}
+
+/**
+ * 长论文逐句状态用紧凑表传回（如 {"0-0":"s","0-1":"n"}），
+ * 避免每个 supported 句子都写一整条 flags，把模型输出预算耗在重复字段上。
+ * 同时兼容数组/完整对象写法，模型偶尔不按格式也能收住。
+ */
+export function parsePaperStatusTable(value) {
+  const flags = [];
+  const push = (key, code) => {
+    const position = parsePaperSentenceKey(key);
+    const status = PAPER_STATUS_CODES[String(code || "").trim().toLowerCase()];
+    if (!position || !status) return;
+    flags.push({
+      ...position,
+      status,
+      note: "",
+      refs: [],
+      rewrites: [],
+    });
+  };
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item === "string") {
+        const match = item.match(/^(\d+\s*[-:]\s*\d+)\s*[:=]\s*([a-z_]+)$/i);
+        if (match) push(match[1], match[2]);
+        continue;
+      }
+      if (!item || typeof item !== "object") continue;
+      push(item.key ?? `${item.paragraph_index ?? ""}-${item.sentence_index ?? ""}`, item.status ?? item.s);
+    }
+    return flags;
+  }
+  if (value && typeof value === "object") {
+    for (const [key, code] of Object.entries(value)) push(key, code);
+  }
+  return flags;
+}
+
 export function sanitizePaperResult(raw) {
-  if (!raw || typeof raw !== "object") return { reply: "", title: "", literature: [], sentence_flags: [], sentence_detail: null, next_section: null };
+  if (!raw || typeof raw !== "object") {
+    return {
+      reply: "", title: "", literature: [], sentence_flags: [], sentence_detail: null, next_section: null, continuation: "",
+    };
+  }
   const literature = (Array.isArray(raw.literature) ? raw.literature : [])
-    .slice(0, 12)
-    .map((ref) => ({
-      title: cleanPaperText(ref?.title, 160),
-      authors: cleanPaperText(ref?.authors, 80),
-      year: cleanPaperText(ref?.year, 20),
-      conclusion: cleanPaperText(ref?.conclusion, 260),
-      url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
-      source: cleanPaperText(ref?.source, 80),
-    }))
-    .filter((ref) => ref.title || ref.authors || ref.conclusion);
-  const sentence_flags = (Array.isArray(raw.sentence_flags) ? raw.sentence_flags : [])
-    .slice(0, 200)
+    .slice(0, 16)
+    .map((ref) => sanitizePaperReference(ref, { conclusionMax: 260 }))
+    .filter(hasPaperReference);
+  const detailFlags = (Array.isArray(raw.sentence_flags) ? raw.sentence_flags : [])
+    .slice(0, 300)
     .map((item) => ({
       paragraph_index: Number.isFinite(Number(item?.paragraph_index)) ? Math.max(0, Number(item.paragraph_index)) : 0,
       sentence_index: Number.isFinite(Number(item?.sentence_index)) ? Math.max(0, Number(item.sentence_index)) : 0,
       status: ["supported", "needs_support", "stuck"].includes(item?.status) ? item.status : "needs_support",
       note: cleanPaperText(item?.note, 120),
       refs: (Array.isArray(item?.refs) ? item.refs : [])
-        .slice(0, 4)
-        .map((ref) => ({
-          authors: cleanPaperText(ref?.authors, 80),
-          conclusion: cleanPaperText(ref?.conclusion, 160),
-          url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
+        .slice(0, 3)
+        .map((ref) => sanitizePaperReference(ref, { conclusionMax: 160 }))
+        .filter(hasPaperReference),
+      // 待重写/待补证据的句子可以在分析结果里直接带 2-3 版改写，点开句子就能看到。
+      rewrites: (Array.isArray(item?.rewrites) ? item.rewrites : [])
+        .slice(0, 3)
+        .map((r) => ({
+          text: cleanPaperText(r?.text, 300),
+          tone: cleanPaperText(r?.tone, 40),
+          journal: cleanPaperText(r?.journal, 40),
         }))
-        .filter((ref) => ref.authors || ref.conclusion),
+        .filter((r) => r.text),
     }));
+  // 合并紧凑状态表和详细 flags：同一句以详细 flag 为准，避免状态被空 refs 覆盖。
+  const flagsByKey = new Map();
+  for (const flag of parsePaperStatusTable(raw.sentence_status)) {
+    flagsByKey.set(`${flag.paragraph_index}:${flag.sentence_index}`, flag);
+  }
+  for (const flag of detailFlags) {
+    flagsByKey.set(`${flag.paragraph_index}:${flag.sentence_index}`, flag);
+  }
+  const sentence_flags = [...flagsByKey.values()]
+    .sort((a, b) => a.paragraph_index - b.paragraph_index || a.sentence_index - b.sentence_index)
+    .slice(0, 600);
   const detail = raw.sentence_detail && typeof raw.sentence_detail === "object" ? raw.sentence_detail : null;
   const sentence_detail = detail
     ? {
         refs: (Array.isArray(detail.refs) ? detail.refs : [])
           .slice(0, 4)
-          .map((ref) => ({
-            authors: cleanPaperText(ref?.authors, 80),
-            conclusion: cleanPaperText(ref?.conclusion, 200),
-            url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
-          }))
-          .filter((ref) => ref.authors || ref.conclusion),
+          .map((ref) => sanitizePaperReference(ref, { conclusionMax: 200 }))
+          .filter(hasPaperReference),
         rewrites: (Array.isArray(detail.rewrites) ? detail.rewrites : [])
           .slice(0, 3)
           .map((r) => ({
@@ -1225,6 +1359,7 @@ export function sanitizePaperResult(raw) {
     sentence_flags,
     sentence_detail,
     next_section,
+    continuation: cleanPaperText(raw.continuation, 1200),
   };
 }
 
@@ -1246,7 +1381,15 @@ export function sanitizeFeatureArtifact(raw) {
           .filter(Boolean)
           .slice(0, 5),
         body: cleanFeatureText(card?.body, 260),
-        detail: cleanFeatureText(card?.detail, 900),
+        detail: cleanFeatureMultiline(card?.detail, 900),
+        // 案例/法条的结构化详情：前端「查看全部信息」按字段逐条展示，不用在长文本里找案号。
+        sections: (Array.isArray(card?.sections) ? card.sections : [])
+          .slice(0, 10)
+          .map((section) => ({
+            label: cleanFeatureText(section?.label, 20),
+            value: cleanFeatureMultiline(section?.value, 500),
+          }))
+          .filter((section) => section.label && section.value),
         source: cleanFeatureText(card?.source, 80),
         source_url: isPublicReferenceUrl(card?.source_url) ? safeReferenceUrl(card?.source_url) : null,
       };
@@ -1381,18 +1524,8 @@ function sortReferences(refs) {
 
 
 function isPublicReferenceUrl(value) {
-  try {
-    const url = new URL(String(value || ""));
-    if (!["http:", "https:"].includes(url.protocol)) return false;
-    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (!host || host === "localhost" || host.endsWith(".local")) return false;
-    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return false;
-    if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return false;
-    if (host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) return false;
-    return true;
-  } catch {
-    return false;
-  }
+  // 与读取原文共用同一套协议/凭据/内网地址校验，避免两处规则不一致。
+  return isSafePublicUrl(value);
 }
 
 async function fetchOpenGraphImage(url) {
@@ -1663,7 +1796,11 @@ buddiesRouter.get("/:id/features/:featureId/materials", async (req, res) => {
   const ctx = await getCustomFeatureContext(req, res);
   if (!ctx) return;
   const rows = await prisma.buddyMaterial.findMany({
-    where: { userId: req.user.id, buddyId: featureMaterialScope(ctx.buddyId, ctx.feature.id) },
+    where: {
+      userId: req.user.id,
+      buddyId: featureMaterialScope(ctx.buddyId, ctx.feature.id),
+      ...excludePaperDrafts(),
+    },
     orderBy: { createdAt: "desc" },
     select: { id: true, name: true, fileUrl: true, fileType: true, text: true, createdAt: true },
   });
@@ -1678,20 +1815,22 @@ buddiesRouter.post("/:id/features/:featureId/materials", async (req, res) => {
     return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
   }
   const scope = featureMaterialScope(ctx.buddyId, ctx.feature.id);
-  const count = await prisma.buddyMaterial.count({ where: { userId: req.user.id, buddyId: scope } });
+  const count = await prisma.buddyMaterial.count({
+    where: { userId: req.user.id, buddyId: scope, ...excludePaperDrafts() },
+  });
   if (count >= 5) {
     return res.status(400).json({ error: "LIMIT_REACHED", message: "这个功能最多保留 5 份参考资料，先删掉旧的再加" });
   }
-  const text = await readAttachmentText({
+  const text = await readMaterialText({
     url: parsed.data.file_url,
     name: parsed.data.name,
     type: parsed.data.type,
   }).catch(() => "");
-  const extracted = String(text || "").trim();
-  if (!extracted || /不支持的文件类型|文件内容为空|文件内容提取失败|文件过大/.test(extracted)) {
+  const extracted = usableMaterialText(text, parsed.data.name);
+  if (!extracted) {
     return res.status(400).json({
       error: "EMPTY_CONTENT",
-      message: "没有从这份资料里读到可用的文字；扫描件可以先转成文字，或换一份 PDF/Word/文本",
+      message: materialExtractionFailure(text, parsed.data.name),
     });
   }
   const material = await prisma.buddyMaterial.create({
@@ -1701,7 +1840,7 @@ buddiesRouter.post("/:id/features/:featureId/materials", async (req, res) => {
       name: parsed.data.name.slice(0, 200),
       fileUrl: parsed.data.file_url,
       fileType: parsed.data.type || null,
-      text: String(text).slice(0, 12000),
+      text: extracted,
     },
   });
   return res.status(201).json({ material: publicMaterial(material) });
@@ -1720,7 +1859,52 @@ buddiesRouter.delete("/:id/features/:featureId/materials/:materialId", async (re
   if (deleted.count === 0) {
     return res.status(404).json({ error: "NOT_FOUND", message: "资料不存在" });
   }
+  await prisma.buddyMaterial.deleteMany({
+    where: {
+      userId: req.user.id,
+      buddyId: featureMaterialScope(ctx.buddyId, ctx.feature.id),
+      name: paperDraftName(req.params.materialId),
+    },
+  });
   return res.json({ ok: true });
+});
+
+const textMaterialSchema = z.object({
+  name: z.string().trim().max(200).optional().default("粘贴的论文"),
+  text: z.string().trim().min(20).max(MATERIAL_MAX_CHARS),
+});
+
+// POST /api/buddies/:id/features/:featureId/materials/text —— 直接粘贴正文作为论文/资料。
+// 扫描件读不出文字、或用户手里只有纯文本时，不必先转格式也能进入论文修改。
+buddiesRouter.post("/:id/features/:featureId/materials/text", async (req, res) => {
+  const ctx = await getCustomFeatureContext(req, res);
+  if (!ctx) return;
+  const parsed = textMaterialSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "INVALID_INPUT",
+      message: "正文至少需要 20 个字，最多 20 万字",
+      details: parsed.error.flatten(),
+    });
+  }
+  const scope = featureMaterialScope(ctx.buddyId, ctx.feature.id);
+  const count = await prisma.buddyMaterial.count({
+    where: { userId: req.user.id, buddyId: scope, ...excludePaperDrafts() },
+  });
+  if (count >= 5) {
+    return res.status(400).json({ error: "LIMIT_REACHED", message: "这个功能最多保留 5 份参考资料，先删掉旧的再加" });
+  }
+  const material = await prisma.buddyMaterial.create({
+    data: {
+      userId: req.user.id,
+      buddyId: scope,
+      name: (parsed.data.name || "粘贴的论文").slice(0, 200),
+      fileUrl: null,
+      fileType: "text/plain",
+      text: parsed.data.text,
+    },
+  });
+  return res.status(201).json({ material: publicMaterial(material) });
 });
 
 // GET /api/buddies/:id/features/:featureId/materials/:materialId/text —— 取回某份参考资料的提取文本（用于论文修改等需要在前端展示原文的场景）
@@ -1752,6 +1936,122 @@ buddiesRouter.get("/:id/features/:featureId/materials/:materialId/text", async (
       chars: extracted.length,
     },
   });
+});
+
+/* ---------- 论文修改：左侧工作稿 ----------
+ * 用户会在原文上直接改、续写；工作稿存成同一张 BuddyMaterial 的隐藏行（fileType 标记），
+ * 不新增表结构，也不会混进「参考资料」列表和搭子的资料检索。
+ */
+
+const paperDraftSchema = z.object({
+  material_id: z.string().trim().min(1).max(64),
+  text: z.string().max(200000).optional().default(""),
+});
+
+async function findPaperSourceMaterial(userId, scope, materialId) {
+  return prisma.buddyMaterial.findFirst({
+    where: {
+      id: materialId,
+      userId,
+      buddyId: scope,
+      ...excludePaperDrafts(),
+    },
+    select: { id: true, name: true },
+  });
+}
+
+buddiesRouter.get("/:id/features/:featureId/paper-draft", async (req, res) => {
+  const ctx = await getCustomFeatureContext(req, res);
+  if (!ctx) return;
+  const materialId = String(req.query.material_id || "").trim().slice(0, 64);
+  if (!materialId) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "缺少 material_id" });
+  }
+  const scope = featureMaterialScope(ctx.buddyId, ctx.feature.id);
+  const source = await findPaperSourceMaterial(req.user.id, scope, materialId);
+  if (!source) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "论文资料不存在" });
+  }
+  const draft = await prisma.buddyMaterial.findFirst({
+    where: { userId: req.user.id, buddyId: scope, name: paperDraftName(materialId) },
+    select: { text: true, createdAt: true, updatedAt: true },
+  });
+  return res.json({
+    draft: draft
+      ? {
+          material_id: materialId,
+          text: String(draft.text || ""),
+          chars: String(draft.text || "").length,
+          updated_at: draft.updatedAt,
+        }
+      : null,
+  });
+});
+
+buddiesRouter.put("/:id/features/:featureId/paper-draft", async (req, res) => {
+  const ctx = await getCustomFeatureContext(req, res);
+  if (!ctx) return;
+  const parsed = paperDraftSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
+  }
+  const scope = featureMaterialScope(ctx.buddyId, ctx.feature.id);
+  const source = await findPaperSourceMaterial(req.user.id, scope, parsed.data.material_id);
+  if (!source) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "论文资料不存在" });
+  }
+  const name = paperDraftName(parsed.data.material_id);
+  const text = String(parsed.data.text || "");
+  const existing = await prisma.buddyMaterial.findFirst({
+    where: { userId: req.user.id, buddyId: scope, name },
+    select: { id: true },
+  });
+  const row = existing
+    ? await prisma.buddyMaterial.update({
+        where: { id: existing.id },
+        data: { text },
+        select: { updatedAt: true, createdAt: true },
+      })
+    : await prisma.buddyMaterial.create({
+        data: {
+          userId: req.user.id,
+          buddyId: scope,
+          name,
+          fileUrl: null,
+          fileType: PAPER_DRAFT_FILE_TYPE,
+          text,
+        },
+        select: { updatedAt: true, createdAt: true },
+      });
+  return res.json({
+    draft: {
+      material_id: parsed.data.material_id,
+      chars: text.length,
+      updated_at: row.updatedAt,
+      created_at: row.createdAt,
+    },
+  });
+});
+
+// GET /api/buddies/:id/features/:featureId/source-text?url=... —— 服务端读取案例/条文详情页正文，
+// 用于站点禁止 iframe 时在应用内展示可核对的原文全文（只做纯文本抽取，不执行页面脚本）。
+buddiesRouter.get("/:id/features/:featureId/source-text", async (req, res) => {
+  const ctx = await getCustomFeatureContext(req, res);
+  if (!ctx) return;
+  const url = String(req.query.url || "").trim().slice(0, 2000);
+  if (!isPublicReferenceUrl(url)) {
+    return res.status(400).json({ error: "INVALID_URL", message: "这个来源链接不能直接读取" });
+  }
+  try {
+    const page = await fetchReadablePage(url, { maxChars: 30000 });
+    if (!page?.text) {
+      return res.status(422).json({ error: "EMPTY_CONTENT", message: "这个页面没有可读取的正文，可能要求登录或由脚本动态加载" });
+    }
+    return res.json({ source: page });
+  } catch (error) {
+    console.warn("[buddies/source-text] 读取失败:", error?.message || error);
+    return res.status(502).json({ error: "FETCH_FAILED", message: "读取原文失败，可能站点限制抓取；可以点「在浏览器打开」直接查看" });
+  }
 });
 
 // POST /api/buddies/:id/state —— 合并写入本搭子的板块状态（领域档案隔离：只动本搭子的 state）
@@ -2388,7 +2688,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
     "layout": "默认 list（每一项整行横条展示）；只有菜单/选项/训练计划才用 cards",
     "badges": ["标签1（8字内）", "标签2"],
     "cards": [
-      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "kind": "法条|案例|同类案例|解读|菜品|方案项", "status": "仅法条需要：现行有效/已修订/已废止/待核实", "tags": ["标签（8字内，0-2个）"], "body": "结论和关键信息（120字内）", "detail": "可直接阅读的完整内容（≤320字，法条/案例可到380字；案例写案号/法院/裁判日期/裁判要旨/关键事实/争议焦点/裁判理由/判决依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "该条目对应的原文详情页链接（能直接打开全文）；只能从系统提供的来源里选；禁止首页/栏目页/搜索结果页/数据库入口页，没有就 null"}
+      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "kind": "法条|案例|同类案例|解读|菜品|方案项", "status": "仅法条需要：现行有效/已修订/已废止/待核实", "tags": ["标签（8字内，0-2个）"], "body": "结论和关键信息（120字内）", "detail": "可直接阅读的完整内容（≤320字，法条/案例可到380字；案例写案号/法院/裁判日期/裁判要旨/关键事实/争议焦点/裁判理由/判决依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "sections": [{"label": "案例/法条的结构化字段名，如 案号/法院/裁判日期/案由/基本案情/争议焦点/裁判理由/裁判结果/适用法条/条文原文", "value": "该字段的完整内容（≤180字，逐条写全；检索不到就写「未检索到」，不要编造）"}], "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "该条目对应的原文详情页链接（能直接打开全文）；只能从系统提供的来源里选；禁止首页/栏目页/搜索结果页/数据库入口页，没有就 null"}
     ],
     "steps": [
       {"title": "操作/分析步骤名（16字内）", "detail": "具体怎么做（100字内）", "minutes": 5, "done": false, "action": {"label": "右端操作按钮文字（≤8字，如「核验来源」「生成对照」「查看原文」）", "type": "verify|open_source|ask 三选一", "prompt": "点击后发给功能的指令（≤80字），type=ask/verify 时必填", "url": "type=open_source 时填具体原文详情页链接，只能来自系统检索来源"}}
@@ -2409,8 +2709,8 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
 5. 这是「新一版」结果：可以沿用上一版的上下文，但不要覆盖或假装之前的内容不存在；如果信息不足，先基于已有来源把能确认的写全，并说明检索边界，不要把问题推回给用户。
 6. actions 和 followups 每一条都必须自带具体对象（案号、法条名称、案例标题等）和完整背景，用户点一次就能得到完整答案；禁止只写「展开详情」「继续展开」「核对法条」这类缺少对象或需要用户再检索一次的表达。
 7. 法律类内容只做资料整理和检索，明确提示不替代执业律师意见，不编造案号或裁判结论。法律类还要做到：
-   - 先给与争议最相关的 1-2 条法条和 1-2 条同类案例，宁少勿滥；检索结果确实充分时再补齐，不要为凑数编造；检索不到时明确写「未检索到」。法条 card 必须填写 kind=法条、status、detail 和 source/source_url，案例 card 的 subtitle 写案号与法院，detail 写事实、争议焦点、裁判理由、判决依据（对应法条）和来源要点。
-   - 用户问到一个具体案例/法条时，第一版直接给出该案例/法条的完整内容（案号、法院、裁判日期、裁判要旨、关键事实、争议焦点、裁判理由、判决依据和对应原文详情页），不要先给摘要再让用户点「继续展开」。
+   - 先给与争议最相关的 1-2 条法条和 1-2 条同类案例，宁少勿滥；检索结果确实充分时再补齐，不要为凑数编造；检索不到时明确写「未检索到」。法条 card 必须填写 kind=法条、status、detail、sections 和 source/source_url，案例 card 的 subtitle 写案号与法院，detail 写事实、争议焦点、裁判理由、判决依据（对应法条）和来源要点，sections 逐项写全案号、法院、裁判日期、案由、基本案情、争议焦点、裁判理由、裁判结果、适用法条。
+   - 用户问到一个具体案例/法条时，第一版直接给出该案例/法条的完整内容（案号、法院、裁判日期、裁判要旨、关键事实、争议焦点、裁判理由、判决依据和对应原文详情页），不要先给摘要再让用户点「继续展开」。宁可在 sections 里逐条列全，也不要把关键信息藏在 detail 里。
    - source_url 必须是该条目对应的原文详情页；禁止首页、栏目页、搜索结果页或数据库入口页。不同卡片不要复用同一个泛链接；每个链接必须对应该卡片的具体案例/条文。没有详情页就留 null，并在 tips 里说明「未检索到可直接打开的原文详情页」。
    - 法条效力无法从检索结果确认时写 status=待核实，并提示用户以国家法律法规数据库或官方发布为准。
    - actions 优先给「查同类案例」「核对法条时效」等可点击按钮；step action 优先给「核验来源」「生成对照」「查看原文」等一步就能执行的操作。
@@ -2419,8 +2719,8 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
     }
     case "paper": {
       const feature = buddyMeta.feature || {};
-      const action = String(payload.action || "analyze").trim(); // analyze | search | sentence
-      const paperText = String(payload.paper_text || "").trim().slice(0, 6000);
+      const action = String(payload.action || "analyze").trim(); // analyze | search | sentence | framework | continue
+      const paperText = String(payload.paper_text || "").trim().slice(0, 6500);
       const selectedSentence = String(payload.sentence || "").trim().slice(0, 400);
       const sentenceContext = String(payload.sentence_context || "").trim().slice(0, 1200);
       const searchQuery = String(payload.query || "").trim().slice(0, 200);
@@ -2437,10 +2737,41 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
             .map((ref, i) => `${i + 1}. ${String(ref.title || "")} ${String(ref.authors || "")} ${String(ref.year || "")}: ${String(ref.conclusion || "").slice(0, 120)}`)
             .join("\n")
         : "";
+      // 前端用与页面完全相同的分段/分句规则传回带编号的句子；
+      // 模型只需要在编号上打标记，避免自己数句子造成错位。
+      // 只有 analyze 需要逐句编号；选中句子/续写/框架用 paper_text 节选即可，避免每次点击都塞整篇论文。
+      const needsNumberedPaper = action === "analyze";
+      const maxNumberedChars = 18000;
+      const numberedLines = [];
+      let numberedChars = 0;
+      let numberedSentences = 0;
+      let totalSentences = 0;
+      let truncatedPaper = false;
+      const paragraphList = needsNumberedPaper && Array.isArray(payload.paper_paragraphs)
+        ? payload.paper_paragraphs.slice(0, 200)
+        : [];
+      for (let pi = 0; pi < paragraphList.length; pi += 1) {
+        const sentences = Array.isArray(paragraphList[pi]) ? paragraphList[pi] : [];
+        for (let si = 0; si < sentences.length; si += 1) {
+          const sentence = String(sentences[si] || "").replace(/\s+/g, " ").trim().slice(0, 500);
+          if (!sentence) continue;
+          totalSentences += 1;
+          const line = `[${pi}-${si}] ${sentence}`;
+          if (numberedChars + line.length + 1 > maxNumberedChars) {
+            truncatedPaper = true;
+            break;
+          }
+          numberedLines.push(line);
+          numberedChars += line.length + 1;
+          numberedSentences += 1;
+        }
+        if (truncatedPaper) break;
+      }
+      const numberedPaper = numberedLines.join("\n");
       return {
-        systemPrompt: `${base}你是学术论文修改与文献检索助手，当前功能为「${feature.label || "修改论文"}」。任务：帮助用户在左侧上传的论文与右侧文献之间建立逐句对应；识别哪些句子已有文献支持、哪些待补充；为卡住的句子提供 2-3 种学术改写并说明适合的期刊语气；根据已写段落生成下一节过渡框架，标出待补证据与引用位置。必须严格基于用户论文文本和系统提供的检索来源，不编造文献、作者、年份、结论或链接。`,
+        systemPrompt: `${base}你是学术论文修改与文献检索助手，当前功能为「${feature.label || "修改论文"}」。任务：帮助用户在左侧论文与右侧文献之间建立逐句对应；识别哪些句子已有文献支持、哪些待补充；为卡住的句子提供 2-3 种学术改写并说明适合的期刊语气；根据已写段落生成下一节过渡框架，标出待补证据与引用位置。必须严格基于用户论文文本和系统提供的检索来源，不编造文献、作者、年份、结论或链接。`,
         prompt: `操作类型：${action}
-${history ? `此前对话：\n${history}\n` : ""}${paperText ? `论文文本（节选）：\n${paperText}\n` : ""}${selectedSentence ? `用户选中的句子：\n${selectedSentence}\n` : ""}${sentenceContext ? `该句上下文：\n${sentenceContext}\n` : ""}${searchQuery ? `用户检索关键词：${searchQuery}\n` : ""}${literatureContext ? `已有文献卡片（可引用）：\n${literatureContext}\n` : ""}${buddyMeta.webContext ? `\n联网检索到的公开资料与可直达原文的链接：\n${buddyMeta.webContext}\n` : ""}
+${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句编号（paragraph_index-sentence_index；sentence_flags 只能使用这些编号，必须逐句覆盖本次给出的句子，不要自行重新数句）：\n${numberedPaper}\n${truncatedPaper ? `（本次共编号 ${numberedSentences}/${totalSentences} 句，超出部分未纳入本轮分析）\n` : ""}` : `${paperText ? `论文文本（节选，模型需自行按「。！？」分句并编号）：\n${paperText}\n` : ""}`}${selectedSentence ? `用户选中的句子：\n${selectedSentence}\n` : ""}${sentenceContext ? `该句上下文：\n${sentenceContext}\n` : ""}${searchQuery ? `用户检索关键词：${searchQuery}\n` : ""}${literatureContext ? `已有文献卡片（可引用，refs 优先从这里选）：\n${literatureContext}\n` : ""}${buddyMeta.webContext ? `\n联网检索到的公开资料与可直达原文的链接：\n${buddyMeta.webContext}\n` : ""}
 请输出严格 JSON（不要 Markdown 代码块），结构如下：
 {
   "reply": "给用户的一句话反馈（60字内）",
@@ -2448,11 +2779,12 @@ ${history ? `此前对话：\n${history}\n` : ""}${paperText ? `论文文本（�
   "literature": [
     {"title": "文献标题", "authors": "作者年份，如 Zhang et al. (2020)", "year": "2020", "conclusion": "核心结论（80字内）", "url": "可直达原文的链接，没有则 null", "source": "来源名称"}
   ],
+  "sentence_status": {"0-0": "s", "0-1": "n", "1-0": "x"},
   "sentence_flags": [
-    {"paragraph_index": 0, "sentence_index": 0, "status": "supported|needs_support|stuck", "note": "为什么这样判断（30字内）", "refs": [{"authors": "作者年份", "conclusion": "核心结论（40字内）", "url": "链接或null"}]}
+    {"paragraph_index": 0, "sentence_index": 1, "status": "needs_support|stuck|supported", "note": "为什么这样判断（30字内）", "refs": [{"title": "文献标题", "authors": "作者年份", "year": "2020", "conclusion": "核心结论（40字内）", "url": "链接或null"}], "rewrites": [{"text": "针对这句的学术改写", "tone": "语气说明，如 克制陈述/综述口吻", "journal": "适合的期刊类型，如 综合社科/顶级经济"}]}
   ],
   "sentence_detail": {
-    "refs": [{"authors": "作者年份", "conclusion": "核心结论（60字内）", "url": "链接或null"}],
+    "refs": [{"title": "文献标题", "authors": "作者年份", "year": "2020", "conclusion": "核心结论（60字内）", "url": "链接或null"}],
     "rewrites": [
       {"text": "改写后的句子", "tone": "语气说明，如 综述/温和", "journal": "适合的期刊类型，如 综合社科/顶级经济"}
     ],
@@ -2463,14 +2795,17 @@ ${history ? `此前对话：\n${history}\n` : ""}${paperText ? `论文文本（�
     "outline": [
       {"point": "论点/小节", "evidence_needed": "待补证据", "citation_position": "引用建议位置", "suggested_search": "建议检索关键词"}
     ]
-  }
+  },
+  "continuation": "action=continue 时写出下一段正文（150-260字）；其他操作留空"
 }
 要求：
-1. analyze 操作：必须返回 sentence_flags，覆盖论文文本中明显有依据、待补或卡住的句子；literature 返回可引文献；next_section 根据已有段落生成过渡框架。
-2. search 操作：根据关键词补充 literature，sentence_flags 和 next_section 可为空。
-3. sentence 操作：针对选中句子返回 sentence_detail（可引文献 1-3 条、改写 2-3 版、衔接建议）， refs 优先从已有文献和检索结果中选，不要编造链接。
-4. 所有 url 必须是能直接打开正文的链接；没有则填 null。
-5. 改写要保留原意，只调整学术语气；每版说明适合的期刊气质。`,
+1. analyze 操作：sentence_status 必须用逐句编号覆盖本次给出的每一句（s=有依据 / n=待补证据 / x=待重写）；sentence_flags 只放需要说明、文献或改写的句子——有直接文献支撑的 supported 句子附 1 条 refs；needs_support 写 note；stuck 必须给 2-3 版 rewrites（保留原意，说明语气与适合期刊）。同一句在 sentence_flags 出现时以 flags 为准。literature 返回 3-8 条可引文献；next_section 基于已写段落生成过渡框架，写清待补证据和引用位置。句子很多时先保证 sentence_status 完整，再补充 flags，输出必须是完整闭合的 JSON。
+2. search 操作：根据关键词补充 literature，sentence_status、sentence_flags 和 next_section 可为空。
+3. sentence 操作：只针对选中句子，返回 sentence_detail（可引文献 1-3 条、改写 2-3 版、衔接建议）；refs 优先从已有文献和检索结果中选，不要编造链接。
+4. framework 操作：只返回 next_section，基于当前论文已写内容给下一节过渡框架，outline 3-6 条，每条写明待补证据与引用位置。
+5. continue 操作：基于最后几段写下一段正文，延续原有论证脉络；不编造文献或数据，需要引用处写 [待补引用]。
+6. 所有 url 必须是能直接打开正文的链接；没有则填 null。
+7. 改写要保留原意，只调整学术语气；每版说明适合的期刊气质。`,
       };
     }
     case "greeting": {
@@ -3024,6 +3359,13 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const featureFetchTimeout = 16000;
   const featureEndpointTimeouts = { primary: 16000, fallback: 12000, deepseek: 25000 };
   const featureOuterTimeout = 48000;
+  // 论文逐句分析要一次输出几十条 flags + refs + rewrites，单独给更大的预算；
+  // 总超时仍控制在网关的 60 秒以内。
+  const isPaperMode = parsed.data.mode === "paper";
+  const paperMaxTokens = 10000;
+  const paperFetchTimeout = 20000;
+  const paperEndpointTimeouts = { primary: 20000, fallback: 18000, deepseek: 40000 };
+  const paperOuterTimeout = 55000;
   const useFast = isInteractive && !isComplex && !isFeature;
 
   if (isInteractive) {
@@ -3046,14 +3388,14 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         models: isStructured ? STRUCTURED_TEXT_MODELS : isFeature ? FEATURE_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
         // Kimi K3 / K2.7 的推理 token 也占输出预算，预算太小会返回空内容；
         // 留足预算，失败时再由 callKimiChat 切 DeepSeek
-        maxTokens: isStructured ? structuredMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
-        fetchTimeout: isStructured ? structuredFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
-        endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : isFeature ? featureEndpointTimeouts : undefined,
+        maxTokens: isStructured ? structuredMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
+        fetchTimeout: isStructured ? structuredFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
+        endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : isPaperMode ? paperEndpointTimeouts : isFeature ? featureEndpointTimeouts : undefined,
       }),
       new Promise((_, reject) =>
         setTimeout(
           () => reject(new Error("AGENT_TIMEOUT")),
-          isStructured ? structuredOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
+          isStructured ? structuredOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
         )
       ),
     ]);
@@ -3132,6 +3474,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
           sentence_flags: [],
           sentence_detail: null,
           next_section: null,
+          continuation: "",
           references: refs,
           degraded: true,
         },

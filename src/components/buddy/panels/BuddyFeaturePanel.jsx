@@ -14,7 +14,7 @@ import { isTraceableSourceUrl } from "@/lib/buddyLayouts";
 
 const MAX_MATERIALS = 5;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
-const ACCEPT = ".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
+const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 
 const uid = () =>
   globalThis.crypto?.randomUUID?.() ||
@@ -432,6 +432,8 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
               featureMode={module.mode}
               onFollowup={(prompt, sourceArtifact) => send(prompt, sourceArtifact)}
               onSpeak={speak}
+              buddyId={buddy.id}
+              featureId={module.id}
             />
           </div>
         )}
@@ -576,6 +578,8 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
                         onFollowup={(prompt, sourceArtifact) => send(prompt, sourceArtifact)}
                         onSpeak={speak}
                         onStepToggle={(stepIndex, done) => updateArtifactStep(index, stepIndex, done)}
+                        buddyId={buddy.id}
+                        featureId={module.id}
                       />
                     )}
                   </div>

@@ -6,7 +6,7 @@ import { httpRequest } from "@/api/httpClient";
 
 const MAX_MATERIALS = 5;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
-const ACCEPT = ".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
+const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 
 /**
  * 专属搭子的「资料」板块：
@@ -96,7 +96,7 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold text-stone-900">给{buddy.name}的资料</h2>
             <p className="mt-1 text-[12px] leading-relaxed text-stone-500">
-              上传你熟悉的领域资料，{buddy.name}会先读这些再回答。最多 {MAX_MATERIALS} 份，支持 PDF、Word、表格、文本和图片。
+              上传你熟悉的领域资料，{buddy.name}会先读这些再回答。最多 {MAX_MATERIALS} 份，支持 PDF、Word/WPS、PPT、表格、文本和图片；扫描件会自动尝试 OCR。
             </p>
           </div>
         </div>

@@ -17,7 +17,7 @@ const EXAMPLES = [
   "健身搭子：每周练三次，根据我的状态调整强度，别让我硬撑",
 ];
 
-const MATERIAL_ACCEPT = ".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
+const MATERIAL_ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 const MATERIAL_LIMIT = 5;
 const MATERIAL_MAX_SIZE = 20 * 1024 * 1024;
 

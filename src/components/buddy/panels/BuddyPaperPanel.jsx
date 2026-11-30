@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle, BookOpen, CheckCircle2, ChevronRight, ExternalLink, FileText, HelpCircle,
-  Loader2, PenLine, Search, Sparkles, Trash2, Upload, X,
+  Loader2, PenLine, RefreshCw, Save, Search, Sparkles, Upload, Wand2, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
@@ -12,11 +12,8 @@ import { useBuddyAgent, useBuddyState } from "./shared";
 
 const MAX_MATERIALS = 5;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
-const ACCEPT = ".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
-
-const uid = () =>
-  globalThis.crypto?.randomUUID?.() ||
-  `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+const MAX_DRAFT_CHARS = 200000;
+const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 
 const domainOf = (url) => {
   try {
@@ -35,14 +32,21 @@ function materialDate(value) {
 function segmentSentences(text) {
   if (!text) return [];
   const cleaned = String(text).replace(/\r/g, "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return [];
+  const finalize = (sentence) => {
+    const value = sentence.trim();
+    if (!value) return "";
+    if (/[。！？；.!?;]$/.test(value)) return value;
+    // 短标题不硬加句号，避免「一、研究问题。」这种别扭的展示。
+    if (value.length <= 30 && !/[，,、]/.test(value)) return value;
+    return `${value}。`;
+  };
   if (typeof Intl !== "undefined" && Intl.Segmenter) {
     try {
       const segmenter = new Intl.Segmenter("zh", { granularity: "sentence" });
-      const segments = Array.from(segmenter.segment(cleaned));
-      return segments
-        .map((s) => s.segment.trim())
-        .filter((s) => s.length > 0)
-        .map((s) => (/[。！？；.!?]$/.test(s) ? s : `${s}。`));
+      return Array.from(segmenter.segment(cleaned))
+        .map((s) => finalize(s.segment))
+        .filter(Boolean);
     } catch {
       // fallthrough
     }
@@ -55,21 +59,47 @@ function segmentSentences(text) {
     if (!body) continue;
     out.push(`${body}${punct || "。"}`);
   }
-  if (out.length === 0 && cleaned) return [cleaned];
+  if (out.length === 0) return [cleaned];
   return out;
 }
 
 function parsePaper(text) {
-  const rawParas = String(text || "")
-    .replace(/\r/g, "")
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  return rawParas.map((para) => segmentSentences(para)).filter((arr) => arr.length > 0);
+  const cleaned = String(text || "").replace(/\r/g, "").trim();
+  if (!cleaned) return [];
+  let blocks = cleaned.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  // 用户在左侧编辑时通常只按一次回车：没有空行就把每个换行当作段落。
+  if (blocks.length <= 1) {
+    blocks = cleaned.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  }
+  return blocks
+    .map((block) => segmentSentences(block))
+    .filter((sentences) => sentences.length > 0);
 }
 
 function sentenceKey(paragraphIndex, sentenceIndex) {
   return `${paragraphIndex}:${sentenceIndex}`;
+}
+
+function textFromParagraphs(paragraphs) {
+  return paragraphs
+    .map((sentences) => sentences.join(""))
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * 非逐句操作只需要给模型一个有代表性的节选：
+ * 续写/下一节看文末，逐句补文献看开头和文末；长论文不整篇塞进提示词。
+ */
+function paperExcerpt(text, action) {
+  const value = String(text || "");
+  const max = 6000;
+  if (value.length <= max) return value;
+  if (action === "continue" || action === "framework") {
+    return `（前文略）\n${value.slice(-max)}`;
+  }
+  const head = value.slice(0, 1800);
+  return `${head}\n\n（中间省略）\n\n${value.slice(-(max - head.length))}`;
 }
 
 function statusMeta(status) {
@@ -114,49 +144,169 @@ function SectionTitle({ children, icon: Icon }) {
   );
 }
 
-function RefCard({ ref, accent }) {
+function dedupeRefs(refs) {
+  const seen = new Set();
+  return (Array.isArray(refs) ? refs : []).filter((ref) => {
+    if (!ref || (!ref.title && !ref.authors && !ref.conclusion && !ref.url)) return false;
+    const key = [ref.url || "", ref.title || "", ref.authors || "", ref.conclusion || ""].join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function sameRef(a, b) {
+  if (!a || !b) return false;
+  if (a.url && b.url) return a.url === b.url;
+  const authorA = String(a.authors || "").toLowerCase();
+  const authorB = String(b.authors || "").toLowerCase();
+  if (!authorA || !authorB || authorA !== authorB) return false;
+  return !a.title || !b.title || String(a.title).toLowerCase() === String(b.title).toLowerCase();
+}
+
+function RefCard({ ref, accent, compact = false }) {
   return (
-    <article className="rounded-xl border border-stone-100 bg-white p-2.5">
+    <article className={cn("rounded-xl border border-stone-100 bg-white", compact ? "p-2" : "p-2.5")}>
       <div className="flex items-start justify-between gap-2">
-        <p className="text-[11px] font-medium leading-snug text-stone-800">{ref.authors || "文献"}</p>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-medium leading-snug text-stone-800">{ref.title || "相关文献"}</p>
+          <p className="mt-0.5 text-[9px] text-stone-500">
+            {[ref.authors, ref.year].filter(Boolean).join(" · ") || "作者年份待核对"}
+            {ref.source ? ` · ${ref.source}` : ""}
+          </p>
+        </div>
         {ref.url && (
           <a
             href={ref.url}
             target="_blank"
             rel="noreferrer"
-            className="shrink-0 text-stone-400 hover:text-[#384877]"
-            title={domainOf(ref.url)}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-stone-50 hover:text-[#384877]"
+            title={domainOf(ref.url) || "打开原文"}
           >
             <ExternalLink className="h-3 w-3" />
           </a>
         )}
       </div>
-      {ref.conclusion && <p className="mt-1 text-[10px] leading-relaxed text-stone-600">{ref.conclusion}</p>}
-      {ref.url && (
-        <p className="mt-1 truncate text-[9px] text-stone-400">{domainOf(ref.url)}</p>
+      {ref.conclusion && (
+        <p className="mt-1 text-[10px] leading-relaxed text-stone-600">{ref.conclusion}</p>
       )}
+      {ref.url && <p className="mt-1 truncate text-[9px] text-stone-400">{domainOf(ref.url)}</p>}
     </article>
   );
 }
 
+function pruneAnalysis(result, paragraphs) {
+  const flags = Array.isArray(result?.sentence_flags) ? result.sentence_flags : [];
+  const seen = new Set();
+  const kept = [];
+  const sentenceTexts = {};
+  for (const flag of flags) {
+    const pi = Number(flag?.paragraph_index);
+    const si = Number(flag?.sentence_index);
+    const text = paragraphs[pi]?.[si];
+    if (!text) continue;
+    const key = sentenceKey(pi, si);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push({ ...flag, paragraph_index: pi, sentence_index: si });
+    sentenceTexts[key] = text;
+  }
+  return {
+    reply: result?.reply || "",
+    title: result?.title || "",
+    literature: dedupeRefs(result?.literature),
+    sentence_flags: kept,
+    sentence_texts: sentenceTexts,
+    next_section: result?.next_section || null,
+    continuation: result?.continuation || "",
+  };
+}
+
+function reindexAnalysis(analysis, paragraphs) {
+  if (!analysis?.sentence_flags?.length || !analysis?.sentence_texts) return analysis;
+  const pools = new Map();
+  for (const flag of analysis.sentence_flags) {
+    const oldKey = sentenceKey(flag.paragraph_index, flag.sentence_index);
+    const text = analysis.sentence_texts[oldKey];
+    if (!text) continue;
+    if (!pools.has(text)) pools.set(text, []);
+    pools.get(text).push(flag);
+  }
+  const next = [];
+  const seen = new Set();
+  paragraphs.forEach((sentences, pi) => {
+    sentences.forEach((sentence, si) => {
+      const pool = pools.get(sentence);
+      const flag = pool?.shift();
+      if (!flag) return;
+      const key = sentenceKey(pi, si);
+      if (seen.has(key)) return;
+      seen.add(key);
+      next.push({ ...flag, paragraph_index: pi, sentence_index: si });
+    });
+  });
+  if (next.length === analysis.sentence_flags.length && next.every((flag, index) => {
+    const prev = analysis.sentence_flags[index];
+    return prev && prev.paragraph_index === flag.paragraph_index && prev.sentence_index === flag.sentence_index;
+  })) {
+    return analysis;
+  }
+  return { ...analysis, sentence_flags: next, _stale: next.length < analysis.sentence_flags.length };
+}
+
+function countFlags(flagsByKey) {
+  const counts = { supported: 0, needs_support: 0, stuck: 0 };
+  flagsByKey.forEach((flag) => {
+    const status = flag?.status === "supported" ? "supported" : flag?.status === "stuck" ? "stuck" : "needs_support";
+    counts[status] += 1;
+  });
+  return counts;
+}
+
+function sentenceSnippet(text, max = 60) {
+  const value = String(text || "").trim();
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+/**
+ * 论文修改：
+ * 左栏是可直接编辑/续写的工作稿，右栏把文献按「逐句对照 → 可引文献 → 改写 → 下一节框架」铺开。
+ * 论文原文与工作稿分开保存：原始提取文本不改，用户编辑存在隐藏的工作稿记录里。
+ */
 export default function BuddyPaperPanel({ module, buddy, tint }) {
   const accent = tint?.[2] || "#384877";
   const queryClient = useQueryClient();
   const { call, calling } = useBuddyAgent(buddy.id);
   const { state, patch } = useBuddyState(buddy.id);
   const fileRef = useRef(null);
+  const editorRef = useRef(null);
+  const leftScrollRef = useRef(null);
+  const saveTimerRef = useRef(null);
+  const latestEditRef = useRef("");
+  const pendingDetailRef = useRef(new Set());
+  const autoTriedRef = useRef(new Set());
 
   const persisted = state?.paper_panels?.[module.id] || {};
   const [paperId, setPaperId] = useState(persisted.paper_id || null);
-  const [paperText, setPaperText] = useState("");
-  const [paragraphs, setParagraphs] = useState([]);
+  const [sourceText, setSourceText] = useState("");
+  const [workingText, setWorkingText] = useState("");
+  const [hasDraft, setHasDraft] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [editorText, setEditorText] = useState("");
+  const [saveState, setSaveState] = useState("idle");
   const [analysis, setAnalysis] = useState(persisted.analysis || null);
   const [selectedKey, setSelectedKey] = useState(persisted.selected_key || null);
   const [detailMap, setDetailMap] = useState(persisted.detail_map || {});
+  const [rightTab, setRightTab] = useState("map");
   const [searchQuery, setSearchQuery] = useState("");
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [loadingText, setLoadingText] = useState("");
+  const [generating, setGenerating] = useState("");
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteName, setPasteName] = useState("");
+  const [pasteText, setPasteText] = useState("");
+  const [loadingDetailKey, setLoadingDetailKey] = useState(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ["buddy", buddy.id, "feature-materials", module.id],
@@ -165,19 +315,39 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   });
   const materials = data?.materials || [];
 
-  const { data: textData, isLoading: textLoading } = useQuery({
+  const { data: textData, isLoading: textLoading, isError: textError } = useQuery({
     queryKey: ["buddy", buddy.id, "feature-materials", module.id, paperId, "text"],
     queryFn: () => httpRequest(`/api/buddies/${buddy.id}/features/${module.id}/materials/${paperId}/text`),
     enabled: !!paperId && !!buddy?.id && !!module?.id,
   });
 
+  const draftQueryKey = ["buddy", buddy.id, "feature-paper-draft", module.id, paperId];
+  const { data: draftData, isLoading: draftLoading } = useQuery({
+    queryKey: draftQueryKey,
+    queryFn: () => httpRequest(`/api/buddies/${buddy.id}/features/${module.id}/paper-draft?material_id=${encodeURIComponent(paperId)}`),
+    enabled: !!paperId && !!buddy?.id && !!module?.id,
+  });
+
+  // 原文和工作稿都就绪后，才刷新左侧文档，避免先显示原文又被草稿覆盖。
   useEffect(() => {
-    if (textData?.material?.text) {
-      const text = String(textData.material.text);
-      setPaperText(text);
-      setParagraphs(parsePaper(text));
+    if (!paperId) {
+      setSourceText("");
+      setWorkingText("");
+      setEditorText("");
+      setHasDraft(false);
+      return;
     }
-  }, [textData]);
+    if (textData === undefined || draftData === undefined) return;
+    if (textData?.material?.id !== paperId) return;
+    const source = String(textData.material.text || "");
+    const draftText = draftData?.draft?.material_id === paperId ? String(draftData.draft.text || "") : "";
+    setSourceText(source);
+    setHasDraft(Boolean(draftText));
+    const next = draftText || source;
+    setWorkingText(next);
+    setEditorText(next);
+    setSaveState(draftText ? "saved" : "idle");
+  }, [paperId, textData, draftData]);
 
   useEffect(() => {
     patch({
@@ -192,37 +362,444 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     });
   }, [paperId, analysis, selectedKey, detailMap]);
 
+  useEffect(() => () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+  }, []);
+
+  // 离开面板时自动保存窗口里可能还有最后几次输入；直接补一次 PUT，避免丢字。
+  useEffect(() => () => {
+    const pending = latestEditRef.current;
+    if (!pending || !paperId) return;
+    latestEditRef.current = "";
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    httpRequest(`/api/buddies/${buddy.id}/features/${module.id}/paper-draft`, {
+      method: "PUT",
+      body: { material_id: paperId, text: pending },
+    }).catch(() => {});
+  }, [buddy.id, module.id, paperId]);
+
+  // 长论文逐字重新分句会卡输入框；编辑时用延迟值刷新右侧映射，输入本身保持流畅。
+  const deferredEditorText = useDeferredValue(editorText);
+  const paragraphs = useMemo(
+    () => parsePaper(editMode ? deferredEditorText : workingText),
+    [editMode, deferredEditorText, workingText]
+  );
+
+  const effectiveAnalysis = useMemo(
+    () => reindexAnalysis(analysis, paragraphs),
+    [analysis, paragraphs]
+  );
+
   const flagsByKey = useMemo(() => {
     const map = new Map();
-    if (!analysis?.sentence_flags) return map;
-    for (const f of analysis.sentence_flags) {
-      map.set(sentenceKey(f.paragraph_index, f.sentence_index), f);
+    if (!effectiveAnalysis?.sentence_flags) return map;
+    for (const flag of effectiveAnalysis.sentence_flags) {
+      map.set(sentenceKey(flag.paragraph_index, flag.sentence_index), flag);
     }
     return map;
-  }, [analysis]);
+  }, [effectiveAnalysis]);
 
-  const allLiterature = useMemo(() => {
-    const list = analysis?.literature ? [...analysis.literature] : [];
-    return list;
-  }, [analysis]);
+  const allLiterature = useMemo(
+    () => dedupeRefs([
+      ...(effectiveAnalysis?.literature || []),
+      ...(effectiveAnalysis?.sentence_flags || []).flatMap((flag) => flag.refs || []),
+    ]),
+    [effectiveAnalysis]
+  );
 
   const selected = useMemo(() => {
     if (!selectedKey) return null;
     const [pi, si] = selectedKey.split(":").map(Number);
-    const text = paragraphs[pi]?.[si] || "";
+    const text = paragraphs[pi]?.[si];
+    if (!text) return null;
     return { paragraphIndex: pi, sentenceIndex: si, text };
   }, [selectedKey, paragraphs]);
 
   const selectedFlag = selectedKey ? flagsByKey.get(selectedKey) : null;
   const selectedDetail = selectedKey ? detailMap[selectedKey] : null;
+  const selectedRefs = useMemo(
+    () => dedupeRefs([...(selectedDetail?.refs || []), ...(selectedFlag?.refs || [])]),
+    [selectedDetail, selectedFlag]
+  );
+  const selectedRewrites = useMemo(
+    () => (selectedDetail?.rewrites?.length ? selectedDetail.rewrites : selectedFlag?.rewrites || []),
+    [selectedDetail, selectedFlag]
+  );
 
+  const counts = useMemo(() => countFlags(flagsByKey), [flagsByKey]);
+  const totalSentences = useMemo(
+    () => paragraphs.reduce((sum, sentences) => sum + sentences.length, 0),
+    [paragraphs]
+  );
+  const wordCount = useMemo(
+    () => (editMode ? editorText : workingText).replace(/\s/g, "").length,
+    [editMode, editorText, workingText]
+  );
   const busy = calling || uploading || textLoading;
+  const analysisStale = Boolean(effectiveAnalysis?._stale);
+
+  const flushSave = useCallback(async (text) => {
+    if (!paperId) return;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    latestEditRef.current = "";
+    setSaveState("saving");
+    try {
+      const result = await httpRequest(`/api/buddies/${buddy.id}/features/${module.id}/paper-draft`, {
+        method: "PUT",
+        body: { material_id: paperId, text },
+      });
+      setHasDraft(true);
+      setSaveState("saved");
+      queryClient.setQueryData(["buddy", buddy.id, "feature-paper-draft", module.id, paperId], {
+        draft: {
+          material_id: paperId,
+          text,
+          chars: result?.draft?.chars ?? text.length,
+          updated_at: result?.draft?.updated_at || new Date().toISOString(),
+        },
+      });
+    } catch (error) {
+      setSaveState("error");
+      toast.error(error?.data?.message || error?.message || "工作稿保存失败，请再点一次保存");
+    }
+  }, [buddy.id, module.id, paperId, queryClient]);
+
+  const queueSave = useCallback((text) => {
+    latestEditRef.current = text;
+    setSaveState("dirty");
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      if (latestEditRef.current === text) flushSave(text);
+    }, 900);
+  }, [flushSave]);
+
+  const applyWorkingText = useCallback((next, { save = true } = {}) => {
+    setWorkingText(next);
+    setEditorText(next);
+    if (save) queueSave(next);
+  }, [queueSave]);
+
+  const switchPaper = (id) => {
+    if (id === paperId) return;
+    // 切换前先落盘，避免 900ms 自动保存窗口里的最后几次修改丢到新论文上。
+    if (latestEditRef.current) flushSave(latestEditRef.current);
+    latestEditRef.current = "";
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    setPaperId(id);
+    setAnalysis(null);
+    setDetailMap({});
+    setSelectedKey(null);
+    autoTriedRef.current.clear();
+    pendingDetailRef.current.clear();
+    setLoadingDetailKey(null);
+    setRightTab("map");
+    setEditMode(false);
+    setHasDraft(false);
+    setSaveState("idle");
+  };
+
+  const runAgent = async (action, extra = {}, context = {}) => {
+    if (calling) {
+      toast.info("上一步还在处理，稍等一下再继续");
+      return null;
+    }
+    const activeText = context.text ?? workingText;
+    const activeParagraphs = context.paragraphs ?? paragraphs;
+    setLoadingText(
+      action === "analyze" ? "正在逐句对照论文与文献…"
+        : action === "search" ? "正在检索文献…"
+          : action === "framework" ? "正在生成下一节过渡框架…"
+            : action === "continue" ? "正在顺着当前论证续写…"
+              : "正在补文献与改写…"
+    );
+    try {
+      const payload = {
+        feature_id: module.id,
+        action,
+        literature: allLiterature,
+        paper_text: paperExcerpt(activeText, action),
+        // 只有逐句分析需要完整编号；其余操作传节选，省下上下文预算留给文献与改写。
+        ...(action === "analyze" ? { paper_paragraphs: activeParagraphs } : {}),
+        ...extra,
+      };
+      return await call({ mode: "paper", payload });
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "分析失败，再试一次");
+      return null;
+    } finally {
+      setLoadingText("");
+    }
+  };
+
+  const analyzePaper = async () => {
+    const activeText = editMode ? editorText : workingText;
+    const activeParagraphs = parsePaper(activeText);
+    if (!activeText.trim() || activeParagraphs.length === 0) {
+      toast.info("先上传或选择一篇论文");
+      return;
+    }
+    if (editMode) {
+      setWorkingText(activeText);
+      flushSave(activeText);
+    }
+    const result = await runAgent("analyze", {}, { text: activeText, paragraphs: activeParagraphs });
+    if (!result) return;
+    const pruned = pruneAnalysis(result, activeParagraphs);
+    setAnalysis(pruned);
+    setSelectedKey(null);
+    setDetailMap({});
+    autoTriedRef.current.clear();
+    setRightTab("map");
+    if (result.reply) toast.success(result.reply);
+    if (pruned.sentence_flags.length === 0) {
+      toast.info("这次没有生成逐句标记，可以重试一次");
+    }
+  };
+
+  const searchLiterature = async (overrideQuery) => {
+    const query = String(overrideQuery ?? searchQuery).trim();
+    if (!query) return;
+    const result = await runAgent("search", { query });
+    if (!result?.literature?.length) {
+      toast.info("没检索到新的可引文献，换个关键词试试");
+      return;
+    }
+    setSearchQuery(query);
+    setAnalysis((prev) => ({
+      ...(prev || { sentence_flags: [], sentence_texts: {}, next_section: null }),
+      reply: result.reply || prev?.reply || "",
+      title: result.title || prev?.title || "",
+      literature: dedupeRefs([...(prev?.literature || []), ...result.literature]),
+    }));
+    toast.success(`新增 ${result.literature.length} 条文献`);
+  };
+
+  const generateFramework = async () => {
+    const activeText = editMode ? editorText : workingText;
+    if (!activeText.trim()) {
+      toast.info("先上传或写一段论文正文");
+      return;
+    }
+    setGenerating("framework");
+    try {
+      const result = await runAgent("framework", {}, { text: activeText, paragraphs: parsePaper(activeText) });
+      if (!result?.next_section) {
+        toast.info("这次没生成框架，再试一次");
+        return;
+      }
+      setAnalysis((prev) => ({
+        ...(prev || { sentence_flags: [], sentence_texts: {}, literature: [] }),
+        next_section: result.next_section,
+        reply: result.reply || prev?.reply || "",
+      }));
+      setRightTab("next");
+      toast.success("下一节过渡框架已生成");
+    } finally {
+      setGenerating("");
+    }
+  };
+
+  const generateContinuation = async () => {
+    const activeText = editMode ? editorText : workingText;
+    const activeParagraphs = parsePaper(activeText);
+    if (!activeText.trim()) {
+      toast.info("先有已写内容，搭子才能接着写");
+      return;
+    }
+    setGenerating("continue");
+    try {
+      const result = await runAgent("continue", {}, { text: activeText, paragraphs: activeParagraphs });
+      const continuation = String(result?.continuation || "").trim();
+      if (!continuation) {
+        toast.info("这次没写出续写段落，再试一次");
+        return;
+      }
+      setAnalysis((prev) => prev ? { ...prev, continuation } : prev);
+      setRightTab("next");
+      toast.success("续写段落已生成，确认后可插入文末");
+    } finally {
+      setGenerating("");
+    }
+  };
+
+  const loadSentenceDetail = useCallback(async (paragraphIndex, sentenceIndex, key, sentence) => {
+    if (!sentence || pendingDetailRef.current.has(key)) return;
+    pendingDetailRef.current.add(key);
+    setLoadingDetailKey(key);
+    const contextText = [
+      paragraphs[paragraphIndex]?.[sentenceIndex - 1],
+      sentence,
+      paragraphs[paragraphIndex]?.[sentenceIndex + 1],
+    ].filter(Boolean).join(" ").slice(0, 1200);
+    try {
+      const result = await call({
+        mode: "paper",
+        payload: {
+          feature_id: module.id,
+          action: "sentence",
+          sentence,
+          sentence_context: contextText,
+          paper_text: paperExcerpt(editMode ? editorText : workingText, "sentence"),
+          literature: allLiterature,
+        },
+      });
+      if (!result?.sentence_detail) return;
+      setDetailMap((prev) => {
+        const next = { ...prev, [key]: result.sentence_detail };
+        const keys = Object.keys(next);
+        if (keys.length > 40) delete next[keys[0]];
+        return next;
+      });
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "这一句的文献与改写没取到，再点一次试试");
+    } finally {
+      pendingDetailRef.current.delete(key);
+      setLoadingDetailKey((current) => (current === key ? null : current));
+    }
+  }, [allLiterature, call, editMode, editorText, module.id, paragraphs, workingText]);
+
+  const selectSentence = (paragraphIndex, sentenceIndex) => {
+    setSelectedKey(sentenceKey(paragraphIndex, sentenceIndex));
+  };
+
+  // 选中待补证据/待重写的句子时自动取文献与改写；上一轮请求结束后补触发，
+  // 已经尝试过的句子不自动重试，避免网络失败时反复扣点。
+  useEffect(() => {
+    if (!selectedKey || !selected || calling) return;
+    const flag = flagsByKey.get(selectedKey);
+    const hasRefs = Boolean(flag?.refs?.length || detailMap[selectedKey]?.refs?.length);
+    const needsDetail = !detailMap[selectedKey] && (!flag || flag.status !== "supported" || !hasRefs);
+    if (!needsDetail || autoTriedRef.current.has(selectedKey)) return;
+    autoTriedRef.current.add(selectedKey);
+    loadSentenceDetail(selected.paragraphIndex, selected.sentenceIndex, selectedKey, selected.text);
+  }, [selectedKey, selected, calling, flagsByKey, detailMap, loadSentenceDetail]);
+
+  const locateSentence = (paragraphIndex, sentenceIndex) => {
+    if (editMode) {
+      setWorkingText(editorText);
+      setEditMode(false);
+      if (latestEditRef.current) flushSave(editorText);
+    }
+    selectSentence(paragraphIndex, sentenceIndex);
+    setTimeout(() => {
+      const element = document.getElementById(`paper-sentence-${paragraphIndex}-${sentenceIndex}`);
+      element?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 60);
+  };
+
+  const applyRewrite = (rewriteText) => {
+    if (!selectedKey || !rewriteText) return;
+    const [pi, si] = selectedKey.split(":").map(Number);
+    const nextParagraphs = paragraphs.map((sentences, paragraphIndex) =>
+      paragraphIndex === pi
+        ? sentences.map((sentence, sentenceIndex) => (sentenceIndex === si ? rewriteText : sentence))
+        : sentences
+    );
+    const nextText = textFromParagraphs(nextParagraphs);
+    applyWorkingText(nextText);
+    setAnalysis((prev) => {
+      if (!prev) return prev;
+      // 用当前实际位置（可能经过编辑重排）重建 flags，避免把改写状态记到旧索引上。
+      const currentFlags = effectiveAnalysis?.sentence_flags || [];
+      const sentenceTexts = {};
+      const sentenceFlags = currentFlags.map((flag) => {
+        const isTarget = flag.paragraph_index === pi && flag.sentence_index === si;
+        const text = isTarget
+          ? rewriteText
+          : nextParagraphs[flag.paragraph_index]?.[flag.sentence_index] || "";
+        if (text) sentenceTexts[sentenceKey(flag.paragraph_index, flag.sentence_index)] = text;
+        return isTarget ? { ...flag, status: "supported", note: "已采用改写" } : flag;
+      });
+      return {
+        ...prev,
+        sentence_texts: sentenceTexts,
+        sentence_flags: sentenceFlags,
+        _stale: false,
+      };
+    });
+    toast.success("已替换到工作稿，上传的原文不会被覆盖");
+  };
+
+  const insertContinuation = () => {
+    const continuation = String(effectiveAnalysis?.continuation || "").trim();
+    if (!continuation) return;
+    const base = (editMode ? editorText : workingText).trim();
+    const next = base ? `${base}\n\n${continuation}` : continuation;
+    applyWorkingText(next);
+    setAnalysis((prev) => prev ? { ...prev, continuation: "" } : prev);
+    setEditMode(false);
+    toast.success("续写段落已插入文末，可以直接继续修改");
+  };
+
+  const toggleEditMode = () => {
+    if (!editMode) {
+      setEditorText(workingText);
+      latestEditRef.current = "";
+      setEditMode(true);
+      // 进入编辑后把光标放到文末，用户点「续写」就能直接接着写。
+      setTimeout(() => {
+        const element = editorRef.current;
+        if (!element) return;
+        element.focus();
+        element.setSelectionRange(element.value.length, element.value.length);
+      }, 60);
+      return;
+    }
+    const next = editorText;
+    setWorkingText(next);
+    setEditMode(false);
+    if (saveTimerRef.current || latestEditRef.current) flushSave(next);
+  };
+
+  const createTextMaterial = async () => {
+    const text = pasteText.trim();
+    if (text.length < 20) {
+      toast.info("至少粘贴一段正文（20 字以上）");
+      return;
+    }
+    if (materials.length >= MAX_MATERIALS) {
+      toast.info(`这个功能最多保留 ${MAX_MATERIALS} 份论文资料，先删掉一份再加`);
+      return;
+    }
+    setUploading(true);
+    try {
+      const saved = await httpRequest(`/api/buddies/${buddy.id}/features/${module.id}/materials/text`, {
+        method: "POST",
+        body: {
+          name: pasteName.trim() || "粘贴的论文",
+          text,
+        },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["buddy", buddy.id, "feature-materials", module.id] });
+      if (saved?.material?.id) {
+        setPasteOpen(false);
+        setPasteText("");
+        setPasteName("");
+        switchPaper(saved.material.id);
+      }
+      toast.success("正文已收下，左侧可以直接编辑、续写");
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "正文没能保存，再试一次");
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const upload = async (fileList) => {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
     if (materials.length >= MAX_MATERIALS) {
-      toast.info(`这个功能最多保留 ${MAX_MATERIALS} 份参考资料，先删掉一份再加`);
+      toast.info(`这个功能最多保留 ${MAX_MATERIALS} 份论文资料，先删掉一份再加`);
       return;
     }
     setUploading(true);
@@ -246,10 +823,10 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
         });
         added += 1;
         if (saved?.material?.id) {
-          setPaperId(saved.material.id);
+          switchPaper(saved.material.id);
         }
       } catch (error) {
-        toast.error(error?.data?.message || error?.message || `「${file.name}」没能加进参考资料`);
+        toast.error(error?.data?.message || error?.message || `「${file.name}」没能加进论文资料`);
       }
     }
     setUploading(false);
@@ -266,10 +843,16 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     try {
       await httpRequest(`/api/buddies/${buddy.id}/features/${module.id}/materials/${id}`, { method: "DELETE" });
       await queryClient.invalidateQueries({ queryKey: ["buddy", buddy.id, "feature-materials", module.id] });
+      queryClient.removeQueries({ queryKey: ["buddy", buddy.id, "feature-paper-draft", module.id, id] });
       if (paperId === id) {
         setPaperId(null);
-        setPaperText("");
-        setParagraphs([]);
+        setSourceText("");
+        setWorkingText("");
+        setEditorText("");
+        setHasDraft(false);
+        setAnalysis(null);
+        setDetailMap({});
+        setSelectedKey(null);
       }
       toast.success("论文资料已移除");
     } catch (error) {
@@ -279,82 +862,17 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     }
   };
 
-  const runAgent = async (action, extra = {}) => {
-    if (calling) return null;
-    setLoadingText(action === "analyze" ? "正在逐句分析论文与文献…" : action === "search" ? "正在检索文献…" : "正在补文献与改写…");
-    try {
-      const payload = {
-        feature_id: module.id,
-        action,
-        literature: allLiterature,
-        ...extra,
-      };
-      const result = await call({ mode: "paper", payload });
-      return result;
-    } catch (error) {
-      toast.error(error?.data?.message || error?.message || "分析失败，再试一次");
-      return null;
-    } finally {
-      setLoadingText("");
-    }
-  };
-
-  const analyzePaper = async () => {
-    if (!paperText.trim()) {
-      toast.info("先上传或选择一篇论文");
-      return;
-    }
-    const result = await runAgent("analyze", { paper_text: paperText.slice(0, 5000) });
-    if (!result) return;
-    setAnalysis({
-      reply: result.reply,
-      title: result.title,
-      literature: result.literature || [],
-      sentence_flags: result.sentence_flags || [],
-      next_section: result.next_section,
+  const flagKeysForLiterature = (ref) => {
+    const keys = [];
+    flagsByKey.forEach((flag, key) => {
+      if ((flag.refs || []).some((candidate) => sameRef(candidate, ref))) keys.push(key);
     });
-    if (result.reply) toast.success(result.reply);
+    return keys;
   };
 
-  const searchLiterature = async (overrideQuery) => {
-    const query = String(overrideQuery ?? searchQuery).trim();
-    if (!query) return;
-    const result = await runAgent("search", { query, paper_text: paperText.slice(0, 2000) });
-    if (!result?.literature?.length) {
-      toast.info("没检索到新的可引文献，换个关键词试试");
-      return;
-    }
-    setSearchQuery(query);
-    setAnalysis((prev) => ({
-      ...prev,
-      reply: result.reply || prev?.reply,
-      title: result.title || prev?.title,
-      literature: [...(prev?.literature || []), ...result.literature],
-    }));
-    toast.success(`新增 ${result.literature.length} 条文献`);
-  };
-
-  const selectSentence = async (paragraphIndex, sentenceIndex) => {
-    const key = sentenceKey(paragraphIndex, sentenceIndex);
-    setSelectedKey(key);
-    if (detailMap[key]) return;
-    const sentence = paragraphs[paragraphIndex]?.[sentenceIndex] || "";
-    const context = [
-      paragraphs[paragraphIndex]?.[sentenceIndex - 1],
-      sentence,
-      paragraphs[paragraphIndex]?.[sentenceIndex + 1],
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .slice(0, 1200);
-    const result = await runAgent("sentence", {
-      sentence,
-      sentence_context: context,
-      paper_text: paperText.slice(0, 3000),
-    });
-    if (!result?.sentence_detail) return;
-    setDetailMap((prev) => ({ ...prev, [key]: result.sentence_detail }));
-  };
+  const nextSection = effectiveAnalysis?.next_section;
+  const continuation = effectiveAnalysis?.continuation || "";
+  const activeMaterial = materials.find((material) => material.id === paperId);
 
   return (
     <div className="space-y-3">
@@ -369,12 +887,10 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <h2 className="text-[15px] font-semibold text-stone-900">{module.label}</h2>
-              <span className="shrink-0 rounded-full bg-[#eef2ff] px-1.5 py-0.5 text-[8px] text-[#384877]">
-                论文修改
-              </span>
+              <span className="shrink-0 rounded-full bg-[#eef2ff] px-1.5 py-0.5 text-[8px] text-[#384877]">论文修改</span>
             </div>
             <p className="mt-0.5 text-[11px] leading-relaxed text-stone-400">
-              {module.hint || "左侧上传论文，右侧检索文献；逐句对应、标出依据、给改写与过渡框架。"}
+              {module.hint || "左侧论文可直接编辑、续写；右侧逐句对照文献、补改写与下一节框架。"}
             </p>
           </div>
         </div>
@@ -385,15 +901,25 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
               <FileText className="h-3 w-3" /> 论文资料
               <span className="font-normal text-stone-400">{materials.length}/{MAX_MATERIALS}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              disabled={uploading || materials.length >= MAX_MATERIALS}
-              className="inline-flex min-h-[26px] items-center gap-1 rounded-full border border-stone-200 bg-white px-2 text-[9px] text-stone-500 disabled:opacity-40"
-            >
-              {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
-              {uploading ? "上传中" : "上传"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPasteOpen(true)}
+                disabled={uploading || materials.length >= MAX_MATERIALS}
+                className="inline-flex min-h-[26px] items-center gap-1 rounded-full border border-stone-200 bg-white px-2 text-[9px] text-stone-500 disabled:opacity-40"
+              >
+                <PenLine className="h-3 w-3" /> 粘贴正文
+              </button>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading || materials.length >= MAX_MATERIALS}
+                className="inline-flex min-h-[26px] items-center gap-1 rounded-full border border-stone-200 bg-white px-2 text-[9px] text-stone-500 disabled:opacity-40"
+              >
+                {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
+                {uploading ? "上传中" : "上传论文"}
+              </button>
+            </div>
           </div>
           {isLoading ? (
             <p className="mt-2 flex items-center gap-1 text-[10px] text-stone-400">
@@ -401,41 +927,41 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
             </p>
           ) : materials.length === 0 ? (
             <p className="mt-1.5 text-[10px] leading-relaxed text-stone-400">
-              上传你的论文（PDF / Word / 文本），左侧会显示段落与逐句解析。
+              上传 PDF / Word / WPS / PPT / 文本；扫描件会自动尝试 OCR。读不出文字时，也可以点「粘贴正文」。
             </p>
           ) : (
-            <ul className="mt-1.5 space-y-1">
+            <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-hide">
               {materials.map((material) => (
-                <li
+                <div
                   key={material.id}
                   className={cn(
-                    "flex items-center gap-2 rounded-lg px-2 py-1.5",
-                    paperId === material.id ? "bg-white ring-1 ring-[#384877]/20" : "bg-white"
+                    "flex shrink-0 items-center gap-1 rounded-full border px-2 py-1",
+                    paperId === material.id ? "border-[#384877]/30 bg-white" : "border-stone-200 bg-white/70"
                   )}
                 >
                   <button
                     type="button"
-                    onClick={() => setPaperId(material.id)}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    onClick={() => switchPaper(material.id)}
+                    className="flex max-w-[150px] items-center gap-1 text-[10px]"
                   >
-                    <FileText className="h-3 w-3 shrink-0 text-stone-400" />
-                    <span className={cn("min-w-0 flex-1 truncate text-[10px]", paperId === material.id ? "text-[#384877]" : "text-stone-600")}>
+                    <FileText className={cn("h-3 w-3 shrink-0", paperId === material.id ? "text-[#384877]" : "text-stone-400")} />
+                    <span className={cn("truncate", paperId === material.id ? "text-[#384877]" : "text-stone-600")}>
                       {material.name}
                     </span>
+                    <span className="shrink-0 text-[8px] text-stone-400">{materialDate(material.created_at)}</span>
                   </button>
-                  <span className="shrink-0 text-[8px] text-stone-400">{materialDate(material.created_at)}</span>
                   <button
                     type="button"
                     onClick={() => removeMaterial(material.id)}
                     disabled={deletingId === material.id}
                     aria-label={`移除 ${material.name}`}
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-stone-300 hover:bg-stone-50 hover:text-rose-500 disabled:opacity-40"
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-stone-300 hover:bg-rose-50 hover:text-rose-500 disabled:opacity-40"
                   >
-                    {deletingId === material.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                    {deletingId === material.id ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <X className="h-2.5 w-2.5" />}
                   </button>
-                </li>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
           <input
             ref={fileRef}
@@ -447,25 +973,25 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
           />
         </div>
 
-        {analysis?.reply && (
-          <div className="mt-3 rounded-xl border border-stone-100 bg-[#FAF9F7] px-3 py-2 text-[11px] leading-relaxed text-stone-700">
-            <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-medium" style={{ color: accent }}>
-              <Sparkles className="h-3 w-3" /> {analysis.title || "分析结果"}
-            </span>
-            {analysis.reply}
-          </div>
-        )}
-
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={analyzePaper}
-            disabled={!paperText.trim() || busy}
+            disabled={!workingText.trim() || busy}
             className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
             style={{ background: accent }}
           >
             {busy && loadingText.includes("分析") ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookOpen className="h-3 w-3" />}
             开始逐句分析
+          </button>
+          <button
+            type="button"
+            onClick={generateFramework}
+            disabled={(!workingText.trim() && !editorText.trim()) || busy || generating === "framework"}
+            className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-[11px] text-stone-600 disabled:opacity-50"
+          >
+            {generating === "framework" ? <Loader2 className="h-3 w-3 animate-spin" /> : <ChevronRight className="h-3 w-3" />}
+            下一节框架
           </button>
           <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-stone-200 bg-white px-2 py-1">
             <Search className="h-3 w-3 shrink-0 text-stone-400" />
@@ -475,12 +1001,12 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
               onKeyDown={(event) => {
                 if (event.key === "Enter") searchLiterature();
               }}
-              placeholder="检索更多文献…"
+              placeholder="检索可引文献…"
               className="min-w-0 flex-1 bg-transparent text-[11px] text-stone-700 placeholder:text-stone-400 focus:outline-none"
             />
             <button
               type="button"
-              onClick={searchLiterature}
+              onClick={() => searchLiterature()}
               disabled={!searchQuery.trim() || busy}
               className="shrink-0 text-[10px] font-medium disabled:opacity-40"
               style={{ color: accent }}
@@ -489,72 +1015,180 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
             </button>
           </div>
         </div>
+
+        {effectiveAnalysis?.reply && (
+          <div className="mt-2.5 rounded-xl border border-stone-100 bg-[#FAF9F7] px-3 py-2 text-[11px] leading-relaxed text-stone-700">
+            <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-medium" style={{ color: accent }}>
+              <Sparkles className="h-3 w-3" /> {effectiveAnalysis.title || "分析结果"}
+            </span>
+            {effectiveAnalysis.reply}
+          </div>
+        )}
+        {loadingText && (
+          <p className="mt-2 flex items-center gap-1.5 text-[10px] text-stone-400">
+            <Loader2 className="h-3 w-3 animate-spin" /> {loadingText}
+          </p>
+        )}
       </section>
 
-      {paperText && paragraphs.length > 0 && (
-        <section className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {/* 左侧：论文原文 */}
-          <div className="rounded-2xl border border-stone-200 bg-white p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <SectionTitle icon={FileText}>论文原文</SectionTitle>
-              <span className="text-[9px] text-stone-400">逐句点击可查看文献与改写</span>
+      {paperId && (textLoading || draftLoading) ? (
+        <div className="flex items-center justify-center gap-1.5 rounded-2xl border border-stone-200 bg-white p-6 text-[11px] text-stone-400">
+          <Loader2 className="h-4 w-4 animate-spin" /> 正在读取论文与工作稿…
+        </div>
+      ) : paperId ? (
+        <>
+          {textError && (
+            <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-relaxed text-amber-700">
+              这份论文的文本没有读出来，可能是扫描件或文件已过期。可以重新上传，或直接点左侧「编辑 / 续写」粘贴正文。
             </div>
-            <div className="max-h-[min(640px,60dvh)] space-y-3 overflow-y-auto pr-1">
-              {paragraphs.map((sentences, pi) => (
-                <p key={pi} className="text-[12px] leading-relaxed text-stone-700">
-                  {sentences.map((sentence, si) => {
-                    const key = sentenceKey(pi, si);
-                    const flag = flagsByKey.get(key);
-                    const meta = statusMeta(flag?.status || "needs_support");
-                    const isSelected = selectedKey === key;
-                    return (
-                      <span
-                        key={si}
-                        onClick={() => selectSentence(pi, si)}
-                        className={cn(
-                          "mx-0.5 inline cursor-pointer rounded px-1 py-0.5 transition-colors",
-                          isSelected ? "ring-1 ring-[#384877]" : "hover:bg-stone-100",
-                          flag ? meta.bg : ""
-                        )}
-                        title={flag ? `${meta.label}：${flag.note || ""}` : ""}
-                      >
-                        {sentence}
-                        {flag && (
-                          <span
-                            className={cn("ml-0.5 inline-block h-1.5 w-1.5 rounded-full align-middle", meta.dot)}
-                          />
-                        )}
-                      </span>
-                    );
-                  })}
+          )}
+          <section className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          {/* 左栏：可直接编辑的论文工作稿 */}
+          <div className="flex min-h-0 flex-col rounded-2xl border border-stone-200 bg-white">
+            <div className="flex items-center justify-between gap-2 border-b border-stone-100 px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <SectionTitle icon={FileText}>论文工作稿</SectionTitle>
+                  {hasDraft && (
+                    <span className="rounded-full bg-[#eef2ff] px-1.5 py-0.5 text-[8px] text-[#384877]">已编辑</span>
+                  )}
+                </div>
+                <p className="mt-0.5 truncate text-[9px] text-stone-400">
+                  {activeMaterial?.name || "未命名论文"} · {wordCount} 字 · {paragraphs.length} 段
+                  {editMode ? " · 编辑中" : ` · ${totalSentences} 句`}
                 </p>
-              ))}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {editMode && (
+                  <button
+                    type="button"
+                    onClick={() => flushSave(editorText)}
+                    disabled={saveState === "saving"}
+                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2 py-1 text-[9px] text-stone-500 disabled:opacity-50"
+                  >
+                    {saveState === "saving" ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Save className="h-2.5 w-2.5" />}
+                    保存
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={toggleEditMode}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-medium",
+                    editMode ? "text-white" : "border border-stone-200 text-stone-600"
+                  )}
+                  style={editMode ? { background: accent } : undefined}
+                >
+                  {editMode ? <CheckCircle2 className="h-2.5 w-2.5" /> : <PenLine className="h-2.5 w-2.5" />}
+                  {editMode ? "完成编辑" : "编辑 / 续写"}
+                </button>
+              </div>
             </div>
-            {flagsByKey.size > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2 text-[9px]">
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> 有依据
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-amber-700">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" /> 待补证据
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-rose-700">
-                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> 待重写
-                </span>
+
+            {editMode ? (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <textarea
+                  ref={editorRef}
+                  value={editorText}
+                  onChange={(event) => {
+                    const value = event.target.value.slice(0, MAX_DRAFT_CHARS);
+                    setEditorText(value);
+                    queueSave(value);
+                  }}
+                  onBlur={() => {
+                    if (latestEditRef.current) flushSave(editorText);
+                  }}
+                  spellCheck={false}
+                  placeholder="在这里直接修改论文，或把光标放到文末继续写…"
+                  className="min-h-[520px] w-full flex-1 resize-y bg-white px-4 py-3 text-[13px] leading-[1.9] text-stone-800 outline-none placeholder:text-stone-300"
+                />
+                <div className="flex items-center justify-between gap-2 border-t border-stone-100 px-3 py-1.5 text-[9px] text-stone-400">
+                  <span>
+                    {saveState === "saving" ? "正在保存…"
+                      : saveState === "dirty" ? "有未保存的修改"
+                        : saveState === "error" ? "保存失败，点上方「保存」重试"
+                          : hasDraft ? "工作稿已自动保存" : "修改会自动保存为工作稿"}
+                  </span>
+                  <span>支持直接修改、粘贴与续写；原文不会被覆盖</span>
+                </div>
+              </div>
+            ) : (
+              <div ref={leftScrollRef} className="max-h-[min(720px,72dvh)] min-h-[320px] space-y-3 overflow-y-auto px-3.5 py-3">
+                {paragraphs.map((sentences, pi) => (
+                  <div key={`paragraph-${pi}`}>
+                    <div className="mb-1 flex items-center gap-1.5 text-[8px] tracking-widest text-stone-300">
+                      第 {pi + 1} 段
+                      {sentences.some((_, si) => flagsByKey.has(sentenceKey(pi, si))) && (
+                        <span className="rounded-full bg-stone-50 px-1 py-0.5 tracking-normal text-stone-400">
+                          {sentences.filter((_, si) => flagsByKey.has(sentenceKey(pi, si))).length} 句已标
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[12px] leading-[1.95] text-stone-700">
+                      {sentences.map((sentence, si) => {
+                        const key = sentenceKey(pi, si);
+                        const flag = flagsByKey.get(key);
+                        const meta = statusMeta(flag?.status || "needs_support");
+                        const isSelected = selectedKey === key;
+                        return (
+                          <span
+                            key={si}
+                            id={`paper-sentence-${pi}-${si}`}
+                            onClick={() => selectSentence(pi, si)}
+                            className={cn(
+                              "mx-0.5 inline cursor-pointer rounded px-1 py-0.5 transition-colors",
+                              isSelected ? "ring-1 ring-[#384877]" : "hover:bg-stone-100",
+                              flag ? meta.bg : ""
+                            )}
+                            title={flag ? `${meta.label}：${flag.note || ""}` : "点击查看可引文献与改写"}
+                          >
+                            {sentence}
+                            {flag && (
+                              <span className={cn("ml-0.5 inline-block h-1.5 w-1.5 rounded-full align-middle", meta.dot)} />
+                            )}
+                          </span>
+                        );
+                      })}
+                    </p>
+                  </div>
+                ))}
+                {(flagsByKey.size > 0 || analysisStale) && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-2 text-[9px]">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> 有依据 {counts.supported}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-amber-700">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" /> 待补证据 {counts.needs_support}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-rose-700">
+                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> 待重写 {counts.stuck}
+                    </span>
+                    {analysisStale && (
+                      <button
+                        type="button"
+                        onClick={analyzePaper}
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-700"
+                      >
+                        <RefreshCw className="h-2.5 w-2.5" /> 原文已修改，重新分析
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* 右侧：文献与改写 */}
-          <div className="space-y-3">
+          {/* 右栏：逐句文献对照、改写与下一节框架 */}
+          <div className="min-w-0 space-y-3">
             {selected ? (
-              <div className="rounded-2xl border border-stone-200 bg-white p-4">
-                <div className="mb-2 flex items-start justify-between gap-2">
+              <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+                <div className="mb-1.5 flex items-start justify-between gap-2">
                   <SectionTitle icon={PenLine}>选中句子</SectionTitle>
                   <button
                     type="button"
                     onClick={() => setSelectedKey(null)}
                     className="flex h-5 w-5 items-center justify-center rounded-full text-stone-300 hover:bg-stone-50 hover:text-stone-500"
+                    aria-label="取消选中"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -562,120 +1196,422 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                 <p className="rounded-xl bg-[#FAF9F7] p-2.5 text-[11px] leading-relaxed text-stone-700">
                   {selected.text}
                 </p>
-                {selectedFlag && (
-                  <div className={cn("mt-2 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[9px]", selectedFlag.status === "supported" ? "border-emerald-100 bg-emerald-50 text-emerald-700" : selectedFlag.status === "stuck" ? "border-rose-100 bg-rose-50 text-rose-700" : "border-amber-100 bg-amber-50 text-amber-700")}>
+                {selectedFlag ? (
+                  <div className={cn("mt-1.5 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[9px]", selectedFlag.status === "supported" ? "border-emerald-100 bg-emerald-50 text-emerald-700" : selectedFlag.status === "stuck" ? "border-rose-100 bg-rose-50 text-rose-700" : "border-amber-100 bg-amber-50 text-amber-700")}>
                     {React.createElement(statusMeta(selectedFlag.status).icon, { className: "h-3 w-3" })}
                     {statusMeta(selectedFlag.status).label}
                     {selectedFlag.note && ` · ${selectedFlag.note}`}
                   </div>
+                ) : (
+                  <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[9px] text-stone-500">
+                    这一句还没有分析标记
+                  </div>
                 )}
 
-                {calling && !selectedDetail ? (
-                  <p className="mt-3 flex items-center gap-1 text-[10px] text-stone-400">
-                    <Loader2 className="h-3 w-3 animate-spin" /> 正在补文献与改写…
-                  </p>
-                ) : (
-                  <>
-                    {(selectedDetail?.refs?.length > 0 || selectedFlag?.refs?.length > 0) && (
-                      <div className="mt-3">
-                        <SectionTitle icon={BookOpen}>可引文献</SectionTitle>
-                        <div className="space-y-2">
-                          {(selectedDetail?.refs || selectedFlag?.refs || []).map((ref, idx) => (
-                            <RefCard key={idx} ref={ref} accent={accent} />
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                <div className="mt-2.5">
+                  <SectionTitle icon={BookOpen}>可引文献</SectionTitle>
+                  {selectedRefs.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {selectedRefs.slice(0, 4).map((ref, index) => (
+                        <RefCard key={`${ref.url || ref.title}-${index}`} ref={ref} accent={accent} compact />
+                      ))}
+                    </div>
+                  ) : loadingDetailKey === selectedKey ? (
+                    <p className="flex items-center gap-1 rounded-xl border border-dashed border-stone-200 px-2.5 py-2 text-[10px] leading-relaxed text-stone-400">
+                      <Loader2 className="h-3 w-3 animate-spin" /> 正在检索这一句的可引文献与改写…
+                    </p>
+                  ) : (
+                    <p className="rounded-xl border border-dashed border-stone-200 px-2.5 py-2 text-[10px] leading-relaxed text-stone-400">
+                      还没有匹配到可引文献。点下方「补文献与改写」，或选中句子后稍等自动检索。
+                    </p>
+                  )}
+                </div>
 
-                    {selectedDetail?.rewrites?.length > 0 && (
-                      <div className="mt-3">
-                        <SectionTitle icon={PenLine}>学术改写</SectionTitle>
-                        <div className="space-y-2">
-                          {selectedDetail.rewrites.map((rw, idx) => (
-                            <div key={idx} className="rounded-xl border border-stone-100 bg-[#FAF9F7] p-2.5">
-                              <p className="text-[11px] leading-relaxed text-stone-700">{rw.text}</p>
-                              <div className="mt-1.5 flex flex-wrap gap-1 text-[9px]">
-                                <span className="rounded-full bg-white px-1.5 py-0.5 text-stone-500">{rw.tone || "学术语气"}</span>
-                                <span className="rounded-full bg-white px-1.5 py-0.5 text-stone-500">{rw.journal || "期刊风格"}</span>
+                {selectedRewrites.length > 0 && (
+                  <div className="mt-2.5">
+                    <SectionTitle icon={Wand2}>学术改写</SectionTitle>
+                    <div className="space-y-1.5">
+                      {selectedRewrites.map((rewrite, index) => (
+                        <div key={`${rewrite.text}-${index}`} className="rounded-xl border border-stone-100 bg-[#FAF9F7] p-2.5">
+                          <p className="text-[11px] leading-relaxed text-stone-700">{rewrite.text}</p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[8px]">
+                            {rewrite.tone && <span className="rounded-full bg-white px-1.5 py-0.5 text-stone-500">语气 · {rewrite.tone}</span>}
+                            {rewrite.journal && <span className="rounded-full bg-white px-1.5 py-0.5 text-stone-500">适合 · {rewrite.journal}</span>}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => applyRewrite(rewrite.text)}
+                            className="mt-1.5 inline-flex items-center gap-1 text-[9px] font-medium"
+                            style={{ color: accent }}
+                          >
+                            <PenLine className="h-2.5 w-2.5" /> 应用到原文
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {selectedDetail?.transition_note && (
+                  <div className="mt-2.5 rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2">
+                    <SectionTitle icon={ChevronRight}>衔接建议</SectionTitle>
+                    <p className="text-[10px] leading-relaxed text-stone-600">{selectedDetail.transition_note}</p>
+                  </div>
+                )}
+
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => loadSentenceDetail(selected.paragraphIndex, selected.sentenceIndex, selectedKey, selected.text)}
+                    disabled={calling || pendingDetailRef.current.has(selectedKey)}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-medium text-white disabled:opacity-50"
+                    style={{ background: accent }}
+                  >
+                    {calling ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Sparkles className="h-2.5 w-2.5" />}
+                    补文献与改写
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => locateSentence(selected.paragraphIndex, selected.sentenceIndex)}
+                    className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500"
+                  >
+                    定位原文
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-stone-200 bg-white p-4 text-center">
+                <p className="text-[11px] leading-relaxed text-stone-500">
+                  点左侧任意一句，右侧会列出可引文献（作者年份、核心结论、原文链接）与学术改写。
+                </p>
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-stone-200 bg-white">
+              <div className="flex items-center gap-1 border-b border-stone-100 px-2.5 pt-2">
+                {[
+                  { value: "map", label: `逐句对照 ${totalSentences}` },
+                  { value: "refs", label: `文献 ${allLiterature.length}` },
+                  { value: "next", label: "下一节" },
+                ].map((tab) => (
+                  <button
+                    key={tab.value}
+                    type="button"
+                    onClick={() => setRightTab(tab.value)}
+                    className={cn(
+                      "shrink-0 rounded-t-lg px-2.5 py-1.5 text-[10px] transition-colors",
+                      rightTab === tab.value ? "bg-[#FAF9F7] font-medium text-stone-800" : "text-stone-400 hover:text-stone-600"
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {rightTab === "map" && (
+                <div className="max-h-[min(560px,58dvh)] overflow-y-auto px-2.5 py-2.5">
+                  {counts.supported + counts.needs_support + counts.stuck === 0 ? (
+                    <div className="rounded-xl bg-[#FAF9F7] px-3 py-4 text-center">
+                      <p className="text-[10px] leading-relaxed text-stone-500">
+                        还没有逐句标记。点上方「开始逐句分析」，左侧标出有依据 / 待补证据 / 待重写，右侧同步列出对应文献。
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {paragraphs.map((sentences, pi) => (
+                        <div key={`map-${pi}`}>
+                          <div className="mb-1 text-[8px] tracking-widest text-stone-300">第 {pi + 1} 段</div>
+                          <div className="space-y-1">
+                            {sentences.map((sentence, si) => {
+                              const key = sentenceKey(pi, si);
+                              const flag = flagsByKey.get(key);
+                              const meta = statusMeta(flag?.status || "needs_support");
+                              const refs = flag?.refs || [];
+                              return (
+                                <button
+                                  key={si}
+                                  type="button"
+                                  onClick={() => locateSentence(pi, si)}
+                                  className={cn(
+                                    "flex w-full items-start gap-1.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-stone-50",
+                                    selectedKey === key && "bg-[#FAF9F7] ring-1 ring-stone-200"
+                                  )}
+                                >
+                                  <span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", flag ? meta.dot : "bg-stone-300")} />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-[10px] leading-relaxed text-stone-600">{sentenceSnippet(sentence, 72)}</span>
+                                    <span className="mt-0.5 flex flex-wrap items-center gap-1 text-[8px] text-stone-400">
+                                      <span className={flag ? meta.text : ""}>{flag ? meta.label : "未分析"}</span>
+                                      {refs.length > 0 && <span>· {refs.length} 条文献</span>}
+                                    </span>
+                                    {refs.length > 0 && (
+                                      <span className="mt-0.5 block truncate text-[8px] text-stone-400">
+                                        {refs.slice(0, 2).map((ref) => ref.title || ref.authors || "相关文献").join(" · ")}
+                                      </span>
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {rightTab === "refs" && (
+                <div className="max-h-[min(560px,58dvh)] overflow-y-auto px-2.5 py-2.5">
+                  {allLiterature.length === 0 ? (
+                    <div className="rounded-xl bg-[#FAF9F7] px-3 py-4 text-center">
+                      <p className="text-[10px] leading-relaxed text-stone-500">
+                        还没有文献卡片。点「开始逐句分析」自动检索，或在上方输入关键词检索。
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {allLiterature.map((ref, index) => {
+                        const keys = flagKeysForLiterature(ref);
+                        return (
+                          <div key={`${ref.title || ref.url}-${index}`}>
+                            <RefCard ref={ref} accent={accent} />
+                            {keys.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1 pl-1">
+                                {keys.slice(0, 3).map((key) => {
+                                  const [pi, si] = key.split(":").map(Number);
+                                  const flag = flagsByKey.get(key);
+                                  const meta = statusMeta(flag?.status || "needs_support");
+                                  return (
+                                    <button
+                                      key={key}
+                                      type="button"
+                                      onClick={() => locateSentence(pi, si)}
+                                      className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#FAF9F7] px-1.5 py-0.5 text-[8px] text-stone-500 hover:text-stone-700"
+                                    >
+                                      <span className={cn("h-1 w-1 rounded-full", meta.dot)} />
+                                      <span className="truncate">{sentenceSnippet(paragraphs[pi]?.[si], 26)}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {rightTab === "next" && (
+                <div className="max-h-[min(560px,58dvh)] overflow-y-auto px-2.5 py-2.5">
+                  {nextSection ? (
+                    <div className="space-y-2">
+                      <div className="rounded-xl border border-stone-100 bg-[#FAF9F7] p-2.5">
+                        <div className="flex items-center gap-1.5 text-[8px] tracking-widest text-stone-400">
+                          <ChevronRight className="h-3 w-3" /> 下一节过渡框架
+                        </div>
+                        <p className="mt-1 text-[12px] font-medium text-stone-800">{nextSection.heading || "下一节"}</p>
+                        <div className="mt-2 space-y-1.5">
+                          {(nextSection.outline || []).map((item, index) => (
+                            <div key={`${item.point}-${index}`} className="rounded-lg border border-stone-100 bg-white p-2">
+                              <div className="flex items-start gap-1.5">
+                                <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[8px] text-white" style={{ background: accent }}>
+                                  {index + 1}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[10px] leading-relaxed text-stone-700">{item.point}</p>
+                                  {item.evidence_needed && (
+                                    <p className="mt-0.5 text-[9px] leading-relaxed text-amber-700">待补证据：{item.evidence_needed}</p>
+                                  )}
+                                  {item.citation_position && (
+                                    <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500">引用位置：{item.citation_position}</p>
+                                  )}
+                                  {item.suggested_search && (
+                                    <button
+                                      type="button"
+                                      onClick={() => searchLiterature(item.suggested_search)}
+                                      className="mt-1 inline-flex items-center gap-0.5 text-[8px] hover:underline"
+                                      style={{ color: accent }}
+                                    >
+                                      <Search className="h-2.5 w-2.5" /> {item.suggested_search}
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           ))}
                         </div>
                       </div>
-                    )}
-
-                    {selectedDetail?.transition_note && (
-                      <div className="mt-3 rounded-xl border border-stone-100 bg-[#FAF9F7] p-2.5">
-                        <SectionTitle icon={ChevronRight}>衔接建议</SectionTitle>
-                        <p className="text-[10px] leading-relaxed text-stone-600">{selectedDetail.transition_note}</p>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-stone-200 bg-white p-4 text-center">
-                <p className="text-[11px] text-stone-500">点击左侧任意句子，查看可引文献、改写与衔接建议。</p>
-              </div>
-            )}
-
-            {analysis?.next_section && (
-              <div className="rounded-2xl border border-stone-200 bg-white p-4">
-                <SectionTitle icon={Sparkles}>下一节过渡框架</SectionTitle>
-                <p className="text-[12px] font-medium text-stone-800">{analysis.next_section.heading || "下一节"}</p>
-                <div className="mt-2 space-y-2">
-                  {analysis.next_section.outline?.map((item, idx) => (
-                    <div key={idx} className="rounded-xl border border-stone-100 bg-[#FAF9F7] p-2.5">
-                      <div className="flex items-start gap-2">
-                        <span
-                          className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[8px] text-white"
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={generateFramework}
+                          disabled={busy || generating === "framework"}
+                          className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-600 disabled:opacity-50"
+                        >
+                          {generating === "framework" ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <ChevronRight className="h-2.5 w-2.5" />}
+                          重新生成框架
+                        </button>
+                        <button
+                          type="button"
+                          onClick={generateContinuation}
+                          disabled={busy || generating === "continue"}
+                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-medium text-white disabled:opacity-50"
                           style={{ background: accent }}
                         >
-                          {idx + 1}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[11px] leading-relaxed text-stone-700">{item.point}</p>
-                          {item.evidence_needed && (
-                            <p className="mt-1 text-[10px] text-amber-700">待补证据：{item.evidence_needed}</p>
-                          )}
-                          {item.citation_position && (
-                            <p className="mt-0.5 text-[10px] text-stone-500">引用位置：{item.citation_position}</p>
-                          )}
-                          {item.suggested_search && (
+                          {generating === "continue" ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Wand2 className="h-2.5 w-2.5" />}
+                          按框架续写一段
+                        </button>
+                      </div>
+                      {continuation && (
+                        <div className="rounded-xl border border-[#c9d5ef] bg-[#EEF2FF] p-2.5">
+                          <div className="text-[8px] font-medium tracking-widest text-[#384877]">续写草稿 · 未插入</div>
+                          <p className="mt-1 whitespace-pre-wrap text-[10px] leading-relaxed text-stone-700">{continuation}</p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
                             <button
                               type="button"
-                              onClick={() => searchLiterature(item.suggested_search)}
-                              className="mt-1 inline-flex items-center gap-0.5 text-[9px] hover:underline"
-                              style={{ color: accent }}
+                              onClick={insertContinuation}
+                              className="rounded-full bg-white px-2 py-0.5 text-[9px] font-medium text-[#384877]"
                             >
-                              <Search className="h-2.5 w-2.5" /> {item.suggested_search}
+                              插入到文末
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => setAnalysis((prev) => prev ? { ...prev, continuation: "" } : prev)}
+                              className="rounded-full px-2 py-0.5 text-[9px] text-stone-500"
+                            >
+                              丢弃
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
-                  ))}
+                  ) : (
+                    <div className="rounded-xl bg-[#FAF9F7] px-3 py-4 text-center">
+                      <p className="text-[10px] leading-relaxed text-stone-500">
+                        还没有下一节框架。先做逐句分析，或点上方「下一节框架」，我会基于已写段落给出过渡结构、待补证据与引用位置。
+                      </p>
+                      <button
+                        type="button"
+                        onClick={generateFramework}
+                        disabled={busy || generating === "framework"}
+                        className="mt-2 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-medium text-white disabled:opacity-50"
+                        style={{ background: accent }}
+                      >
+                        {generating === "framework" ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <ChevronRight className="h-2.5 w-2.5" />}
+                        生成下一节框架
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-
-            {allLiterature.length > 0 && (
-              <div className="rounded-2xl border border-stone-200 bg-white p-4">
-                <SectionTitle icon={BookOpen}>文献卡片</SectionTitle>
-                <div className="max-h-[min(360px,40dvh)] space-y-2 overflow-y-auto pr-1">
-                  {allLiterature.map((ref, idx) => (
-                    <RefCard key={`${ref.title}-${idx}`} ref={ref} accent={accent} />
-                  ))}
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
+          </section>
+        </>
+      ) : (
+        <section className="rounded-2xl border border-dashed border-stone-200 bg-white px-4 py-10 text-center">
+          <BookOpen className="mx-auto h-6 w-6" style={{ color: accent }} />
+          <p className="mt-2 text-[12px] font-medium text-stone-700">
+            {materials.length > 0 ? "选择一份论文资料开始" : "上传一篇论文，或直接把正文粘贴进工作稿"}
+          </p>
+          <p className="mt-1 text-[10px] leading-relaxed text-stone-400">
+            上传后左侧显示全文，可直接编辑、续写；右侧逐句标出哪句有依据、哪句待补，并给出可引文献与学术改写。扫描件读不出文字时，也可以直接粘贴正文。
+          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-medium text-white"
+              style={{ background: accent }}
+            >
+              <Upload className="h-3 w-3" /> 上传论文
+            </button>
+            <button
+              type="button"
+              onClick={() => setPasteOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-[11px] text-stone-600"
+            >
+              <PenLine className="h-3 w-3" /> 粘贴正文
+            </button>
+          </div>
+          {materials.length > 0 && (
+            <p className="mt-2 text-[9px] text-stone-400">也可以在上方资料条里选择一份已上传的论文。</p>
+          )}
         </section>
       )}
 
-      {paperId && !paperText && textLoading && (
-        <div className="flex items-center justify-center gap-1.5 rounded-2xl border border-stone-200 bg-white p-6 text-[11px] text-stone-400">
-          <Loader2 className="h-4 w-4 animate-spin" /> 正在读取论文文本…
+      {pasteOpen && (
+        <div
+          className="fixed inset-0 z-[95] flex items-end justify-center bg-stone-900/50 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!uploading) setPasteOpen(false);
+          }}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:rounded-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-stone-200 px-4 py-3">
+              <div>
+                <h3 className="text-[14px] font-semibold text-stone-900">粘贴论文正文</h3>
+                <p className="mt-0.5 text-[10px] leading-relaxed text-stone-400">
+                  扫描件读不出文字时，把正文粘贴进来也能逐句分析；最多 20 万字。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasteOpen(false)}
+                disabled={uploading}
+                aria-label="关闭粘贴正文"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-stone-100 hover:text-stone-700 disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+              <input
+                value={pasteName}
+                onChange={(event) => setPasteName(event.target.value.slice(0, 120))}
+                placeholder="论文标题（可选，方便在资料条里认出）"
+                className="w-full rounded-xl border border-stone-200 px-3 py-2 text-[12px] text-stone-700 placeholder:text-stone-300 focus:border-stone-300 focus:outline-none"
+              />
+              <textarea
+                value={pasteText}
+                onChange={(event) => setPasteText(event.target.value.slice(0, MAX_DRAFT_CHARS))}
+                placeholder="把论文正文粘贴到这里，段落之间空一行即可…"
+                className="min-h-[240px] w-full resize-y rounded-xl border border-stone-200 px-3 py-2.5 text-[12px] leading-[1.9] text-stone-700 placeholder:text-stone-300 focus:border-stone-300 focus:outline-none"
+              />
+              <p className="text-right text-[9px] text-stone-400">{pasteText.replace(/\s/g, "").length} 字</p>
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-stone-200 px-4 py-3">
+              <p className="text-[9px] leading-relaxed text-stone-400">原文会单独保留，编辑和续写不会覆盖它。</p>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPasteOpen(false)}
+                  disabled={uploading}
+                  className="rounded-full px-3 py-1.5 text-[10px] text-stone-500 disabled:opacity-40"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={createTextMaterial}
+                  disabled={uploading || pasteText.trim().length < 20 || materials.length >= MAX_MATERIALS}
+                  className="inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[10px] font-medium text-white disabled:opacity-50"
+                  style={{ background: accent }}
+                >
+                  {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <PenLine className="h-3 w-3" />}
+                  {uploading ? "保存中…" : "开始分析"}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

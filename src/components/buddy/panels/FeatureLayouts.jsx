@@ -1,6 +1,10 @@
-import React, { useState } from "react";
-import { Check, Clock3, ExternalLink, Scale, BookOpen, GraduationCap, Lightbulb, FileText } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Check, Clock3, Copy, ExternalLink, FileSearch, FileText, GraduationCap, Lightbulb,
+  Loader2, Scale, BookOpen, X,
+} from "lucide-react";
 import { isTraceableSourceUrl } from "@/lib/buddyLayouts";
+import { httpRequest } from "@/api/httpClient";
 
 const domainOf = (url) => {
   try {
@@ -43,21 +47,315 @@ function SourceLink({ url, title, accent }) {
   );
 }
 
+const STATUTE_KINDS = new Set(["法条", "司法解释", "条例"]);
+const CASE_KINDS = new Set(["案例", "同类案例", "指导案例", "裁判文书", "判例"]);
+
+const CASE_FIELD_LABELS = ["案号", "法院", "裁判日期", "案由", "基本案情", "争议焦点", "裁判理由", "裁判结果", "裁判要旨", "适用法条", "条文原文"];
+
+function hasCaseDetail(card) {
+  if (!card) return false;
+  if (STATUTE_KINDS.has(card.kind) || CASE_KINDS.has(card.kind)) return true;
+  if (Array.isArray(card.sections) && card.sections.some((s) => s?.label && s?.value)) return true;
+  // 旧结果没有标准 kind/sections，但标题或副标题能看出是案例/条文时也允许查看完整信息。
+  return /案号|法院|裁判|案例|判例|条文|法条/.test(`${card.kind || ""} ${card.title || ""} ${card.subtitle || ""} ${card.detail || ""}`);
+}
+
+/** 旧结果常把案号、法院、裁判理由挤在一段 detail 里；按字段名拆开，用户不用自己找。 */
+function splitDetailSections(detail) {
+  const text = String(detail || "");
+  if (!text) return [];
+  const hits = [];
+  for (const label of CASE_FIELD_LABELS) {
+    const re = new RegExp(`${label}\\s*[：:]`, "g");
+    let match;
+    while ((match = re.exec(text)) !== null) {
+      hits.push({ label, index: match.index, contentStart: match.index + match[0].length });
+    }
+  }
+  hits.sort((a, b) => a.index - b.index);
+  if (hits.length < 2) return [];
+  return hits
+    .map((hit, index) => {
+      const end = index + 1 < hits.length ? hits[index + 1].index : text.length;
+      return {
+        label: hit.label,
+        value: text.slice(hit.contentStart, end).replace(/^[；;，,\s]+/, "").trim(),
+      };
+    })
+    .filter((section) => section.value);
+}
+
+function caseSections(card) {
+  const sections = Array.isArray(card?.sections) ? card.sections.filter((s) => s?.label && s?.value) : [];
+  if (sections.length > 0) {
+    // sections 之外，detail 里常还有补充事实/理由；一并放进来，避免「全部信息」漏内容。
+    if (card?.detail && !sections.some((s) => String(s.value).includes(String(card.detail).slice(0, 40)))) {
+      return [...sections, { label: "补充说明", value: card.detail }];
+    }
+    return sections;
+  }
+  const parsed = splitDetailSections(card?.detail);
+  if (parsed.length >= 2) {
+    // detail 里已经带了字段名，就按字段展示，比整段文字更好核对。
+    if (card?.body && !parsed.some((s) => s.value.includes(card.body))) {
+      return [{ label: "裁判要旨 / 核心结论", value: card.body }, ...parsed];
+    }
+    return parsed;
+  }
+  // 兼容旧结果：没有结构化 sections 时，至少把 summary/detail 摆出来。
+  const fallback = [];
+  if (card?.subtitle) fallback.push({ label: "基本信息", value: card.subtitle });
+  if (card?.body) fallback.push({ label: "裁判要旨 / 核心结论", value: card.body });
+  if (card?.detail) fallback.push({ label: "完整内容", value: card.detail });
+  return fallback;
+}
+
+/**
+ * 案例/法条「全部信息」：
+ * - 先把结果里的结构化字段逐条摊开（案号、法院、裁判日期、事实、理由、结果、适用法条）；
+ * - 来源站点禁止 iframe 时，可以点「读取原文全文」由服务端抽取正文，直接在应用里核对；
+ * - 信息不全时给出一次点击就能补全的入口，不让用户自己再检索。
+ */
+function CaseDetailDialog({ card, accent, buddyId, featureId, artifact, onFollowup, onPreview, onClose }) {
+  const [fullText, setFullText] = useState("");
+  const [sourceTitle, setSourceTitle] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const bodyRef = useRef(null);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    setFullText("");
+    setSourceTitle("");
+    setError("");
+    setCopied(false);
+  }, [card?.title]);
+
+  const sections = caseSections(card);
+  const hasSource = Boolean(card?.source_url && isTraceableSourceUrl(card.source_url));
+  const canFetchFullText = hasSource && buddyId && featureId;
+
+  const loadFullText = async () => {
+    if (!canFetchFullText || loading) return;
+    setLoading(true);
+    setError("");
+    try {
+      const data = await httpRequest(
+        `/api/buddies/${buddyId}/features/${featureId}/source-text?url=${encodeURIComponent(card.source_url)}`
+      );
+      setFullText(String(data?.source?.text || ""));
+      setSourceTitle(String(data?.source?.title || ""));
+      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: 0 }));
+    } catch (err) {
+      setError(err?.data?.message || err?.message || "读取原文失败，可以点「在浏览器打开」直接查看");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const copyAll = async () => {
+    const text = [
+      card?.title,
+      card?.subtitle,
+      ...sections.map((section) => `${section.label}：${section.value}`),
+      fullText ? `\n原文全文：\n${fullText}` : "",
+      card?.source_url ? `\n来源：${card.source_url}` : "",
+    ].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError("浏览器不允许复制，请手动选择文字");
+    }
+  };
+
+  const completeInfo = () => {
+    const known = sections.map((section) => `${section.label}：${section.value}`).join("；");
+    onFollowup?.(
+      `请补全${card?.kind || "案例"}「${card?.title || ""}」的全部信息：案号、法院、裁判日期、案由、基本案情、争议焦点、裁判理由、裁判结果、适用法条，并给出能直接打开原文的详情页。已知信息：${(known || card?.detail || "暂无").slice(0, 500)}`,
+      artifact
+    );
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[96] flex items-end justify-center bg-stone-900/50 p-0 sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:rounded-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-stone-200 px-4 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className="rounded-full px-2 py-0.5 text-[9px] font-medium text-white"
+                style={{ background: accent }}
+              >
+                {card?.kind || "案例"}
+              </span>
+              {card?.status && (
+                <span className={`rounded-full border px-1.5 py-0.5 text-[9px] ${statusClass(card.status)}`}>
+                  {card.status}
+                </span>
+              )}
+            </div>
+            <h3 className="mt-1.5 text-[15px] font-semibold leading-snug text-stone-900">{card?.title}</h3>
+            {card?.subtitle && <p className="mt-0.5 text-[11px] leading-relaxed text-stone-500">{card.subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭全部信息"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div ref={bodyRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-[10px] text-stone-400">
+              {card?.source && <span>来源：{card.source}</span>}
+              {hasSource && <span className="truncate">{domainOf(card.source_url)}</span>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {hasSource && (
+                <button
+                  type="button"
+                  onClick={() => onPreview?.(card.source_url, card?.title || "原文")}
+                  className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[10px] text-stone-600 hover:border-stone-300"
+                >
+                  <ExternalLink className="h-3 w-3" /> 原文小窗
+                </button>
+              )}
+              {canFetchFullText && (
+                <button
+                  type="button"
+                  onClick={loadFullText}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium text-white disabled:opacity-50"
+                  style={{ background: accent }}
+                >
+                  {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileSearch className="h-3 w-3" />}
+                  {loading ? "正在读取…" : fullText ? "重新读取全文" : "读取原文全文"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={copyAll}
+                className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[10px] text-stone-500 hover:border-stone-300"
+              >
+                <Copy className="h-3 w-3" /> {copied ? "已复制" : "复制"}
+              </button>
+            </div>
+          </div>
+
+          {sections.length > 0 ? (
+            <div className="space-y-1.5">
+              {sections.map((section, index) => (
+                <div key={`${section.label}-${index}`} className="rounded-xl border border-stone-100 bg-[#FAF9F7] px-3 py-2">
+                  <div className="text-[9px] font-medium tracking-wide text-stone-400">{section.label}</div>
+                  <p className="mt-0.5 whitespace-pre-wrap text-[11px] leading-relaxed text-stone-700">{section.value}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-stone-200 bg-[#FAF9F7] px-3 py-4 text-center">
+              <p className="text-[11px] leading-relaxed text-stone-500">
+                这次只检索到摘要，案号、法院、裁判理由等完整信息还没拿到。可以点下方「补全全部信息」，让搭子再检索一次。
+              </p>
+            </div>
+          )}
+
+          {error && (
+            <p className="rounded-xl bg-rose-50 px-3 py-2 text-[10px] leading-relaxed text-rose-600">{error}</p>
+          )}
+
+          {fullText && (
+            <div className="rounded-xl border border-stone-200 bg-white">
+              <div className="flex items-center justify-between gap-2 border-b border-stone-100 px-3 py-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-medium text-stone-700">原文全文 · 应用内阅读</div>
+                  <div className="mt-0.5 truncate text-[9px] text-stone-400">
+                    {sourceTitle || card?.source || domainOf(card.source_url)} · 约 {fullText.length} 字
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(fullText).then(() => setCopied(true)).catch(() => {});
+                  }}
+                  className="shrink-0 text-[9px] text-stone-400 hover:text-stone-600"
+                >
+                  复制全文
+                </button>
+              </div>
+              <div className="max-h-[42vh] overflow-y-auto px-3 py-2.5">
+                <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-stone-700">{fullText}</p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 px-4 py-3">
+          <p className="text-[9px] leading-relaxed text-stone-400">
+            法条与案例仅做资料整理，不替代执业律师意见；以来源原文为准。
+          </p>
+          <div className="flex items-center gap-2">
+            {onFollowup && (
+              <button
+                type="button"
+                onClick={completeInfo}
+                className="rounded-full border px-3 py-1.5 text-[10px] font-medium"
+                style={{ borderColor: `${accent}55`, color: accent }}
+              >
+                补全全部信息
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full bg-stone-100 px-3 py-1.5 text-[10px] text-stone-600 hover:bg-stone-200"
+            >
+              关闭
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * 法条与案例专用布局：
  * 把条文、效力状态、关联案例和来源按「可核对」的方式排开，
  * 让用户一眼看到「这条现在还有效吗」「有没有同类判例」「原文在哪」。
  */
-export function LawLayout({ artifact, tint, onFollowup, onPreview }) {
+export function LawLayout({ artifact, tint, onFollowup, onPreview, buddyId, featureId }) {
   const accent = tint?.[2] || "#384877";
   const cards = Array.isArray(artifact?.cards) ? artifact.cards : [];
-  const statutes = cards.filter((card) => ["法条", "司法解释"].includes(card.kind));
-  const cases = cards.filter((card) => ["案例", "同类案例"].includes(card.kind));
-  const others = cards.filter((card) => !["法条", "司法解释", "案例", "同类案例"].includes(card.kind));
+  const statutes = cards.filter((card) => STATUTE_KINDS.has(card.kind));
+  const cases = cards.filter((card) => CASE_KINDS.has(card.kind));
+  const others = cards.filter((card) => !STATUTE_KINDS.has(card.kind) && !CASE_KINDS.has(card.kind));
   const steps = Array.isArray(artifact?.steps) ? artifact.steps : [];
   const tips = Array.isArray(artifact?.tips) ? artifact.tips : [];
   const actions = Array.isArray(artifact?.actions) ? artifact.actions : [];
   const [expandedRows, setExpandedRows] = useState(new Set());
+  const [detailCard, setDetailCard] = useState(null);
 
   const toggleRow = (key) => {
     setExpandedRows((current) => {
@@ -93,26 +391,49 @@ export function LawLayout({ artifact, tint, onFollowup, onPreview }) {
             {card.subtitle && <p className="mt-0.5 text-[9px] text-stone-500">{card.subtitle}</p>}
             {card.body && <p className="mt-1 line-clamp-2 text-[10px] leading-relaxed text-stone-600">{card.body}</p>}
           </div>
-          <div className="flex max-w-[40%] shrink-0 flex-col items-end gap-1">
+          <div className="flex max-w-[42%] shrink-0 flex-col items-end gap-1">
             {card.source && <span className="max-w-full truncate text-[8px] text-stone-400">{card.source}</span>}
             {isTraceableSourceUrl(card.source_url) && (
               <SourceLink url={card.source_url} title="查看原文" accent={accent} />
             )}
-            {card.detail && (
-              <button
-                type="button"
-                onClick={() => toggleRow(key)}
-                className="text-[9px] font-medium"
-                style={{ color: accent }}
-              >
-                {expanded ? "收起" : "展开全文"}
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {hasCaseDetail(card) && (
+                <button
+                  type="button"
+                  onClick={() => setDetailCard(card)}
+                  className="inline-flex items-center gap-0.5 whitespace-nowrap text-[9px] font-medium"
+                  style={{ color: accent }}
+                >
+                  <FileSearch className="h-2.5 w-2.5" /> 全部信息
+                </button>
+              )}
+              {card.detail && (
+                <button
+                  type="button"
+                  onClick={() => toggleRow(key)}
+                  className="whitespace-nowrap text-[9px] font-medium text-stone-400 hover:text-stone-600"
+                >
+                  {expanded ? "收起" : "展开全文"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
-        {expanded && card.detail && (
+        {expanded && (card.detail || (Array.isArray(card.sections) && card.sections.length > 0)) && (
           <div className="border-t border-stone-100 bg-[#FAF9F7] px-3 py-2.5">
-            <p className="whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">{card.detail}</p>
+            {Array.isArray(card.sections) && card.sections.length > 0 && (
+              <div className="mb-2 space-y-1">
+                {card.sections.map((section, sectionIndex) => (
+                  <div key={`${section.label}-${sectionIndex}`} className="flex gap-2 text-[10px] leading-relaxed">
+                    <span className="w-14 shrink-0 text-stone-400">{section.label}</span>
+                    <span className="min-w-0 flex-1 whitespace-pre-wrap text-stone-600">{section.value}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {card.detail && (
+              <p className="whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">{card.detail}</p>
+            )}
             {isTraceableSourceUrl(card.source_url) && (
               <div className="mt-2">
                 <SourceLink url={card.source_url} title={`在官网核对：${card.source || "原文"}`} accent={accent} />
@@ -186,6 +507,19 @@ export function LawLayout({ artifact, tint, onFollowup, onPreview }) {
             </button>
           ))}
         </div>
+      )}
+
+      {detailCard && (
+        <CaseDetailDialog
+          card={detailCard}
+          accent={accent}
+          buddyId={buddyId}
+          featureId={featureId}
+          artifact={artifact}
+          onFollowup={onFollowup}
+          onPreview={onPreview}
+          onClose={() => setDetailCard(null)}
+        />
       )}
     </div>
   );

@@ -23,7 +23,7 @@ function statusClass(status) {
  * 用图文头图 + 横向方案卡 + 可勾选操作步骤 + 来源卡片来呈现，
  * 避免把可执行的内容铺成一大段纯文字。
  */
-export default function FeatureArtifact({ artifact, tint, featureMode = "guide", onFollowup, onSpeak, onStepToggle }) {
+export default function FeatureArtifact({ artifact, tint, featureMode = "guide", onFollowup, onSpeak, onStepToggle, buddyId, featureId }) {
   const [doneSteps, setDoneSteps] = useState(() => new Set());
   const [expandedCard, setExpandedCard] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -241,7 +241,14 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
         {useSpecializedLayout ? (
           <>
             {layout === LAYOUTS.law && (
-              <LawLayout artifact={artifact} tint={tint} onFollowup={onFollowup} onPreview={openPreview} />
+              <LawLayout
+                artifact={artifact}
+                tint={tint}
+                onFollowup={onFollowup}
+                onPreview={openPreview}
+                buddyId={buddyId}
+                featureId={featureId}
+              />
             )}
             {layout === LAYOUTS.paper && (
               <PaperLayout artifact={artifact} tint={tint} />

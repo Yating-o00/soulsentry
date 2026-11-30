@@ -31,6 +31,37 @@ test("原文句优先选与选中内容最相关的一句", () => {
   assert.equal(quote, "Numerical compensation corrects lateral and axial motion during rotation.");
 });
 
+test("Crossref 429 后会重试一次而不是直接丢失链接", async () => {
+  clearPaperMetadataCache();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) return new Response("rate limited", { status: 429 });
+    return new Response(JSON.stringify({
+      message: {
+        items: [{
+          DOI: "10.1000/retry",
+          title: ["Retryable Crossref Paper"],
+          abstract: "<jats:p>Retry enrichment returns the exact source sentence.</jats:p>",
+          "container-title": ["Test Journal"],
+          issued: { "date-parts": [[2024]] },
+        }],
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = { sentence_detail: { refs: [{ title: "Retryable Crossref Paper" }] }, literature: [] };
+    await enrichPaperResult(result, { query: "retry enrichment" });
+    const ref = result.sentence_detail.refs[0];
+    assert.ok(calls >= 2);
+    assert.equal(ref.url, "https://doi.org/10.1000/retry");
+    assert.match(ref.quote, /exact source sentence/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("引用缺少链接和原文句时会用 Crossref 元数据补全", async () => {
   clearPaperMetadataCache();
   const originalFetch = globalThis.fetch;

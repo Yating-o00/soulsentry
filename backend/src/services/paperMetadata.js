@@ -5,8 +5,10 @@
 // 不抓取论文全文、不绕过付费墙；摘要里没有可直接引用的句子时保持空，交给前端提示核对。
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const CROSSREF_TIMEOUT_MS = 7000;
+const CROSSREF_TIMEOUT_MS = 6000;
+const CROSSREF_CONCURRENCY = 2;
 const cache = new Map();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function decodeEntities(value) {
   const named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -120,14 +122,20 @@ async function lookupCrossref(ref) {
   url.searchParams.set("rows", "3");
   url.searchParams.set("select", "DOI,title,author,issued,container-title,abstract,URL,publisher");
   try {
-    const response = await fetch(url, {
-      signal: AbortSignal.timeout(CROSSREF_TIMEOUT_MS),
-      headers: {
-        "user-agent": "SoulSentry/1.0 (paper reference enrichment)",
-        accept: "application/json",
-      },
-    });
-    if (!response.ok) throw new Error(`CROSSREF_HTTP_${response.status}`);
+    let response = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      response = await fetch(url, {
+        signal: AbortSignal.timeout(CROSSREF_TIMEOUT_MS),
+        headers: {
+          "user-agent": "SoulSentry/1.0 (paper reference enrichment)",
+          accept: "application/json",
+        },
+      });
+      if (response.status !== 429) break;
+      // Crossref 匿名查询会限流；等一小会儿再试一次，避免同一条引用直接丢失链接。
+      if (attempt === 0) await sleep(1200);
+    }
+    if (!response?.ok) throw new Error(`CROSSREF_HTTP_${response?.status || "UNKNOWN"}`);
     const data = await response.json();
     const items = Array.isArray(data?.message?.items) ? data.message.items : [];
     let best = null;
@@ -164,9 +172,26 @@ async function lookupCrossref(ref) {
     return value;
   } catch (error) {
     console.warn("[paperMetadata] Crossref 查询失败:", error?.message || error);
-    cache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, value: null });
+    // 限流/网络失败不缓存，下次请求还能补；只有明确查无此文献才缓存空结果。
+    if (!/429|CROSSREF_HTTP|timeout|abort/i.test(String(error?.message || ""))) {
+      cache.set(cacheKey, { expiresAt: Date.now() + 10 * 60 * 1000, value: null });
+    }
     return null;
   }
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const queue = [...items];
+  const runners = Array.from(
+    { length: Math.min(Math.max(1, concurrency), queue.length) },
+    async () => {
+      while (queue.length > 0) {
+        const item = queue.shift();
+        await worker(item);
+      }
+    }
+  );
+  await Promise.all(runners);
 }
 
 function collectRefs(result) {
@@ -195,7 +220,7 @@ export async function enrichPaperResult(result, { query = "", limit = 4 } = {}) 
     if (unique.length >= Math.max(0, Number(limit) || 0)) break;
   }
   if (unique.length === 0) return result;
-  await Promise.allSettled(unique.map(async (ref) => {
+  await runWithConcurrency(unique, CROSSREF_CONCURRENCY, async (ref) => {
     const meta = await lookupCrossref(ref);
     if (!meta) return;
     if (!ref.url && meta.url) ref.url = meta.url;
@@ -206,7 +231,7 @@ export async function enrichPaperResult(result, { query = "", limit = 4 } = {}) 
     if (!ref.source && meta.source) ref.source = meta.source;
     if (!ref.year && meta.year) ref.year = meta.year;
     if (!ref.authors && meta.authors) ref.authors = meta.authors;
-  }));
+  });
   return result;
 }
 

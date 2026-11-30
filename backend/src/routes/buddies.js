@@ -2186,7 +2186,8 @@ buddiesRouter.get("/:id/features/:featureId/paper-draft", async (req, res) => {
   }
   const draft = await prisma.buddyMaterial.findFirst({
     where: { userId: req.user.id, buddyId: scope, name: paperDraftName(materialId) },
-    select: { text: true, createdAt: true, updatedAt: true },
+    // BuddyMaterial 只有 createdAt，没有 updatedAt；工作稿保存时会把 createdAt 刷新成最后保存时间。
+    select: { text: true, createdAt: true },
   });
   return res.json({
     draft: draft
@@ -2194,7 +2195,7 @@ buddiesRouter.get("/:id/features/:featureId/paper-draft", async (req, res) => {
           material_id: materialId,
           text: String(draft.text || ""),
           chars: String(draft.text || "").length,
-          updated_at: draft.updatedAt,
+          updated_at: draft.createdAt,
         }
       : null,
   });
@@ -2221,8 +2222,9 @@ buddiesRouter.put("/:id/features/:featureId/paper-draft", async (req, res) => {
   const row = existing
     ? await prisma.buddyMaterial.update({
         where: { id: existing.id },
-        data: { text },
-        select: { updatedAt: true, createdAt: true },
+        // 用 createdAt 充当工作稿最后保存时间，避免为草稿新增数据库字段。
+        data: { text, createdAt: new Date() },
+        select: { createdAt: true },
       })
     : await prisma.buddyMaterial.create({
         data: {
@@ -2233,13 +2235,13 @@ buddiesRouter.put("/:id/features/:featureId/paper-draft", async (req, res) => {
           fileType: PAPER_DRAFT_FILE_TYPE,
           text,
         },
-        select: { updatedAt: true, createdAt: true },
+        select: { createdAt: true },
       });
   return res.json({
     draft: {
       material_id: parsed.data.material_id,
       chars: text.length,
-      updated_at: row.updatedAt,
+      updated_at: row.createdAt,
       created_at: row.createdAt,
     },
   });
@@ -2933,8 +2935,8 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
       const feature = buddyMeta.feature || {};
       const action = String(payload.action || "analyze").trim(); // analyze | search | sentence | framework | continue
       const paperText = String(payload.paper_text || "").trim().slice(0, 6500);
-      const selectedSentence = String(payload.sentence || "").trim().slice(0, 400);
-      const sentenceContext = String(payload.sentence_context || "").trim().slice(0, 1200);
+      const selectedSentence = String(payload.sentence || "").trim().slice(0, 1000);
+      const sentenceContext = String(payload.sentence_context || "").trim().slice(0, 2200);
       const searchQuery = String(payload.query || "").trim().slice(0, 200);
       const history = Array.isArray(payload.history)
         ? payload.history
@@ -2983,7 +2985,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
       return {
         systemPrompt: `${base}你是学术论文修改与文献检索助手，当前功能为「${feature.label || "修改论文"}」。任务：帮助用户在左侧论文与右侧文献之间建立逐句对应；识别哪些句子已有文献支持、哪些待补充；为卡住的句子提供 2-3 种学术改写并说明适合的期刊语气；根据已写段落生成下一节过渡框架，标出待补证据与引用位置。必须严格基于用户论文文本和系统提供的检索来源，不编造文献、作者、年份、结论或链接。`,
         prompt: `操作类型：${action}
-${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句编号（paragraph_index-sentence_index；sentence_flags 只能使用这些编号，必须逐句覆盖本次给出的句子，不要自行重新数句）：\n${numberedPaper}\n${truncatedPaper ? `（本次共编号 ${numberedSentences}/${totalSentences} 句，超出部分未纳入本轮分析）\n` : ""}` : `${paperText ? `论文文本（节选，模型需自行按「。！？」分句并编号）：\n${paperText}\n` : ""}`}${selectedSentence ? `用户选中的句子：\n${selectedSentence}\n` : ""}${sentenceContext ? `该句上下文：\n${sentenceContext}\n` : ""}${searchQuery ? `用户检索关键词：${searchQuery}\n` : ""}${literatureContext ? `已有文献卡片（可引用，refs 优先从这里选）：\n${literatureContext}\n` : ""}${buddyMeta.webContext ? `\n联网检索到的公开资料与可直达原文的链接：\n${buddyMeta.webContext}\n` : ""}
+${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句编号（paragraph_index-sentence_index；sentence_flags 只能使用这些编号，必须逐句覆盖本次给出的句子，不要自行重新数句）：\n${numberedPaper}\n${truncatedPaper ? `（本次共编号 ${numberedSentences}/${totalSentences} 句，超出部分未纳入本轮分析）\n` : ""}` : `${paperText ? `论文文本（节选，模型需自行按「。！？」分句并编号）：\n${paperText}\n` : ""}`}${selectedSentence ? `用户选中的句子/段落/选区：\n${selectedSentence}\n` : ""}${sentenceContext ? `选区上下文：\n${sentenceContext}\n` : ""}${searchQuery ? `用户检索关键词：${searchQuery}\n` : ""}${literatureContext ? `已有文献卡片（可引用，refs 优先从这里选）：\n${literatureContext}\n` : ""}${buddyMeta.webContext ? `\n联网检索到的公开资料与可直达原文的链接：\n${buddyMeta.webContext}\n` : ""}
 请输出严格 JSON（不要 Markdown 代码块），结构如下：
 {
   "reply": "给用户的一句话反馈（60字内）",
@@ -3013,7 +3015,7 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
 要求：
 1. analyze 操作：sentence_status 必须用逐句编号覆盖本次给出的每一句（s=有依据 / n=待补证据 / x=待重写）；sentence_flags 只放需要说明、文献或改写的句子——有直接文献支撑的 supported 句子附 1 条 refs；needs_support 写 note；stuck 必须给 2-3 版 rewrites（保留原意，说明语气与适合期刊）。同一句在 sentence_flags 出现时以 flags 为准。literature 返回 3-8 条可引文献；next_section 基于已写段落生成过渡框架，写清待补证据和引用位置。句子很多时先保证 sentence_status 完整，再补充 flags，输出必须是完整闭合的 JSON。
 2. search 操作：根据关键词补充 literature，sentence_status、sentence_flags 和 next_section 可为空。
-3. sentence 操作：只针对选中句子，返回 sentence_detail（可引文献 1-3 条、改写 2-3 版、衔接建议）；refs 优先从已有文献和检索结果中选，不要编造链接。
+3. sentence 操作：只针对用户选中的句子/段落/选区，返回 sentence_detail（可引文献 1-3 条、改写 2-3 版、衔接建议）；选的是段落时重点给可引文献与证据缺口，选的是句子时再给改写；refs 优先从已有文献和检索结果中选，不要编造链接。
 4. framework 操作：只返回 next_section，基于当前论文已写内容给下一节过渡框架，outline 3-6 条，每条写明待补证据与引用位置。
 5. continue 操作：基于最后几段写下一段正文，延续原有论证脉络；不编造文献或数据，需要引用处写 [待补引用]。
 6. 所有 url 必须是能直接打开正文的链接；没有则填 null。
@@ -3365,8 +3367,13 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       return res.status(404).json({ error: "FEATURE_NOT_FOUND", message: "这个功能入口不存在，先在页面模块里添加" });
     }
   }
+  // 论文功能没有 message：选区检索要把选中的句子/段落当成检索主题，
+  // 否则联网检索只会拿功能说明去搜，右侧自然找不到与选区对应的文献。
+  const paperSelectionQuery = parsed.data.mode === "paper"
+    ? String(payload.sentence || payload.query || "").slice(0, 800)
+    : "";
   const lastUserText = isFeatureLike
-    ? String(payload.message || "").slice(0, 2000)
+    ? String(payload.message || paperSelectionQuery).slice(0, 2000)
     : Array.isArray(payload.messages)
       ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
       : "";
@@ -3400,6 +3407,9 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         const query = [
           customBuddy?.name,
           feature.label,
+          // 论文选区检索：把选中的句子/段落放在最前面，而不是只搜功能名称。
+          String(payload.sentence || "").slice(0, 300),
+          String(payload.query || "").slice(0, 120),
           String(feature.instructions || "").slice(0, 140),
           String(payload.message || "").slice(0, 180),
           historyHint,

@@ -332,7 +332,9 @@ export async function extractFileText(fileUrl, fileName, options = {}) {
     const filePath = resolveUploadPath(fileUrl);
     if (!filePath || !fs.existsSync(filePath)) return null;
 
-    const ext = path.extname(fileName || filePath).toLowerCase();
+    // 上传落盘时保留了原始扩展名；优先用磁盘名判断类型，
+    // 避免调用方传入的展示名被截断后丢掉 .docx/.pdf 后缀。
+    const ext = path.extname(filePath).toLowerCase() || path.extname(fileName || "").toLowerCase();
     const maxChars = Math.max(200, Number(options.maxChars) || DEFAULT_MAX_ATTACHMENT_CHARS);
     const preserveLines = Boolean(options.preserveLines);
     const stat = fs.statSync(filePath);
@@ -426,6 +428,14 @@ export async function extractImageText(fileUrl, fileName, { maxChars = DEFAULT_M
   }
 }
 
+/** 展示名最多 120 字，但必须保留扩展名：长论文文件名不能因为截断变成「不支持的类型」。 */
+function truncateDisplayName(value, max = 120) {
+  const raw = String(value || "附件").trim() || "附件";
+  if (raw.length <= max) return raw;
+  const ext = path.extname(raw).slice(0, 12);
+  return `${raw.slice(0, Math.max(1, max - ext.length))}${ext}`;
+}
+
 /**
  * 统一入口：按附件类型分发到文件/图片提取。
  * @param {object} att { url, name, type, size }
@@ -434,7 +444,7 @@ export async function extractImageText(fileUrl, fileName, { maxChars = DEFAULT_M
  */
 export async function readAttachmentText(att, options = {}) {
   const url = String(att?.url || att?.file_url || "");
-  const name = String(att?.name || att?.file_name || "附件").slice(0, 120);
+  const name = truncateDisplayName(att?.name || att?.file_name || "附件");
   const type = String(att?.type || att?.file_type || "");
   if (!url) return null;
   if (type.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp)$/i.test(name)) {

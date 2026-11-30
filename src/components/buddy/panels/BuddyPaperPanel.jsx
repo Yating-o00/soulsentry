@@ -80,6 +80,11 @@ function sentenceKey(paragraphIndex, sentenceIndex) {
   return `${paragraphIndex}:${sentenceIndex}`;
 }
 
+/** 资料提取结果带【文件名】包装；论文正文展示时去掉，避免把长文件名当成标题。 */
+function stripMaterialHeader(value) {
+  return String(value || "").replace(/^【[^】]{1,300}】\s*\n?/, "");
+}
+
 function textFromParagraphs(paragraphs) {
   return paragraphs
     .map((sentences) => sentences.join(""))
@@ -285,13 +290,16 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   const latestEditRef = useRef("");
   const pendingDetailRef = useRef(new Set());
   const autoTriedRef = useRef(new Set());
+  const selectionTimerRef = useRef(null);
+  const selectionSeqRef = useRef(0);
 
   const persisted = state?.paper_panels?.[module.id] || {};
   const [paperId, setPaperId] = useState(persisted.paper_id || null);
   const [sourceText, setSourceText] = useState("");
   const [workingText, setWorkingText] = useState("");
   const [hasDraft, setHasDraft] = useState(false);
-  const [editMode, setEditMode] = useState(false);
+  // 论文默认就是可编辑的整篇文档：用户点进去就能改、能选字检索文献。
+  const [editMode, setEditMode] = useState(true);
   const [editorText, setEditorText] = useState("");
   const [saveState, setSaveState] = useState("idle");
   const [analysis, setAnalysis] = useState(persisted.analysis || null);
@@ -300,6 +308,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   const [rightTab, setRightTab] = useState("map");
   const [searchQuery, setSearchQuery] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [loadingText, setLoadingText] = useState("");
   const [generating, setGenerating] = useState("");
@@ -307,6 +316,9 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   const [pasteName, setPasteName] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [loadingDetailKey, setLoadingDetailKey] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const [selectionDetail, setSelectionDetail] = useState(null);
+  const [selectionLoading, setSelectionLoading] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ["buddy", buddy.id, "feature-materials", module.id],
@@ -322,7 +334,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   });
 
   const draftQueryKey = ["buddy", buddy.id, "feature-paper-draft", module.id, paperId];
-  const { data: draftData, isLoading: draftLoading } = useQuery({
+  const { data: draftData, isLoading: draftLoading, isError: draftError } = useQuery({
     queryKey: draftQueryKey,
     queryFn: () => httpRequest(`/api/buddies/${buddy.id}/features/${module.id}/paper-draft?material_id=${encodeURIComponent(paperId)}`),
     enabled: !!paperId && !!buddy?.id && !!module?.id,
@@ -337,17 +349,20 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
       setHasDraft(false);
       return;
     }
-    if (textData === undefined || draftData === undefined) return;
+    // 工作稿接口失败时不能把整篇论文一起卡住：原文能读就先展示原文。
+    if (textData === undefined || (draftData === undefined && !draftError)) return;
     if (textData?.material?.id !== paperId) return;
-    const source = String(textData.material.text || "");
-    const draftText = draftData?.draft?.material_id === paperId ? String(draftData.draft.text || "") : "";
+    const source = stripMaterialHeader(textData.material.text);
+    const draftText = draftData?.draft?.material_id === paperId
+      ? stripMaterialHeader(draftData.draft.text)
+      : "";
     setSourceText(source);
     setHasDraft(Boolean(draftText));
     const next = draftText || source;
     setWorkingText(next);
     setEditorText(next);
     setSaveState(draftText ? "saved" : "idle");
-  }, [paperId, textData, draftData]);
+  }, [paperId, textData, draftData, draftError]);
 
   useEffect(() => {
     patch({
@@ -364,6 +379,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
 
   useEffect(() => () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (selectionTimerRef.current) clearTimeout(selectionTimerRef.current);
   }, []);
 
   // 离开面板时自动保存窗口里可能还有最后几次输入；直接补一次 PUT，避免丢字。
@@ -387,6 +403,20 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     () => parsePaper(editMode ? deferredEditorText : workingText),
     [editMode, deferredEditorText, workingText]
   );
+
+  // 整篇展开：文本框高度跟随内容，不再出现论文内部的小滚动条。
+  useEffect(() => {
+    if (!editMode) return;
+    const resize = () => {
+      const element = editorRef.current;
+      if (!element) return;
+      element.style.height = "auto";
+      element.style.height = `${Math.max(560, element.scrollHeight)}px`;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [deferredEditorText, editMode]);
 
   const effectiveAnalysis = useMemo(
     () => reindexAnalysis(analysis, paragraphs),
@@ -428,6 +458,14 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     () => (selectedDetail?.rewrites?.length ? selectedDetail.rewrites : selectedFlag?.rewrites || []),
     [selectedDetail, selectedFlag]
   );
+
+  // 左侧选区和右侧逐句标记共用同一块「相关文献」卡片，选什么就查什么。
+  const activeText = selection?.text || selected?.text || "";
+  const activeFlag = selection ? null : selectedFlag;
+  const activeRefs = selection ? dedupeRefs(selectionDetail?.refs || []) : selectedRefs;
+  const activeRewrites = selection ? (selectionDetail?.rewrites || []) : selectedRewrites;
+  const activeTransition = selection ? selectionDetail?.transition_note : selectedDetail?.transition_note;
+  const activeLoading = selection ? selectionLoading : loadingDetailKey === selectedKey;
 
   const counts = useMemo(() => countFlags(flagsByKey), [flagsByKey]);
   const totalSentences = useMemo(
@@ -499,11 +537,19 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     setAnalysis(null);
     setDetailMap({});
     setSelectedKey(null);
+    setSelection(null);
+    setSelectionDetail(null);
+    setSelectionLoading(false);
+    selectionSeqRef.current += 1;
+    if (selectionTimerRef.current) {
+      clearTimeout(selectionTimerRef.current);
+      selectionTimerRef.current = null;
+    }
     autoTriedRef.current.clear();
     pendingDetailRef.current.clear();
     setLoadingDetailKey(null);
     setRightTab("map");
-    setEditMode(false);
+    setEditMode(true);
     setHasDraft(false);
     setSaveState("idle");
   };
@@ -668,8 +714,108 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     }
   }, [allLiterature, call, editMode, editorText, module.id, paragraphs, workingText]);
 
+  const searchSelection = useCallback(async (text, context) => {
+    const value = String(text || "").trim().slice(0, 1000);
+    if (value.length < 4) return;
+    const sequence = selectionSeqRef.current + 1;
+    selectionSeqRef.current = sequence;
+    setSelectionLoading(true);
+    try {
+      const result = await call({
+        mode: "paper",
+        payload: {
+          feature_id: module.id,
+          action: "sentence",
+          sentence: value,
+          sentence_context: context,
+          paper_text: paperExcerpt(editorText, "sentence"),
+          literature: allLiterature,
+        },
+      });
+      if (sequence !== selectionSeqRef.current) return;
+      const detail = result?.sentence_detail;
+      setSelectionDetail(detail && typeof detail === "object"
+        ? detail
+        : {
+            refs: [],
+            rewrites: [],
+            transition_note: result?.reply || "这次没有检索到直接对应的文献，可以换个更具体的句子，或点「重新检索」再试一次。",
+          });
+    } catch (error) {
+      if (sequence !== selectionSeqRef.current) return;
+      setSelectionDetail({
+        refs: [],
+        rewrites: [],
+        transition_note: error?.data?.message || error?.message || "文献检索失败，再选一次或点「重新检索」试试",
+      });
+    } finally {
+      if (sequence === selectionSeqRef.current) setSelectionLoading(false);
+    }
+  }, [allLiterature, call, editorText, module.id]);
+
+  // 在整篇文档里选中任意文字：右侧自动检索对应文献，无需先做逐句分析。
+  const handleEditorSelection = () => {
+    const element = editorRef.current;
+    if (!element) return;
+    const start = element.selectionStart;
+    const end = element.selectionEnd;
+    if (end - start < 6) {
+      setSelection(null);
+      setSelectionDetail(null);
+      setSelectionLoading(false);
+      selectionSeqRef.current += 1;
+      if (selectionTimerRef.current) {
+        clearTimeout(selectionTimerRef.current);
+        selectionTimerRef.current = null;
+      }
+      return;
+    }
+    const value = element.value;
+    const text = value.slice(start, end).replace(/\s+/g, " ").trim().slice(0, 1000);
+    if (text.replace(/\s/g, "").length < 6) return;
+    const context = `${value.slice(Math.max(0, start - 450), start)}\n【选中】${text}\n${value.slice(end, end + 450)}`.slice(0, 2200);
+    setSelectedKey(null);
+    setSelection({ text, start, end, context });
+    if (selection?.start === start && selection?.end === end && selectionDetail) return;
+    setSelectionDetail(null);
+    setSelectionLoading(true);
+    if (selectionTimerRef.current) clearTimeout(selectionTimerRef.current);
+    selectionTimerRef.current = setTimeout(() => {
+      selectionTimerRef.current = null;
+      searchSelection(text, context);
+    }, 550);
+  };
+
   const selectSentence = (paragraphIndex, sentenceIndex) => {
+    setSelection(null);
+    setSelectionDetail(null);
+    setSelectionLoading(false);
+    selectionSeqRef.current += 1;
+    if (selectionTimerRef.current) {
+      clearTimeout(selectionTimerRef.current);
+      selectionTimerRef.current = null;
+    }
     setSelectedKey(sentenceKey(paragraphIndex, sentenceIndex));
+  };
+
+  const clearActive = () => {
+    setSelection(null);
+    setSelectionDetail(null);
+    setSelectionLoading(false);
+    selectionSeqRef.current += 1;
+    if (selectionTimerRef.current) {
+      clearTimeout(selectionTimerRef.current);
+      selectionTimerRef.current = null;
+    }
+    setSelectedKey(null);
+  };
+
+  const retryActive = () => {
+    if (selection?.text) {
+      searchSelection(selection.text, selection.context);
+    } else if (selected && selectedKey) {
+      loadSentenceDetail(selected.paragraphIndex, selected.sentenceIndex, selectedKey, selected.text);
+    }
   };
 
   // 选中待补证据/待重写的句子时自动取文献与改写；上一轮请求结束后补触发，
@@ -730,6 +876,18 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     toast.success("已替换到工作稿，上传的原文不会被覆盖");
   };
 
+  const applySelectionRewrite = (rewriteText) => {
+    if (!selection || !rewriteText) return;
+    const base = editorText;
+    const next = `${base.slice(0, selection.start)}${rewriteText}${base.slice(selection.end)}`;
+    setEditorText(next);
+    setWorkingText(next);
+    setSelection({ ...selection, text: rewriteText, end: selection.start + rewriteText.length });
+    setSelectionDetail((prev) => (prev ? { ...prev, rewrites: [] } : prev));
+    queueSave(next);
+    toast.success("已替换选区，原文不会被覆盖");
+  };
+
   const insertContinuation = () => {
     const continuation = String(effectiveAnalysis?.continuation || "").trim();
     if (!continuation) return;
@@ -742,6 +900,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   };
 
   const toggleEditMode = () => {
+    clearActive();
     if (!editMode) {
       setEditorText(workingText);
       latestEditRef.current = "";
@@ -875,7 +1034,24 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   const activeMaterial = materials.find((material) => material.id === paperId);
 
   return (
-    <div className="space-y-3">
+    <div
+      className={cn("space-y-3 rounded-2xl transition-shadow", dragActive && "ring-2 ring-[#384877]/30")}
+      onDragOver={(event) => {
+        if (Array.from(event.dataTransfer?.types || []).includes("Files")) {
+          event.preventDefault();
+          setDragActive(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setDragActive(false);
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer?.files?.length) return;
+        event.preventDefault();
+        setDragActive(false);
+        upload(event.dataTransfer.files);
+      }}
+    >
       <section className="rounded-2xl border border-stone-200 bg-white p-4">
         <div className="flex items-start gap-3">
           <span
@@ -1039,23 +1215,31 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
         <>
           {textError && (
             <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-relaxed text-amber-700">
-              这份论文的文本没有读出来，可能是扫描件或文件已过期。可以重新上传，或直接点左侧「编辑 / 续写」粘贴正文。
+              这份论文的文本没有读出来，可能是扫描件或文件已过期。可以重新上传，或直接点左侧「粘贴正文」。
             </div>
           )}
-          <section className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-          {/* 左栏：可直接编辑的论文工作稿 */}
-          <div className="flex min-h-0 flex-col rounded-2xl border border-stone-200 bg-white">
+          {draftError && !textError && (
+            <div className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-relaxed text-amber-700">
+              工作稿暂时没读出来，当前先显示论文原文；继续编辑会自动保存新的工作稿。
+            </div>
+          )}
+          <section className="grid grid-cols-1 items-start gap-3 md:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px]">
+          {/* 左栏：整篇展开、直接编辑的论文文档 */}
+          <div className="flex min-w-0 flex-col rounded-2xl border border-stone-200 bg-white">
             <div className="flex items-center justify-between gap-2 border-b border-stone-100 px-3.5 py-2.5">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <SectionTitle icon={FileText}>论文工作稿</SectionTitle>
+                  <SectionTitle icon={FileText}>论文正文</SectionTitle>
                   {hasDraft && (
                     <span className="rounded-full bg-[#eef2ff] px-1.5 py-0.5 text-[8px] text-[#384877]">已编辑</span>
                   )}
+                  <span className="rounded-full bg-stone-50 px-1.5 py-0.5 text-[8px] text-stone-400">
+                    {editMode ? "可直接编辑" : "逐句标记"}
+                  </span>
                 </div>
                 <p className="mt-0.5 truncate text-[9px] text-stone-400">
                   {activeMaterial?.name || "未命名论文"} · {wordCount} 字 · {paragraphs.length} 段
-                  {editMode ? " · 编辑中" : ` · ${totalSentences} 句`}
+                  {editMode ? " · 全文展开" : ` · ${totalSentences} 句`}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -1075,45 +1259,59 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                   onClick={toggleEditMode}
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-medium",
-                    editMode ? "text-white" : "border border-stone-200 text-stone-600"
+                    editMode ? "border border-stone-200 text-stone-600" : "text-white"
                   )}
-                  style={editMode ? { background: accent } : undefined}
+                  style={editMode ? undefined : { background: accent }}
                 >
-                  {editMode ? <CheckCircle2 className="h-2.5 w-2.5" /> : <PenLine className="h-2.5 w-2.5" />}
-                  {editMode ? "完成编辑" : "编辑 / 续写"}
+                  {editMode ? <BookOpen className="h-2.5 w-2.5" /> : <PenLine className="h-2.5 w-2.5" />}
+                  {editMode ? "查看逐句标记" : "继续编辑"}
                 </button>
               </div>
             </div>
 
             {editMode ? (
-              <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex flex-col">
+                <div className="flex flex-wrap items-center justify-between gap-1 border-b border-stone-100 bg-[#FAF9F7] px-4 py-1.5 text-[9px] text-stone-400">
+                  <span>整篇展开 · 光标可以直接修改、续写；选中任意文字，右侧自动检索相关文献</span>
+                  <span className="shrink-0">
+                    {saveState === "saving" ? "正在保存…"
+                      : saveState === "dirty" ? "有未保存的修改"
+                        : saveState === "error" ? "保存失败，点上方「保存」重试"
+                          : hasDraft ? "工作稿已自动保存" : "修改会自动保存为工作稿"}
+                  </span>
+                </div>
                 <textarea
                   ref={editorRef}
                   value={editorText}
                   onChange={(event) => {
                     const value = event.target.value.slice(0, MAX_DRAFT_CHARS);
                     setEditorText(value);
+                    setWorkingText(value);
+                    setSelection(null);
+                    setSelectionDetail(null);
+                    setSelectionLoading(false);
+                    selectionSeqRef.current += 1;
+                    if (selectionTimerRef.current) {
+                      clearTimeout(selectionTimerRef.current);
+                      selectionTimerRef.current = null;
+                    }
                     queueSave(value);
                   }}
+                  onSelect={handleEditorSelection}
                   onBlur={() => {
                     if (latestEditRef.current) flushSave(editorText);
                   }}
                   spellCheck={false}
                   placeholder="在这里直接修改论文，或把光标放到文末继续写…"
-                  className="min-h-[520px] w-full flex-1 resize-y bg-white px-4 py-3 text-[13px] leading-[1.9] text-stone-800 outline-none placeholder:text-stone-300"
+                  className="min-h-[560px] w-full resize-none overflow-hidden bg-white px-5 py-4 text-[13px] leading-[1.95] text-stone-800 outline-none placeholder:text-stone-300"
                 />
-                <div className="flex items-center justify-between gap-2 border-t border-stone-100 px-3 py-1.5 text-[9px] text-stone-400">
-                  <span>
-                    {saveState === "saving" ? "正在保存…"
-                      : saveState === "dirty" ? "有未保存的修改"
-                        : saveState === "error" ? "保存失败，点上方「保存」重试"
-                          : hasDraft ? "工作稿已自动保存" : "修改会自动保存为工作稿"}
-                  </span>
-                  <span>支持直接修改、粘贴与续写；原文不会被覆盖</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 px-3 py-1.5 text-[9px] text-stone-400">
+                  <span>原文不会被覆盖；引用、改写和续写都写入工作稿</span>
+                  <span>{hasDraft ? "已保存工作稿" : "尚未生成工作稿"} · 自动保存</span>
                 </div>
               </div>
             ) : (
-              <div ref={leftScrollRef} className="max-h-[min(720px,72dvh)] min-h-[320px] space-y-3 overflow-y-auto px-3.5 py-3">
+              <div ref={leftScrollRef} className="min-h-[320px] space-y-3 px-3.5 py-3">
                 {paragraphs.map((sentences, pi) => (
                   <div key={`paragraph-${pi}`}>
                     <div className="mb-1 flex items-center gap-1.5 text-[8px] tracking-widest text-stone-300">
@@ -1178,60 +1376,69 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
             )}
           </div>
 
-          {/* 右栏：逐句文献对照、改写与下一节框架 */}
-          <div className="min-w-0 space-y-3">
-            {selected ? (
+          {/* 右栏：随左侧选区实时检索文献 */}
+          <div className="min-w-0 space-y-3 md:sticky md:top-3 md:max-h-[calc(100dvh-1.5rem)] md:overflow-y-auto md:pb-2">
+            {activeText ? (
               <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
                 <div className="mb-1.5 flex items-start justify-between gap-2">
-                  <SectionTitle icon={PenLine}>选中句子</SectionTitle>
+                  <SectionTitle icon={selection ? BookOpen : PenLine}>
+                    {selection ? "选中内容 · 相关文献" : "选中句子 · 相关文献"}
+                  </SectionTitle>
                   <button
                     type="button"
-                    onClick={() => setSelectedKey(null)}
+                    onClick={clearActive}
                     className="flex h-5 w-5 items-center justify-center rounded-full text-stone-300 hover:bg-stone-50 hover:text-stone-500"
                     aria-label="取消选中"
                   >
                     <X className="h-3 w-3" />
                   </button>
                 </div>
-                <p className="rounded-xl bg-[#FAF9F7] p-2.5 text-[11px] leading-relaxed text-stone-700">
-                  {selected.text}
+                <p className="max-h-36 overflow-y-auto rounded-xl bg-[#FAF9F7] p-2.5 text-[11px] leading-relaxed text-stone-700">
+                  {activeText}
                 </p>
-                {selectedFlag ? (
-                  <div className={cn("mt-1.5 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[9px]", selectedFlag.status === "supported" ? "border-emerald-100 bg-emerald-50 text-emerald-700" : selectedFlag.status === "stuck" ? "border-rose-100 bg-rose-50 text-rose-700" : "border-amber-100 bg-amber-50 text-amber-700")}>
-                    {React.createElement(statusMeta(selectedFlag.status).icon, { className: "h-3 w-3" })}
-                    {statusMeta(selectedFlag.status).label}
-                    {selectedFlag.note && ` · ${selectedFlag.note}`}
-                  </div>
-                ) : (
-                  <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[9px] text-stone-500">
-                    这一句还没有分析标记
-                  </div>
-                )}
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {activeFlag ? (
+                    <div className={cn("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[9px]", activeFlag.status === "supported" ? "border-emerald-100 bg-emerald-50 text-emerald-700" : activeFlag.status === "stuck" ? "border-rose-100 bg-rose-50 text-rose-700" : "border-amber-100 bg-amber-50 text-amber-700")}>
+                      {React.createElement(statusMeta(activeFlag.status).icon, { className: "h-3 w-3" })}
+                      {statusMeta(activeFlag.status).label}
+                      {activeFlag.note && ` · ${activeFlag.note}`}
+                    </div>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[9px] text-stone-500">
+                      {selection ? "来自左侧选区 · 自动检索" : "这一句还没有分析标记"}
+                    </span>
+                  )}
+                  {selection && (
+                    <span className="text-[8px] text-stone-400">
+                      {activeText.replace(/\s/g, "").length} 字
+                    </span>
+                  )}
+                </div>
 
                 <div className="mt-2.5">
-                  <SectionTitle icon={BookOpen}>可引文献</SectionTitle>
-                  {selectedRefs.length > 0 ? (
+                  <SectionTitle icon={BookOpen}>可引文献检索</SectionTitle>
+                  {activeLoading ? (
+                    <p className="flex items-center gap-1 rounded-xl border border-dashed border-stone-200 px-2.5 py-2 text-[10px] leading-relaxed text-stone-400">
+                      <Loader2 className="h-3 w-3 animate-spin" /> 正在检索相关内容对应的文献…
+                    </p>
+                  ) : activeRefs.length > 0 ? (
                     <div className="space-y-1.5">
-                      {selectedRefs.slice(0, 4).map((ref, index) => (
+                      {activeRefs.slice(0, 4).map((ref, index) => (
                         <RefCard key={`${ref.url || ref.title}-${index}`} ref={ref} accent={accent} compact />
                       ))}
                     </div>
-                  ) : loadingDetailKey === selectedKey ? (
-                    <p className="flex items-center gap-1 rounded-xl border border-dashed border-stone-200 px-2.5 py-2 text-[10px] leading-relaxed text-stone-400">
-                      <Loader2 className="h-3 w-3 animate-spin" /> 正在检索这一句的可引文献与改写…
-                    </p>
                   ) : (
                     <p className="rounded-xl border border-dashed border-stone-200 px-2.5 py-2 text-[10px] leading-relaxed text-stone-400">
-                      还没有匹配到可引文献。点下方「补文献与改写」，或选中句子后稍等自动检索。
+                      还没有匹配到直接对应的文献。可以换个更具体的句子/段落，或点下方「重新检索」再试一次。
                     </p>
                   )}
                 </div>
 
-                {selectedRewrites.length > 0 && (
+                {activeRewrites.length > 0 && (
                   <div className="mt-2.5">
                     <SectionTitle icon={Wand2}>学术改写</SectionTitle>
                     <div className="space-y-1.5">
-                      {selectedRewrites.map((rewrite, index) => (
+                      {activeRewrites.map((rewrite, index) => (
                         <div key={`${rewrite.text}-${index}`} className="rounded-xl border border-stone-100 bg-[#FAF9F7] p-2.5">
                           <p className="text-[11px] leading-relaxed text-stone-700">{rewrite.text}</p>
                           <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[8px]">
@@ -1240,11 +1447,11 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                           </div>
                           <button
                             type="button"
-                            onClick={() => applyRewrite(rewrite.text)}
+                            onClick={() => (selection ? applySelectionRewrite(rewrite.text) : applyRewrite(rewrite.text))}
                             className="mt-1.5 inline-flex items-center gap-1 text-[9px] font-medium"
                             style={{ color: accent }}
                           >
-                            <PenLine className="h-2.5 w-2.5" /> 应用到原文
+                            <PenLine className="h-2.5 w-2.5" /> {selection ? "应用到选区" : "应用到工作稿"}
                           </button>
                         </div>
                       ))}
@@ -1252,37 +1459,54 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                   </div>
                 )}
 
-                {selectedDetail?.transition_note && (
+                {activeTransition && (
                   <div className="mt-2.5 rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2">
                     <SectionTitle icon={ChevronRight}>衔接建议</SectionTitle>
-                    <p className="text-[10px] leading-relaxed text-stone-600">{selectedDetail.transition_note}</p>
+                    <p className="text-[10px] leading-relaxed text-stone-600">{activeTransition}</p>
                   </div>
                 )}
 
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => loadSentenceDetail(selected.paragraphIndex, selected.sentenceIndex, selectedKey, selected.text)}
-                    disabled={calling || pendingDetailRef.current.has(selectedKey)}
+                    onClick={retryActive}
+                    disabled={activeLoading || calling}
                     className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[9px] font-medium text-white disabled:opacity-50"
                     style={{ background: accent }}
                   >
-                    {calling ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Sparkles className="h-2.5 w-2.5" />}
-                    补文献与改写
+                    {activeLoading ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Sparkles className="h-2.5 w-2.5" />}
+                    {activeLoading ? "检索中…" : activeRefs.length > 0 ? "重新检索" : "检索相关文献"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => locateSentence(selected.paragraphIndex, selected.sentenceIndex)}
-                    className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500"
-                  >
-                    定位原文
-                  </button>
+                  {!selection && selected && (
+                    <button
+                      type="button"
+                      onClick={() => locateSentence(selected.paragraphIndex, selected.sentenceIndex)}
+                      className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500"
+                    >
+                      定位原文
+                    </button>
+                  )}
+                  {selection && (
+                    <button
+                      type="button"
+                      onClick={clearActive}
+                      className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500"
+                    >
+                      清除选区
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
-              <div className="rounded-2xl border border-stone-200 bg-white p-4 text-center">
-                <p className="text-[11px] leading-relaxed text-stone-500">
-                  点左侧任意一句，右侧会列出可引文献（作者年份、核心结论、原文链接）与学术改写。
+              <div className="rounded-2xl border border-stone-200 bg-white p-4">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-stone-700">
+                  <Sparkles className="h-3.5 w-3.5" style={{ color: accent }} /> 选中内容，检索相关文献
+                </div>
+                <p className="mt-1.5 text-[10px] leading-relaxed text-stone-500">
+                  在左侧正文里选中任意句子或段落，右侧会自动检索相关文献（作者年份、核心结论、原文链接）和改写建议，不需要先做逐句分析。
+                </p>
+                <p className="mt-1 text-[9px] leading-relaxed text-stone-400">
+                  也可以点上方「开始逐句分析」，得到全文逐句的有依据 / 待补证据 / 待重写标记。
                 </p>
               </div>
             )}
@@ -1518,7 +1742,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
             {materials.length > 0 ? "选择一份论文资料开始" : "上传一篇论文，或直接把正文粘贴进工作稿"}
           </p>
           <p className="mt-1 text-[10px] leading-relaxed text-stone-400">
-            上传后左侧显示全文，可直接编辑、续写；右侧逐句标出哪句有依据、哪句待补，并给出可引文献与学术改写。扫描件读不出文字时，也可以直接粘贴正文。
+            上传后左侧整篇展开，可直接编辑、续写；选中任意文字，右侧自动检索相关文献。扫描件读不出文字时，也可以直接粘贴正文或把文件拖进本页。
           </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             <button

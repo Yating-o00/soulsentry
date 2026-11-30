@@ -323,7 +323,13 @@ export default function BuddySpace() {
   };
 
   return (
-    <div className="max-w-xl md:max-w-3xl lg:max-w-4xl mx-auto px-3 pt-2 md:px-4 md:pt-10 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-10">
+    <div
+      className={cn(
+        "mx-auto px-3 pt-2 md:px-4 md:pt-10 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-10",
+        // 论文修改是双栏工作台，需要比普通搭子页面更宽；其他模块保持原来的阅读宽度。
+        activeModule?.mode === "paper" ? "max-w-7xl" : "max-w-xl md:max-w-3xl lg:max-w-4xl"
+      )}
+    >
       {/* 页眉：搭子头 + 人格化问候（手机端返回按钮由全局页眉提供；
           协同页把空间让给对话框，手机端隐藏这一行） */}
       <header className={cn("items-center gap-3", activeModule?.type === "collab" ? "hidden md:flex" : "flex")}>

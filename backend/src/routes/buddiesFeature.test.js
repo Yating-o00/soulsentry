@@ -18,8 +18,17 @@ test("智能功能结果保留案例详情、来源、可点击按钮和步骤�
       },
     ],
     steps: [
-      { title: "核对案号", detail: "确认案号与法院", done: true },
-      { title: "整理事实", detail: "按时间线整理" },
+      {
+        title: "核对案号",
+        detail: "确认案号与法院",
+        done: true,
+        action: { label: "核验来源", type: "verify", prompt: "核验这两个案例的来源链接是否可打开" },
+      },
+      {
+        title: "整理事实",
+        detail: "按时间线整理",
+        action: { label: "查看原文", type: "open_source", url: "https://wenshu.court.gov.cn/example" },
+      },
     ],
     actions: [
       { label: "展开案例", prompt: "展开第一个案例的裁判要旨和事实" },
@@ -34,6 +43,10 @@ test("智能功能结果保留案例详情、来源、可点击按钮和步骤�
   assert.equal(artifact.cards[0].source_url, "https://wenshu.court.gov.cn/example");
   assert.equal(artifact.steps[0].done, true);
   assert.equal(artifact.steps[1].done, false);
+  assert.equal(artifact.steps[0].action.type, "verify");
+  assert.equal(artifact.steps[0].action.label, "核验来源");
+  assert.equal(artifact.steps[1].action.type, "open_source");
+  assert.equal(artifact.steps[1].action.url, "https://wenshu.court.gov.cn/example");
   assert.equal(artifact.actions[0].label, "展开案例");
 });
 

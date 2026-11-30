@@ -1174,12 +1174,24 @@ export function sanitizeFeatureArtifact(raw) {
     .filter((card) => card.title);
   const steps = (Array.isArray(raw.steps) ? raw.steps : [])
     .slice(0, 8)
-    .map((step) => ({
-      title: cleanFeatureText(step?.title, 24),
-      detail: cleanFeatureText(step?.detail, 260),
-      minutes: Number.isFinite(Number(step?.minutes)) ? Math.max(0, Math.min(240, Number(step.minutes))) : null,
-      done: step?.done === true,
-    }))
+    .map((step) => {
+      const rawAction = step?.action && typeof step.action === "object" ? step.action : null;
+      const action = rawAction
+        ? {
+            label: cleanFeatureText(rawAction.label, 12) || "执行",
+            type: ["open_source", "verify", "ask"].includes(rawAction.type) ? rawAction.type : "ask",
+            prompt: cleanFeatureText(rawAction.prompt, 300),
+            url: isPublicReferenceUrl(rawAction.url) ? safeReferenceUrl(rawAction.url) : null,
+          }
+        : null;
+      return {
+        title: cleanFeatureText(step?.title, 24),
+        detail: cleanFeatureText(step?.detail, 260),
+        minutes: Number.isFinite(Number(step?.minutes)) ? Math.max(0, Math.min(240, Number(step.minutes))) : null,
+        done: step?.done === true,
+        ...(action && (action.prompt || action.url || action.label) ? { action } : {}),
+      };
+    })
     .filter((step) => step.title || step.detail);
   const actions = (Array.isArray(raw.actions) ? raw.actions : [])
     .slice(0, 5)
@@ -2173,7 +2185,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
       {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "kind": "法条|案例|同类案例|解读|菜品|方案项", "status": "仅法条需要：现行有效/已修订/已废止/待核实", "tags": ["标签（8字内）"], "body": "结论和关键信息（140字内）", "detail": "展开后的详细内容（≤420字；案例写案号/法院/裁判要旨/关键事实/法律依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "来源链接，只能从系统提供的检索来源里选，没有就 null"}
     ],
     "steps": [
-      {"title": "操作/分析步骤名（16字内）", "detail": "具体怎么做（140字内）", "minutes": 5, "done": false}
+      {"title": "操作/分析步骤名（16字内）", "detail": "具体怎么做（140字内）", "minutes": 5, "done": false, "action": {"label": "右端操作按钮文字（≤8字，如「核验来源」「生成对照」「查看原文」）", "type": "verify|open_source|ask 三选一", "prompt": "点击后发给功能的完整指令，type=ask/verify 时必填", "url": "type=open_source 时填来源链接，只能来自系统检索来源"}}
     ],
     "actions": [
       {"label": "可点击按钮（≤10字，如「展开案例」「查类似判决」「换一版」）", "prompt": "点击后发送给这个功能的完整问题"}
@@ -2186,12 +2198,13 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
 1. cards 2-4 个，steps 3-6 个，actions 1-3 个；所有链接只能来自系统提供的检索来源，没有来源就不要编造 URL。
 2. 案例检索类：cards 放真实案例摘要，detail 展开案号、法院、裁判要旨和事实；法条类：cards 放条文，detail 展开适用条件和例外；菜单/训练/方案类沿用对应领域结构。
 3. 用户说某一步已经完成时，把对应 step 的 done 设为 true；不确定就保持 false，不要替用户勾选。
-4. 这是「新一版」结果：可以沿用上一版的上下文，但不要覆盖或假装之前的内容不存在；如果信息不足，给出可继续检索的方向。
-5. 法律类内容只做资料整理和检索，明确提示不替代执业律师意见，不编造案号或裁判结论。法律类还要做到：
-   - 用户提出一个案例后，cards 至少包含相关法条和同类案例各 2 条（检索不到时明确写「未检索到」，不要硬凑）；法条 card 必须填写 kind=法条、status、detail 和 source/source_url，案例 card 的 subtitle 写案号与法院。
+4. 每个步骤都要在 action 里给出右端可点击操作：能直接打开原文的用 type=open_source 并给 url；需要核验、对照、继续检索的用 type=verify/ask 并给自包含的 prompt（点击后这条 prompt 会作为新消息发给你）。prompt 要写明对象和期望结果，不能只写「继续」。
+5. 这是「新一版」结果：可以沿用上一版的上下文，但不要覆盖或假装之前的内容不存在；如果信息不足，给出可继续检索的方向。
+6. 法律类内容只做资料整理和检索，明确提示不替代执业律师意见，不编造案号或裁判结论。法律类还要做到：
+   - 用户提出一个案例后，cards 至少包含相关法条和同类案例各 2 条（检索不到时明确写「未检索到」，不要硬凑）；法条 card 必须填写 kind=法条、status、detail 和 source/source_url，案例 card 的 subtitle 写案号与法院，detail 写事实、争议焦点、裁判理由、判决依据（对应法条）和全文要点，source_url 指向可查看原文的链接。
    - 用户点击或要求展开某条法条/案例时，返回新的 list 布局结果，把该条的完整内容、效力状态、关联法条、同类案例和来源放在 detail/后续 cards 里。
    - 法条效力无法从检索结果确认时写 status=待核实，并提示用户以国家法律法规数据库或官方发布为准。
-   - actions 优先给「展开法条原文」「查同类案例」「核对法条时效」等可点击按钮。`,
+   - actions 优先给「展开法条原文」「查同类案例」「核对法条时效」等可点击按钮；step action 优先给「核验来源」「生成对照」「查看原文」等一步就能执行的操作。`,
       };
     }
     case "greeting": {

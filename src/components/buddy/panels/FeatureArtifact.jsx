@@ -24,6 +24,7 @@ function statusClass(status) {
 export default function FeatureArtifact({ artifact, tint, featureMode = "guide", onFollowup, onSpeak, onStepToggle }) {
   const [doneSteps, setDoneSteps] = useState(() => new Set());
   const [expandedCard, setExpandedCard] = useState(null);
+  const [preview, setPreview] = useState(null);
   const accent = tint?.[2] || "#384877";
   const cards = Array.isArray(artifact?.cards) ? artifact.cards : [];
   const steps = Array.isArray(artifact?.steps) ? artifact.steps : [];
@@ -50,6 +51,15 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
     setExpandedCard(null);
   }, [artifact?.title]);
 
+  useEffect(() => {
+    if (!preview) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setPreview(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [preview]);
+
   const toggleStep = (index) => {
     const nextDone = !doneSteps.has(index);
     setDoneSteps((current) => {
@@ -61,6 +71,28 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
     onStepToggle?.(index, nextDone);
   };
 
+  const openPreview = (url, title = "") => {
+    if (!url) return;
+    setPreview({ url, title });
+  };
+
+  const executeStep = (step, index) => {
+    // 点击右端按钮 = 处理这条操作：先勾上，再按操作类型选择「当前页小窗打开」或「对话框给出结果」。
+    setDoneSteps((current) => new Set(current).add(index));
+    onStepToggle?.(index, true);
+    const action = step?.action && typeof step.action === "object" ? step.action : null;
+    if (action?.type === "open_source") {
+      const url = action.url || cards.find((card) => card.source_url)?.source_url;
+      if (url) {
+        openPreview(url, action.label || step?.title || "原文");
+        return;
+      }
+    }
+    const prompt = action?.prompt
+      || `执行步骤「${step?.title || "这一步"}」：${step?.detail || ""}。请给出这一步的处理结果、判断依据和下一步建议。`;
+    onFollowup?.(prompt);
+  };
+
   const badges = useMemo(
     () => (Array.isArray(artifact?.badges) ? artifact.badges.filter(Boolean) : []),
     [artifact]
@@ -69,6 +101,7 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
   if (!artifact) return null;
 
   return (
+    <>
     <section className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
       <div
         className="relative overflow-hidden px-4 pb-3.5 pt-4 text-white"
@@ -211,6 +244,10 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
                         href={card.source_url}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          openPreview(card.source_url, card.title || card.source || "原文");
+                        }}
                         className="mt-1.5 inline-flex max-w-full items-center gap-1 truncate text-[9px] text-[#384877] underline underline-offset-2"
                       >
                         <ExternalLink className="h-2.5 w-2.5 shrink-0" />
@@ -262,6 +299,13 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
                     href={cards[expandedCard].source_url}
                     target="_blank"
                     rel="noreferrer"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      openPreview(
+                        cards[expandedCard].source_url,
+                        cards[expandedCard].title || cards[expandedCard].source || "原文"
+                      );
+                    }}
                     className="mt-2 inline-flex items-center gap-1 text-[9px] text-[#384877] underline underline-offset-2"
                   >
                     <ExternalLink className="h-2.5 w-2.5" />
@@ -301,19 +345,24 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
               {steps.map((step, index) => {
                 const done = doneSteps.has(index);
                 return (
-                  <button
+                  <div
                     key={`${step.title}-${index}`}
-                    type="button"
-                    onClick={() => toggleStep(index)}
-                    className="flex w-full items-start gap-2.5 rounded-xl border border-stone-100 bg-white px-2.5 py-2 text-left transition-colors hover:border-stone-200"
+                    className="flex w-full items-start gap-2 rounded-xl border border-stone-100 bg-white px-2.5 py-2 transition-colors hover:border-stone-200"
                   >
-                    <span
+                    <button
+                      type="button"
+                      onClick={() => toggleStep(index)}
+                      aria-label={done ? `取消完成 ${step.title}` : `完成 ${step.title}`}
                       className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-colors"
                       style={done ? { background: accent, borderColor: accent } : { borderColor: "#d6d3d1" }}
                     >
                       {done && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
-                    </span>
-                    <span className="min-w-0 flex-1">
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleStep(index)}
+                      className="min-w-0 flex-1 text-left"
+                    >
                       <span className={`block text-[11px] font-medium ${done ? "text-stone-400 line-through" : "text-stone-700"}`}>
                         {step.title}
                       </span>
@@ -322,13 +371,21 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
                           {step.detail}
                         </span>
                       )}
-                    </span>
-                    {step.minutes != null && (
-                      <span className="mt-0.5 inline-flex shrink-0 items-center gap-0.5 text-[8px] text-stone-400">
-                        <Clock3 className="h-2.5 w-2.5" /> {step.minutes} 分
-                      </span>
-                    )}
-                  </button>
+                      {step.minutes != null && (
+                        <span className="mt-0.5 inline-flex items-center gap-0.5 text-[8px] text-stone-400">
+                          <Clock3 className="h-2.5 w-2.5" /> {step.minutes} 分
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => executeStep(step, index)}
+                      className="mt-0.5 shrink-0 rounded-full border border-[#c9d5ef] bg-[#EEF2FF] px-2 py-1 text-[9px] font-medium text-[#384877] hover:bg-[#e3e9fa]"
+                      title={step.action?.prompt || `处理「${step.title}」`}
+                    >
+                      {step.action?.label || "执行"}
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -375,6 +432,10 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
                   href={reference.url}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    openPreview(reference.url, reference.title || reference.url);
+                  }}
                   className="flex items-center gap-2 rounded-xl border border-stone-100 bg-white px-2 py-1.5 transition-colors hover:border-stone-200"
                 >
                   {reference.image ? (
@@ -403,5 +464,53 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
         )}
       </div>
     </section>
+    {preview && (
+      <div
+        className="fixed inset-0 z-[95] flex items-center justify-center bg-stone-900/50 p-3"
+        role="dialog"
+        aria-modal="true"
+        onClick={() => setPreview(null)}
+      >
+        <div
+          className="flex h-[min(82vh,760px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-stone-200 px-4 py-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-stone-800">{preview.title || "原文预览"}</p>
+              <p className="truncate text-[10px] text-stone-400">{domainOf(preview.url)}</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <a
+                href={preview.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1.5 text-[10px] text-stone-600 hover:border-stone-300"
+              >
+                <ExternalLink className="h-3 w-3" /> 在浏览器打开
+              </a>
+              <button
+                type="button"
+                onClick={() => setPreview(null)}
+                className="rounded-full bg-stone-100 px-2.5 py-1.5 text-[10px] text-stone-600 hover:bg-stone-200"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+          <div className="border-b border-amber-100 bg-amber-50 px-4 py-1.5 text-[10px] leading-4 text-amber-700">
+            如果原文站点不允许嵌入、页面空白，请点右上角「在浏览器打开」。
+          </div>
+          <iframe
+            src={preview.url}
+            title={preview.title || "原文"}
+            className="min-h-0 flex-1 bg-white"
+            referrerPolicy="no-referrer"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          />
+        </div>
+      </div>
+    )}
+    </>
   );
 }

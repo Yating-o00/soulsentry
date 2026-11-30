@@ -9,6 +9,13 @@ const domainOf = (url) => {
   }
 };
 
+function statusClass(status) {
+  if (/有效/.test(status)) return "bg-emerald-50 text-emerald-700";
+  if (/废止|失效/.test(status)) return "bg-rose-50 text-rose-700";
+  if (/修订|修改/.test(status)) return "bg-amber-50 text-amber-700";
+  return "bg-stone-100 text-stone-500";
+}
+
 /**
  * 智能功能的结构化结果卡：
  * 用图文头图 + 横向方案卡 + 可勾选操作步骤 + 来源卡片来呈现，
@@ -32,6 +39,7 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
   const heroImage = references.find((reference) => reference.image)?.image || "";
   const doneCount = steps.filter((_, index) => doneSteps.has(index)).length;
   const progress = steps.length ? (doneCount / steps.length) * 100 : 0;
+  const listLayout = artifact?.layout === "list";
 
   useEffect(() => {
     // 模型根据对话把已完成的步骤标成 done 时自动勾选；用户手动勾选会回写到这条结果里。
@@ -155,20 +163,40 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
 
         {cards.length > 0 && (
           <div>
-            <div className="mb-1.5 text-[10px] tracking-widest text-stone-400">方案参考</div>
-            <div className="flex snap-x gap-2 overflow-x-auto pb-1 scrollbar-hide">
+            <div className="mb-1.5 text-[10px] tracking-widest text-stone-400">
+              {listLayout ? "法条与案例 · 点击展开" : "方案参考"}
+            </div>
+            <div className={listLayout
+              ? "space-y-2"
+              : "flex snap-x gap-2 overflow-x-auto pb-1 scrollbar-hide"}>
               {cards.map((card, index) => (
                 <article
                   key={`${card.title}-${index}`}
-                  className="min-w-[190px] max-w-[230px] shrink-0 snap-start rounded-xl border border-stone-100 bg-[#FAF9F7] p-3"
+                  className={listLayout
+                    ? "rounded-xl border border-stone-100 bg-[#FAF9F7] p-3"
+                    : "min-w-[190px] max-w-[230px] shrink-0 snap-start rounded-xl border border-stone-100 bg-[#FAF9F7] p-3"}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <h4 className="text-[12px] font-semibold leading-snug text-stone-800">{card.title}</h4>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <h4 className="text-[12px] font-semibold leading-snug text-stone-800">{card.title}</h4>
+                        {card.kind && (
+                          <span className="rounded-full bg-white px-1.5 py-0.5 text-[8px] text-stone-500">
+                            {card.kind}
+                          </span>
+                        )}
+                        {card.status && (
+                          <span className={`rounded-full px-1.5 py-0.5 text-[8px] font-medium ${statusClass(card.status)}`}>
+                            {card.status}
+                          </span>
+                        )}
+                      </div>
+                      {card.subtitle && <p className="mt-0.5 text-[9px] text-stone-500">{card.subtitle}</p>}
+                    </div>
                     <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-[9px] text-stone-400">
                       {index + 1}
                     </span>
                   </div>
-                  {card.subtitle && <p className="mt-0.5 text-[9px] text-stone-500">{card.subtitle}</p>}
                   {Array.isArray(card.tags) && card.tags.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {card.tags.map((tag) => (
@@ -178,9 +206,21 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
                   )}
                   {card.body && <p className="mt-1.5 text-[10px] leading-relaxed text-stone-600">{card.body}</p>}
                   {(card.source || card.source_url) && (
-                    <p className="mt-1.5 truncate text-[9px] text-stone-400">
-                      来源：{card.source || domainOf(card.source_url)}
-                    </p>
+                    card.source_url ? (
+                      <a
+                        href={card.source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1.5 inline-flex max-w-full items-center gap-1 truncate text-[9px] text-[#384877] underline underline-offset-2"
+                      >
+                        <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                        来源：{card.source || domainOf(card.source_url)}
+                      </a>
+                    ) : (
+                      <p className="mt-1.5 truncate text-[9px] text-stone-400">
+                        来源：{card.source}
+                      </p>
+                    )
                   )}
                   {card.detail && (
                     <button

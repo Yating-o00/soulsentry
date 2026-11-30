@@ -1152,18 +1152,25 @@ export function sanitizeFeatureArtifact(raw) {
   if (!raw || typeof raw !== "object") return null;
   const cards = (Array.isArray(raw.cards) ? raw.cards : [])
     .slice(0, 4)
-    .map((card) => ({
-      title: cleanFeatureText(card?.title, 24),
-      subtitle: cleanFeatureText(card?.subtitle, 60),
-      tags: (Array.isArray(card?.tags) ? card.tags : [])
-        .map((tag) => cleanFeatureText(tag, 16))
-        .filter(Boolean)
-        .slice(0, 5),
-      body: cleanFeatureText(card?.body, 260),
-      detail: cleanFeatureText(card?.detail, 900),
-      source: cleanFeatureText(card?.source, 80),
-      source_url: isPublicReferenceUrl(card?.source_url) ? safeReferenceUrl(card?.source_url) : null,
-    }))
+    .map((card) => {
+      const kind = cleanFeatureText(card?.kind, 12);
+      // 法条必须让用户看到效力状态；模型没有给出时至少标成待核实，不能默认为有效。
+      const status = cleanFeatureText(card?.status, 12) || (kind === "法条" ? "待核实" : "");
+      return {
+        title: cleanFeatureText(card?.title, 24),
+        subtitle: cleanFeatureText(card?.subtitle, 60),
+        kind,
+        status,
+        tags: (Array.isArray(card?.tags) ? card.tags : [])
+          .map((tag) => cleanFeatureText(tag, 16))
+          .filter(Boolean)
+          .slice(0, 5),
+        body: cleanFeatureText(card?.body, 260),
+        detail: cleanFeatureText(card?.detail, 900),
+        source: cleanFeatureText(card?.source, 80),
+        source_url: isPublicReferenceUrl(card?.source_url) ? safeReferenceUrl(card?.source_url) : null,
+      };
+    })
     .filter((card) => card.title);
   const steps = (Array.isArray(raw.steps) ? raw.steps : [])
     .slice(0, 8)
@@ -1204,6 +1211,7 @@ export function sanitizeFeatureArtifact(raw) {
     title: title || "功能结果",
     subtitle,
     scenario,
+    layout: raw.layout === "list" ? "list" : "cards",
     badges: (Array.isArray(raw.badges) ? raw.badges : [])
       .map((badge) => cleanFeatureText(badge, 16))
       .filter(Boolean)
@@ -1312,6 +1320,61 @@ function sanitizeFeatureReferences(refs) {
       return true;
     })
     .slice(0, 5);
+}
+
+/**
+ * 智能功能模型超时/输出被截断时的降级结果：
+ * 用户已经说得很具体时，不能退回「你先告诉我最想解决哪一步」；保留检索来源并给出重试入口。
+ */
+export function buildFeatureDegradedPayload({ feature, lastUserText, webReferences = [] } = {}) {
+  const label = feature?.label || "智能功能";
+  const subject = String(lastUserText || label || "这个问题").slice(0, 100);
+  const legalFallback = LEGAL_CONTEXT_RE.test(
+    `${label} ${feature?.instructions || ""} ${subject}`
+  );
+  const refs = sanitizeFeatureReferences(webReferences);
+  const cards = refs.length > 0
+    ? refs.slice(0, 4).map((ref, index) => ({
+        title: ref.title || `来源 ${index + 1}`,
+        subtitle: "点击可核对完整原文",
+        kind: "来源",
+        body: "这次长内容没有一次展开完，先把已检索到的来源保留在这里。",
+        detail: "可以点下方来源链接查看原文，或者让功能围绕这条来源继续展开法条、裁判要旨和同类案例。",
+        source: ref.title || "",
+        source_url: ref.url,
+        tags: ["来源"],
+      }))
+    : [{
+        title: "继续展开这个主题",
+        subtitle: "问题已经保留，可以直接重试",
+        kind: "提示",
+        body: "这次要展开的内容比较多，模型没有一次整理完。",
+        detail: legalFallback
+          ? "可以直接输入案号、法条名称和条号，或点「继续展开」。我会按「法条原文 → 效力状态 → 关联案例 → 来源链接」重新整理。"
+          : "可以直接点「继续展开」，或者把问题拆成更小的一步；我会接着上一版继续整理。",
+      }];
+  const artifact = sanitizeFeatureArtifact({
+    title: `${label} · 已接住`,
+    subtitle: "长内容这次没有一次展开完，先把已有线索和下一步放这里",
+    layout: "list",
+    cards,
+    actions: [
+      { label: "继续展开", prompt: `继续展开：${subject}` },
+      ...(legalFallback
+        ? [{ label: "查同类案例", prompt: `围绕「${subject.slice(0, 80)}」查同类案例和对应法条` }]
+        : []),
+    ],
+    tips: ["这次是降级结果，不是最终答案；你的问题已保留，点「继续展开」即可重试。"],
+    followups: legalFallback
+      ? ["核对法条是否失效", "展开对应法条原文", "查看更多同类案例"]
+      : ["继续展开", "换一版", "把问题拆小一点"],
+  });
+  return {
+    reply: `我在。「${label}」这次要展开的内容比较多，刚才没有一次整理完——我先把已经检索到的线索和来源接住了。你可以点「继续展开」，或把要查的案号/法条再发我一次，我接着整理。`,
+    artifact,
+    references: refs,
+    degraded: true,
+  };
 }
 
 /**
@@ -1777,7 +1840,7 @@ buddiesRouter.post("/:id/persona", async (req, res) => {
 
 const PERSONA_TONES = {
   gentle: "温柔陪伴型——轻声细语，永远先接住情绪，不催促、不评判。",
-  strict: "严格督学型——目标导向，语气温和但直接，盯进度也盯质量；用户未完成时帮他找原因而不是一味安慰。",
+  strict: "严格督学型——目标导向，语气温和但直接，盯进展也盯质量；用户停在半路时，帮他把下一步变小，而不是一味安慰或批评。",
   buddy: "战友互卷型——像并肩作战的朋友，轻松幽默，可以互相卷也互相扛，多用「我们」「一起」。",
 };
 
@@ -1785,6 +1848,19 @@ const agentSchema = z.object({
   mode: z.enum(["solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk", "chat", "greeting", "feature", "expand", "run_parse", "read_parse"]),
   payload: z.record(z.any()).optional().default({}),
 });
+
+const LEGAL_CONTEXT_RE = /(法条|法律|法规|条例|司法解释|判例|案例|裁判|诉讼|合同|劳动|侵权|刑法|民法|行政法|知识产权|合规|律师|legal|law|statute|case law)/i;
+
+function isLegalFeatureContext(customBuddy, feature) {
+  return LEGAL_CONTEXT_RE.test([
+    customBuddy?.name,
+    customBuddy?.expertise,
+    customBuddy?.slogan,
+    feature?.label,
+    feature?.hint,
+    feature?.instructions,
+  ].filter(Boolean).join(" "));
+}
 
 // 每颗搭子的领域专业知识（注入 system prompt：同一底座，不同专业方向）
 const BUDDY_EXPERTISE = {
@@ -2079,17 +2155,22 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
 要求：phrases 2-4 条且必须双语；feedback 要针对用户这次真实表达，不能空泛；reply 用${targetLanguage}，translation 用中文且忠实；每轮只推进一个交流目标；如果用户用中文回答，先用${targetLanguage}复述并鼓励用${targetLanguage}说。不要把来源链接写进 artifact。`,
         };
       }
+      const legalMode = isLegalFeatureContext(
+        { name: buddyName, expertise: buddyMeta.expertise, slogan: buddyMeta.slogan },
+        feature
+      );
       return {
-        systemPrompt: `${base}你现在在执行用户自定义的功能「${feature.label || "智能功能"}」。这个功能的设定：${feature.instructions || "根据用户需求给出具体、可执行的结果。"}${feature.hint ? `入口说明：${feature.hint}。` : ""}请严格围绕功能设定和用户需求回答。有参考资料时优先依据资料；资料没有覆盖的部分，可以给一般性的专业参考，但要明确说明依据边界，不要编造用户数据、事实、案例、法条或医疗/安全结论。结果必须让用户能直接照着做：先给结论，再给具体步骤和关键提醒。回答用简体中文，内容要有设计感，适合用卡片、图文和步骤清单呈现。用户要求「展开」「详情」「第几个」时，围绕指定对象给更深的一版，而不是重复上一版。`,
+        systemPrompt: `${base}你现在在执行用户自定义的功能「${feature.label || "智能功能"}」。这个功能的设定：${feature.instructions || "根据用户需求给出具体、可执行的结果。"}${feature.hint ? `入口说明：${feature.hint}。` : ""}请严格围绕功能设定和用户需求回答。有参考资料时优先依据资料；资料没有覆盖的部分，可以给一般性的专业参考，但要明确说明依据边界，不要编造用户数据、事实、案例、法条或医疗/安全结论。结果必须让用户能直接照着做：先给结论，再给具体步骤和关键提醒。回答用简体中文，内容要有设计感，适合用卡片、图文和步骤清单呈现。用户要求「展开」「详情」「第几个」时，围绕指定对象给更深的一版，而不是重复上一版。${legalMode ? "这是法律资料检索场景：用户提出一个案例或争议后，要主动对接对应法条和同类案例；每条法条必须标注效力状态（现行有效/已修订/已废止/待核实），能核实时写明生效或修订日期；不能核实就标「待核实」并提醒以官方发布为准。每个案例必须标注案号、法院、裁判日期（能检索到时）、裁判要旨和来源链接。不要编造案号、条文或裁判结论；检索不到就说明检索边界。" : ""}`,
         prompt: `用户需求：${message || "（用户没有填写具体需求）"}\n${history ? `此前在这个功能里的对话：\n${history}\n` : ""}${artifactContext ? `此前已经给过的结果（用于接着展开，不要整段重复）：\n${artifactContext}\n` : ""}${context ? `用户当前上下文：${context}\n` : ""}\n请输出严格 JSON，不要输出 Markdown 代码块：
 {
   "reply": "一两句话说明这一版的新结果和最关键提醒（100字内）",
   "artifact": {
     "title": "本版结果标题（18字内）",
     "subtitle": "一句说明（40字内）",
+    "layout": "list|cards 二选一：法条/案例/需要逐条展开的内容用 list；菜单/选项/训练计划用 cards",
     "badges": ["标签1（8字内）", "标签2"],
     "cards": [
-      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "tags": ["标签（8字内）"], "body": "结论和关键信息（140字内）", "detail": "展开后的详细内容（≤420字；案例写案号/法院/裁判要旨/关键事实/法律依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "来源链接，只能从系统提供的检索来源里选，没有就 null"}
+      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "kind": "法条|案例|同类案例|解读|菜品|方案项", "status": "仅法条需要：现行有效/已修订/已废止/待核实", "tags": ["标签（8字内）"], "body": "结论和关键信息（140字内）", "detail": "展开后的详细内容（≤420字；案例写案号/法院/裁判要旨/关键事实/法律依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "来源链接，只能从系统提供的检索来源里选，没有就 null"}
     ],
     "steps": [
       {"title": "操作/分析步骤名（16字内）", "detail": "具体怎么做（140字内）", "minutes": 5, "done": false}
@@ -2106,7 +2187,11 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
 2. 案例检索类：cards 放真实案例摘要，detail 展开案号、法院、裁判要旨和事实；法条类：cards 放条文，detail 展开适用条件和例外；菜单/训练/方案类沿用对应领域结构。
 3. 用户说某一步已经完成时，把对应 step 的 done 设为 true；不确定就保持 false，不要替用户勾选。
 4. 这是「新一版」结果：可以沿用上一版的上下文，但不要覆盖或假装之前的内容不存在；如果信息不足，给出可继续检索的方向。
-5. 法律类内容只做资料整理和检索，明确提示不替代执业律师意见，不编造案号或裁判结论。`,
+5. 法律类内容只做资料整理和检索，明确提示不替代执业律师意见，不编造案号或裁判结论。法律类还要做到：
+   - 用户提出一个案例后，cards 至少包含相关法条和同类案例各 2 条（检索不到时明确写「未检索到」，不要硬凑）；法条 card 必须填写 kind=法条、status、detail 和 source/source_url，案例 card 的 subtitle 写案号与法院。
+   - 用户点击或要求展开某条法条/案例时，返回新的 list 布局结果，把该条的完整内容、效力状态、关联法条、同类案例和来源放在 detail/后续 cards 里。
+   - 法条效力无法从检索结果确认时写 status=待核实，并提示用户以国家法律法规数据库或官方发布为准。
+   - actions 优先给「展开法条原文」「查同类案例」「核对法条时效」等可点击按钮。`,
       };
     }
     case "greeting": {
@@ -2485,13 +2570,15 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       .slice(-2)
       .map((item) => String(item.content).slice(0, 120))
       .join(" ");
+    const legalFeature = isLegalFeatureContext(customBuddy, feature);
     const query = [
       customBuddy?.name,
       feature.label,
       String(feature.instructions || "").slice(0, 140),
       String(payload.message || "").slice(0, 180),
       historyHint,
-    ].filter(Boolean).join(" ").slice(0, 420);
+      legalFeature ? "现行有效 官方 法规库 案号 法院 同类案例 来源" : "",
+    ].filter(Boolean).join(" ").slice(0, 460);
     try {
       const search = await invokeKimiWebSearch({ query, maxRounds: 2, fetchTimeout: 12000 });
       webReferences = await enrichFeatureReferences(search.references);
@@ -2613,6 +2700,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   // 行程信息更丰富，单独给更大的输出预算和稍长超时；超时/失败自动切 DeepSeek。
   const isItinerary = parsed.data.mode === "itinerary";
   const isExpand = parsed.data.mode === "expand";
+  const isFeature = parsed.data.mode === "feature";
   const isStructured = ["itinerary", "inspiration"].includes(parsed.data.mode);
   const structuredMaxTokens = isItinerary ? 8000 : 4000;
   // K2.7 在长 JSON 上经常想很久；给 Kimi 3 秒先试，超时立刻走 DeepSeek。
@@ -2620,7 +2708,8 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const structuredFetchTimeout = isItinerary ? 15000 : 12000;
   const structuredEndpointTimeouts = isItinerary ? { primary: 3000, fallback: 3000, deepseek: 15000 } : undefined;
   const structuredOuterTimeout = isItinerary ? 22000 : 20000;
-  const useFast = isInteractive && !isComplex;
+  // 智能功能经常要输出多条法条/案例详情，不能走短回复的快速模型，否则 JSON 会被截断。
+  const useFast = isInteractive && !isComplex && !isFeature;
 
   if (isInteractive) {
     const liveContext = await loadBuddyLiveContext(req.user.id, buddyId, profile, customBuddy);
@@ -2641,12 +2730,15 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         models: isStructured ? STRUCTURED_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
         // Kimi K3 / K2.7 的推理 token 也占输出预算，预算太小会返回空内容；
         // 留足预算，失败时再由 callKimiChat 切 DeepSeek
-        maxTokens: isStructured ? structuredMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
-        fetchTimeout: isStructured ? structuredFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
+        maxTokens: isStructured ? structuredMaxTokens : isFeature ? 5200 : isExpand ? 3000 : useFast ? 1500 : 2500,
+        fetchTimeout: isStructured ? structuredFetchTimeout : isFeature ? 52000 : isExpand ? 30000 : useFast ? 20000 : 45000,
         endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : undefined,
       }),
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("AGENT_TIMEOUT")), isStructured ? structuredOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000)
+        setTimeout(
+          () => reject(new Error("AGENT_TIMEOUT")),
+          isStructured ? structuredOuterTimeout : isFeature ? 80000 : isExpand ? 40000 : useFast ? 28000 : 60000
+        )
       ),
     ]);
     if (parsed.data.mode === "solve_locate" && payload.attachment_text) {
@@ -2677,6 +2769,13 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     return res.json({ data });
   } catch (error) {
     console.error(`[buddies/agent] ${buddyId}/${parsed.data.mode} failed:`, error?.message || error);
+    if (isInteractive && feature) {
+      // 功能模式失败时不能退回到「你先告诉我最想解决哪一步」——用户已经说得很具体了。
+      // 保留已检索到的来源，给一版可继续操作的降级结果。
+      return res.json({
+        data: buildFeatureDegradedPayload({ feature, lastUserText, webReferences }),
+      });
+    }
     if (isInteractive) {
       // 兜底也要接住用户刚才说的话，而不是给一句通用话术
       const snippet = String(lastUserText || "").trim().slice(0, 24);

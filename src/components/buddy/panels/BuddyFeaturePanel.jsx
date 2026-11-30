@@ -19,6 +19,49 @@ const uid = () =>
   globalThis.crypto?.randomUUID?.() ||
   `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
+const COMPLETION_RE = /(完成了|做完了|搞定了|弄好了|勾上了|打勾了|已做完|已完成|都做完|全部完成)/;
+
+function mentionsStep(text, title) {
+  const compactText = String(text || "").replace(/\s+/g, "");
+  const compactTitle = String(title || "").replace(/\s+/g, "");
+  if (!compactText || compactTitle.length < 2) return false;
+  if (compactText.includes(compactTitle)) return true;
+  if (compactTitle.length <= 3) return false;
+  for (let index = 0; index + 2 <= compactTitle.length; index += 1) {
+    if (compactText.includes(compactTitle.slice(index, index + 2))) return true;
+  }
+  return false;
+}
+
+/** 用户明确说「第X步做完了」时，先把最近一版结果里的步骤勾上，再让模型接着给建议。 */
+function markCompletedStepsFromText(messages, text) {
+  const content = String(text || "");
+  if (!COMPLETION_RE.test(content)) return messages;
+  let targetIndex = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.role === "assistant" && Array.isArray(messages[index]?.artifact?.steps) && messages[index].artifact.steps.length > 0) {
+      targetIndex = index;
+      break;
+    }
+  }
+  if (targetIndex < 0) return messages;
+  const artifact = messages[targetIndex].artifact;
+  const ordinalMatch = content.match(/第\s*([一二三四五六七八九十\d]+)\s*步/);
+  const ordinalMap = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 七: 6, 八: 7, 九: 8, 十: 9 };
+  const ordinal = ordinalMatch
+    ? (/^\d+$/.test(ordinalMatch[1]) ? Number(ordinalMatch[1]) - 1 : ordinalMap[ordinalMatch[1]])
+    : null;
+  const steps = artifact.steps.map((step, index) => {
+    if (step?.done) return step;
+    const matched = ordinal === index || mentionsStep(content, step?.title);
+    return matched ? { ...step, done: true } : step;
+  });
+  if (steps.every((step, index) => step?.done === artifact.steps[index]?.done)) return messages;
+  return messages.map((message, index) =>
+    index === targetIndex ? { ...message, artifact: { ...artifact, steps } } : message
+  );
+}
+
 function materialDate(value) {
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return "";
@@ -171,7 +214,8 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
       recognitionRef.current?.stop?.();
       setListening(false);
     }
-    const history = thread
+    const withAutoSteps = markCompletedStepsFromText(thread, text);
+    const history = withAutoSteps
       .filter((message) => message && (message.role === "user" || message.role === "assistant"))
       .slice(-8)
       .map((message) => ({
@@ -181,7 +225,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     // 把最近几版结果的结构摘要带上：用户说「展开第二个案例」时，模型知道指的是哪一版。
     const recentArtifacts = [
       ...(legacyArtifact && !hasThreadArtifacts ? [legacyArtifact] : []),
-      ...thread
+      ...withAutoSteps
         .filter((message) => message?.role === "assistant" && message.artifact)
         .map((message) => message.artifact),
     ].slice(-3);
@@ -197,7 +241,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
       .join("\n")
       .slice(0, 1800);
     const userMessage = { role: "user", content: text.slice(0, 2000), at: new Date().toISOString() };
-    const next = [...thread, userMessage].slice(-40);
+    const next = [...withAutoSteps, userMessage].slice(-40);
     setInput("");
     setSending(true);
     try {

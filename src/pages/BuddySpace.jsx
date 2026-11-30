@@ -38,6 +38,7 @@ import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import BuddyModulePanel from "@/components/buddy/panels/BuddyModulePanel";
 import BuddyFeaturePanel from "@/components/buddy/panels/BuddyFeaturePanel";
 import BuddyPaperPanel from "@/components/buddy/panels/BuddyPaperPanel";
+import PanelErrorBoundary from "@/components/buddy/panels/PanelErrorBoundary";
 import { useBuddyState } from "@/components/buddy/panels/shared";
 import { useListSubtasks } from "@/components/buddy/useListSubtasks";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
@@ -479,7 +480,9 @@ export default function BuddySpace() {
           <BuddyModulePanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />
         )}
         {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode === "paper" && (
-          <BuddyPaperPanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />
+          <PanelErrorBoundary key={activeModule.id} title="论文工作台">
+            <BuddyPaperPanel module={activeModule} buddy={buddy} tint={tint} />
+          </PanelErrorBoundary>
         )}
         {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode !== "paper" && (
           <BuddyFeaturePanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />

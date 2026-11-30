@@ -170,6 +170,8 @@ function sameRef(a, b) {
 }
 
 function RefCard({ ref, accent, compact = false }) {
+  // 旧分析/检索结果可能混入空引用；单张卡片失败不应让整页白屏。
+  if (!ref || typeof ref !== "object") return null;
   return (
     <article className={cn("rounded-xl border border-stone-100 bg-white", compact ? "p-2" : "p-2.5")}>
       <div className="flex items-start justify-between gap-2">
@@ -466,6 +468,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   const activeRewrites = selection ? (selectionDetail?.rewrites || []) : selectedRewrites;
   const activeTransition = selection ? selectionDetail?.transition_note : selectedDetail?.transition_note;
   const activeLoading = selection ? selectionLoading : loadingDetailKey === selectedKey;
+
 
   const counts = useMemo(() => countFlags(flagsByKey), [flagsByKey]);
   const totalSentences = useMemo(
@@ -1423,7 +1426,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                     </p>
                   ) : activeRefs.length > 0 ? (
                     <div className="space-y-1.5">
-                      {activeRefs.slice(0, 4).map((ref, index) => (
+                      {activeRefs.filter(Boolean).slice(0, 4).map((ref, index) => (
                         <RefCard key={`${ref.url || ref.title}-${index}`} ref={ref} accent={accent} compact />
                       ))}
                     </div>
@@ -1570,7 +1573,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                                     </span>
                                     {refs.length > 0 && (
                                       <span className="mt-0.5 block truncate text-[8px] text-stone-400">
-                                        {refs.slice(0, 2).map((ref) => ref.title || ref.authors || "相关文献").join(" · ")}
+                                        {refs.filter(Boolean).slice(0, 2).map((ref) => ref.title || ref.authors || "相关文献").join(" · ")}
                                       </span>
                                     )}
                                   </span>
@@ -1595,7 +1598,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      {allLiterature.map((ref, index) => {
+                      {allLiterature.filter(Boolean).map((ref, index) => {
                         const keys = flagKeysForLiterature(ref);
                         return (
                           <div key={`${ref.title || ref.url}-${index}`}>

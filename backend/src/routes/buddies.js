@@ -3596,10 +3596,14 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   // 论文逐句分析要一次输出几十条 flags + refs + rewrites，单独给更大的预算；
   // 总超时仍控制在网关的 60 秒以内。
   const isPaperMode = parsed.data.mode === "paper";
-  const paperMaxTokens = 10000;
-  const paperFetchTimeout = 20000;
-  const paperEndpointTimeouts = { primary: 20000, fallback: 18000, deepseek: 40000 };
-  const paperOuterTimeout = 55000;
+  const isPaperSelection = isPaperMode && String(payload.action || "") === "sentence";
+  // 选区检索只需要一小段文献 + 改写；不要让 Kimi 两次各等 20 秒才切 DeepSeek。
+  const paperMaxTokens = isPaperSelection ? 8000 : 10000;
+  const paperFetchTimeout = isPaperSelection ? 10000 : 20000;
+  const paperEndpointTimeouts = isPaperSelection
+    ? { primary: 9000, fallback: 7000, deepseek: 30000 }
+    : { primary: 20000, fallback: 18000, deepseek: 40000 };
+  const paperOuterTimeout = isPaperSelection ? 45000 : 55000;
   const useFast = isInteractive && !isComplex && !isFeature;
 
   if (isInteractive) {

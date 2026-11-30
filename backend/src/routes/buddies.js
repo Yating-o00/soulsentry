@@ -22,6 +22,7 @@ import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision
 import { loadBuddyKnowledge } from "../services/buddyKnowledge.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
+import { enrichPaperResult } from "../services/paperMetadata.js";
 
 /**
  * 搭子（Buddy）L1 底座：
@@ -1297,13 +1298,16 @@ function sanitizePaperReference(ref, { conclusionMax = 260 } = {}) {
     authors: cleanPaperText(ref?.authors, 80),
     year: cleanPaperText(ref?.year, 20),
     conclusion: cleanPaperText(ref?.conclusion, conclusionMax),
+    // 原文完整句：优先保留逐字摘录，不能用结论改写替代。
+    quote: cleanPaperText(ref?.quote, 500),
+    quote_source: cleanPaperText(ref?.quote_source, 40),
     url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
     source: cleanPaperText(ref?.source, 80),
   };
 }
 
 function hasPaperReference(ref) {
-  return Boolean(ref.title || ref.authors || ref.conclusion);
+  return Boolean(ref.title || ref.authors || ref.conclusion || ref.quote);
 }
 
 const PAPER_STATUS_CODES = {
@@ -3003,14 +3007,14 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
   "reply": "给用户的一句话反馈（60字内）",
   "title": "分析标题（16字内）",
   "literature": [
-    {"title": "文献标题", "authors": "作者年份，如 Zhang et al. (2020)", "year": "2020", "conclusion": "核心结论（80字内）", "url": "可直达原文的链接，没有则 null", "source": "来源名称"}
+    {"title": "文献标题", "authors": "作者年份，如 Zhang et al. (2020)", "year": "2020", "conclusion": "核心结论（80字内）", "quote": "从该文献原文/摘要逐字摘录的完整句子（≤400字）；没有原文句就填空字符串，不要改写或编造", "quote_source": "原文/摘要/检索片段", "url": "可直达原文的链接（DOI/出版社详情页），没有则 null", "source": "来源名称"}
   ],
   "sentence_status": {"0-0": "s", "0-1": "n", "1-0": "x"},
   "sentence_flags": [
-    {"paragraph_index": 0, "sentence_index": 1, "status": "needs_support|stuck|supported", "note": "为什么这样判断（30字内）", "refs": [{"title": "文献标题", "authors": "作者年份", "year": "2020", "conclusion": "核心结论（40字内）", "url": "链接或null"}], "rewrites": [{"text": "针对这句的学术改写", "tone": "语气说明，如 克制陈述/综述口吻", "journal": "适合的期刊类型，如 综合社科/顶级经济"}]}
+    {"paragraph_index": 0, "sentence_index": 1, "status": "needs_support|stuck|supported", "note": "为什么这样判断（30字内）", "refs": [{"title": "文献标题", "authors": "作者年份", "year": "2020", "conclusion": "核心结论（40字内）", "quote": "原文完整句", "quote_source": "原文/摘要", "url": "链接或null"}], "rewrites": [{"text": "针对这句的学术改写", "tone": "语气说明，如 克制陈述/综述口吻", "journal": "适合的期刊类型，如 综合社科/顶级经济"}]}
   ],
   "sentence_detail": {
-    "refs": [{"title": "文献标题", "authors": "作者年份", "year": "2020", "conclusion": "核心结论（60字内）", "url": "链接或null"}],
+    "refs": [{"title": "文献标题", "authors": "作者年份", "year": "2020", "conclusion": "核心结论（60字内）", "quote": "从文献原文/摘要逐字摘录的完整句子（≤400字）", "quote_source": "原文/摘要/检索片段", "url": "链接或null"}],
     "rewrites": [
       {"text": "改写后的句子", "tone": "语气说明，如 综述/温和", "journal": "适合的期刊类型，如 综合社科/顶级经济"}
     ],
@@ -3030,7 +3034,7 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
 3. sentence 操作：只针对用户选中的句子/段落/选区，返回 sentence_detail（可引文献 1-3 条、改写 2-3 版、衔接建议）；选的是段落时重点给可引文献与证据缺口，选的是句子时再给改写；refs 优先从已有文献和检索结果中选，不要编造链接。
 4. framework 操作：只返回 next_section，基于当前论文已写内容给下一节过渡框架，outline 3-6 条，每条写明待补证据与引用位置。
 5. continue 操作：基于最后几段写下一段正文，延续原有论证脉络；不编造文献或数据，需要引用处写 [待补引用]。
-6. 所有 url 必须是能直接打开正文的链接；没有则填 null。
+6. 所有 url 必须是能直接打开正文的链接；没有则填 null。每条 refs 尽量给 quote：必须是该文献原文或摘要里逐字摘录的完整句子，不能把核心结论改写成引文；没有拿到原文句就把 quote 留空。quote_source 写「原文 / 摘要 / 检索片段」，方便用户核对。
 7. 改写要保留原意，只调整学术语气；每版说明适合的期刊气质。`,
       };
     }
@@ -3642,11 +3646,20 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     }
     if (parsed.data.mode === "paper") {
       const result = sanitizePaperResult(data);
+      const enrichStartedAt = Date.now();
+      try {
+        await enrichPaperResult(result, {
+          query: String(payload.sentence || payload.query || "").slice(0, 600),
+          limit: 4,
+        });
+      } catch (error) {
+        console.warn("[buddies/agent] 论文文献元数据补全失败，保留 AI 结果:", error?.message || error);
+      }
       const enrichedReferences = referenceImagesPromise
         ? await referenceImagesPromise.catch(() => webReferences)
         : webReferences;
       console.log(
-        `[buddies/agent] paper ${buddyId}/${feature.id} done: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms refs=${enrichedReferences.length}`
+        `[buddies/agent] paper ${buddyId}/${feature.id} done: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms enrich=${Date.now() - enrichStartedAt}ms refs=${enrichedReferences.length}`
       );
       return res.json({
         data: {

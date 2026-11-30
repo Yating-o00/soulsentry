@@ -71,7 +71,7 @@ test("逐句标记保留作者年份、文献标题与改写建议", () => {
         sentence_index: 1,
         status: "stuck",
         note: "断言缺依据",
-        refs: [{ title: "Digital Divide", authors: "Smith et al.", year: "2021", conclusion: "宽带接入影响收入", url: "https://example.com/paper" }],
+        refs: [{ title: "Digital Divide", authors: "Smith et al.", year: "2021", conclusion: "宽带接入影响收入", quote: "Broadband access is associated with higher household income.", quote_source: "原文摘要", url: "https://example.com/paper" }],
         rewrites: [{ text: "现有研究提示……", tone: "克制陈述", journal: "综合社科" }],
       },
     ],
@@ -81,6 +81,8 @@ test("逐句标记保留作者年份、文献标题与改写建议", () => {
   assert.equal(flag.paragraph_index, 2);
   assert.equal(flag.refs[0].year, "2021");
   assert.equal(flag.refs[0].title, "Digital Divide");
+  assert.equal(flag.refs[0].quote, "Broadband access is associated with higher household income.");
+  assert.equal(flag.refs[0].quote_source, "原文摘要");
   assert.equal(flag.rewrites[0].tone, "克制陈述");
   assert.equal(flag.rewrites[0].journal, "综合社科");
   assert.equal(result.continuation, "下一段正文");

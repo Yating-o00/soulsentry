@@ -172,6 +172,7 @@ function sameRef(a, b) {
 function RefCard({ ref, accent, compact = false }) {
   // 旧分析/检索结果可能混入空引用；单张卡片失败不应让整页白屏。
   if (!ref || typeof ref !== "object") return null;
+  const quote = String(ref.quote || "").trim();
   return (
     <article className={cn("rounded-xl border border-stone-100 bg-white", compact ? "p-2" : "p-2.5")}>
       <div className="flex items-start justify-between gap-2">
@@ -182,22 +183,47 @@ function RefCard({ ref, accent, compact = false }) {
             {ref.source ? ` · ${ref.source}` : ""}
           </p>
         </div>
-        {ref.url && (
-          <a
-            href={ref.url}
-            target="_blank"
-            rel="noreferrer"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-stone-50 hover:text-[#384877]"
-            title={domainOf(ref.url) || "打开原文"}
-          >
-            <ExternalLink className="h-3 w-3" />
-          </a>
-        )}
       </div>
-      {ref.conclusion && (
-        <p className="mt-1 text-[10px] leading-relaxed text-stone-600">{ref.conclusion}</p>
+
+      {quote ? (
+        <blockquote
+          className="mt-1.5 rounded-lg border-l-2 bg-[#FAF9F7] px-2 py-1.5"
+          style={{ borderColor: `${accent}70` }}
+        >
+          <div className="flex items-center gap-1 text-[8px] text-stone-400">
+            <BookOpen className="h-2.5 w-2.5" />
+            原文句子{ref.quote_source ? ` · ${ref.quote_source}` : ""}
+          </div>
+          <p className="mt-0.5 text-[10px] leading-relaxed text-stone-700">“{quote}”</p>
+        </blockquote>
+      ) : (
+        <p className="mt-1 text-[9px] leading-relaxed text-stone-400">
+          未获取到原文完整句，可打开原文链接核对。
+        </p>
       )}
-      {ref.url && <p className="mt-1 truncate text-[9px] text-stone-400">{domainOf(ref.url)}</p>}
+
+      {ref.conclusion && (
+        <div className="mt-1">
+          {quote && <div className="text-[8px] tracking-wide text-stone-300">核心结论</div>}
+          <p className="text-[10px] leading-relaxed text-stone-600">{ref.conclusion}</p>
+        </div>
+      )}
+
+      {ref.url ? (
+        <a
+          href={ref.url}
+          target="_blank"
+          rel="noreferrer"
+          title={ref.url}
+          className="mt-1.5 inline-flex max-w-full items-center gap-1 text-[9px] font-medium hover:underline"
+          style={{ color: accent }}
+        >
+          <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+          <span className="truncate">原文链接 · {domainOf(ref.url) || ref.url}</span>
+        </a>
+      ) : (
+        <p className="mt-1.5 text-[8px] text-stone-400">原文链接：未检索到，建议按标题检索原文核对。</p>
+      )}
     </article>
   );
 }

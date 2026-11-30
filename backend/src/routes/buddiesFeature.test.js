@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildFeatureDegradedPayload,
   ensureTraceableFeatureSources,
+  inferFeatureMode,
   isTraceableReferenceUrl,
   sanitizeFeatureArtifact,
   sanitizeFeatureUpdate,
@@ -83,6 +84,13 @@ test("功能生成超时且没有来源时，也给出可继续操作的重试�
   assert.match(payload.artifact.cards[0].detail, /案号|法条/);
   assert.ok(payload.artifact.actions.some((action) => action.label === "继续展开"));
   assert.ok(!payload.reply.includes("完整展开——你先告诉我"));
+});
+
+test("旧版论文修改功能会自动识别为论文模式，文献检索保持普通模式", () => {
+  assert.equal(inferFeatureMode({ label: "论文修改", hint: "按领域生成方案", instructions: "根据用户已上传的论文段落，分析论证进度。" }), "paper");
+  assert.equal(inferFeatureMode({ label: "文献检索", instructions: "根据用户在左侧选中的论文句子或段落论点，检索相关学术文献。" }), "guide");
+  assert.equal(inferFeatureMode({ label: "英语口语陪练", instructions: "围绕日常场景用英语对话。" }), "language");
+  assert.equal(inferFeatureMode({ label: "菜单", instructions: "根据冰箱食材推荐菜。" }), "guide");
 });
 
 test("AI 调整功能时保留没被要求改的字段", () => {

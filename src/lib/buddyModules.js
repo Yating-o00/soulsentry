@@ -343,7 +343,7 @@ function safeCustomModule(entry) {
     placeholder: String(entry.placeholder || "").slice(0, 60),
     ...(type === "assistant" ? {
       web_research: entry.web_research !== false,
-      mode: ["language", "paper"].includes(entry.mode) ? entry.mode : "guide",
+      mode: inferAssistantMode(entry, `${label} ${entry.hint || ""} ${entry.instructions || ""}`),
     } : {}),
     ...(items ? { items } : {}),
     ...(examples ? { examples } : {}),
@@ -418,6 +418,18 @@ export function resolveBuddyModules(buddy, profile) {
     if (result.length >= MAX_BUDDY_MODULES) break;
   }
   return result.length > 0 ? result : defaults;
+}
+
+// 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，
+// 让已有搭子也能直接进入双栏论文工作台，而不必让用户重新建功能。
+const PAPER_FEATURE_RE = /论文(修改|润色|编辑|写作|工作稿)|修改论文|(paper|thesis).*(edit|revis|writ)|左侧上传论文|逐句.*(文献|改写)/i;
+const LANGUAGE_FEATURE_RE = /(口语|陪练|发音|朗读|英语对话|日语对话|韩语对话|法语对话|西语对话|english speaking|pronunciation|language practice)/i;
+
+function inferAssistantMode(entry, text) {
+  if (["language", "paper"].includes(entry?.mode)) return entry.mode;
+  if (PAPER_FEATURE_RE.test(text)) return "paper";
+  if (LANGUAGE_FEATURE_RE.test(text)) return "language";
+  return "guide";
 }
 
 /** 只把配置发给服务端；内置模块传 id，专业模块保留轻量定义 */

@@ -1777,15 +1777,27 @@ export function buildFeatureDegradedPayload({ feature, lastUserText, webReferenc
 }
 
 /**
+ * 旧版功能可能只存了 mode=guide；按名称/执行说明推断论文或口语模式。
+ * 这样已有的「论文修改」入口也能进入双栏论文工作台和口语翻译链路。
+ */
+export function inferFeatureMode(feature) {
+  if (["language", "paper"].includes(feature?.mode)) return feature.mode;
+  const text = `${feature?.label || ""} ${feature?.hint || ""} ${feature?.instructions || ""}`;
+  if (/论文(修改|润色|编辑|写作|工作稿)|修改论文|(paper|thesis).*(edit|revis|writ)|左侧上传论文|逐句.*(文献|改写)/i.test(text)) return "paper";
+  if (/(口语|陪练|发音|朗读|英语对话|日语对话|韩语对话|法语对话|西语对话|english speaking|pronunciation|language practice)/i.test(text)) return "language";
+  return "guide";
+}
+
+/**
  * 智能功能入口可能来自两处：用户保存的页面布局，或设计阶段随能力一起生成的模块。
  * 后者在用户还没打开过「模块」面板时不会写进 layout，但同样是可执行的真实入口。
  */
 function findCustomFeature(profile, customBuddy, featureId) {
   const saved = (Array.isArray(profile?.layout?.modules) ? profile.layout.modules : [])
     .find((item) => item?.id === featureId && item?.type === "assistant");
-  if (saved) return saved;
-  return (Array.isArray(customBuddy?.modules) ? customBuddy.modules : [])
+  const feature = saved || (Array.isArray(customBuddy?.modules) ? customBuddy.modules : [])
     .find((item) => item?.id === featureId && item?.type === "assistant") || null;
+  return feature ? { ...feature, mode: inferFeatureMode(feature) } : null;
 }
 
 async function getCustomFeatureContext(req, res) {

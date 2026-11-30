@@ -5,7 +5,7 @@ import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
 import { beijingToday, beijingDayRange } from "../lib/behavior.js";
 import crypto from "node:crypto";
-import { invokeKimiText, invokeKimiWebSearch, FAST_TEXT_MODELS, STRUCTURED_TEXT_MODELS, DASHBOARD_TEXT_MODELS } from "../lib/kimi.js";
+import { invokeKimiText, invokeKimiWebSearch, FAST_TEXT_MODELS, FEATURE_TEXT_MODELS, STRUCTURED_TEXT_MODELS, DASHBOARD_TEXT_MODELS } from "../lib/kimi.js";
 import { readAttachmentText } from "../services/readAttachment.js";
 import { assertAICredits, chargeAICredits, usageCost } from "../services/aiCredits.js";
 import { BUDDY_DEFAULT_PERSONA, pickBuddyPersona } from "../services/buddyPersona.js";
@@ -1031,7 +1031,7 @@ const layoutModuleShape = z.object({
   placeholder: z.string().trim().max(60).optional(),
   examples: z.array(z.string().trim().min(1).max(60)).max(4).optional(),
   web_research: z.boolean().optional(),
-  mode: z.enum(["guide", "language"]).optional(),
+  mode: z.enum(["guide", "language", "paper"]).optional(),
 });
 
 const layoutModuleSchema = z.object({
@@ -1090,7 +1090,7 @@ buddiesRouter.post("/:id/layout", async (req, res) => {
 const FEATURE_ICONS = new Set([
   "sparkles", "dumbbell", "chef-hat", "utensils", "gauge", "list-checks", "notebook-pen",
   "wallet", "trophy", "heart-pulse", "calendar-check", "cloud-sun", "bot", "brain",
-  "briefcase", "messages-square",
+  "briefcase", "messages-square", "book-open",
 ]);
 
 function featureMaterialScope(buddyId, featureId) {
@@ -1146,6 +1146,86 @@ function sanitizeFeatureDraft(raw, { text = "" } = {}) {
 
 function cleanFeatureText(value, max = 200) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function cleanPaperText(value, max = 400) {
+  return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+export function sanitizePaperResult(raw) {
+  if (!raw || typeof raw !== "object") return { reply: "", title: "", literature: [], sentence_flags: [], sentence_detail: null, next_section: null };
+  const literature = (Array.isArray(raw.literature) ? raw.literature : [])
+    .slice(0, 12)
+    .map((ref) => ({
+      title: cleanPaperText(ref?.title, 160),
+      authors: cleanPaperText(ref?.authors, 80),
+      year: cleanPaperText(ref?.year, 20),
+      conclusion: cleanPaperText(ref?.conclusion, 260),
+      url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
+      source: cleanPaperText(ref?.source, 80),
+    }))
+    .filter((ref) => ref.title || ref.authors || ref.conclusion);
+  const sentence_flags = (Array.isArray(raw.sentence_flags) ? raw.sentence_flags : [])
+    .slice(0, 200)
+    .map((item) => ({
+      paragraph_index: Number.isFinite(Number(item?.paragraph_index)) ? Math.max(0, Number(item.paragraph_index)) : 0,
+      sentence_index: Number.isFinite(Number(item?.sentence_index)) ? Math.max(0, Number(item.sentence_index)) : 0,
+      status: ["supported", "needs_support", "stuck"].includes(item?.status) ? item.status : "needs_support",
+      note: cleanPaperText(item?.note, 120),
+      refs: (Array.isArray(item?.refs) ? item.refs : [])
+        .slice(0, 4)
+        .map((ref) => ({
+          authors: cleanPaperText(ref?.authors, 80),
+          conclusion: cleanPaperText(ref?.conclusion, 160),
+          url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
+        }))
+        .filter((ref) => ref.authors || ref.conclusion),
+    }));
+  const detail = raw.sentence_detail && typeof raw.sentence_detail === "object" ? raw.sentence_detail : null;
+  const sentence_detail = detail
+    ? {
+        refs: (Array.isArray(detail.refs) ? detail.refs : [])
+          .slice(0, 4)
+          .map((ref) => ({
+            authors: cleanPaperText(ref?.authors, 80),
+            conclusion: cleanPaperText(ref?.conclusion, 200),
+            url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
+          }))
+          .filter((ref) => ref.authors || ref.conclusion),
+        rewrites: (Array.isArray(detail.rewrites) ? detail.rewrites : [])
+          .slice(0, 3)
+          .map((r) => ({
+            text: cleanPaperText(r?.text, 300),
+            tone: cleanPaperText(r?.tone, 40),
+            journal: cleanPaperText(r?.journal, 40),
+          }))
+          .filter((r) => r.text),
+        transition_note: cleanPaperText(detail?.transition_note, 120),
+      }
+    : null;
+  const next = raw.next_section && typeof raw.next_section === "object" ? raw.next_section : null;
+  const next_section = next
+    ? {
+        heading: cleanPaperText(next.heading, 40),
+        outline: (Array.isArray(next.outline) ? next.outline : [])
+          .slice(0, 8)
+          .map((item) => ({
+            point: cleanPaperText(item?.point, 120),
+            evidence_needed: cleanPaperText(item?.evidence_needed, 120),
+            citation_position: cleanPaperText(item?.citation_position, 80),
+            suggested_search: cleanPaperText(item?.suggested_search, 80),
+          }))
+          .filter((item) => item.point),
+      }
+    : null;
+  return {
+    reply: cleanPaperText(raw.reply, 200),
+    title: cleanPaperText(raw.title, 40),
+    literature,
+    sentence_flags,
+    sentence_detail,
+    next_section,
+  };
 }
 
 export function sanitizeFeatureArtifact(raw) {
@@ -1223,7 +1303,8 @@ export function sanitizeFeatureArtifact(raw) {
     title: title || "功能结果",
     subtitle,
     scenario,
-    layout: raw.layout === "list" ? "list" : "cards",
+    // 默认整行横条；只有模型明确给出 cards（菜单/选项/训练计划）才用横向滑动卡片。
+    layout: raw.layout === "cards" ? "cards" : "list",
     badges: (Array.isArray(raw.badges) ? raw.badges : [])
       .map((badge) => cleanFeatureText(badge, 16))
       .filter(Boolean)
@@ -1253,6 +1334,51 @@ function safeReferenceUrl(value) {
     return null;
   }
 }
+
+// 首页、栏目页、搜索结果页不能作为「来源」：用户点进去还要自己再检索一次。
+// 这里给链接的可追溯程度打分，只有能直达具体案例/条文详情页的链接才允许落库。
+const SEARCH_ENGINE_HOST_RE = /(^|\.)(baidu|bing|google|sogou|so|sm|duckduckgo|yahoo|yandex)\.(com|cn|net|com\.cn)$/i;
+const GENERIC_PATH_RE = /^\/(?:$|(?:index|home|default|search|results?|list|category|categories|channel|tags?|topics?)(?:[/.?#]|$))/i;
+const BARE_TOPIC_PATH_RE = /^(?:case|cases|law|laws|statute|statutes|judgment|judgments|document|documents|doc|docs|wenshu|news|zixun|fabu|article|articles|content|detail|channel|column|topic|topics|list|index)$/i;
+
+function referenceSpecificity(value) {
+  let url;
+  try {
+    url = new URL(String(value || ""));
+  } catch {
+    return 0;
+  }
+  if (!["http:", "https:"].includes(url.protocol)) return 0;
+  const host = url.hostname.toLowerCase();
+  if (SEARCH_ENGINE_HOST_RE.test(host)) return -1;
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const search = url.search || "";
+  if (GENERIC_PATH_RE.test(path)) return -1;
+  if (path === "/s") return -1;
+  const segments = path.split("/").filter(Boolean);
+  const hasIdQuery = /[?&](?:id|docid|doc_id|contentid|articleid|lawid|caseid|caseno|judgementid|judgmentid|documentid|recordid|detail|target)=/i.test(search);
+  if (segments.length === 1 && BARE_TOPIC_PATH_RE.test(segments[0]) && !hasIdQuery) return -1;
+  let score = path === "/" ? 0 : 2;
+  score += Math.min(segments.length, 3);
+  if (/\d{3,}/.test(`${path}${search}`)) score += 1;
+  if (/\.(?:s?html?|aspx?|jsp|php)$/i.test(path)) score += 1;
+  if (/(?:detail|article|content|case|judgment|doc|document|view|show|info|law|statute|wenshu)/i.test(path)) score += 1;
+  if (hasIdQuery) score += 1;
+  return score;
+}
+
+/** 是否能直接打开具体内容（而不是首页/搜索结果页）。 */
+export function isTraceableReferenceUrl(value) {
+  return referenceSpecificity(value) >= 2;
+}
+
+function sortReferences(refs) {
+  return refs
+    .map((ref, index) => ({ ref, index, score: referenceSpecificity(ref.url) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(({ ref }) => ref);
+}
+
 
 function isPublicReferenceUrl(value) {
   try {
@@ -1299,18 +1425,8 @@ async function fetchOpenGraphImage(url) {
 }
 
 async function enrichFeatureReferences(refs) {
-  const seen = new Set();
-  const references = (Array.isArray(refs) ? refs : [])
-    .map((ref) => ({
-      title: cleanFeatureText(ref?.title || ref?.url, 100),
-      url: safeReferenceUrl(ref?.url),
-    }))
-    .filter((ref) => {
-      if (!ref.url || seen.has(ref.url)) return false;
-      seen.add(ref.url);
-      return true;
-    })
-    .slice(0, 5);
+  // 只抓能直达正文的链接：首页/搜索结果页既没有头图，也不该作为来源展示。
+  const references = sanitizeFeatureReferences(refs);
   const enriched = await Promise.all(references.map(async (ref) => ({
     ...ref,
     image: await fetchOpenGraphImage(ref.url),
@@ -1320,18 +1436,75 @@ async function enrichFeatureReferences(refs) {
 
 function sanitizeFeatureReferences(refs) {
   const seen = new Set();
-  return (Array.isArray(refs) ? refs : [])
-    .map((ref) => ({
-      title: cleanFeatureText(ref?.title || ref?.url, 100),
-      url: safeReferenceUrl(ref?.url),
-      image: safeReferenceUrl(ref?.image),
-    }))
-    .filter((ref) => {
-      if (!ref.url || seen.has(ref.url)) return false;
-      seen.add(ref.url);
-      return true;
-    })
-    .slice(0, 5);
+  return sortReferences(
+    (Array.isArray(refs) ? refs : [])
+      .map((ref) => ({
+        title: cleanFeatureText(ref?.title || ref?.url, 100),
+        url: safeReferenceUrl(ref?.url),
+        image: safeReferenceUrl(ref?.image),
+      }))
+      .filter((ref) => {
+        if (!ref.url || seen.has(ref.url)) return false;
+        seen.add(ref.url);
+        return isTraceableReferenceUrl(ref.url);
+      })
+  ).slice(0, 10);
+}
+
+function referenceKey(value) {
+  try {
+    const url = new URL(String(value || ""));
+    url.hash = "";
+    url.hostname = url.hostname.replace(/^www\./i, "");
+    const query = [...url.searchParams.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, val]) => `${key}=${val}`)
+      .join("&");
+    return `${url.protocol}//${url.hostname}${url.pathname.replace(/\/+$/, "")}${query ? `?${query}` : ""}`;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * 模型偶尔会把首页/搜索结果页写进 source_url，甚至自造一个看似具体的网址。
+ * 这类链接用户点进去还要再检索、或者根本打不开；这里只保留本次检索来源里真实出现过、
+ * 且能直达具体内容的链接，其余统一清掉，宁可只显示来源名称。
+ */
+export function ensureTraceableFeatureSources(artifact, references = []) {
+  if (!artifact || typeof artifact !== "object") return artifact;
+  const allowed = new Set(
+    (Array.isArray(references) ? references : [])
+      .map((ref) => referenceKey(ref?.url))
+      .filter(Boolean)
+  );
+  const isAllowed = (value) => Boolean(value) && isTraceableReferenceUrl(value) && allowed.has(referenceKey(value));
+  let removedSource = false;
+  const cards = (Array.isArray(artifact.cards) ? artifact.cards : []).map((card) => {
+    if (!card?.source_url || isAllowed(card.source_url)) return card;
+    removedSource = true;
+    return { ...card, source_url: null };
+  });
+  const steps = (Array.isArray(artifact.steps) ? artifact.steps : []).map((step) => {
+    const action = step?.action;
+    if (!action || action.type !== "open_source" || !action.url || isAllowed(action.url)) return step;
+    removedSource = true;
+    return {
+      ...step,
+      action: {
+        ...action,
+        label: "核验原文",
+        url: null,
+        type: "ask",
+        prompt: action.prompt || `找出「${step.title || "原文"}」对应的具体案例/条文详情页并核对内容`,
+      },
+    };
+  });
+  const tips = Array.isArray(artifact.tips) ? [...artifact.tips] : [];
+  if (removedSource) {
+    tips.unshift("部分来源没能定位到可直接打开的原文详情页，已保留来源名称；建议按案号/条文名称在官方数据库核对。");
+  }
+  return { ...artifact, cards, steps, tips: tips.slice(0, 6) };
 }
 
 /**
@@ -1548,6 +1721,37 @@ buddiesRouter.delete("/:id/features/:featureId/materials/:materialId", async (re
     return res.status(404).json({ error: "NOT_FOUND", message: "资料不存在" });
   }
   return res.json({ ok: true });
+});
+
+// GET /api/buddies/:id/features/:featureId/materials/:materialId/text —— 取回某份参考资料的提取文本（用于论文修改等需要在前端展示原文的场景）
+buddiesRouter.get("/:id/features/:featureId/materials/:materialId/text", async (req, res) => {
+  const ctx = await getCustomFeatureContext(req, res);
+  if (!ctx) return;
+  const row = await prisma.buddyMaterial.findFirst({
+    where: {
+      id: req.params.materialId,
+      userId: req.user.id,
+      buddyId: featureMaterialScope(ctx.buddyId, ctx.feature.id),
+    },
+    select: { id: true, name: true, fileUrl: true, fileType: true, text: true },
+  });
+  if (!row) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "资料不存在" });
+  }
+  const extracted = String(row.text || "").trim();
+  if (!extracted) {
+    return res.status(400).json({ error: "EMPTY_CONTENT", message: "这份资料没有可用的提取文本" });
+  }
+  return res.json({
+    material: {
+      id: row.id,
+      name: row.name,
+      file_url: row.fileUrl,
+      file_type: row.fileType,
+      text: extracted,
+      chars: extracted.length,
+    },
+  });
 });
 
 // POST /api/buddies/:id/state —— 合并写入本搭子的板块状态（领域档案隔离：只动本搭子的 state）
@@ -1857,7 +2061,7 @@ const PERSONA_TONES = {
 };
 
 const agentSchema = z.object({
-  mode: z.enum(["solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk", "chat", "greeting", "feature", "expand", "run_parse", "read_parse"]),
+  mode: z.enum(["solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk", "chat", "greeting", "feature", "expand", "run_parse", "read_parse", "paper"]),
   payload: z.record(z.any()).optional().default({}),
 });
 
@@ -2132,7 +2336,9 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
       const feature = buddyMeta.feature || {};
       const message = String(payload.message || "").trim().slice(0, 3000);
       const context = String(payload.context || "").slice(0, 2400);
-      const artifactContext = String(payload.artifact_context || "").slice(0, 2200);
+      // 点击追问/推荐问题时，前端会把「当前结果」的卡片、案号和原文链接一起带上来，
+      // 让模型一次就能接着回答，不必再让用户点第二次「继续展开」。
+      const artifactContext = String(payload.artifact_context || "").slice(0, 4600);
       const history = Array.isArray(payload.history)
         ? payload.history
             .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
@@ -2172,39 +2378,99 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
         feature
       );
       return {
-        systemPrompt: `${base}你现在在执行用户自定义的功能「${feature.label || "智能功能"}」。这个功能的设定：${feature.instructions || "根据用户需求给出具体、可执行的结果。"}${feature.hint ? `入口说明：${feature.hint}。` : ""}请严格围绕功能设定和用户需求回答。有参考资料时优先依据资料；资料没有覆盖的部分，可以给一般性的专业参考，但要明确说明依据边界，不要编造用户数据、事实、案例、法条或医疗/安全结论。结果必须让用户能直接照着做：先给结论，再给具体步骤和关键提醒。回答用简体中文，内容要有设计感，适合用卡片、图文和步骤清单呈现。用户要求「展开」「详情」「第几个」时，围绕指定对象给更深的一版，而不是重复上一版。${legalMode ? "这是法律资料检索场景：用户提出一个案例或争议后，要主动对接对应法条和同类案例；每条法条必须标注效力状态（现行有效/已修订/已废止/待核实），能核实时写明生效或修订日期；不能核实就标「待核实」并提醒以官方发布为准。每个案例必须标注案号、法院、裁判日期（能检索到时）、裁判要旨和来源链接。不要编造案号、条文或裁判结论；检索不到就说明检索边界。" : ""}`,
-        prompt: `用户需求：${message || "（用户没有填写具体需求）"}\n${history ? `此前在这个功能里的对话：\n${history}\n` : ""}${artifactContext ? `此前已经给过的结果（用于接着展开，不要整段重复）：\n${artifactContext}\n` : ""}${context ? `用户当前上下文：${context}\n` : ""}\n请输出严格 JSON，不要输出 Markdown 代码块：
+        systemPrompt: `${base}你现在在执行用户自定义的功能「${feature.label || "智能功能"}」。这个功能的设定：${feature.instructions || "根据用户需求给出具体、可执行的结果。"}${feature.hint ? `入口说明：${feature.hint}。` : ""}请严格围绕功能设定和用户需求回答。有参考资料时优先依据资料；资料没有覆盖的部分，可以给一般性的专业参考，但要明确说明依据边界，不要编造用户数据、事实、案例、法条或医疗/安全结论。结果必须让用户能直接照着做：先给结论，再给具体步骤和关键提醒。回答用简体中文，内容要有设计感，适合用卡片、图文和步骤清单呈现。用户要求「展开」「详情」「第几个」时，围绕指定对象给更深的一版，而不是重复上一版。用户点击推荐问题或操作按钮时，要把它当作一个完整的新问题，直接在本次回答里给出最终结果，不要让用户再点一次或再检索一次。${legalMode ? "这是法律资料检索场景：用户提出一个案例或争议后，要主动对接对应法条和同类案例；每条法条必须标注效力状态（现行有效/已修订/已废止/待核实），能核实时写明生效或修订日期；不能核实就标「待核实」并提醒以官方发布为准。每个案例必须标注案号、法院、裁判日期（能检索到时）、裁判要旨和来源链接。来源链接必须是能直接打开该案例/条文全文的详情页，不能是首页、栏目页、搜索结果页或数据库入口页；找不到详情页就留空并说明。不要编造案号、条文或裁判结论；检索不到就说明检索边界。" : ""}`,
+        prompt: `用户需求：${message || "（用户没有填写具体需求）"}\n${history ? `此前在这个功能里的对话：\n${history}\n` : ""}${artifactContext ? `当前/此前结果（用户这次点击或追问时，以【当前结果】为直接对象；要接着回答，不要整段重复）：\n${artifactContext}\n` : ""}${context ? `用户当前上下文：${context}\n` : ""}\n请输出严格 JSON，不要输出 Markdown 代码块：
 {
   "reply": "一两句话说明这一版的新结果和最关键提醒（100字内）",
   "artifact": {
     "title": "本版结果标题（18字内）",
     "subtitle": "一句说明（40字内）",
-    "layout": "list|cards 二选一：法条/案例/需要逐条展开的内容用 list；菜单/选项/训练计划用 cards",
+    "layout": "默认 list（每一项整行横条展示）；只有菜单/选项/训练计划才用 cards",
     "badges": ["标签1（8字内）", "标签2"],
     "cards": [
-      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "kind": "法条|案例|同类案例|解读|菜品|方案项", "status": "仅法条需要：现行有效/已修订/已废止/待核实", "tags": ["标签（8字内）"], "body": "结论和关键信息（140字内）", "detail": "展开后的详细内容（≤420字；案例写案号/法院/裁判要旨/关键事实/法律依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "来源链接，只能从系统提供的检索来源里选，没有就 null"}
+      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "kind": "法条|案例|同类案例|解读|菜品|方案项", "status": "仅法条需要：现行有效/已修订/已废止/待核实", "tags": ["标签（8字内，0-2个）"], "body": "结论和关键信息（120字内）", "detail": "可直接阅读的完整内容（≤320字，法条/案例可到380字；案例写案号/法院/裁判日期/裁判要旨/关键事实/争议焦点/裁判理由/判决依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "该条目对应的原文详情页链接（能直接打开全文）；只能从系统提供的来源里选；禁止首页/栏目页/搜索结果页/数据库入口页，没有就 null"}
     ],
     "steps": [
-      {"title": "操作/分析步骤名（16字内）", "detail": "具体怎么做（140字内）", "minutes": 5, "done": false, "action": {"label": "右端操作按钮文字（≤8字，如「核验来源」「生成对照」「查看原文」）", "type": "verify|open_source|ask 三选一", "prompt": "点击后发给功能的完整指令，type=ask/verify 时必填", "url": "type=open_source 时填来源链接，只能来自系统检索来源"}}
+      {"title": "操作/分析步骤名（16字内）", "detail": "具体怎么做（100字内）", "minutes": 5, "done": false, "action": {"label": "右端操作按钮文字（≤8字，如「核验来源」「生成对照」「查看原文」）", "type": "verify|open_source|ask 三选一", "prompt": "点击后发给功能的指令（≤80字），type=ask/verify 时必填", "url": "type=open_source 时填具体原文详情页链接，只能来自系统检索来源"}}
     ],
     "actions": [
-      {"label": "可点击按钮（≤10字，如「展开案例」「查类似判决」「换一版」）", "prompt": "点击后发送给这个功能的完整问题"}
+      {"label": "可点击按钮（≤10字，如「查类似判决」「换一版」）", "prompt": "点击后发送给这个功能的完整问题（必须自带案号/条文名等具体对象）"}
     ],
-    "tips": ["关键提醒（50字内）"],
-    "followups": ["用户可继续问的一个问题（36字内）"]
+    "tips": ["关键提醒（40字内）"],
+    "followups": ["用户可继续问的一个独立问题（36字内，必须自带具体对象）"]
   }
 }
 要求：
-1. cards 2-4 个，steps 3-6 个，actions 1-3 个；所有链接只能来自系统提供的检索来源，没有来源就不要编造 URL。
+0. 一次给全：第一版必须直接给出用户这次问题的完整答案，把用户要核对的原文、案号、裁判要旨、事实、依据和具体来源都写进 cards[].detail。不要用「继续展开」「展开详情」「查看全文」作为拿到核心答案的前置步骤；actions 和 followups 只放可选的延伸问题。
+1. cards 2-4 个（优先 2-3 个），steps 3-4 个，actions 1-2 个；内容保持紧凑，先保证字段完整、事实准确，再补充细节；所有链接只能来自系统提供的检索来源，没有来源就不要编造 URL。
 2. 案例检索类：cards 放真实案例摘要，detail 展开案号、法院、裁判要旨和事实；法条类：cards 放条文，detail 展开适用条件和例外；菜单/训练/方案类沿用对应领域结构。
 3. 用户说某一步已经完成时，把对应 step 的 done 设为 true；不确定就保持 false，不要替用户勾选。
-4. 每个步骤都要在 action 里给出右端可点击操作：能直接打开原文的用 type=open_source 并给 url；需要核验、对照、继续检索的用 type=verify/ask 并给自包含的 prompt（点击后这条 prompt 会作为新消息发给你）。prompt 要写明对象和期望结果，不能只写「继续」。
-5. 这是「新一版」结果：可以沿用上一版的上下文，但不要覆盖或假装之前的内容不存在；如果信息不足，给出可继续检索的方向。
-6. 法律类内容只做资料整理和检索，明确提示不替代执业律师意见，不编造案号或裁判结论。法律类还要做到：
-   - 用户提出一个案例后，cards 至少包含相关法条和同类案例各 2 条（检索不到时明确写「未检索到」，不要硬凑）；法条 card 必须填写 kind=法条、status、detail 和 source/source_url，案例 card 的 subtitle 写案号与法院，detail 写事实、争议焦点、裁判理由、判决依据（对应法条）和全文要点，source_url 指向可查看原文的链接。
-   - 用户点击或要求展开某条法条/案例时，返回新的 list 布局结果，把该条的完整内容、效力状态、关联法条、同类案例和来源放在 detail/后续 cards 里。
+4. 每个步骤都要在 action 里给出右端可点击操作：能直接打开原文的用 type=open_source 并给具体详情页 url；需要核验、对照、继续检索的用 type=verify/ask 并给自包含的 prompt（点击后这条 prompt 会作为新消息发给你）。prompt 要写明对象和期望结果，不能只写「继续」。
+5. 这是「新一版」结果：可以沿用上一版的上下文，但不要覆盖或假装之前的内容不存在；如果信息不足，先基于已有来源把能确认的写全，并说明检索边界，不要把问题推回给用户。
+6. actions 和 followups 每一条都必须自带具体对象（案号、法条名称、案例标题等）和完整背景，用户点一次就能得到完整答案；禁止只写「展开详情」「继续展开」「核对法条」这类缺少对象或需要用户再检索一次的表达。
+7. 法律类内容只做资料整理和检索，明确提示不替代执业律师意见，不编造案号或裁判结论。法律类还要做到：
+   - 先给与争议最相关的 1-2 条法条和 1-2 条同类案例，宁少勿滥；检索结果确实充分时再补齐，不要为凑数编造；检索不到时明确写「未检索到」。法条 card 必须填写 kind=法条、status、detail 和 source/source_url，案例 card 的 subtitle 写案号与法院，detail 写事实、争议焦点、裁判理由、判决依据（对应法条）和来源要点。
+   - 用户问到一个具体案例/法条时，第一版直接给出该案例/法条的完整内容（案号、法院、裁判日期、裁判要旨、关键事实、争议焦点、裁判理由、判决依据和对应原文详情页），不要先给摘要再让用户点「继续展开」。
+   - source_url 必须是该条目对应的原文详情页；禁止首页、栏目页、搜索结果页或数据库入口页。不同卡片不要复用同一个泛链接；每个链接必须对应该卡片的具体案例/条文。没有详情页就留 null，并在 tips 里说明「未检索到可直接打开的原文详情页」。
    - 法条效力无法从检索结果确认时写 status=待核实，并提示用户以国家法律法规数据库或官方发布为准。
-   - actions 优先给「展开法条原文」「查同类案例」「核对法条时效」等可点击按钮；step action 优先给「核验来源」「生成对照」「查看原文」等一步就能执行的操作。`,
+   - actions 优先给「查同类案例」「核对法条时效」等可点击按钮；step action 优先给「核验来源」「生成对照」「查看原文」等一步就能执行的操作。
+8. 输出必须是一份完整闭合的 JSON；宁可少写一条补充信息，也不要在 detail/action 中途被截断。`,
+      };
+    }
+    case "paper": {
+      const feature = buddyMeta.feature || {};
+      const action = String(payload.action || "analyze").trim(); // analyze | search | sentence
+      const paperText = String(payload.paper_text || "").trim().slice(0, 6000);
+      const selectedSentence = String(payload.sentence || "").trim().slice(0, 400);
+      const sentenceContext = String(payload.sentence_context || "").trim().slice(0, 1200);
+      const searchQuery = String(payload.query || "").trim().slice(0, 200);
+      const history = Array.isArray(payload.history)
+        ? payload.history
+            .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+            .slice(-6)
+            .map((m) => `${m.role === "user" ? "用户" : buddyName}：${String(m.content).slice(0, 400)}`)
+            .join("\n")
+        : "";
+      const literatureContext = Array.isArray(payload.literature)
+        ? payload.literature
+            .slice(0, 20)
+            .map((ref, i) => `${i + 1}. ${String(ref.title || "")} ${String(ref.authors || "")} ${String(ref.year || "")}: ${String(ref.conclusion || "").slice(0, 120)}`)
+            .join("\n")
+        : "";
+      return {
+        systemPrompt: `${base}你是学术论文修改与文献检索助手，当前功能为「${feature.label || "修改论文"}」。任务：帮助用户在左侧上传的论文与右侧文献之间建立逐句对应；识别哪些句子已有文献支持、哪些待补充；为卡住的句子提供 2-3 种学术改写并说明适合的期刊语气；根据已写段落生成下一节过渡框架，标出待补证据与引用位置。必须严格基于用户论文文本和系统提供的检索来源，不编造文献、作者、年份、结论或链接。`,
+        prompt: `操作类型：${action}
+${history ? `此前对话：\n${history}\n` : ""}${paperText ? `论文文本（节选）：\n${paperText}\n` : ""}${selectedSentence ? `用户选中的句子：\n${selectedSentence}\n` : ""}${sentenceContext ? `该句上下文：\n${sentenceContext}\n` : ""}${searchQuery ? `用户检索关键词：${searchQuery}\n` : ""}${literatureContext ? `已有文献卡片（可引用）：\n${literatureContext}\n` : ""}${buddyMeta.webContext ? `\n联网检索到的公开资料与可直达原文的链接：\n${buddyMeta.webContext}\n` : ""}
+请输出严格 JSON（不要 Markdown 代码块），结构如下：
+{
+  "reply": "给用户的一句话反馈（60字内）",
+  "title": "分析标题（16字内）",
+  "literature": [
+    {"title": "文献标题", "authors": "作者年份，如 Zhang et al. (2020)", "year": "2020", "conclusion": "核心结论（80字内）", "url": "可直达原文的链接，没有则 null", "source": "来源名称"}
+  ],
+  "sentence_flags": [
+    {"paragraph_index": 0, "sentence_index": 0, "status": "supported|needs_support|stuck", "note": "为什么这样判断（30字内）", "refs": [{"authors": "作者年份", "conclusion": "核心结论（40字内）", "url": "链接或null"}]}
+  ],
+  "sentence_detail": {
+    "refs": [{"authors": "作者年份", "conclusion": "核心结论（60字内）", "url": "链接或null"}],
+    "rewrites": [
+      {"text": "改写后的句子", "tone": "语气说明，如 综述/温和", "journal": "适合的期刊类型，如 综合社科/顶级经济"}
+    ],
+    "transition_note": "与下一句或下一段的衔接建议（40字内）"
+  },
+  "next_section": {
+    "heading": "下一节标题建议（16字内）",
+    "outline": [
+      {"point": "论点/小节", "evidence_needed": "待补证据", "citation_position": "引用建议位置", "suggested_search": "建议检索关键词"}
+    ]
+  }
+}
+要求：
+1. analyze 操作：必须返回 sentence_flags，覆盖论文文本中明显有依据、待补或卡住的句子；literature 返回可引文献；next_section 根据已有段落生成过渡框架。
+2. search 操作：根据关键词补充 literature，sentence_flags 和 next_section 可为空。
+3. sentence 操作：针对选中句子返回 sentence_detail（可引文献 1-3 条、改写 2-3 版、衔接建议）， refs 优先从已有文献和检索结果中选，不要编造链接。
+4. 所有 url 必须是能直接打开正文的链接；没有则填 null。
+5. 改写要保留原意，只调整学术语气；每版说明适合的期刊气质。`,
       };
     }
     case "greeting": {
@@ -2541,7 +2807,8 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const customBuddy = getCustomBuddy(extra, buddyId);
   let payload = parsed.data.payload || {};
   let feature = null;
-  if (parsed.data.mode === "feature") {
+  const isFeatureLike = parsed.data.mode === "feature" || parsed.data.mode === "paper";
+  if (isFeatureLike) {
     if (!customBuddy) {
       return res.status(400).json({ error: "INVALID_INPUT", message: "只有自定义搭子可以执行智能功能" });
     }
@@ -2551,60 +2818,91 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       return res.status(404).json({ error: "FEATURE_NOT_FOUND", message: "这个功能入口不存在，先在页面模块里添加" });
     }
   }
-  const lastUserText = parsed.data.mode === "feature"
+  const lastUserText = isFeatureLike
     ? String(payload.message || "").slice(0, 2000)
     : Array.isArray(payload.messages)
       ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
       : "";
-  let materialContext = "";
-  let knowledgeSources = [];
-  if (customBuddy) {
-    try {
-      // 整颗搭子的资料库都参与检索：功能专属资料 + 「资料」栏目上传的内容。
-      const knowledge = await loadBuddyKnowledge({
+  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper"].includes(parsed.data.mode);
+
+  // 资料库检索、联网检索、实时上下文互不依赖：并行启动，避免三段等待串行叠加。
+  const knowledgePromise = customBuddy
+    ? loadBuddyKnowledge({
         userId: req.user.id,
         buddyId,
         featureId: feature?.id || null,
         query: lastUserText,
         limit: 6,
         maxChars: 7000,
-      });
-      materialContext = knowledge.text;
-      knowledgeSources = knowledge.sources;
-    } catch (error) {
-      console.warn("[buddies/agent] 读取专属资料失败:", error?.message || error);
-    }
-  }
+      }).catch((error) => {
+        console.warn("[buddies/agent] 读取专属资料失败:", error?.message || error);
+        return { text: "", sources: [], total: 0 };
+      })
+    : Promise.resolve({ text: "", sources: [], total: 0 });
+
+  let webSearchMs = 0;
+  const webSearchPromise = feature && feature.web_research !== false
+    ? (async () => {
+        const searchStartedAt = Date.now();
+        const historyHint = (Array.isArray(payload.history) ? payload.history : [])
+          .filter((item) => item && typeof item.content === "string")
+          .slice(-2)
+          .map((item) => String(item.content).slice(0, 120))
+          .join(" ");
+        const legalFeature = isLegalFeatureContext(customBuddy, feature);
+        const query = [
+          customBuddy?.name,
+          feature.label,
+          String(feature.instructions || "").slice(0, 140),
+          String(payload.message || "").slice(0, 180),
+          historyHint,
+          legalFeature ? "原文详情页 具体案例 案号 法院 裁判要旨 全文 现行有效 法规库" : "",
+        ].filter(Boolean).join(" ").slice(0, 460);
+        try {
+          return await invokeKimiWebSearch({
+            query,
+            maxRounds: 2,
+            // 检索也走快速模型，整段最多 18 秒；检索慢不能把功能主流程一起拖进兜底。
+            models: FEATURE_TEXT_MODELS,
+            fetchTimeout: 8000,
+            totalTimeout: 18000,
+          });
+        } catch (error) {
+          console.warn("[buddies/agent] 功能联网检索失败，继续使用资料:", error?.message || error);
+          return null;
+        } finally {
+          webSearchMs = Date.now() - searchStartedAt;
+        }
+      })()
+    : Promise.resolve(null);
+
+  const liveContextPromise = isInteractive
+    ? loadBuddyLiveContext(req.user.id, buddyId, profile, customBuddy).catch((error) => {
+        console.warn("[buddies/agent] live context failed:", error?.message || error);
+        return "";
+      })
+    : Promise.resolve("");
+
+  const knowledge = await knowledgePromise;
+  const materialContext = knowledge.text || "";
+  const knowledgeSources = knowledge.sources || [];
   let webContext = "";
   let webReferences = [];
-  if (feature && feature.web_research !== false) {
-    const historyHint = (Array.isArray(payload.history) ? payload.history : [])
-      .filter((item) => item && typeof item.content === "string")
-      .slice(-2)
-      .map((item) => String(item.content).slice(0, 120))
-      .join(" ");
-    const legalFeature = isLegalFeatureContext(customBuddy, feature);
-    const query = [
-      customBuddy?.name,
-      feature.label,
-      String(feature.instructions || "").slice(0, 140),
-      String(payload.message || "").slice(0, 180),
-      historyHint,
-      legalFeature ? "现行有效 官方 法规库 案号 法院 同类案例 来源" : "",
-    ].filter(Boolean).join(" ").slice(0, 460);
-    try {
-      const search = await invokeKimiWebSearch({ query, maxRounds: 2, fetchTimeout: 12000 });
-      webReferences = await enrichFeatureReferences(search.references);
-      const referenceLines = webReferences
-        .map((ref) => `- ${ref.title || ref.url}: ${ref.url}`)
-        .join("\n");
-      webContext = [
-        String(search.answer || "").slice(0, 5000),
-        referenceLines ? `检索到的来源（cards[].source_url 只能从这里选）：\n${referenceLines}` : "",
-      ].filter(Boolean).join("\n\n").slice(0, 6800);
-    } catch (error) {
-      console.warn("[buddies/agent] 功能联网检索失败，继续使用资料:", error?.message || error);
-    }
+  let referenceImagesPromise = null;
+  const search = await webSearchPromise;
+  if (search) {
+    // 只用能直达正文的链接；头图抓取放在后台和模型生成并行，不再阻塞主结果。
+    webReferences = sanitizeFeatureReferences(search.references);
+    const referenceLines = webReferences
+      .map((ref, index) => `${index + 1}. ${ref.title || ref.url}: ${ref.url}`)
+      .join("\n");
+    webContext = [
+      String(search.answer || "").slice(0, 5000),
+      referenceLines
+        ? `可直接打开原文的详情页（cards[].source_url 只能从这里选，优先与该卡片案例/条文对应）：\n${referenceLines}`
+        : "这次没有检索到可直接打开原文的详情页；cards[].source_url 一律填 null，不要用首页、栏目页或搜索结果页代替。",
+    ].filter(Boolean).join("\n\n").slice(0, 6800);
+    referenceImagesPromise = enrichFeatureReferences(search.references).catch(() => webReferences);
   }
   const buddyMeta = customBuddy ? {
     name: customBuddy.name,
@@ -2628,13 +2926,12 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       instructions: feature.instructions,
       placeholder: feature.placeholder,
       web_research: feature.web_research !== false,
-      mode: feature.mode === "language" ? "language" : "guide",
+      mode: ["language", "paper"].includes(feature.mode) ? feature.mode : "guide",
     } : null,
   } : {};
   // 用户已认领的其他搭子：让当前搭子知道自己可以把哪些内容接力给谁。
   const handoffTargets = listHandoffTargets(extra, buddyId);
   buddyMeta.handoffTargets = handoffTargets;
-  const isInteractive = ["chat", "greeting", "talk", "feature", "expand"].includes(parsed.data.mode);
 
   // 搭子对话/解题支持图片与文件：先提取图片 OCR / 文件文本，再交给领域提示词
   const attachments = Array.isArray(payload.attachments) ? payload.attachments.slice(0, 3) : [];
@@ -2643,7 +2940,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const wantsLedger = parsed.data.mode === "chat"
     && imageAttachments.length > 0
     && shouldParseLedgerImage({ customBuddy, text: lastUserText });
-  if (hasAttachments && ["chat", "solve_locate", "run_parse", "read_parse"].includes(parsed.data.mode)) {
+  if (hasAttachments && ["chat", "solve_locate", "run_parse", "read_parse", "paper"].includes(parsed.data.mode)) {
     const parts = [];
     for (const att of attachments) {
       // 记账单走专用视觉链路，避免再用通用 analyzeImage 重复识别一次图片
@@ -2713,7 +3010,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   // 行程信息更丰富，单独给更大的输出预算和稍长超时；超时/失败自动切 DeepSeek。
   const isItinerary = parsed.data.mode === "itinerary";
   const isExpand = parsed.data.mode === "expand";
-  const isFeature = parsed.data.mode === "feature";
+  const isFeature = parsed.data.mode === "feature" || parsed.data.mode === "paper";
   const isStructured = ["itinerary", "inspiration"].includes(parsed.data.mode);
   const structuredMaxTokens = isItinerary ? 8000 : 4000;
   // K2.7 在长 JSON 上经常想很久；给 Kimi 3 秒先试，超时立刻走 DeepSeek。
@@ -2721,11 +3018,16 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const structuredFetchTimeout = isItinerary ? 15000 : 12000;
   const structuredEndpointTimeouts = isItinerary ? { primary: 3000, fallback: 3000, deepseek: 15000 } : undefined;
   const structuredOuterTimeout = isItinerary ? 22000 : 20000;
-  // 智能功能经常要输出多条法条/案例详情，不能走短回复的快速模型，否则 JSON 会被截断。
+  // 智能功能要输出多条法条/案例详情：先走快速 JSON 模型，并给足输出预算。
+  // 预算太小会在 detail/action 写到一半被截断，JSON 不合法后重试，体感就是又慢又兜底。
+  const featureMaxTokens = 8000;
+  const featureFetchTimeout = 16000;
+  const featureEndpointTimeouts = { primary: 16000, fallback: 12000, deepseek: 25000 };
+  const featureOuterTimeout = 48000;
   const useFast = isInteractive && !isComplex && !isFeature;
 
   if (isInteractive) {
-    const liveContext = await loadBuddyLiveContext(req.user.id, buddyId, profile, customBuddy);
+    const liveContext = await liveContextPromise;
     if (liveContext) {
       payload = { ...payload, context: [payload.context, liveContext].filter(Boolean).join("；") };
     }
@@ -2734,38 +3036,66 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   if (!built) {
     return res.status(400).json({ error: "INVALID_INPUT", message: "未知的技能模式" });
   }
+  const generationStartedAt = Date.now();
   try {
     const data = await Promise.race([
       invokeKimiText({
         prompt: built.prompt,
         systemPrompt: built.systemPrompt,
         responseJsonSchema: true,
-        models: isStructured ? STRUCTURED_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
+        models: isStructured ? STRUCTURED_TEXT_MODELS : isFeature ? FEATURE_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
         // Kimi K3 / K2.7 的推理 token 也占输出预算，预算太小会返回空内容；
         // 留足预算，失败时再由 callKimiChat 切 DeepSeek
-        maxTokens: isStructured ? structuredMaxTokens : isFeature ? 5200 : isExpand ? 3000 : useFast ? 1500 : 2500,
-        fetchTimeout: isStructured ? structuredFetchTimeout : isFeature ? 52000 : isExpand ? 30000 : useFast ? 20000 : 45000,
-        endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : undefined,
+        maxTokens: isStructured ? structuredMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
+        fetchTimeout: isStructured ? structuredFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
+        endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : isFeature ? featureEndpointTimeouts : undefined,
       }),
       new Promise((_, reject) =>
         setTimeout(
           () => reject(new Error("AGENT_TIMEOUT")),
-          isStructured ? structuredOuterTimeout : isFeature ? 80000 : isExpand ? 40000 : useFast ? 28000 : 60000
+          isStructured ? structuredOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
         )
       ),
     ]);
     if (parsed.data.mode === "solve_locate" && payload.attachment_text) {
       return res.json({ data: { ...(data && typeof data === "object" ? data : {}), problem_text: payload.attachment_text } });
     }
+    if (parsed.data.mode === "paper") {
+      const result = sanitizePaperResult(data);
+      const enrichedReferences = referenceImagesPromise
+        ? await referenceImagesPromise.catch(() => webReferences)
+        : webReferences;
+      console.log(
+        `[buddies/agent] paper ${buddyId}/${feature.id} done: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms refs=${enrichedReferences.length}`
+      );
+      return res.json({
+        data: {
+          ...result,
+          references: sanitizeFeatureReferences(enrichedReferences),
+        },
+      });
+    }
     if (feature) {
-      const artifact = sanitizeFeatureArtifact(data?.artifact);
+      // 允许复用上一版已经核验过的详情页链接（前端点击推荐问题时带上来），但不能放宽到泛链接。
+      const focusReferences = Array.isArray(payload.focus_references) ? payload.focus_references.slice(0, 10) : [];
+      const artifact = ensureTraceableFeatureSources(
+        sanitizeFeatureArtifact(data?.artifact),
+        [...webReferences, ...focusReferences]
+      );
       const reply = String(data?.reply || data?.text || artifact?.subtitle || "").trim().slice(0, 4000);
+      // 头图抓取和模型生成并行；生成结束时通常已经完成，没完成也不会再多等。
+      const enrichedReferences = referenceImagesPromise
+        ? await referenceImagesPromise.catch(() => webReferences)
+        : webReferences;
+      console.log(
+        `[buddies/agent] feature ${buddyId}/${feature.id} done: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms refs=${enrichedReferences.length}`
+      );
       return res.json({
         data: {
           reply,
           translation: feature.mode === "language" ? String(data?.translation || "").trim().slice(0, 1200) : "",
           artifact,
-          references: sanitizeFeatureReferences(webReferences),
+          references: sanitizeFeatureReferences(enrichedReferences),
         },
       });
     }
@@ -2782,9 +3112,37 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     return res.json({ data });
   } catch (error) {
     console.error(`[buddies/agent] ${buddyId}/${parsed.data.mode} failed:`, error?.message || error);
+    if (isInteractive && parsed.data.mode === "paper") {
+      console.warn(
+        `[buddies/agent] paper ${buddyId}/${feature.id} degraded: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms reason=${error?.message || error}`
+      );
+      const refs = sanitizeFeatureReferences(webReferences);
+      return res.json({
+        data: {
+          reply: "这次分析有点长，我先把你上传的论文接住了。可以重试，或先选中具体句子让我逐句补文献。",
+          title: "论文分析 · 已接住",
+          literature: refs.slice(0, 4).map((ref) => ({
+            title: ref.title || "来源",
+            authors: "",
+            year: "",
+            conclusion: "",
+            url: ref.url,
+            source: ref.title || "",
+          })),
+          sentence_flags: [],
+          sentence_detail: null,
+          next_section: null,
+          references: refs,
+          degraded: true,
+        },
+      });
+    }
     if (isInteractive && feature) {
       // 功能模式失败时不能退回到「你先告诉我最想解决哪一步」——用户已经说得很具体了。
       // 保留已检索到的来源，给一版可继续操作的降级结果。
+      console.warn(
+        `[buddies/agent] feature ${buddyId}/${feature.id} degraded: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms reason=${error?.message || error}`
+      );
       return res.json({
         data: buildFeatureDegradedPayload({ feature, lastUserText, webReferences }),
       });

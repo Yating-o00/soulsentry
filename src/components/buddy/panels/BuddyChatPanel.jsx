@@ -1040,7 +1040,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              // 中文输入法组词中的回车不发送；Enter 发送，Shift+Enter 换行。
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 send();
               }

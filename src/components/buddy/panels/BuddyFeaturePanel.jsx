@@ -10,6 +10,7 @@ import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import FeatureArtifact from "./FeatureArtifact";
 import { useBuddyAgent, useBuddyState } from "./shared";
 import { detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
+import { isTraceableSourceUrl } from "@/lib/buddyLayouts";
 
 const MAX_MATERIALS = 5;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -66,6 +67,43 @@ function materialDate(value) {
   const date = value ? new Date(value) : null;
   if (!date || Number.isNaN(date.getTime())) return "";
   return date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+}
+
+/**
+ * 把一版结果压缩成模型可用的上下文：保留案号、状态、原文详情页和要点。
+ * 用户点击推荐问题或操作按钮时，模型不用再追问或再检索一次就能接着答。
+ */
+function describeArtifactForContext(item, label) {
+  if (!item || typeof item !== "object") return "";
+  const cards = (Array.isArray(item.cards) ? item.cards : [])
+    .slice(0, 5)
+    .map((card, index) => {
+      const meta = [card?.kind, card?.title, card?.subtitle, card?.status].filter(Boolean).join("｜");
+      const link = card?.source_url
+        ? `｜原文:${String(card.source_url).slice(0, 300)}`
+        : card?.source
+          ? `｜来源:${card.source}`
+          : "";
+      const text = String(card?.detail || card?.body || "").replace(/\s+/g, " ").slice(0, 220);
+      return `${index + 1}. ${meta}${link}${text ? `｜要点:${text}` : ""}`;
+    })
+    .join("\n");
+  const steps = (Array.isArray(item.steps) ? item.steps : [])
+    .slice(0, 6)
+    .map((step, index) => (step?.title ? `${index + 1}.${step.title}${step.done ? "(已完成)" : ""}` : ""))
+    .filter(Boolean)
+    .join("；");
+  const refs = (Array.isArray(item.references) ? item.references : [])
+    .filter((ref) => ref?.url && isTraceableSourceUrl(ref.url))
+    .slice(0, 5)
+    .map((ref) => `${ref.title || "来源"}:${String(ref.url).slice(0, 200)}`)
+    .join("；");
+  return [
+    `${label}《${item.title || "结果"}》`,
+    cards,
+    steps ? `步骤：${steps}` : "",
+    refs ? `参考来源：${refs}` : "",
+  ].filter(Boolean).join("\n");
 }
 
 /**
@@ -207,7 +245,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     }
   };
 
-  const send = async (override) => {
+  const send = async (override, sourceArtifact = null) => {
     const text = String(typeof override === "string" ? override : input).trim();
     if (!text || sending || calling) return;
     if (listening) {
@@ -222,24 +260,39 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
         role: message.role,
         content: String(message.content || "").slice(0, 800),
       }));
-    // 把最近几版结果的结构摘要带上：用户说「展开第二个案例」时，模型知道指的是哪一版。
+    // 把最近几版结果带上，优先放用户这次点击的那一版。
+    // 案号、效力状态和原文详情页都在上下文里，模型一次就能接着答，不必再让用户点「继续展开」。
+    const focusArtifact = sourceArtifact && typeof sourceArtifact === "object" ? sourceArtifact : null;
     const recentArtifacts = [
       ...(legacyArtifact && !hasThreadArtifacts ? [legacyArtifact] : []),
       ...withAutoSteps
         .filter((message) => message?.role === "assistant" && message.artifact)
         .map((message) => message.artifact),
     ].slice(-3);
-    const artifactContext = recentArtifacts
-      .map((item, index) => {
-        const cards = (Array.isArray(item.cards) ? item.cards : []).map((card) => card.title).filter(Boolean).join("、");
-        const doneSteps = (Array.isArray(item.steps) ? item.steps : [])
-          .filter((step) => step?.done && step.title)
-          .map((step) => step.title)
-          .join("、");
-        return `第 ${index + 1} 版《${item.title || "结果"}》${cards ? `：${cards}` : ""}${doneSteps ? `；已完成步骤：${doneSteps}` : ""}`;
-      })
-      .join("\n")
-      .slice(0, 1800);
+    const orderedArtifacts = focusArtifact
+      ? [focusArtifact, ...recentArtifacts.filter((item) => item !== focusArtifact)]
+      : recentArtifacts;
+    const artifactContext = orderedArtifacts
+      .map((item, index) => describeArtifactForContext(
+        item,
+        focusArtifact && item === focusArtifact ? "【当前结果·用户这次点击的对象】" : `近期结果 ${index + 1}`
+      ))
+      .join("\n\n")
+      .slice(0, 4200);
+    // 追问时保留上一版已经核验过的原文详情页，避免模型复用同一个案例时链接被后端当成「自造」清掉。
+    const focusReferences = focusArtifact
+      ? [
+          ...(Array.isArray(focusArtifact.references) ? focusArtifact.references : []),
+          ...(Array.isArray(focusArtifact.cards)
+            ? focusArtifact.cards.map((card) => ({ title: card?.title, url: card?.source_url }))
+            : []),
+          ...(Array.isArray(focusArtifact.steps)
+            ? focusArtifact.steps.map((step) => ({ title: step?.title, url: step?.action?.url }))
+            : []),
+        ]
+          .filter((ref) => ref?.url && isTraceableSourceUrl(ref.url))
+          .slice(0, 10)
+      : [];
     const userMessage = { role: "user", content: text.slice(0, 2000), at: new Date().toISOString() };
     const next = [...withAutoSteps, userMessage].slice(-40);
     setInput("");
@@ -253,6 +306,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           message: text.slice(0, 2000),
           history,
           ...(artifactContext ? { artifact_context: artifactContext } : {}),
+          ...(focusReferences.length > 0 ? { focus_references: focusReferences } : {}),
         },
       });
       const nextArtifact = result?.artifact && typeof result.artifact === "object"
@@ -376,7 +430,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
               artifact={legacyArtifact}
               tint={tint}
               featureMode={module.mode}
-              onFollowup={send}
+              onFollowup={(prompt, sourceArtifact) => send(prompt, sourceArtifact)}
               onSpeak={speak}
             />
           </div>
@@ -519,7 +573,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
                         artifact={message.artifact}
                         tint={tint}
                         featureMode={module.mode}
-                        onFollowup={send}
+                        onFollowup={(prompt, sourceArtifact) => send(prompt, sourceArtifact)}
                         onSpeak={speak}
                         onStepToggle={(stepIndex, done) => updateArtifactStep(index, stepIndex, done)}
                       />
@@ -540,6 +594,13 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           <textarea
             value={input}
             onChange={(event) => setInput(event.target.value.slice(0, 2000))}
+            onKeyDown={(event) => {
+              // 回车直接发送；Shift+Enter 换行。中文输入法组词中的回车不发送。
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                send();
+              }
+            }}
             rows={2}
             placeholder={listening ? "正在听，说完再点一下麦克风…" : (module.placeholder || (isLanguage ? "用英语回答，或点麦克风说…" : "说说你的需求，或点麦克风…"))}
             className="w-full resize-none bg-transparent px-2 py-1 text-[16px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:outline-none sm:text-[12px]"
@@ -549,8 +610,10 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
               {listening
                 ? "正在听，说完点一下麦克风停止"
                 : isLanguage
-                  ? "可朗读英文，也可点麦克风说英语"
-                  : (module.web_research !== false ? "可语音输入；优先参考资料，联网核对来源" : "可语音输入，优先参考上面的资料")}
+                  ? "Enter 发送 · Shift+Enter 换行；可朗读英文，也可点麦克风"
+                  : (module.web_research !== false
+                    ? "Enter 发送 · Shift+Enter 换行；联网核对来源"
+                    : "Enter 发送 · Shift+Enter 换行；优先参考资料")}
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
               <button

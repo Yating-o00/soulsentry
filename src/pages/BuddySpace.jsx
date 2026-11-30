@@ -37,6 +37,7 @@ import BuddyModuleManager from "@/components/buddy/BuddyModuleManager";
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import BuddyModulePanel from "@/components/buddy/panels/BuddyModulePanel";
 import BuddyFeaturePanel from "@/components/buddy/panels/BuddyFeaturePanel";
+import BuddyPaperPanel from "@/components/buddy/panels/BuddyPaperPanel";
 import { useBuddyState } from "@/components/buddy/panels/shared";
 import { useListSubtasks } from "@/components/buddy/useListSubtasks";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
@@ -471,7 +472,10 @@ export default function BuddySpace() {
         {activeModule && !activeModule.builtin && ["checklist", "notes", "tracker"].includes(activeModule.type) && (
           <BuddyModulePanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />
         )}
-        {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && (
+        {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode === "paper" && (
+          <BuddyPaperPanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />
+        )}
+        {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode !== "paper" && (
           <BuddyFeaturePanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />
         )}
         {activeModule?.type === "upcoming" && (

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Check, Clock3, ExternalLink, Globe2, Lightbulb, Sparkles, Volume2 } from "lucide-react";
+import { inferLayout, isTraceableSourceUrl, LAYOUTS } from "@/lib/buddyLayouts";
+import { ComparisonLayout, LawLayout, PaperLayout, StudyLayout, TimelineLayout } from "./FeatureLayouts";
 
 const domainOf = (url) => {
   try {
@@ -32,7 +34,7 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
   const tips = Array.isArray(artifact?.tips) ? artifact.tips : [];
   const followups = Array.isArray(artifact?.followups) ? artifact.followups : [];
   const references = (Array.isArray(artifact?.references) ? artifact.references : [])
-    .filter((reference) => reference?.url);
+    .filter((reference) => reference?.url && isTraceableSourceUrl(reference.url));
   const phrases = (Array.isArray(artifact?.phrases) ? artifact.phrases : [])
     .filter((phrase) => phrase?.en || phrase?.zh);
   const feedback = artifact?.feedback && typeof artifact.feedback === "object" ? artifact.feedback : null;
@@ -40,7 +42,10 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
   const heroImage = references.find((reference) => reference.image)?.image || "";
   const doneCount = steps.filter((_, index) => doneSteps.has(index)).length;
   const progress = steps.length ? (doneCount / steps.length) * 100 : 0;
-  const listLayout = artifact?.layout === "list";
+  // 默认用整行横条逐项展示；只有菜单/选项这类明确声明 cards 的结果才用横向滑动卡片。
+  const listLayout = artifact?.layout !== "cards";
+  const layout = inferLayout(artifact, { mode: featureMode });
+  const useSpecializedLayout = [LAYOUTS.law, LAYOUTS.paper, LAYOUTS.study, LAYOUTS.timeline, LAYOUTS.comparison].includes(layout);
 
   useEffect(() => {
     // 模型根据对话把已完成的步骤标成 done 时自动勾选；用户手动勾选会回写到这条结果里。
@@ -82,7 +87,8 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
     onStepToggle?.(index, true);
     const action = step?.action && typeof step.action === "object" ? step.action : null;
     if (action?.type === "open_source") {
-      const url = action.url || cards.find((card) => card.source_url)?.source_url;
+      const url = (action.url && isTraceableSourceUrl(action.url) ? action.url : null)
+        || cards.find((card) => card.source_url && isTraceableSourceUrl(card.source_url))?.source_url;
       if (url) {
         openPreview(url, action.label || step?.title || "原文");
         return;
@@ -90,13 +96,51 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
     }
     const prompt = action?.prompt
       || `执行步骤「${step?.title || "这一步"}」：${step?.detail || ""}。请给出这一步的处理结果、判断依据和下一步建议。`;
-    onFollowup?.(prompt);
+    onFollowup?.(prompt, artifact);
   };
 
   const badges = useMemo(
     () => (Array.isArray(artifact?.badges) ? artifact.badges.filter(Boolean) : []),
     [artifact]
   );
+
+  const renderCardDetail = (card) => {
+    if (!card?.detail) return null;
+    const sourceUrl = isTraceableSourceUrl(card.source_url) ? card.source_url : null;
+    return (
+      <div className="mt-2 rounded-xl border border-stone-200 bg-white p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h4 className="text-[12px] font-semibold leading-snug text-stone-800">{card.title}</h4>
+            {card.subtitle && <p className="mt-0.5 text-[9px] text-stone-500">{card.subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpandedCard(null)}
+            className="shrink-0 text-[9px] text-stone-400 hover:text-stone-600"
+          >
+            收起
+          </button>
+        </div>
+        <p className="mt-2 whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">{card.detail}</p>
+        {sourceUrl && (
+          <a
+            href={sourceUrl}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              openPreview(sourceUrl, card.title || card.source || "原文");
+            }}
+            className="mt-2 inline-flex items-center gap-1 text-[9px] text-[#384877] underline underline-offset-2"
+          >
+            <ExternalLink className="h-2.5 w-2.5" />
+            {card.source || "查看来源"}
+          </a>
+        )}
+      </div>
+    );
+  };
 
   if (!artifact) return null;
 
@@ -194,215 +238,205 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
           </div>
         )}
 
-        {cards.length > 0 && (
-          <div>
-            <div className="mb-1.5 text-[10px] tracking-widest text-stone-400">
-              {listLayout ? "法条与案例 · 点击展开" : "方案参考"}
-            </div>
-            <div className={listLayout
-              ? "space-y-2"
-              : "flex snap-x gap-2 overflow-x-auto pb-1 scrollbar-hide"}>
-              {cards.map((card, index) => (
-                <article
-                  key={`${card.title}-${index}`}
-                  className={listLayout
-                    ? "rounded-xl border border-stone-100 bg-[#FAF9F7] p-3"
-                    : "min-w-[190px] max-w-[230px] shrink-0 snap-start rounded-xl border border-stone-100 bg-[#FAF9F7] p-3"}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <h4 className="text-[12px] font-semibold leading-snug text-stone-800">{card.title}</h4>
-                        {card.kind && (
-                          <span className="rounded-full bg-white px-1.5 py-0.5 text-[8px] text-stone-500">
-                            {card.kind}
-                          </span>
-                        )}
-                        {card.status && (
-                          <span className={`rounded-full px-1.5 py-0.5 text-[8px] font-medium ${statusClass(card.status)}`}>
-                            {card.status}
-                          </span>
-                        )}
-                      </div>
-                      {card.subtitle && <p className="mt-0.5 text-[9px] text-stone-500">{card.subtitle}</p>}
-                    </div>
-                    <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-[9px] text-stone-400">
-                      {index + 1}
-                    </span>
-                  </div>
-                  {Array.isArray(card.tags) && card.tags.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {card.tags.map((tag) => (
-                        <span key={tag} className="rounded-full bg-white px-1.5 py-0.5 text-[8px] text-stone-500">{tag}</span>
-                      ))}
-                    </div>
-                  )}
-                  {card.body && <p className="mt-1.5 text-[10px] leading-relaxed text-stone-600">{card.body}</p>}
-                  {(card.source || card.source_url) && (
-                    card.source_url ? (
-                      <a
-                        href={card.source_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          openPreview(card.source_url, card.title || card.source || "原文");
-                        }}
-                        className="mt-1.5 inline-flex max-w-full items-center gap-1 truncate text-[9px] text-[#384877] underline underline-offset-2"
-                      >
-                        <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                        来源：{card.source || domainOf(card.source_url)}
-                      </a>
-                    ) : (
-                      <p className="mt-1.5 truncate text-[9px] text-stone-400">
-                        来源：{card.source}
-                      </p>
-                    )
-                  )}
-                  {card.detail && (
-                    <button
-                      type="button"
-                      onClick={() => setExpandedCard(expandedCard === index ? null : index)}
-                      className="mt-1.5 inline-flex items-center gap-0.5 text-[9px] font-medium"
-                      style={{ color: accent }}
-                    >
-                      {expandedCard === index ? "收起" : "展开详情"}
-                    </button>
-                  )}
-                </article>
-              ))}
-            </div>
-            {expandedCard != null && cards[expandedCard] && (
-              <div className="mt-2 rounded-xl border border-stone-200 bg-white p-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h4 className="text-[12px] font-semibold leading-snug text-stone-800">
-                      {cards[expandedCard].title}
-                    </h4>
-                    {cards[expandedCard].subtitle && (
-                      <p className="mt-0.5 text-[9px] text-stone-500">{cards[expandedCard].subtitle}</p>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setExpandedCard(null)}
-                    className="shrink-0 text-[9px] text-stone-400 hover:text-stone-600"
-                  >
-                    收起
-                  </button>
+        {useSpecializedLayout ? (
+          <>
+            {layout === LAYOUTS.law && (
+              <LawLayout artifact={artifact} tint={tint} onFollowup={onFollowup} onPreview={openPreview} />
+            )}
+            {layout === LAYOUTS.paper && (
+              <PaperLayout artifact={artifact} tint={tint} />
+            )}
+            {layout === LAYOUTS.study && (
+              <StudyLayout artifact={artifact} tint={tint} onFollowup={onFollowup} />
+            )}
+            {layout === LAYOUTS.timeline && (
+              <TimelineLayout artifact={artifact} tint={tint} />
+            )}
+            {layout === LAYOUTS.comparison && (
+              <ComparisonLayout artifact={artifact} tint={tint} />
+            )}
+          </>
+        ) : (
+          <>
+            {cards.length > 0 && (
+              <div>
+                <div className="mb-1.5 text-[10px] tracking-widest text-stone-400">
+                  {listLayout ? "逐项展开" : "方案参考"}
                 </div>
-                <p className="mt-2 whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">
-                  {cards[expandedCard].detail}
-                </p>
-                {cards[expandedCard].source_url && (
-                  <a
-                    href={cards[expandedCard].source_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      openPreview(
-                        cards[expandedCard].source_url,
-                        cards[expandedCard].title || cards[expandedCard].source || "原文"
-                      );
-                    }}
-                    className="mt-2 inline-flex items-center gap-1 text-[9px] text-[#384877] underline underline-offset-2"
-                  >
-                    <ExternalLink className="h-2.5 w-2.5" />
-                    {cards[expandedCard].source || "查看来源"}
-                  </a>
-                )}
+                <div className={listLayout
+                  ? "space-y-2"
+                  : "flex snap-x gap-2 overflow-x-auto pb-1 scrollbar-hide"}>
+                  {cards.map((card, index) => {
+                    const cardSourceUrl = isTraceableSourceUrl(card.source_url) ? card.source_url : null;
+                    return (
+                      <React.Fragment key={`${card.title}-${index}`}>
+                      <article
+                        className={listLayout
+                          ? "rounded-xl border border-stone-100 bg-[#FAF9F7] p-2.5"
+                          : "min-w-[190px] max-w-[230px] shrink-0 snap-start rounded-xl border border-stone-100 bg-[#FAF9F7] p-3"}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <h4 className="text-[12px] font-semibold leading-snug text-stone-800">{card.title}</h4>
+                              {card.kind && (
+                                <span className="rounded-full bg-white px-1.5 py-0.5 text-[8px] text-stone-500">
+                                  {card.kind}
+                                </span>
+                              )}
+                              {card.status && (
+                                <span className={`rounded-full px-1.5 py-0.5 text-[8px] font-medium ${statusClass(card.status)}`}>
+                                  {card.status}
+                                </span>
+                              )}
+                            </div>
+                            {card.subtitle && <p className="mt-0.5 text-[9px] text-stone-500">{card.subtitle}</p>}
+                          </div>
+                          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-[9px] text-stone-400">
+                            {index + 1}
+                          </span>
+                        </div>
+                        {Array.isArray(card.tags) && card.tags.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {card.tags.map((tag) => (
+                              <span key={tag} className="rounded-full bg-white px-1.5 py-0.5 text-[8px] text-stone-500">{tag}</span>
+                            ))}
+                          </div>
+                        )}
+                        {card.body && (
+                          <p className={`mt-1.5 text-[10px] leading-relaxed text-stone-600 ${listLayout ? "line-clamp-2" : ""}`}>
+                            {card.body}
+                          </p>
+                        )}
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                          {(card.source || cardSourceUrl) && (
+                            cardSourceUrl ? (
+                              <a
+                                href={cardSourceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  openPreview(cardSourceUrl, card.title || card.source || "原文");
+                                }}
+                                className="inline-flex max-w-full items-center gap-1 truncate text-[9px] text-[#384877] underline underline-offset-2"
+                              >
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                来源：{card.source || domainOf(cardSourceUrl)}
+                              </a>
+                            ) : (
+                              <p className="truncate text-[9px] text-stone-400">来源：{card.source}</p>
+                            )
+                          )}
+                          {card.detail && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedCard(expandedCard === index ? null : index)}
+                              className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-[9px] font-medium"
+                              style={{ color: accent }}
+                            >
+                              {expandedCard === index ? "收起" : "展开详情"}
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                        {listLayout && expandedCard === index && renderCardDetail(card)}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+                {!listLayout && expandedCard != null && cards[expandedCard] && renderCardDetail(cards[expandedCard])}
               </div>
             )}
-          </div>
-        )}
 
-        {actions.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {actions.map((action, index) => (
-              <button
-                key={`${action.label}-${index}`}
-                type="button"
-                onClick={() => onFollowup?.(action.prompt)}
-                className="rounded-full border border-[#c9d5ef] bg-[#EEF2FF] px-2.5 py-1 text-[9px] font-medium text-[#384877] hover:bg-[#e3e9fa]"
-              >
-                {action.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {steps.length > 0 && (
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-[10px] tracking-widest text-stone-400">操作步骤</div>
-              <span className="text-[9px] text-stone-400">{doneCount}/{steps.length}</span>
-            </div>
-            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-stone-100">
-              <div className="h-full rounded-full transition-all duration-300" style={{ width: `${progress}%`, background: accent }} />
-            </div>
-            <div className="mt-2 space-y-1.5">
-              {steps.map((step, index) => {
-                const done = doneSteps.has(index);
-                return (
-                  <div
-                    key={`${step.title}-${index}`}
-                    className="flex w-full items-start gap-2 rounded-xl border border-stone-100 bg-white px-2.5 py-2 transition-colors hover:border-stone-200"
+            {actions.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {actions.map((action, index) => (
+                  <button
+                    key={`${action.label}-${index}`}
+                    type="button"
+                    onClick={() => onFollowup?.(action.prompt, artifact)}
+                    className="rounded-full border border-[#c9d5ef] bg-[#EEF2FF] px-2.5 py-1 text-[9px] font-medium text-[#384877] hover:bg-[#e3e9fa]"
                   >
-                    <button
-                      type="button"
-                      onClick={() => toggleStep(index)}
-                      aria-label={done ? `取消完成 ${step.title}` : `完成 ${step.title}`}
-                      className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-colors"
-                      style={done ? { background: accent, borderColor: accent } : { borderColor: "#d6d3d1" }}
-                    >
-                      {done && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleStep(index)}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <span className={`block text-[11px] font-medium ${done ? "text-stone-400 line-through" : "text-stone-700"}`}>
-                        {step.title}
-                      </span>
-                      {step.detail && (
-                        <span className={`mt-0.5 block text-[10px] leading-relaxed ${done ? "text-stone-300" : "text-stone-500"}`}>
-                          {step.detail}
-                        </span>
-                      )}
-                      {step.minutes != null && (
-                        <span className="mt-0.5 inline-flex items-center gap-0.5 text-[8px] text-stone-400">
-                          <Clock3 className="h-2.5 w-2.5" /> {step.minutes} 分
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => executeStep(step, index)}
-                      className="mt-0.5 shrink-0 rounded-full border border-[#c9d5ef] bg-[#EEF2FF] px-2 py-1 text-[9px] font-medium text-[#384877] hover:bg-[#e3e9fa]"
-                      title={step.action?.prompt || `处理「${step.title}」`}
-                    >
-                      {step.action?.label || "执行"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
-        {tips.length > 0 && (
-          <div className="rounded-xl bg-[#fbf7ee] px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#8a6f48]">
-              <Lightbulb className="h-3 w-3" /> 关键提醒
-            </div>
-            <ul className="mt-1 space-y-1">
-              {tips.map((tip) => (
-                <li key={tip} className="text-[10px] leading-relaxed text-stone-600">· {tip}</li>
-              ))}
-            </ul>
-          </div>
+            {steps.length > 0 && (
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-[10px] tracking-widest text-stone-400">操作步骤</div>
+                  <span className="text-[9px] text-stone-400">{doneCount}/{steps.length}</span>
+                </div>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-stone-100">
+                  <div className="h-full rounded-full transition-all duration-300" style={{ width: `${progress}%`, background: accent }} />
+                </div>
+                <div className="mt-2 space-y-1.5">
+                  {steps.map((step, index) => {
+                    const done = doneSteps.has(index);
+                    return (
+                      <div
+                        key={`${step.title}-${index}`}
+                        className="flex w-full items-start gap-2 rounded-xl border border-stone-100 bg-white px-2.5 py-2 transition-colors hover:border-stone-200"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleStep(index)}
+                          aria-label={done ? `取消完成 ${step.title}` : `完成 ${step.title}`}
+                          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-colors"
+                          style={done ? { background: accent, borderColor: accent } : { borderColor: "#d6d3d1" }}
+                        >
+                          {done && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleStep(index)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <span className={`block text-[11px] font-medium ${done ? "text-stone-400 line-through" : "text-stone-700"}`}>
+                            {step.title}
+                          </span>
+                          {step.detail && (
+                            <span className={`mt-0.5 block text-[10px] leading-relaxed ${done ? "text-stone-300" : "text-stone-500"}`}>
+                              {step.detail}
+                            </span>
+                          )}
+                          {step.minutes != null && (
+                            <span className="mt-0.5 inline-flex items-center gap-0.5 text-[8px] text-stone-400">
+                              <Clock3 className="h-2.5 w-2.5" /> {step.minutes} 分
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => executeStep(step, index)}
+                          className="mt-0.5 shrink-0 rounded-full border border-[#c9d5ef] bg-[#EEF2FF] px-2 py-1 text-[9px] font-medium text-[#384877] hover:bg-[#e3e9fa]"
+                          title={step.action?.prompt || `处理「${step.title}」`}
+                        >
+                          {step.action?.label || "执行"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {tips.length > 0 && (
+              <div className="rounded-xl bg-[#fbf7ee] px-3 py-2.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-medium text-[#8a6f48]">
+                  <Lightbulb className="h-3 w-3" /> 关键提醒
+                </div>
+                <ul className="mt-1 space-y-1">
+                  {tips.map((tip) => (
+                    <li key={tip} className="text-[10px] leading-relaxed text-stone-600">· {tip}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
         )}
 
         {followups.length > 0 && (
@@ -411,7 +445,7 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
               <button
                 key={question}
                 type="button"
-                onClick={() => onFollowup?.(question)}
+                onClick={() => onFollowup?.(question, artifact)}
                 className="rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[9px] text-stone-500 hover:border-stone-300 hover:text-stone-700"
               >
                 {question}

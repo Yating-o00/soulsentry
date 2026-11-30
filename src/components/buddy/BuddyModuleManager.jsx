@@ -25,6 +25,7 @@ const CUSTOM_TYPES = [
 const FEATURE_MODES = [
   { value: "guide", label: "内容指导" },
   { value: "language", label: "双语口语" },
+  { value: "paper", label: "论文修改" },
 ];
 
 function ModuleRow({ module, index, modules, tint, onMove, onRemove }) {
@@ -46,7 +47,9 @@ function ModuleRow({ module, index, modules, tint, onMove, onRemove }) {
         <p className="mt-0.5 truncate text-[9px] text-stone-400">
           {module.type === "assistant" && module.mode === "language"
             ? "双语口语"
-            : module.hint || (moduleTypeLabel(module.type) !== module.label ? moduleTypeLabel(module.type) : "")}
+            : module.type === "assistant" && module.mode === "paper"
+              ? "论文修改"
+              : module.hint || (moduleTypeLabel(module.type) !== module.label ? moduleTypeLabel(module.type) : "")}
         </p>
       </div>
       {!module.locked && (
@@ -129,6 +132,20 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   const [customWebResearch, setCustomWebResearch] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (customFeatureMode === "paper") {
+      if (!customInstructions.trim()) {
+        setCustomInstructions("在左侧上传论文，右侧自动检索可引文献；逐句标出已有依据与待补内容，对卡住句子给学术改写，并生成下一节过渡框架。");
+      }
+      if (!customPlaceholder.trim()) {
+        setCustomPlaceholder("输入检索关键词或点击句子查看文献与改写…");
+      }
+      if (!customLabel.trim()) {
+        setCustomLabel("修改论文");
+      }
+    }
+  }, [customFeatureMode]);
+
   // 只在打开时读取一次布局：自定义搭子的 buddy 对象每次父级渲染都会重建，
   // 不能把它放进依赖里，否则用户正在输入的自定义模块会被重置。
   useEffect(() => {
@@ -199,11 +216,12 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
     }
     const icon = customType === "assistant"
       ? (customFeatureMode === "language" ? "messages-square"
-        : /(菜单|菜谱|厨房|做饭|烹饪|饮食)/.test(`${customLabel} ${description}`) ? "chef-hat"
-          : /(健身|训练|运动|增肌|减脂|力量|康复)/.test(`${customLabel} ${description}`) ? "dumbbell"
-            : /(预算|记账|理财|花费)/.test(`${customLabel} ${description}`) ? "wallet"
-              : /(计划|方案|复盘)/.test(`${customLabel} ${description}`) ? "briefcase"
-                : "sparkles")
+        : customFeatureMode === "paper" ? "book-open"
+          : /(菜单|菜谱|厨房|做饭|烹饪|饮食)/.test(`${customLabel} ${description}`) ? "chef-hat"
+            : /(健身|训练|运动|增肌|减脂|力量|康复)/.test(`${customLabel} ${description}`) ? "dumbbell"
+              : /(预算|记账|理财|花费)/.test(`${customLabel} ${description}`) ? "wallet"
+                : /(计划|方案|复盘)/.test(`${customLabel} ${description}`) ? "briefcase"
+                  : "sparkles")
       : "";
     const created = createCustomModule({
       label: customLabel,
@@ -425,6 +443,11 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
                   {customFeatureMode === "language" && (
                     <p className="mt-1.5 text-[9px] leading-relaxed text-stone-400">
                       会提供英文对话、中文翻译、表达纠错和语音朗读。
+                    </p>
+                  )}
+                  {customFeatureMode === "paper" && (
+                    <p className="mt-1.5 text-[9px] leading-relaxed text-stone-400">
+                      左侧上传论文，右侧检索文献；逐句对应、标出依据、给改写与过渡框架。
                     </p>
                   )}
                 </>

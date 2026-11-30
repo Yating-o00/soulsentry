@@ -19,6 +19,13 @@ export const STRUCTURED_TEXT_MODELS = String(process.env.STRUCTURED_TEXT_MODELS 
   .split(",")
   .map((m) => m.trim())
   .filter(Boolean);
+// 智能功能的 JSON 结果：先走 K2.7 code-highspeed（结构化输出实测 6-12 秒），
+// 失败再切 K3。功能结果动辄几千字，若直接上 K3 常要 20-40 秒，
+// 反而更容易在超时前拿不到完整 JSON，最后退化成兜底结果。
+export const FEATURE_TEXT_MODELS = String(process.env.FEATURE_TEXT_MODELS || "kimi-k2.7-code-highspeed,kimi-k3")
+  .split(",")
+  .map((m) => m.trim())
+  .filter(Boolean);
 // 今日页小助手对话：优先 Kimi K2.7 code-highspeed（实测 1-3 秒返回），
 // 再由 callKimiChat 自动切 DeepSeek 兜底。K3 虽然质量更稳，但对话首包常要 15-30 秒，
 // 首页连续问答体感太慢；规划器仍单独使用 K3 保证复杂计划质量。
@@ -358,10 +365,36 @@ export async function invokeKimiWebSearch(options = {}) {
   return runAiTaskContext("model.web_search", () => invokeKimiWebSearchInContext(options));
 }
 
-async function invokeKimiWebSearchInContext({ query, language = "zh", maxRounds = 6, fetchTimeout } = {}) {
+/** 从检索答案里再捞一层链接：工具 refs 有时只给栏目页，答案正文反而带具体详情页。 */
+function extractContentReferences(content) {
+  const text = String(content || "");
+  const refs = [];
+  const markdownRe = /\[([^\]]{1,120})\]\((https?:\/\/[^\s)]+)\)/g;
+  let match;
+  while ((match = markdownRe.exec(text)) !== null) {
+    if (match[2]) refs.push({ title: match[1].trim(), url: match[2].trim() });
+  }
+  const bareRe = /https?:\/\/[^\s<>"'）】」，。；)\]]+/g;
+  while ((match = bareRe.exec(text)) !== null) {
+    const url = match[0].replace(/[.,;:]+$/, "");
+    if (url && !refs.some((ref) => ref.url === url)) refs.push({ title: "", url });
+  }
+  return refs;
+}
+
+async function invokeKimiWebSearchInContext({
+  query,
+  language = "zh",
+  maxRounds = 6,
+  fetchTimeout,
+  // 整段联网检索的总时限：到点就带着已收集的来源返回，避免功能请求被检索拖死。
+  totalTimeout,
+  // 检索本身也优先走快速模型；K3 只作为该轮内的备选。
+  models,
+} = {}) {
   const systemPrompt = language === "en"
-    ? "You are a research assistant. Use the builtin web search tool to answer with concise, up-to-date information. End with references."
-    : "你是一名联网研究助手。请使用内置联网搜索工具检索最新信息后作答，回答简洁并附上参考链接。";
+    ? "You are a research assistant. Use the builtin web search tool to answer with concise, up-to-date information. End with references. Prefer direct links to the specific document/detail page; never use homepages, category pages, search-result pages, or database entry pages as a source."
+    : "你是一名联网研究助手。请使用内置联网搜索工具检索最新信息后作答，回答简洁并附上参考链接。优先给出能直接打开原文/详情页的具体链接；不要用首页、栏目页、搜索结果页或数据库入口页充当来源。";
 
   const tools = [
     {
@@ -378,15 +411,36 @@ async function invokeKimiWebSearchInContext({ query, language = "zh", maxRounds 
   const references = [];
   let finalContent = "";
   const rounds = Math.min(6, Math.max(1, Number(maxRounds) || 6));
+  const deadline = Number(totalTimeout) > 0 ? Date.now() + Number(totalTimeout) : 0;
 
   for (let i = 0; i < rounds; i += 1) {
-    const result = await callKimiChat({
-      messages,
-      tools,
-      temperature: 0.2,
-      maxTokens: 3000,
-      ...(fetchTimeout ? { fetchTimeout } : {})
-    });
+    if (deadline && Date.now() >= deadline) break;
+    const remaining = deadline ? deadline - Date.now() : 0;
+    const callTimeout = fetchTimeout
+      ? (deadline ? Math.min(fetchTimeout, remaining) : fetchTimeout)
+      : (deadline ? remaining : undefined);
+    // AbortSignal 限制的是整轮耗时，防止 callKimiChat 在多个模型间把总时间拖长。
+    const controller = deadline ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), Math.max(1, remaining)) : null;
+    let result;
+    try {
+      result = await callKimiChat({
+        messages,
+        tools,
+        temperature: 0.2,
+        maxTokens: 3000,
+        ...(models && models.length > 0 ? { models } : {}),
+        ...(callTimeout ? { fetchTimeout: callTimeout } : {}),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+    } catch (error) {
+      // 总时限用完，或已经拿到来源但后续总结失败时，保留已收集的来源（参考链接仍然可用），
+      // 不把异常继续抛给功能主流程。
+      if (controller?.signal.aborted || (deadline && Date.now() >= deadline) || references.length > 0) break;
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
 
     const message = result.message;
     if (!message) break;
@@ -427,8 +481,19 @@ async function invokeKimiWebSearchInContext({ query, language = "zh", maxRounds 
     break;
   }
 
+  for (const ref of extractContentReferences(finalContent)) {
+    if (ref.url) references.push({ title: ref.title || ref.url, url: ref.url });
+  }
+
+  const seen = new Set();
+  const uniqueReferences = references.filter((ref) => {
+    if (!ref?.url || seen.has(ref.url)) return false;
+    seen.add(ref.url);
+    return true;
+  });
+
   return {
     answer: finalContent,
-    references: references.slice(0, 10)
+    references: uniqueReferences.slice(0, 20)
   };
 }

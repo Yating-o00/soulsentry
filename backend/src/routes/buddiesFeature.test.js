@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFeatureDegradedPayload, sanitizeFeatureArtifact } from "./buddies.js";
+import { buildFeatureDegradedPayload, ensureTraceableFeatureSources, isTraceableReferenceUrl, sanitizeFeatureArtifact } from "./buddies.js";
 
 test("智能功能结果保留案例详情、来源、可点击按钮和步骤完成状态", () => {
   const artifact = sanitizeFeatureArtifact({
@@ -91,5 +91,99 @@ test("不安全的来源链接会被丢弃", () => {
     title: "案例",
     cards: [{ title: "案例一", detail: "详情", source_url: "javascript:alert(1)" }],
   });
+  assert.equal(artifact.cards[0].source_url, null);
+});
+
+test("只允许能直达具体内容的来源链接，首页和搜索结果页不算", () => {
+  assert.equal(isTraceableReferenceUrl("https://wenshu.court.gov.cn/"), false);
+  assert.equal(isTraceableReferenceUrl("https://www.baidu.com/s?wd=指导案例105号"), false);
+  assert.equal(isTraceableReferenceUrl("https://www.court.gov.cn/"), false);
+  assert.equal(
+    isTraceableReferenceUrl("https://wenshu.court.gov.cn/website/wenshu/181107ANFZ0BXSK4/index.html?docId=abc123"),
+    true
+  );
+  assert.equal(isTraceableReferenceUrl("https://flk.npc.gov.cn/detail2.html?ZmY4MDgxODE3YzExZmY="), true);
+  assert.equal(isTraceableReferenceUrl("https://www.chinacourt.org/article/detail/2023/01/id/1234567.shtml"), true);
+  assert.equal(isTraceableReferenceUrl("https://www.itslaw.com/detail?judgementId=abc123"), true);
+  assert.equal(isTraceableReferenceUrl("https://example.com/detail"), false);
+});
+
+test("降级结果不会把泛来源链接当成案例原文", () => {
+  const payload = buildFeatureDegradedPayload({
+    feature: { label: "案例检索" },
+    lastUserText: "查指导案例105号",
+    webReferences: [
+      { title: "中国裁判文书网首页", url: "https://wenshu.court.gov.cn/" },
+      { title: "百度搜索结果", url: "https://www.baidu.com/s?wd=指导案例105号" },
+      {
+        title: "指导案例105号原文",
+        url: "https://wenshu.court.gov.cn/website/wenshu/181107ANFZ0BXSK4/index.html?docId=abc123",
+      },
+    ],
+  });
+  assert.equal(payload.references.length, 1);
+  assert.ok(payload.references[0].url.includes("docId=abc123"));
+  assert.equal(payload.artifact.cards.length, 1);
+  assert.ok(payload.artifact.cards[0].source_url.includes("docId=abc123"));
+});
+
+test("只有泛来源链接时降级结果不展示不可追溯的来源卡", () => {
+  const payload = buildFeatureDegradedPayload({
+    feature: { label: "案例检索" },
+    lastUserText: "查指导案例105号",
+    webReferences: [
+      { title: "中国裁判文书网首页", url: "https://wenshu.court.gov.cn/" },
+    ],
+  });
+  assert.deepEqual(payload.references, []);
+  assert.equal(payload.artifact.cards[0].title, "继续展开这个主题");
+});
+
+test("模型写出首页或搜索页链接时会被清掉，并提示按案号核对", () => {
+  const artifact = ensureTraceableFeatureSources(sanitizeFeatureArtifact({
+    title: "指导案例105号",
+    cards: [{
+      title: "指导案例105号",
+      kind: "案例",
+      detail: "裁判要旨……",
+      source: "中国裁判文书网",
+      source_url: "https://wenshu.court.gov.cn/",
+    }],
+    steps: [{
+      title: "核对原文",
+      action: { label: "查看原文", type: "open_source", url: "https://www.baidu.com/s?wd=指导案例105号" },
+    }],
+  }));
+  assert.equal(artifact.cards[0].source_url, null);
+  assert.equal(artifact.steps[0].action.url, null);
+  assert.equal(artifact.steps[0].action.label, "核验原文");
+  assert.ok(artifact.tips.some((tip) => tip.includes("原文详情页")));
+});
+
+test("本次检索来源里的具体案例详情页链接会保留", () => {
+  const url = "https://wenshu.court.gov.cn/website/wenshu/181107ANFZ0BXSK4/index.html?docId=abc123";
+  const artifact = ensureTraceableFeatureSources(
+    sanitizeFeatureArtifact({
+      title: "指导案例105号",
+      cards: [{ title: "指导案例105号", kind: "案例", source_url: url }],
+    }),
+    [{ url }]
+  );
+  assert.equal(artifact.cards[0].source_url, url);
+  assert.equal(artifact.tips.some((tip) => tip.includes("原文详情页")), false);
+});
+
+test("模型自造的、不在本次检索来源里的具体链接也会被清掉", () => {
+  const artifact = ensureTraceableFeatureSources(
+    sanitizeFeatureArtifact({
+      title: "指导案例105号",
+      cards: [{
+        title: "指导案例105号",
+        kind: "案例",
+        source_url: "https://wenshu.court.gov.cn/website/wenshu/181107ANFZ0BXSK4/index.html?docId=not-in-search",
+      }],
+    }),
+    [{ url: "https://wenshu.court.gov.cn/website/wenshu/181107ANFZ0BXSK4/index.html?docId=abc123" }]
+  );
   assert.equal(artifact.cards[0].source_url, null);
 });

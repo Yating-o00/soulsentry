@@ -343,7 +343,7 @@ function safeCustomModule(entry) {
     placeholder: String(entry.placeholder || "").slice(0, 60),
     ...(type === "assistant" ? {
       web_research: entry.web_research !== false,
-      mode: entry.mode === "language" ? "language" : "guide",
+      mode: ["language", "paper"].includes(entry.mode) ? entry.mode : "guide",
     } : {}),
     ...(items ? { items } : {}),
     ...(examples ? { examples } : {}),
@@ -480,7 +480,7 @@ export function createCustomModule({
     items: type === "checklist" ? [] : undefined,
     ...(type === "assistant" ? {
       web_research: webResearch !== false,
-      mode: featureMode === "language" ? "language" : "guide",
+      mode: ["language", "paper"].includes(featureMode) ? featureMode : "guide",
     } : {}),
     ...(type === "assistant" && cleanExamples.length > 0 ? { examples: cleanExamples } : {}),
     builtin: false,

@@ -49,9 +49,11 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     isLanguage ? "en-US" : "zh-CN"
   );
   const thread = Array.isArray(state?.feature_threads?.[module.id]) ? state.feature_threads[module.id] : [];
-  const artifact = state?.feature_artifacts?.[module.id] && typeof state.feature_artifacts[module.id] === "object"
+  // 旧数据只有一个「最新结果」；新数据把每一版结果都存在对应的助手消息里，历史版本不会被覆盖。
+  const legacyArtifact = state?.feature_artifacts?.[module.id] && typeof state.feature_artifacts[module.id] === "object"
     ? state.feature_artifacts[module.id]
     : null;
+  const hasThreadArtifacts = thread.some((message) => message?.role === "assistant" && message.artifact);
 
   const { data, isLoading } = useQuery({
     queryKey: ["buddy", buddy.id, "feature-materials", module.id],
@@ -74,18 +76,30 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     if (typeof window !== "undefined") window.speechSynthesis?.cancel?.();
   }, []);
 
-  const saveThread = async (messages, artifactPatch = undefined) => {
+  const saveThread = async (messages) => {
     // 功能回答可能很长，控制落库体积；保留最近 12 条，足够接着聊。
+    // artifact 跟着每条助手消息保存，因此用户连续追问时会保留每一版结果。
     const compact = messages.slice(-12).map((message) => ({
       ...message,
       content: String(message.content || "").slice(0, 2500),
     }));
-    await patchAsync({
-      feature_threads: { [module.id]: compact },
-      ...(artifactPatch !== undefined
-        ? { feature_artifacts: { [module.id]: artifactPatch } }
-        : {}),
+    await patchAsync({ feature_threads: { [module.id]: compact } });
+  };
+
+  const updateArtifactStep = (threadIndex, stepIndex, done) => {
+    const next = thread.map((message, index) => {
+      if (index !== threadIndex || !message?.artifact || !Array.isArray(message.artifact.steps)) return message;
+      return {
+        ...message,
+        artifact: {
+          ...message.artifact,
+          steps: message.artifact.steps.map((step, stepAt) =>
+            stepAt === stepIndex ? { ...step, done } : step
+          ),
+        },
+      };
     });
+    patchAsync({ feature_threads: { [module.id]: next } }).catch(() => {});
   };
 
   const speak = (text, lang = speechLang) => {
@@ -164,6 +178,24 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
         role: message.role,
         content: String(message.content || "").slice(0, 800),
       }));
+    // 把最近几版结果的结构摘要带上：用户说「展开第二个案例」时，模型知道指的是哪一版。
+    const recentArtifacts = [
+      ...(legacyArtifact && !hasThreadArtifacts ? [legacyArtifact] : []),
+      ...thread
+        .filter((message) => message?.role === "assistant" && message.artifact)
+        .map((message) => message.artifact),
+    ].slice(-3);
+    const artifactContext = recentArtifacts
+      .map((item, index) => {
+        const cards = (Array.isArray(item.cards) ? item.cards : []).map((card) => card.title).filter(Boolean).join("、");
+        const doneSteps = (Array.isArray(item.steps) ? item.steps : [])
+          .filter((step) => step?.done && step.title)
+          .map((step) => step.title)
+          .join("、");
+        return `第 ${index + 1} 版《${item.title || "结果"}》${cards ? `：${cards}` : ""}${doneSteps ? `；已完成步骤：${doneSteps}` : ""}`;
+      })
+      .join("\n")
+      .slice(0, 1800);
     const userMessage = { role: "user", content: text.slice(0, 2000), at: new Date().toISOString() };
     const next = [...thread, userMessage].slice(-40);
     setInput("");
@@ -176,6 +208,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           feature_id: module.id,
           message: text.slice(0, 2000),
           history,
+          ...(artifactContext ? { artifact_context: artifactContext } : {}),
         },
       });
       const nextArtifact = result?.artifact && typeof result.artifact === "object"
@@ -196,8 +229,9 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           content: reply || "已经按你的资料整理好了。",
           translation,
           at: new Date().toISOString(),
+          ...(nextArtifact ? { artifact: nextArtifact } : {}),
         },
-      ], nextArtifact);
+      ]);
     } catch (error) {
       setInput(text);
       toast.error(error?.data?.message || error?.message || "这个功能暂时没答上来，再试一次");
@@ -241,7 +275,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     if (fileRef.current) fileRef.current.value = "";
     if (added > 0) {
       await queryClient.invalidateQueries({ queryKey: ["buddy", buddy.id, "feature-materials", module.id] });
-      toast.success(`已收下 ${added} 份参考资料，之后会优先按它来回答`);
+      toast.success(`已收下 ${added} 份参考资料，会并入这颗搭子的资料库；之后今日聊天和这个功能都会参考`);
     }
   };
 
@@ -292,10 +326,10 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           </div>
         </div>
 
-        {artifact && (
+        {legacyArtifact && !hasThreadArtifacts && (
           <div className="mt-3">
             <FeatureArtifact
-              artifact={artifact}
+              artifact={legacyArtifact}
               tint={tint}
               featureMode={module.mode}
               onFollowup={send}
@@ -362,7 +396,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
 
         <div
           ref={scrollRef}
-          className="mt-3 max-h-[min(380px,44dvh)] min-h-[110px] space-y-2.5 overflow-y-auto pr-0.5"
+          className="mt-3 max-h-[min(540px,54dvh)] min-h-[120px] space-y-2.5 overflow-y-auto pr-0.5"
         >
           {thread.length === 0 ? (
             <div className="rounded-xl bg-[#FAF9F7] px-3 py-4 text-center">
@@ -403,7 +437,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
             thread.map((message, index) => (
               <div
                 key={`${message.at || index}-${index}`}
-                className={message.role === "user" ? "flex justify-end" : "flex justify-start"}
+                className={message.role === "user" ? "flex justify-end" : "w-full"}
               >
                 {message.role === "user" ? (
                   <div
@@ -413,26 +447,38 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
                     {message.content}
                   </div>
                 ) : (
-                  <div className="max-w-[94%] rounded-2xl rounded-bl-md border border-stone-100 bg-[#FAF9F7] px-3 py-2">
-                    <div className="flex items-start gap-2">
-                      <div className="min-w-0 flex-1 prose prose-sm max-w-none break-words overflow-x-auto text-[12px] leading-relaxed text-stone-700 prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-headings:mb-1 prose-headings:mt-2 prose-headings:text-[13px] prose-strong:text-stone-800">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{String(message.content || "")}</ReactMarkdown>
+                  <div className="flex w-full flex-col gap-2">
+                    <div className="max-w-[94%] rounded-2xl rounded-bl-md border border-stone-100 bg-[#FAF9F7] px-3 py-2">
+                      <div className="flex items-start gap-2">
+                        <div className="min-w-0 flex-1 prose prose-sm max-w-none break-words overflow-x-auto text-[12px] leading-relaxed text-stone-700 prose-p:my-1 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-headings:mb-1 prose-headings:mt-2 prose-headings:text-[13px] prose-strong:text-stone-800">
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{String(message.content || "")}</ReactMarkdown>
+                        </div>
+                        {isLanguage && (
+                          <button
+                            type="button"
+                            onClick={() => speak(message.content)}
+                            aria-label="朗读英文"
+                            className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-white hover:text-stone-600"
+                          >
+                            <Volume2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
-                      {isLanguage && (
-                        <button
-                          type="button"
-                          onClick={() => speak(message.content)}
-                          aria-label="朗读英文"
-                          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-white hover:text-stone-600"
-                        >
-                          <Volume2 className="h-3.5 w-3.5" />
-                        </button>
+                      {isLanguage && message.translation && (
+                        <p className="mt-1.5 border-t border-stone-200/70 pt-1.5 text-[10px] leading-relaxed text-stone-500">
+                          {message.translation}
+                        </p>
                       )}
                     </div>
-                    {isLanguage && message.translation && (
-                      <p className="mt-1.5 border-t border-stone-200/70 pt-1.5 text-[10px] leading-relaxed text-stone-500">
-                        {message.translation}
-                      </p>
+                    {message.artifact && (
+                      <FeatureArtifact
+                        artifact={message.artifact}
+                        tint={tint}
+                        featureMode={module.mode}
+                        onFollowup={send}
+                        onSpeak={speak}
+                        onStepToggle={(stepIndex, done) => updateArtifactStep(index, stepIndex, done)}
+                      />
                     )}
                   </div>
                 )}

@@ -80,7 +80,7 @@ test("清单/追踪/笔记/联网/方案能力会生成真实模块", () => {
   assert.equal(research.type, "assistant");
   assert.equal(research.web_research, true);
   const guide = modules.find((item) => item.id === "cap_guide");
-  assert.equal(guide.web_research, false);
+  assert.equal(guide.web_research, true);
   assert.match(guide.instructions, /生成搬家步骤/);
 });
 

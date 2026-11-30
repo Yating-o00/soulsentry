@@ -761,7 +761,11 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
                   </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-stone-400">
-                  {done ? "已完成" : `${t.progress || 0}% · ${isCollab ? "多人协作中" : "进行中"}`}
+                  {done
+                    ? "已完成"
+                    : t.category === "checkin"
+                      ? `每日打卡 · ${isCollab ? "多人协作中" : "进行中"}`
+                      : `${t.progress > 0 ? `${t.progress}% · ` : "刚起步 · "}${isCollab ? "多人协作中" : "进行中"}`}
                 </p>
               </div>
               {isCollab && (

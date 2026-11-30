@@ -65,7 +65,7 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
     if (fileRef.current) fileRef.current.value = "";
     if (added > 0) {
       refresh();
-      toast.success(`已收下 ${added} 份资料，${buddy.name}会先读这些再回答`);
+      toast.success(`已收下 ${added} 份资料，会成为${buddy.name}的资料库；今日聊天和各智能功能都会优先参考`);
     }
   };
 

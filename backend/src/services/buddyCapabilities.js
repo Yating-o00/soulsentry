@@ -236,7 +236,7 @@ export function buildCapabilityModules(capabilities = [], context = {}) {
         icon: "sparkles",
         hint: "按领域生成方案、步骤或模板",
         instructions: config.instructions || defaultInstructions("guide_generation", context),
-        web_research: false,
+        web_research: true,
         mode: "guide",
         placeholder: "说说你现在想要的结果…",
       });
@@ -306,6 +306,7 @@ export function buildCapabilityPrompt() {
     "2. abilities 和 actions 的每一条都必须能对应到至少一个 capability；如果不能落地，改写或删除，不要写成空泛承诺。",
     "3. 需要清单/步骤时选 checklist 并给出 config.items；需要记录数值时选 tracker 并给出 metric/unit；需要联网或生成方案时选 web_research / guide_generation 并给出 instructions；记账/账单类必须选 ledger_import；每日习惯类必须选 checkin。",
     "4. 口语/语言类必须选 language_practice；有明确时间提醒的必须选 reminder；需要查看用户上传图片的选 image_input。",
+    "5. 一个领域有多个专业工作流时，要拆成多个能力，label 用领域里真实的功能名（如「案例检索」「案情分析」「合同审查」），并分别写清 instructions；不要只给一个泛泛的「查资料」。",
   ].join("\n");
 }
 

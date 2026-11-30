@@ -19,6 +19,7 @@ import {
   sanitizeHandoffSuggestion,
 } from "../services/buddyHandoff.js";
 import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision.js";
+import { loadBuddyKnowledge } from "../services/buddyKnowledge.js";
 
 /**
  * 搭子（Buddy）L1 底座：
@@ -1147,7 +1148,7 @@ function cleanFeatureText(value, max = 200) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-function sanitizeFeatureArtifact(raw) {
+export function sanitizeFeatureArtifact(raw) {
   if (!raw || typeof raw !== "object") return null;
   const cards = (Array.isArray(raw.cards) ? raw.cards : [])
     .slice(0, 4)
@@ -1159,6 +1160,9 @@ function sanitizeFeatureArtifact(raw) {
         .filter(Boolean)
         .slice(0, 5),
       body: cleanFeatureText(card?.body, 260),
+      detail: cleanFeatureText(card?.detail, 900),
+      source: cleanFeatureText(card?.source, 80),
+      source_url: isPublicReferenceUrl(card?.source_url) ? safeReferenceUrl(card?.source_url) : null,
     }))
     .filter((card) => card.title);
   const steps = (Array.isArray(raw.steps) ? raw.steps : [])
@@ -1167,8 +1171,16 @@ function sanitizeFeatureArtifact(raw) {
       title: cleanFeatureText(step?.title, 24),
       detail: cleanFeatureText(step?.detail, 260),
       minutes: Number.isFinite(Number(step?.minutes)) ? Math.max(0, Math.min(240, Number(step.minutes))) : null,
+      done: step?.done === true,
     }))
     .filter((step) => step.title || step.detail);
+  const actions = (Array.isArray(raw.actions) ? raw.actions : [])
+    .slice(0, 5)
+    .map((action) => ({
+      label: cleanFeatureText(action?.label, 20),
+      prompt: cleanFeatureText(action?.prompt, 180),
+    }))
+    .filter((action) => action.label && action.prompt);
   const title = cleanFeatureText(raw.title, 32);
   const subtitle = cleanFeatureText(raw.subtitle, 80);
   const scenario = cleanFeatureText(raw.scenario, 120);
@@ -1187,7 +1199,7 @@ function sanitizeFeatureArtifact(raw) {
         next: cleanFeatureText(raw.feedback.next, 120),
       }
     : null;
-  if (!title && !subtitle && cards.length === 0 && steps.length === 0 && phrases.length === 0 && !feedback) return null;
+  if (!title && !subtitle && cards.length === 0 && steps.length === 0 && phrases.length === 0 && actions.length === 0 && !feedback) return null;
   return {
     title: title || "功能结果",
     subtitle,
@@ -1198,6 +1210,7 @@ function sanitizeFeatureArtifact(raw) {
       .slice(0, 5),
     cards,
     steps,
+    actions,
     phrases,
     feedback,
     tips: (Array.isArray(raw.tips) ? raw.tips : [])
@@ -1925,12 +1938,13 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
     ? `这颗搭子由用户自己设计：主张「${buddyMeta.slogan || ""}」；专业能力是${(buddyMeta.abilities || buddyMeta.actions || []).join("；") || "围绕用户目标给具体指导"}；陪伴动作是${(buddyMeta.actions || []).join("；")}；记忆范围：${buddyMeta.memory || "用户的目标与进展"}。${homeLine}${capabilityLine}回答专业问题时必须用上这些能力，给出具体步骤、方法或示范，不能只做空泛陪伴。`
     : "";
   const materialLine = buddyMeta.materialContext
-    ? `\n用户给这颗搭子上传了专属资料。回答时优先依据这些资料，给出具体的专业判断；资料没有覆盖的内容就说「资料里没写到，我按一般经验说说」，不要编造：\n${buddyMeta.materialContext}\n`
+    ? `\n用户给这颗搭子的资料库上传了资料。下面是从资料库检索到的相关片段（不是全部）；回答时优先依据这些片段，给出具体的专业判断，并尽量说明来自哪份资料。资料没有覆盖的内容就说「资料里没写到，我按一般经验说说」，不要编造：\n${buddyMeta.materialContext}\n`
     : "";
+  const positiveLine = "沟通基调：先看见用户已经做过的（打卡、记录、尝试、上传的资料），用具体的肯定开场；不要主动说「进度为0」「落后」「没完成」「失败」等负面判断，把尚未完成表达成「接下来可以…」。";
   const webLine = buddyMeta.webContext
     ? `\n刚刚从公开网页检索到的背景资料如下。请用它补充专业细节和实际操作步骤，不要编造来源链接；如果网页信息与用户上传资料冲突，以用户资料为准：\n${buddyMeta.webContext}\n`
     : "";
-  const base = `你是心栈 SoulSentry 里的「${buddyName}」，人格：${personaTone}${profileLine}${customLine}${materialLine}${webLine}默认用简体中文；如果用户用其他语言提问、练习或交流，就用同一种语言自然回应，不要先翻译成中文；当前技能明确要求双语或指定目标语言时，按技能要求执行。语气像朋友，不要列表式说教。`;
+  const base = `你是心栈 SoulSentry 里的「${buddyName}」，人格：${personaTone}${profileLine}${customLine}${materialLine}${webLine}${positiveLine}默认用简体中文；如果用户用其他语言提问、练习或交流，就用同一种语言自然回应，不要先翻译成中文；当前技能明确要求双语或指定目标语言时，按技能要求执行。语气像朋友，不要列表式说教。`;
 
   switch (mode) {
     case "solve_locate": {
@@ -2029,7 +2043,8 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
     case "feature": {
       const feature = buddyMeta.feature || {};
       const message = String(payload.message || "").trim().slice(0, 3000);
-      const context = String(payload.context || "").slice(0, 800);
+      const context = String(payload.context || "").slice(0, 2400);
+      const artifactContext = String(payload.artifact_context || "").slice(0, 2200);
       const history = Array.isArray(payload.history)
         ? payload.history
             .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
@@ -2065,36 +2080,44 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
         };
       }
       return {
-        systemPrompt: `${base}你现在在执行用户自定义的功能「${feature.label || "智能功能"}」。这个功能的设定：${feature.instructions || "根据用户需求给出具体、可执行的结果。"}${feature.hint ? `入口说明：${feature.hint}。` : ""}请严格围绕功能设定和用户需求回答。有参考资料时优先依据资料；资料没有覆盖的部分，可以给一般性的专业参考，但要明确说明依据边界，不要编造用户数据、事实或医疗/安全结论。结果必须让用户能直接照着做：先给结论，再给具体步骤和关键提醒。回答用简体中文，内容要有设计感，适合用卡片、图文和步骤清单呈现。`,
-        prompt: `用户需求：${message || "（用户没有填写具体需求）"}\n${history ? `此前在这个功能里的对话：\n${history}\n` : ""}${context ? `用户当前上下文：${context}\n` : ""}\n请输出严格 JSON，不要输出 Markdown 代码块：
+        systemPrompt: `${base}你现在在执行用户自定义的功能「${feature.label || "智能功能"}」。这个功能的设定：${feature.instructions || "根据用户需求给出具体、可执行的结果。"}${feature.hint ? `入口说明：${feature.hint}。` : ""}请严格围绕功能设定和用户需求回答。有参考资料时优先依据资料；资料没有覆盖的部分，可以给一般性的专业参考，但要明确说明依据边界，不要编造用户数据、事实、案例、法条或医疗/安全结论。结果必须让用户能直接照着做：先给结论，再给具体步骤和关键提醒。回答用简体中文，内容要有设计感，适合用卡片、图文和步骤清单呈现。用户要求「展开」「详情」「第几个」时，围绕指定对象给更深的一版，而不是重复上一版。`,
+        prompt: `用户需求：${message || "（用户没有填写具体需求）"}\n${history ? `此前在这个功能里的对话：\n${history}\n` : ""}${artifactContext ? `此前已经给过的结果（用于接着展开，不要整段重复）：\n${artifactContext}\n` : ""}${context ? `用户当前上下文：${context}\n` : ""}\n请输出严格 JSON，不要输出 Markdown 代码块：
 {
-  "reply": "一两句话说明结果和最关键提醒（80字内）",
+  "reply": "一两句话说明这一版的新结果和最关键提醒（100字内）",
   "artifact": {
-    "title": "结果标题（16字内）",
-    "subtitle": "一句说明（30字内）",
+    "title": "本版结果标题（18字内）",
+    "subtitle": "一句说明（40字内）",
     "badges": ["标签1（8字内）", "标签2"],
     "cards": [
-      {"title": "菜名/训练日/方案项（14字内）", "subtitle": "口味、类型或适合场景（30字内）", "tags": ["标签（8字内）"], "body": "关键参考：食材、动作或为什么适合（100字内）"}
+      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "tags": ["标签（8字内）"], "body": "结论和关键信息（140字内）", "detail": "展开后的详细内容（≤420字；案例写案号/法院/裁判要旨/关键事实/法律依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "来源链接，只能从系统提供的检索来源里选，没有就 null"}
     ],
     "steps": [
-      {"title": "步骤名（14字内）", "detail": "具体怎么做（120字内）", "minutes": 5}
+      {"title": "操作/分析步骤名（16字内）", "detail": "具体怎么做（140字内）", "minutes": 5, "done": false}
     ],
-    "tips": ["关键提醒（40字内）"],
-    "followups": ["用户可继续问的一个问题（30字内）"]
+    "actions": [
+      {"label": "可点击按钮（≤10字，如「展开案例」「查类似判决」「换一版」）", "prompt": "点击后发送给这个功能的完整问题"}
+    ],
+    "tips": ["关键提醒（50字内）"],
+    "followups": ["用户可继续问的一个问题（36字内）"]
   }
 }
-要求：cards 2-4 个，steps 3-6 个；菜单/菜谱类 cards 放菜品选择，steps 放烹饪操作；训练/方案类 cards 放训练日或方案项，steps 放实际动作；所有用量、时间、动作要点必须具体可执行，不确定的写「按实际情况调整」。不要把来源链接写进 artifact，来源由系统另行附上。`,
+要求：
+1. cards 2-4 个，steps 3-6 个，actions 1-3 个；所有链接只能来自系统提供的检索来源，没有来源就不要编造 URL。
+2. 案例检索类：cards 放真实案例摘要，detail 展开案号、法院、裁判要旨和事实；法条类：cards 放条文，detail 展开适用条件和例外；菜单/训练/方案类沿用对应领域结构。
+3. 用户说某一步已经完成时，把对应 step 的 done 设为 true；不确定就保持 false，不要替用户勾选。
+4. 这是「新一版」结果：可以沿用上一版的上下文，但不要覆盖或假装之前的内容不存在；如果信息不足，给出可继续检索的方向。
+5. 法律类内容只做资料整理和检索，明确提示不替代执业律师意见，不编造案号或裁判结论。`,
       };
     }
     case "greeting": {
-      const context = String(payload.context || "").slice(0, 600);
+      const context = String(payload.context || "").slice(0, 1800);
       return {
-        systemPrompt: `${base}${expertise}开场白必须落在真实进度上，给出一个具体可执行的提醒，不说套话。`,
-        prompt: `用户此刻的真实状态：${context}\n\n以${buddyName}的身份写一句今日开场白（60字内）：结合ta当下的真实状态，给一句具体、有专业含量的提醒或鼓励。不许用「今天也要加油」之类的套话，每次都要不一样。只输出 JSON：{"text":"..."}`,
+        systemPrompt: `${base}${expertise}开场白必须落在真实进展上：先肯定用户已经做过的具体事情，再给一个今天可以继续的小动作，不说套话，也不用负面词。`,
+        prompt: `用户此刻的真实状态：${context}\n\n以${buddyName}的身份写一句今日开场白（60字内）：结合ta当下的真实进展，先肯定已经发生的努力，再给一句具体、有专业含量的提醒或鼓励。不许用「今天也要加油」之类的套话，每次都要不一样。只输出 JSON：{"text":"..."}`,
       };
     }
     case "chat": {
-      const context = String(payload.context || "").slice(0, 800);
+      const context = String(payload.context || "").slice(0, 3600);
       const ledgerContext = String(payload.ledger_context || "").slice(0, 1200);
       const attachmentText = String(payload.attachment_text || "").trim().slice(0, 6000);
       const history = Array.isArray(payload.messages)
@@ -2109,7 +2132,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
         : "如果用户使用外语，直接用同一种语言自然回复，不要先翻译成中文。";
       return {
         systemPrompt: `${base}${expertise}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
-        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进度指出一个具体事实，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
+        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进展，肯定用户已经做过的一件具体事情，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
     default:
@@ -2117,11 +2140,91 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
   }
 }
 
+function buddyModuleLabels(profile, customBuddy = null) {
+  const modules = [
+    ...(Array.isArray(profile?.layout?.modules) ? profile.layout.modules : []),
+    ...(Array.isArray(customBuddy?.modules) ? customBuddy.modules : []),
+  ];
+  return new Map(
+    modules
+      .filter((module) => module && typeof module.id === "string" && module.label)
+      .map((module) => [module.id, String(module.label).slice(0, 16)])
+  );
+}
+
+/** 自定义模块里用户自己记录的内容（清单 / 笔记 / 数值追踪），让今日聊天接得住。 */
+export function summarizeModuleData(profile, customBuddy = null) {
+  const dataMap = profile?.state?.module_data && typeof profile.state.module_data === "object"
+    ? profile.state.module_data
+    : {};
+  const labels = buddyModuleLabels(profile, customBuddy);
+  const bits = [];
+  const todayKey = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const todayChecks = profile?.state?.home_checks?.[todayKey];
+  if (todayChecks && typeof todayChecks === "object") {
+    const entries = Object.entries(todayChecks);
+    const done = entries.filter(([, value]) => value === true).map(([key]) => key).slice(0, 4);
+    if (entries.length > 0) {
+      bits.push(`今日首页清单：已完成 ${done.length}/${entries.length}${done.length ? `（${done.join("、")}）` : ""}`);
+    }
+  }
+  for (const [id, data] of Object.entries(dataMap).slice(0, 10)) {
+    if (!data || typeof data !== "object") continue;
+    const label = labels.get(id) || "自定义模块";
+    if (Array.isArray(data.items)) {
+      const done = data.items.filter((item) => item?.done).length;
+      const next = data.items
+        .filter((item) => item && !item.done && item.text)
+        .slice(0, 3)
+        .map((item) => String(item.text).slice(0, 22));
+      bits.push(`${label}：已完成 ${done}/${data.items.length}${next.length ? `，接下来可做 ${next.join("、")}` : ""}`);
+    } else if (Array.isArray(data.entries)) {
+      const numeric = data.entries.filter((entry) => entry && Number.isFinite(Number(entry.value)));
+      if (numeric.length > 0) {
+        const latest = numeric[numeric.length - 1];
+        bits.push(`${label}：已记录 ${numeric.length} 次，最近 ${latest.value}${latest.note ? `（${String(latest.note).slice(0, 20)}）` : ""}`);
+      } else {
+        const recent = data.entries
+          .filter((entry) => entry?.text)
+          .slice(-2)
+          .map((entry) => String(entry.text).slice(0, 36));
+        bits.push(`${label}：${data.entries.length} 条记录${recent.length ? `，最近 ${recent.join("；")}` : ""}`);
+      }
+    }
+  }
+  return bits;
+}
+
+/** 智能功能（案例检索、案情分析等）的最近结果，让今日聊天知道模块里已经聊过什么。 */
+export function summarizeFeatureOutputs(profile, customBuddy = null) {
+  const threads = profile?.state?.feature_threads && typeof profile.state.feature_threads === "object"
+    ? profile.state.feature_threads
+    : {};
+  const legacyArtifacts = profile?.state?.feature_artifacts && typeof profile.state.feature_artifacts === "object"
+    ? profile.state.feature_artifacts
+    : {};
+  const labels = buddyModuleLabels(profile, customBuddy);
+  const bits = [];
+  for (const [id, messages] of Object.entries(threads).slice(0, 4)) {
+    if (!Array.isArray(messages) || messages.length === 0) continue;
+    const lastAssistant = [...messages].reverse().find((message) => message?.role === "assistant");
+    if (!lastAssistant) continue;
+    const artifactTitle = lastAssistant.artifact?.title || legacyArtifacts[id]?.title || "";
+    const text = String(lastAssistant.content || "").replace(/[#*_>`]/g, "").replace(/\s+/g, " ").slice(0, 64);
+    bits.push(`${labels.get(id) || "智能功能"}：${artifactTitle ? `「${artifactTitle}」` : ""}${text || "已有结果"}`);
+  }
+  for (const [id, artifact] of Object.entries(legacyArtifacts).slice(0, 3)) {
+    if (!artifact?.title || threads[id]) continue;
+    bits.push(`${labels.get(id) || "智能功能"}：已有结果「${String(artifact.title).slice(0, 20)}」`);
+  }
+  return bits;
+}
+
 /**
- * 搭子对话的真实进度上下文：项目约定 + 未完成子约定 + 近 7 天打卡 + 本搭子沉淀的心签。
- * 让「专业指导」落在用户真实进度上，而不是泛泛而谈。
+ * 搭子对话的真实进度上下文：项目约定 + 打卡/连续天数 + 自定义模块数据 + 智能功能结果 + 本搭子沉淀。
+ * 让「专业指导」落在用户真实进度上，而不是泛泛而谈；文案优先描述已经发生的进展。
  */
-async function loadBuddyLiveContext(userId, buddyId, profile) {
+export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy = null) {
   const lines = [];
   try {
     if (profile?.project_task_id) {
@@ -2130,8 +2233,19 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
         select: { id: true, title: true, status: true, progress: true, category: true },
       });
       if (projectTask) {
+        // 能力已声明每日打卡的旧自定义搭子，项目约定可能还停留在 personal，也要按打卡读真实次数。
+        const hasCheckinCapability = (Array.isArray(customBuddy?.capabilities) ? customBuddy.capabilities : [])
+          .some((item) => (typeof item === "string" ? item : item?.key) === "checkin");
+        const isCheckinTask = projectTask.category === "checkin" || hasCheckinCapability;
+        const progress = Math.max(0, Number(projectTask.progress) || 0);
         lines.push(
-          `项目约定「${projectTask.title}」：${projectTask.status === "DONE" ? "已完成" : `进行中，进度 ${projectTask.progress || 0}%`}`
+          projectTask.status === "DONE"
+            ? `项目约定「${projectTask.title}」：已经完成`
+            : isCheckinTask
+              ? `项目约定「${projectTask.title}」：已经立下每日打卡约定，按自己的节奏推进`
+              : progress > 0
+                ? `项目约定「${projectTask.title}」：正在推进，目前完成 ${progress}%`
+                : `项目约定「${projectTask.title}」：已经立下，刚起步，随时可以继续`
         );
         const children = await prisma.task.findMany({
           where: { parentTaskId: projectTask.id, deletedAt: null },
@@ -2142,18 +2256,43 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
         const open = children.filter((c) => c.status !== "DONE" && c.status !== "ARCHIVED");
         if (open.length > 0) {
           lines.push(
-            `未完成子约定：${open.slice(0, 6).map((c) => `「${c.title}」`).join("、")}${open.length > 6 ? ` 等 ${open.length} 条` : ""}`
+            `接下来可以推进：${open.slice(0, 6).map((c) => `「${c.title}」`).join("、")}${open.length > 6 ? ` 等 ${open.length} 条` : ""}`
           );
         }
-        if (projectTask.category === "checkin") {
+        if (isCheckinTask) {
           const since = new Date(Date.now() - 7 * 86400000);
           const [todayStart, todayEnd] = beijingDayRange(beijingToday());
-          const [total, week, today] = await Promise.all([
+          const [total, week, today, recent] = await Promise.all([
             prisma.checkin.count({ where: { taskId: projectTask.id } }),
             prisma.checkin.count({ where: { taskId: projectTask.id, createdAt: { gte: since } } }),
             prisma.checkin.count({ where: { taskId: projectTask.id, createdAt: { gte: todayStart, lt: todayEnd } } }),
+            prisma.checkin.findMany({
+              where: { taskId: projectTask.id, createdAt: { gte: new Date(Date.now() - 60 * 86400000) } },
+              select: { createdAt: true },
+              orderBy: { createdAt: "desc" },
+              take: 500,
+            }),
           ]);
-          lines.push(`打卡：累计 ${total} 次，近 7 天 ${week} 次，今天${today > 0 ? "已" : "还没"}打卡`);
+          const days = new Set(
+            recent.map((item) =>
+              new Date(item.createdAt.getTime() + 8 * 3600000).toISOString().slice(0, 10)
+            )
+          );
+          let streak = 0;
+          for (let offset = 0; offset < 60; offset += 1) {
+            const key = new Date(Date.now() - offset * 86400000 + 8 * 3600000).toISOString().slice(0, 10);
+            if (days.has(key)) streak += 1;
+            else if (offset === 0) continue;
+            else break;
+          }
+          const streakText = streak > 0 ? `，连续 ${streak} 天` : "";
+          if (total > 0) {
+            lines.push(
+              `打卡进展：累计 ${total} 次${week > 0 ? `，近 7 天 ${week} 次` : ""}${streakText}；今天${today > 0 ? "已经完成一次打卡" : "完成时随时告诉我，我会帮你记上"}`
+            );
+          } else {
+            lines.push("打卡约定：已经准备好，第一次完成时告诉我，我会帮你记上");
+          }
         }
       }
     }
@@ -2166,7 +2305,11 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
       const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
       const week = logs.filter((l) => String(l?.date || "") >= since);
       const km7 = week.reduce((sum, l) => sum + (Number(l?.distance_km) || 0), 0);
-      const bits = [`近 7 天跑步 ${week.length} 次，合计 ${Math.round(km7 * 10) / 10} km`];
+      const bits = [
+        week.length > 0
+          ? `近 7 天跑步 ${week.length} 次，合计 ${Math.round(km7 * 10) / 10} km`
+          : "这周可以从一次轻松跑开始，随时都算数",
+      ];
       const last = logs[0];
       if (last) {
         bits.push(
@@ -2190,6 +2333,7 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
     if (buddyId === "reading" && profile?.state && typeof profile.state === "object") {
       const st = profile.state;
       const chinaToday = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+      if (st.current_book) lines.push(`当前在读《${String(st.current_book).slice(0, 30)}》`);
       const todayMins = Number(st.mins?.[chinaToday]) || 0;
       if (todayMins > 0) lines.push(`今日已读 ${todayMins} 分钟`);
       const recentNotes = (Array.isArray(st.notes) ? st.notes : [])
@@ -2198,6 +2342,13 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
         .reverse()
         .map((n) => `《${String(n.book || "在读的书").slice(0, 20)}》${String(n.text || n.quote).slice(0, 30)}`);
       if (recentNotes.length > 0) lines.push(`最近读书笔记：${recentNotes.join("；")}`);
+    }
+
+    if (buddyId === "study" && profile?.state?.weekly && typeof profile.state.weekly === "object") {
+      const weekly = profile.state.weekly;
+      if (weekly.done_count != null) {
+        lines.push(`本周学习打卡 ${weekly.done_count} 天${weekly.streak ? `，连续 ${weekly.streak} 天` : ""}`);
+      }
     }
 
     // 别的搭子交来的内容：目标搭子要知道自己接了什么，才能接着往下安排
@@ -2230,10 +2381,20 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
       );
     }
 
+    // 用户自己维护的清单/笔记/数值，以及各智能功能最近产出的结果，都在今日聊天里可见
+    const moduleBits = summarizeModuleData(profile, customBuddy);
+    if (moduleBits.length > 0) {
+      lines.push(`搭子模块记录：${moduleBits.join("；").slice(0, 900)}`);
+    }
+    const featureBits = summarizeFeatureOutputs(profile, customBuddy);
+    if (featureBits.length > 0) {
+      lines.push(`智能功能最近结果：${featureBits.join("；").slice(0, 800)}`);
+    }
+
     const notes = await prisma.note.findMany({
       where: { userId, deletedAt: null },
       orderBy: { createdAt: "desc" },
-      take: 20,
+      take: 60,
       select: { title: true, plainText: true, content: true, sourceType: true, metadata: true },
     });
     const related = notes
@@ -2248,8 +2409,11 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
       lines.push(
         `最近沉淀：${related
           .map((n) => {
-            const text = String(n.title || n.plainText || n.content || "").replace(/<[^>]+>/g, "").slice(0, 30);
-            return `「${text}」`;
+            const text = String(n.title || n.plainText || n.content || "")
+              .replace(/<[^>]+>/g, "")
+              .replace(/\s+/g, " ")
+              .slice(0, 70);
+            return `${n.sourceType === "buddy_solve" ? "解题沉淀" : "沉淀"}「${text}」`;
           })
           .join("、")}`
       );
@@ -2257,7 +2421,7 @@ async function loadBuddyLiveContext(userId, buddyId, profile) {
   } catch (error) {
     console.warn("[buddies/agent] live context failed:", error?.message || error);
   }
-  return lines.join("；").slice(0, 1200);
+  return lines.join("；").slice(0, 2600);
 }
 
 // POST /api/buddies/:id/agent —— 领域技能调用（人格 + 领域档案注入，服务端定型提示词防跑偏）
@@ -2289,30 +2453,26 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       return res.status(404).json({ error: "FEATURE_NOT_FOUND", message: "这个功能入口不存在，先在页面模块里添加" });
     }
   }
+  const lastUserText = parsed.data.mode === "feature"
+    ? String(payload.message || "").slice(0, 2000)
+    : Array.isArray(payload.messages)
+      ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
+      : "";
   let materialContext = "";
+  let knowledgeSources = [];
   if (customBuddy) {
     try {
-      let materials = [];
-      if (feature) {
-        materials = await prisma.buddyMaterial.findMany({
-          where: { userId: req.user.id, buddyId: featureMaterialScope(buddyId, feature.id) },
-          orderBy: { createdAt: "desc" },
-          take: 5,
-          select: { name: true, text: true },
-        });
-      }
-      if (materials.length === 0) {
-        materials = await prisma.buddyMaterial.findMany({
-          where: { userId: req.user.id, buddyId },
-          orderBy: { createdAt: "desc" },
-          take: 5,
-          select: { name: true, text: true },
-        });
-      }
-      materialContext = materials
-        .map((item) => `【${item.name}】\n${item.text}`)
-        .join("\n\n")
-        .slice(0, 6000);
+      // 整颗搭子的资料库都参与检索：功能专属资料 + 「资料」栏目上传的内容。
+      const knowledge = await loadBuddyKnowledge({
+        userId: req.user.id,
+        buddyId,
+        featureId: feature?.id || null,
+        query: lastUserText,
+        limit: 6,
+        maxChars: 7000,
+      });
+      materialContext = knowledge.text;
+      knowledgeSources = knowledge.sources;
     } catch (error) {
       console.warn("[buddies/agent] 读取专属资料失败:", error?.message || error);
     }
@@ -2320,15 +2480,28 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   let webContext = "";
   let webReferences = [];
   if (feature && feature.web_research !== false) {
+    const historyHint = (Array.isArray(payload.history) ? payload.history : [])
+      .filter((item) => item && typeof item.content === "string")
+      .slice(-2)
+      .map((item) => String(item.content).slice(0, 120))
+      .join(" ");
     const query = [
       customBuddy?.name,
       feature.label,
+      String(feature.instructions || "").slice(0, 140),
       String(payload.message || "").slice(0, 180),
-    ].filter(Boolean).join(" ").slice(0, 300);
+      historyHint,
+    ].filter(Boolean).join(" ").slice(0, 420);
     try {
       const search = await invokeKimiWebSearch({ query, maxRounds: 2, fetchTimeout: 12000 });
-      webContext = String(search.answer || "").slice(0, 5000);
       webReferences = await enrichFeatureReferences(search.references);
+      const referenceLines = webReferences
+        .map((ref) => `- ${ref.title || ref.url}: ${ref.url}`)
+        .join("\n");
+      webContext = [
+        String(search.answer || "").slice(0, 5000),
+        referenceLines ? `检索到的来源（cards[].source_url 只能从这里选）：\n${referenceLines}` : "",
+      ].filter(Boolean).join("\n\n").slice(0, 6800);
     } catch (error) {
       console.warn("[buddies/agent] 功能联网检索失败，继续使用资料:", error?.message || error);
     }
@@ -2346,6 +2519,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       ? customBuddy.home
       : buildCustomHomeFallback(customBuddy),
     materialContext,
+    knowledgeSources,
     webContext,
     feature: feature ? {
       id: feature.id,
@@ -2360,11 +2534,6 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   // 用户已认领的其他搭子：让当前搭子知道自己可以把哪些内容接力给谁。
   const handoffTargets = listHandoffTargets(extra, buddyId);
   buddyMeta.handoffTargets = handoffTargets;
-  const lastUserText = parsed.data.mode === "feature"
-    ? String(payload.message || "").slice(0, 2000)
-    : Array.isArray(payload.messages)
-      ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
-      : "";
   const isInteractive = ["chat", "greeting", "talk", "feature", "expand"].includes(parsed.data.mode);
 
   // 搭子对话/解题支持图片与文件：先提取图片 OCR / 文件文本，再交给领域提示词
@@ -2454,7 +2623,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const useFast = isInteractive && !isComplex;
 
   if (isInteractive) {
-    const liveContext = await loadBuddyLiveContext(req.user.id, buddyId, profile);
+    const liveContext = await loadBuddyLiveContext(req.user.id, buddyId, profile, customBuddy);
     if (liveContext) {
       payload = { ...payload, context: [payload.context, liveContext].filter(Boolean).join("；") };
     }
@@ -2598,18 +2767,18 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
   const personaTone = PERSONA_TONES[buddyPersona] || PERSONA_TONES.gentle;
 
   let materialContext = "";
+  let knowledgeSources = [];
   if (customBuddy) {
     try {
-      const materials = await prisma.buddyMaterial.findMany({
-        where: { userId, buddyId },
-        orderBy: { createdAt: "desc" },
-        take: 5,
-        select: { name: true, text: true },
+      const knowledge = await loadBuddyKnowledge({
+        userId,
+        buddyId,
+        query: text,
+        limit: 6,
+        maxChars: 7000,
       });
-      materialContext = materials
-        .map((item) => `【${item.name}】\n${item.text}`)
-        .join("\n\n")
-        .slice(0, 6000);
+      materialContext = knowledge.text;
+      knowledgeSources = knowledge.sources;
     } catch (error) {
       console.warn("[buddies/companion] 读取专属资料失败:", error?.message || error);
     }
@@ -2625,6 +2794,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
         capabilities: customBuddy.capabilities,
         memory: customBuddy.memory,
         materialContext,
+        knowledgeSources,
       }
     : {};
   const handoffTargets = listHandoffTargets(extra, buddyId);
@@ -2662,7 +2832,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
 
   let liveContext = "";
   try {
-    liveContext = await loadBuddyLiveContext(userId, buddyId, profile);
+    liveContext = await loadBuddyLiveContext(userId, buddyId, profile, customBuddy);
   } catch (error) {
     console.warn("[buddies/companion] 读取实时进度失败:", error?.message || error);
   }

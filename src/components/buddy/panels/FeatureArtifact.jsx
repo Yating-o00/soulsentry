@@ -14,11 +14,13 @@ const domainOf = (url) => {
  * 用图文头图 + 横向方案卡 + 可勾选操作步骤 + 来源卡片来呈现，
  * 避免把可执行的内容铺成一大段纯文字。
  */
-export default function FeatureArtifact({ artifact, tint, featureMode = "guide", onFollowup, onSpeak }) {
+export default function FeatureArtifact({ artifact, tint, featureMode = "guide", onFollowup, onSpeak, onStepToggle }) {
   const [doneSteps, setDoneSteps] = useState(() => new Set());
+  const [expandedCard, setExpandedCard] = useState(null);
   const accent = tint?.[2] || "#384877";
   const cards = Array.isArray(artifact?.cards) ? artifact.cards : [];
   const steps = Array.isArray(artifact?.steps) ? artifact.steps : [];
+  const actions = Array.isArray(artifact?.actions) ? artifact.actions : [];
   const tips = Array.isArray(artifact?.tips) ? artifact.tips : [];
   const followups = Array.isArray(artifact?.followups) ? artifact.followups : [];
   const references = (Array.isArray(artifact?.references) ? artifact.references : [])
@@ -32,16 +34,23 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
   const progress = steps.length ? (doneCount / steps.length) * 100 : 0;
 
   useEffect(() => {
-    setDoneSteps(new Set());
+    // 模型根据对话把已完成的步骤标成 done 时自动勾选；用户手动勾选会回写到这条结果里。
+    setDoneSteps(new Set(steps.map((step, index) => (step?.done === true ? index : null)).filter((index) => index != null)));
   }, [artifact]);
 
+  useEffect(() => {
+    setExpandedCard(null);
+  }, [artifact?.title]);
+
   const toggleStep = (index) => {
+    const nextDone = !doneSteps.has(index);
     setDoneSteps((current) => {
       const next = new Set(current);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
+      if (nextDone) next.add(index);
+      else next.delete(index);
       return next;
     });
+    onStepToggle?.(index, nextDone);
   };
 
   const badges = useMemo(
@@ -168,9 +177,74 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
                     </div>
                   )}
                   {card.body && <p className="mt-1.5 text-[10px] leading-relaxed text-stone-600">{card.body}</p>}
+                  {(card.source || card.source_url) && (
+                    <p className="mt-1.5 truncate text-[9px] text-stone-400">
+                      来源：{card.source || domainOf(card.source_url)}
+                    </p>
+                  )}
+                  {card.detail && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedCard(expandedCard === index ? null : index)}
+                      className="mt-1.5 inline-flex items-center gap-0.5 text-[9px] font-medium"
+                      style={{ color: accent }}
+                    >
+                      {expandedCard === index ? "收起" : "展开详情"}
+                    </button>
+                  )}
                 </article>
               ))}
             </div>
+            {expandedCard != null && cards[expandedCard] && (
+              <div className="mt-2 rounded-xl border border-stone-200 bg-white p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h4 className="text-[12px] font-semibold leading-snug text-stone-800">
+                      {cards[expandedCard].title}
+                    </h4>
+                    {cards[expandedCard].subtitle && (
+                      <p className="mt-0.5 text-[9px] text-stone-500">{cards[expandedCard].subtitle}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedCard(null)}
+                    className="shrink-0 text-[9px] text-stone-400 hover:text-stone-600"
+                  >
+                    收起
+                  </button>
+                </div>
+                <p className="mt-2 whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">
+                  {cards[expandedCard].detail}
+                </p>
+                {cards[expandedCard].source_url && (
+                  <a
+                    href={cards[expandedCard].source_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-flex items-center gap-1 text-[9px] text-[#384877] underline underline-offset-2"
+                  >
+                    <ExternalLink className="h-2.5 w-2.5" />
+                    {cards[expandedCard].source || "查看来源"}
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {actions.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {actions.map((action, index) => (
+              <button
+                key={`${action.label}-${index}`}
+                type="button"
+                onClick={() => onFollowup?.(action.prompt)}
+                className="rounded-full border border-[#c9d5ef] bg-[#EEF2FF] px-2.5 py-1 text-[9px] font-medium text-[#384877] hover:bg-[#e3e9fa]"
+              >
+                {action.label}
+              </button>
+            ))}
           </div>
         )}
 

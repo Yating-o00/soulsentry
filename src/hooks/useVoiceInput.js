@@ -7,7 +7,7 @@ import { toast } from "sonner";
  * @param {{ lang?: string, onInterim?: (text: string) => void }} options - 识别语言与实时字幕
  * @returns {{ isListening: boolean, toggle: () => void, stop: () => void, supported: boolean }}
  */
-export function useVoiceInput(onTranscript, { lang = "zh-CN", onInterim } = {}) {
+export function useVoiceInput(onTranscript, { lang = "zh-CN", onInterim, onError } = {}) {
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef(null);
   const SpeechRecognitionAPI =
@@ -39,9 +39,10 @@ export function useVoiceInput(onTranscript, { lang = "zh-CN", onInterim } = {}) 
       setIsListening(false);
       onInterim?.("");
     };
-    recognition.onerror = () => {
+    recognition.onerror = (event) => {
       setIsListening(false);
       onInterim?.("");
+      onError?.(event?.error);
     };
     recognition.onresult = (e) => {
       let finalText = "";

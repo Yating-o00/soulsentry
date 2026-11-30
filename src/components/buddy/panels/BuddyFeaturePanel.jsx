@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { FileText, Globe2, Loader2, Mic, MicOff, Send, Trash2, Upload, Volume2 } from "lucide-react";
+import { FileText, Globe2, Loader2, Mic, MicOff, Send, Sparkles, Trash2, Upload, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
@@ -11,6 +11,8 @@ import FeatureArtifact from "./FeatureArtifact";
 import { useBuddyAgent, useBuddyState } from "./shared";
 import { detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
 import { isTraceableSourceUrl } from "@/lib/buddyLayouts";
+import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
+import { calibrateVoiceTranscript } from "@/lib/voiceCalibration";
 
 const MAX_MATERIALS = 5;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -120,6 +122,9 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [listening, setListening] = useState(false);
+  const [voiceCalibrating, setVoiceCalibrating] = useState(false);
+  const [voiceNote, setVoiceNote] = useState(null);
+  const [voiceFallback, setVoiceFallback] = useState(false);
   const fileRef = useRef(null);
   const scrollRef = useRef(null);
   const recognitionRef = useRef(null);
@@ -129,12 +134,57 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     `${module.label} ${module.instructions}`,
     isLanguage ? "en-US" : "zh-CN"
   );
+  const speechSupported = typeof window !== "undefined"
+    && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  // 录音识别到的原句先立即填入；语言功能再交给 AI 做 ASR 校准，只修识别误差。
+  const handleVoiceText = async (raw) => {
+    const text = String(raw || "").trim().slice(0, 2000);
+    if (!text) return;
+    setVoiceNote(null);
+    setInput(text);
+    if (!isLanguage) return;
+    setVoiceCalibrating(true);
+    try {
+      const calibration = await calibrateVoiceTranscript({
+        buddyId: buddy.id,
+        transcript: text,
+        language: speechLang,
+        context: `${module.label} ${module.instructions || ""}`.slice(0, 600),
+      });
+      if (calibration?.text) {
+        // 用户如果已经手动改过输入框，就不要覆盖 ta 的修改。
+        setInput((current) => (current.trim() === text ? calibration.text.slice(0, 2000) : current));
+        if (calibration.changed) setVoiceNote(calibration);
+      }
+    } catch (_error) {
+      // 校准失败保留原始识别，不打断口语练习
+    } finally {
+      setVoiceCalibrating(false);
+    }
+  };
+
+  const voiceRecorder = useSpeechRecorder({ onText: handleVoiceText });
+  const voiceWorking = voiceCalibrating || voiceRecorder.transcribing;
+  const voiceActive = listening || voiceRecorder.recording;
+  const preferRecorder = voiceRecorder.supported && (isLanguage || voiceFallback || !speechSupported);
+
   const thread = Array.isArray(state?.feature_threads?.[module.id]) ? state.feature_threads[module.id] : [];
   // 旧数据只有一个「最新结果」；新数据把每一版结果都存在对应的助手消息里，历史版本不会被覆盖。
   const legacyArtifact = state?.feature_artifacts?.[module.id] && typeof state.feature_artifacts[module.id] === "object"
     ? state.feature_artifacts[module.id]
     : null;
   const hasThreadArtifacts = thread.some((message) => message?.role === "assistant" && message.artifact);
+
+  // 切换到别的功能时停止正在进行的录音/识别，避免把上一页的话填进新功能。
+  useEffect(() => {
+    voiceRecorder.cancel();
+    try { recognitionRef.current?.abort?.(); } catch (_error) { /* ignore */ }
+    setListening(false);
+    setVoiceCalibrating(false);
+    setVoiceNote(null);
+    setVoiceFallback(false);
+  }, [module.id, buddy.id]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["buddy", buddy.id, "feature-materials", module.id],
@@ -202,8 +252,22 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
 
   const toggleListening = () => {
     if (typeof window === "undefined") return;
+    // 口语功能优先走录音识别：国内网络下浏览器自带语音服务经常不可用。
+    if (preferRecorder) {
+      if (!voiceRecorder.supported) {
+        toast.info("当前浏览器不支持录音，先用键盘输入也可以");
+        return;
+      }
+      if (voiceWorking) return;
+      voiceRecorder.toggle();
+      return;
+    }
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Recognition) {
+      if (voiceRecorder.supported) {
+        voiceRecorder.toggle();
+        return;
+      }
       toast.info("当前浏览器不支持语音识别，先用键盘输入也可以");
       return;
     }
@@ -218,15 +282,27 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
       recognition.interimResults = true;
       recognition.continuous = false;
       recognition.onresult = (event) => {
-        let text = "";
+        let finalText = "";
+        let interimText = "";
         for (let index = event.resultIndex; index < event.results.length; index += 1) {
-          text += event.results[index][0]?.transcript || "";
+          const result = event.results[index];
+          const text = result?.[0]?.transcript || "";
+          if (result?.isFinal) finalText += text;
+          else interimText += text;
         }
-        if (text.trim()) setInput(text.trim().slice(0, 2000));
+        if (finalText.trim()) {
+          handleVoiceText(finalText.trim().slice(0, 2000));
+        } else if (interimText.trim()) {
+          // 实时字幕先填进去，最终结果到达后再统一校准。
+          setInput(interimText.trim().slice(0, 2000));
+        }
       };
       recognition.onerror = (event) => {
         setListening(false);
-        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        if ((event.error === "network" || event.error === "service-not-allowed") && voiceRecorder.supported) {
+          setVoiceFallback(true);
+          toast.info("浏览器语音服务不可用，已切换为录音识别，请再点一次麦克风");
+        } else if (event.error === "not-allowed") {
           toast.error("需要麦克风权限才能语音输入");
         } else if (event.error !== "aborted" && event.error !== "no-speech") {
           toast.error("没有听清，再说一次试试");
@@ -252,6 +328,12 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
       recognitionRef.current?.stop?.();
       setListening(false);
     }
+    if (voiceRecorder.recording) {
+      voiceRecorder.stop();
+      return;
+    }
+    if (voiceWorking) return;
+    setVoiceNote(null);
     const withAutoSteps = markCompletedStepsFromText(thread, text);
     const history = withAutoSteps
       .filter((message) => message && (message.role === "user" || message.role === "assistant"))
@@ -594,10 +676,44 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           )}
         </div>
 
+        {voiceNote?.changed && (
+          <div className="mx-1 mb-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-[#c9d5ef] bg-[#EEF2FF] px-2 py-1 text-[9px] leading-relaxed text-[#384877]">
+            <Sparkles className="h-3 w-3 shrink-0" />
+            <span className="font-medium">语音已校准</span>
+            {voiceNote.changes?.length > 0 ? (
+              <span className="min-w-0 truncate text-[#384877]/80">
+                {voiceNote.changes.slice(0, 2).map((change) => `${change.from || "…"}→${change.to || "…"}`).join(" · ")}
+              </span>
+            ) : (
+              <span className="text-[#384877]/80">已修正识别误差</span>
+            )}
+            <button
+              type="button"
+              onClick={() => speak(voiceNote.text)}
+              className="ml-auto shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[8px]"
+            >
+              朗读
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInput(voiceNote.original);
+                setVoiceNote(null);
+              }}
+              className="shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[8px]"
+            >
+              用原句
+            </button>
+          </div>
+        )}
+
         <div className="mt-2.5 rounded-xl border border-stone-200 bg-white p-1.5">
           <textarea
             value={input}
-            onChange={(event) => setInput(event.target.value.slice(0, 2000))}
+            onChange={(event) => {
+              setInput(event.target.value.slice(0, 2000));
+              if (voiceNote) setVoiceNote(null);
+            }}
             onKeyDown={(event) => {
               // 回车直接发送；Shift+Enter 换行。中文输入法组词中的回车不发送。
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -606,39 +722,61 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
               }
             }}
             rows={2}
-            placeholder={listening ? "正在听，说完再点一下麦克风…" : (module.placeholder || (isLanguage ? "用英语回答，或点麦克风说…" : "说说你的需求，或点麦克风…"))}
+            placeholder={voiceRecorder.recording
+              ? "正在录音，说完再点一下麦克风…"
+              : voiceCalibrating
+                ? "正在校准识别结果…"
+                : voiceRecorder.transcribing
+                  ? "正在识别语音…"
+                  : listening
+                    ? "正在听，说完再点一下麦克风…"
+                    : (module.placeholder || (isLanguage ? "用英语回答，或点麦克风说…" : "说说你的需求，或点麦克风…"))}
             className="w-full resize-none bg-transparent px-2 py-1 text-[16px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:outline-none sm:text-[12px]"
           />
           <div className="flex items-center justify-between gap-2 px-1">
             <span className="truncate text-[9px] text-stone-400">
-              {listening
-                ? "正在听，说完点一下麦克风停止"
-                : isLanguage
-                  ? "Enter 发送 · Shift+Enter 换行；可朗读英文，也可点麦克风"
-                  : (module.web_research !== false
-                    ? "Enter 发送 · Shift+Enter 换行；联网核对来源"
-                    : "Enter 发送 · Shift+Enter 换行；优先参考资料")}
+              {voiceRecorder.recording
+                ? "正在录音，说完点一下麦克风停止并识别"
+                : voiceCalibrating
+                  ? "正在校准语音，只修正识别误差…"
+                  : voiceRecorder.transcribing
+                    ? "正在识别语音，马上填入输入框…"
+                    : listening
+                      ? "正在听，说完点一下麦克风停止"
+                      : isLanguage
+                        ? "Enter 发送 · Shift+Enter 换行；可朗读英文，也可点麦克风"
+                        : (module.web_research !== false
+                          ? "Enter 发送 · Shift+Enter 换行；联网核对来源"
+                          : "Enter 发送 · Shift+Enter 换行；优先参考资料")}
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={toggleListening}
-                disabled={busy}
+                disabled={busy || voiceWorking}
                 className={cn(
                   "flex h-8 w-8 items-center justify-center rounded-full border transition-colors disabled:opacity-40",
-                  listening
+                  voiceActive
                     ? "border-rose-200 bg-rose-50 text-rose-500"
                     : "border-stone-200 text-stone-500 hover:border-stone-300 hover:text-stone-700"
                 )}
-                aria-label={listening ? "停止语音输入" : "语音输入"}
-                title={listening ? "停止语音输入" : `语音输入（${voiceLanguageLabel(speechLang)}）`}
+                aria-label={voiceActive ? "停止语音输入" : "语音输入"}
+                title={voiceWorking
+                  ? "正在识别语音…"
+                  : voiceActive
+                    ? (voiceRecorder.recording ? "停止录音并识别" : "停止语音输入")
+                    : `语音输入（${voiceLanguageLabel(speechLang)}）`}
               >
-                {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                {voiceWorking
+                  ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  : voiceActive
+                    ? <MicOff className="h-3.5 w-3.5" />
+                    : <Mic className="h-3.5 w-3.5" />}
               </button>
               <button
                 type="button"
                 onClick={() => send()}
-                disabled={!input.trim() || busy}
+                disabled={!input.trim() || busy || voiceActive || voiceWorking}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-40"
                 style={{ background: accent }}
                 aria-label={`发送给${module.label}`}

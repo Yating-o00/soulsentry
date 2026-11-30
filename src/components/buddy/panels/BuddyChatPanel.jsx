@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { AlertCircle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Users2, Volume2, X } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Sparkles, Users2, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
@@ -10,7 +10,9 @@ import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import LedgerPreviewCard from "@/components/buddy/LedgerPreviewCard";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
+import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
 import { VOICE_LANGUAGES, cleanSpeechText, detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
+import { calibrateVoiceTranscript } from "@/lib/voiceCalibration";
 import { BuddyMsg, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import { PERSONAS, DEFAULT_PERSONA } from "@/lib/buddies";
 import {
@@ -83,26 +85,101 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const [switchingPersona, setSwitchingPersona] = useState(null);
   const [voiceLanguage, setVoiceLanguage] = useState(() => voiceLanguageForBuddy(buddy));
   const [voicePreview, setVoicePreview] = useState("");
+  const [voiceCalibrating, setVoiceCalibrating] = useState(false);
+  const [voiceNote, setVoiceNote] = useState(null);
+  const [voiceFallback, setVoiceFallback] = useState(false);
+  const voiceQueueRef = useRef(Promise.resolve());
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
   const composerRef = useRef(null);
   const greetedRef = useRef(false);
   const voiceUsedRef = useRef(false);
-  const { isListening, toggle: toggleVoice, stop: stopVoice } = useVoiceInput((transcript) => {
-    voiceUsedRef.current = true;
-    setInput((prev) => `${prev}${prev && !/\s$/.test(prev) ? " " : ""}${transcript}`);
+  const appendVoiceText = (text) => {
+    const value = String(text || "").trim();
+    if (!value) return;
+    setInput((prev) => `${prev}${prev && !/\s$/.test(prev) ? " " : ""}${value}`);
     setVoicePreview("");
-  }, { lang: voiceLanguage, onInterim: setVoicePreview });
+  };
+
+  const handleVoiceTranscript = (transcript) => {
+    voiceUsedRef.current = true;
+    const raw = String(transcript || "").trim();
+    if (!raw) return;
+    // 中文聊天不做额外校准；外语口语练习才把转写交给 AI 修同音字和断句。
+    if (String(voiceLanguage).startsWith("zh")) {
+      appendVoiceText(raw);
+      return;
+    }
+    voiceQueueRef.current = voiceQueueRef.current.then(async () => {
+      setVoiceCalibrating(true);
+      try {
+        const calibration = await calibrateVoiceTranscript({
+          buddyId: buddy.id,
+          transcript: raw,
+          language: voiceLanguage,
+          context: `${buddy.name || "搭子"} 语音对话`,
+        });
+        appendVoiceText(calibration?.text || raw);
+        if (calibration?.changed) setVoiceNote(calibration);
+      } catch (_error) {
+        appendVoiceText(raw);
+      } finally {
+        setVoiceCalibrating(false);
+      }
+    });
+  };
+
+  const voiceRecorder = useSpeechRecorder({ onText: handleVoiceTranscript });
+  const {
+    isListening,
+    toggle: toggleVoice,
+    stop: stopVoice,
+    supported: speechSupported,
+  } = useVoiceInput(handleVoiceTranscript, {
+    lang: voiceLanguage,
+    onInterim: setVoicePreview,
+    onError: (error) => {
+      if ((error === "network" || error === "service-not-allowed") && voiceRecorder.supported) {
+        setVoiceFallback(true);
+        toast.info("浏览器语音服务不可用，已切换为录音识别，请再点一次麦克风");
+      }
+    },
+  });
+  const voiceWorking = voiceCalibrating || voiceRecorder.transcribing;
+  const voiceActive = isListening || voiceRecorder.recording;
+  const preferRecorder = voiceFallback || !speechSupported;
+
+  const toggleVoiceAll = () => {
+    if (voiceWorking) return;
+    if (preferRecorder) {
+      if (!voiceRecorder.supported) {
+        toast.info("当前浏览器不支持录音，先用键盘输入也可以");
+        return;
+      }
+      voiceRecorder.toggle();
+      return;
+    }
+    toggleVoice();
+  };
 
   // 换搭子时恢复该搭子上次选择的语音语言。
   useEffect(() => {
+    voiceRecorder.cancel();
+    stopVoice();
     setVoiceLanguage(voiceLanguageForBuddy(buddy));
     setVoicePreview("");
+    setVoiceCalibrating(false);
+    setVoiceNote(null);
+    setVoiceFallback(false);
+    voiceQueueRef.current = Promise.resolve();
     voiceUsedRef.current = false;
   }, [buddy.id]);
 
   const changeVoiceLanguage = (code) => {
     if (isListening) stopVoice();
+    if (voiceRecorder.recording) voiceRecorder.stop();
+    setVoiceFallback(false);
+    setVoiceNote(null);
     setVoiceLanguage(code);
     try {
       localStorage.setItem(`soulsentry_voice_language_${buddy.id}`, code);
@@ -276,10 +353,16 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const send = async (override) => {
     const text = String(typeof override === "string" ? override : input).trim();
     if ((!text && attachments.length === 0) || sending || uploading) return;
+    if (voiceRecorder.recording) {
+      voiceRecorder.stop();
+      return;
+    }
+    if (voiceWorking) return;
     const usedVoice = voiceUsedRef.current;
     const speakLanguage = voiceLanguage;
     voiceUsedRef.current = false;
     setVoicePreview("");
+    setVoiceNote(null);
     stopVoice();
     const sentAttachments = attachments;
     setInput("");
@@ -997,10 +1080,36 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         </div>
       )}
 
-      {isListening && voicePreview && (
-        <p className="mt-2 rounded-xl bg-[#FAF9F7] px-3 py-1.5 text-[11px] leading-relaxed text-stone-500">
-          正在听：{voicePreview}
+      {(voiceRecorder.recording || voiceRecorder.transcribing || voiceCalibrating || (isListening && voicePreview)) && (
+        <p className="mt-2 flex items-center gap-1.5 rounded-xl bg-[#FAF9F7] px-3 py-1.5 text-[11px] leading-relaxed text-stone-500">
+          {(voiceRecorder.transcribing || voiceCalibrating) && <Loader2 className="h-3 w-3 animate-spin" />}
+          {voiceRecorder.recording
+            ? "正在录音，说完再点一下麦克风…"
+            : voiceCalibrating
+              ? "正在校准语音，只修正识别误差…"
+              : voiceRecorder.transcribing
+                ? "正在识别语音，马上填入输入框…"
+                : `正在听：${voicePreview}`}
         </p>
+      )}
+
+      {voiceNote?.changed && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-[#c9d5ef] bg-[#EEF2FF] px-3 py-1.5 text-[10px] leading-relaxed text-[#384877]">
+          <Sparkles className="h-3 w-3 shrink-0" />
+          <span className="font-medium">语音已校准</span>
+          {voiceNote.changes?.length > 0 && (
+            <span className="min-w-0 truncate text-[#384877]/80">
+              {voiceNote.changes.slice(0, 2).map((change) => `${change.from || "…"}→${change.to || "…"}`).join(" · ")}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setVoiceNote(null)}
+            className="ml-auto shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[8px]"
+          >
+            知道了
+          </button>
+        </div>
       )}
 
       <form
@@ -1023,22 +1132,33 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           </button>
           <button
             type="button"
-            onClick={toggleVoice}
-            disabled={sending || uploading}
-            aria-label={isListening ? "停止语音输入" : "语音输入"}
-            aria-pressed={isListening}
-            title={isListening ? "停止语音输入，说完再点一下" : "用语音输入"}
+            onClick={toggleVoiceAll}
+            disabled={sending || uploading || voiceWorking}
+            aria-label={voiceActive ? "停止语音输入" : "语音输入"}
+            aria-pressed={voiceActive}
+            title={voiceWorking
+              ? "正在识别语音…"
+              : voiceActive
+                ? (voiceRecorder.recording ? "停止录音并识别，说完再点一下" : "停止语音输入，说完再点一下")
+                : (preferRecorder ? "录音识别" : "用语音输入")}
             className={`mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
-              isListening ? "bg-rose-50 text-rose-500" : "text-stone-400 hover:text-stone-600"
+              voiceActive ? "bg-rose-50 text-rose-500" : "text-stone-400 hover:text-stone-600"
             }`}
           >
-            {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            {voiceWorking
+              ? <Loader2 className="h-4 w-4 animate-spin" />
+              : voiceActive
+                ? <MicOff className="h-4 w-4" />
+                : <Mic className="h-4 w-4" />}
           </button>
           <textarea
             ref={composerRef}
             rows={1}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (voiceNote) setVoiceNote(null);
+            }}
             onKeyDown={(e) => {
               // 中文输入法组词中的回车不发送；Enter 发送，Shift+Enter 换行。
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1053,13 +1173,21 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                 handleFiles(files);
               }
             }}
-            placeholder={isListening ? "正在听，说完再点一下麦克风…" : (CAPTURE_PLACEHOLDERS[buddy.id] || "聊两句，或上传截图…")}
+            placeholder={voiceRecorder.recording
+              ? "正在录音，说完再点一下麦克风…"
+              : voiceCalibrating
+                ? "正在校准语音…"
+                : voiceRecorder.transcribing
+                  ? "正在识别语音…"
+                  : isListening
+                    ? "正在听，说完再点一下麦克风…"
+                    : (CAPTURE_PLACEHOLDERS[buddy.id] || "聊两句，或上传截图…")}
             className="max-h-[120px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-5 text-stone-800 placeholder:text-stone-400 focus:outline-none sm:text-[14px]"
           />
         </div>
         <button
           type="submit"
-          disabled={(!input.trim() && attachments.length === 0) || sending || uploading}
+          disabled={(!input.trim() && attachments.length === 0) || sending || uploading || voiceActive || voiceWorking}
           className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-sm font-medium text-white transition-transform active:scale-95 disabled:opacity-50"
           style={{ background: tint[2] }}
         >

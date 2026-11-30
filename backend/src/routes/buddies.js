@@ -1162,6 +1162,8 @@ function fallbackFeatureDraft(text) {
     .replace(/^(帮我|请|想|要|增加|添加|新增|加|一个|做个|一个叫)+/g, "")
     .replace(/^(一个)?(菜单|健身|训练|方案|计划)(功能|入口)?[，,：: ]*/g, "")
     .trim();
+  const languageIntent = /(口语|英语|英文|日语|韩语|法语|西班牙语|english|speaking|language)/i.test(raw);
+  const paperIntent = /(论文|文献|综述|引用|thesis|paper|reference)/i.test(raw);
   return {
     label,
     hint: (cleaned || raw).slice(0, 60),
@@ -1173,6 +1175,8 @@ function fallbackFeatureDraft(text) {
         ? ["按我的目标排一周训练", "膝盖不舒服，今天怎么调整？"]
         : [],
     icon,
+    mode: languageIntent ? "language" : paperIntent ? "paper" : "guide",
+    web_research: !languageIntent,
   };
 }
 
@@ -1188,7 +1192,84 @@ function sanitizeFeatureDraft(raw, { text = "" } = {}) {
     .filter(Boolean)
     .slice(0, 4);
   const icon = FEATURE_ICONS.has(source.icon) ? source.icon : fallback.icon;
-  return { label, hint, instructions, placeholder, examples, icon };
+  return {
+    label,
+    hint,
+    instructions,
+    placeholder,
+    examples,
+    icon,
+    mode: ["guide", "language", "paper"].includes(source.mode) ? source.mode : (fallback.mode || "guide"),
+    web_research: source.web_research === undefined ? fallback.web_research !== false : source.web_research !== false,
+  };
+}
+
+/**
+ * AI 调整已有功能：模型只返回需要改的字段，其余沿用当前定义。
+ * 不能因为模型漏写 label/hint 就把用户原来的功能清空。
+ */
+export function sanitizeFeatureUpdate(raw, current = {}, { text = "" } = {}) {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const base = current && typeof current === "object" ? current : {};
+  const fallback = fallbackFeatureDraft(text);
+  const pick = (value, fallbackValue, max) => String(value === undefined || value === null ? fallbackValue : value).trim().slice(0, max);
+  const label = pick(source.label, base.label, 12) || pick(base.label, "", 12) || "智能功能";
+  const hint = pick(source.hint, base.hint, 80);
+  const instructions = pick(source.instructions, base.instructions, 800) || fallback.instructions;
+  const placeholder = pick(source.placeholder, base.placeholder, 60);
+  const examples = (Array.isArray(source.examples) ? source.examples : Array.isArray(base.examples) ? base.examples : [])
+    .map((item) => String(item || "").trim().slice(0, 60))
+    .filter(Boolean)
+    .slice(0, 4);
+  const icon = FEATURE_ICONS.has(source.icon) ? source.icon
+    : FEATURE_ICONS.has(base.icon) ? base.icon
+      : fallback.icon;
+  return {
+    label,
+    hint,
+    instructions,
+    placeholder,
+    examples,
+    icon,
+    mode: ["guide", "language", "paper"].includes(source.mode) ? source.mode
+      : ["language", "paper"].includes(base.mode) ? base.mode
+        : "guide",
+    web_research: source.web_research === undefined ? base.web_research !== false : source.web_research !== false,
+    summary: cleanFeatureText(source.summary, 120),
+  };
+}
+
+/** 语音转写校准：只接受与原句接近的校正，拒绝翻译/扩写/换语言。 */
+export function sanitizeVoiceCalibration(raw, transcript, language = "") {
+  const original = String(transcript || "").replace(/\s+/g, " ").trim().slice(0, 2000);
+  const source = raw && typeof raw === "object" ? raw : {};
+  const candidate = String(source.text || "").replace(/\s+/g, " ").trim().slice(0, 2000);
+  const hasLatin = /[A-Za-z]/.test(original);
+  const hasCjk = /[㐀-鿿]/.test(original);
+  const translated = (hasLatin && !hasCjk && /[㐀-鿿]/.test(candidate))
+    || (hasCjk && !hasLatin && /[A-Za-z]/.test(candidate));
+  const tooLong = candidate.length > Math.max(original.length * 1.45, original.length + 24);
+  const tooShort = candidate.length < Math.max(2, original.length * 0.5);
+  const accepted = Boolean(candidate) && !translated && !tooLong && !tooShort;
+  const changes = accepted && Array.isArray(source.changes)
+    ? source.changes.slice(0, 5)
+      .map((change) => ({
+        from: cleanFeatureText(change?.from, 60),
+        to: cleanFeatureText(change?.to, 60),
+        reason: cleanFeatureText(change?.reason, 60),
+      }))
+      .filter((change) => change.from || change.to)
+    : [];
+  const confidence = Number(source.confidence);
+  return {
+    text: accepted ? candidate : original,
+    original,
+    language: String(language || "").slice(0, 24),
+    changed: accepted && candidate !== original,
+    changes,
+    confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : null,
+    degraded: !accepted,
+  };
 }
 
 function cleanFeatureText(value, max = 200) {
@@ -1767,17 +1848,148 @@ buddiesRouter.post("/:id/features/parse", async (req, res) => {
   "instructions": "给搭子的执行说明（150-500字）：用户会输入什么、你要输出什么、如何优先使用用户上传的参考资料、需要先追问哪些最少的关键信息、专业边界是什么；不要写空泛的陪伴话术",
   "placeholder": "输入框提示，20字内",
   "examples": ["用户可能这样问1（30字内）", "用户可能这样问2"],
-  "icon": "从 sparkles/dumbbell/chef-hat/utensils/gauge/list-checks/notebook-pen/wallet/trophy/heart-pulse/calendar-check/cloud-sun/bot/brain/briefcase/messages-square 里选一个"
+  "icon": "从 sparkles/dumbbell/chef-hat/utensils/gauge/list-checks/notebook-pen/wallet/trophy/heart-pulse/calendar-check/cloud-sun/bot/brain/briefcase/messages-square 里选一个",
+  "mode": "guide|language|paper 三选一：用户明确说口语/英语练习选 language，论文文献选 paper，其余 guide",
+  "web_research": true
 }`,
       responseJsonSchema: true,
       models: FAST_TEXT_MODELS,
       maxTokens: 1200,
       fetchTimeout: 25000,
     });
-    return res.json({ feature: sanitizeFeatureDraft(result?.data, { text }) });
+    // invokeKimiText 在 responseJsonSchema 下直接返回解析后的 JSON。
+    return res.json({ feature: sanitizeFeatureDraft(result, { text }) });
   } catch (error) {
     console.warn("[buddies/features] 功能设计 AI 失败，使用兜底:", error?.message || error);
     return res.json({ feature: fallback, degraded: true });
+  }
+});
+
+const featureRefineSchema = z.object({
+  text: z.string().trim().min(4).max(800),
+  // 前端会带上当前未保存的模块定义，连续调整时不会回到服务器旧版本。
+  current: z.any().optional(),
+});
+
+// POST /api/buddies/:id/features/:featureId/refine —— 按用户描述的个性化要求，让 AI 修改已有功能
+buddiesRouter.post("/:id/features/:featureId/refine", async (req, res) => {
+  const ctx = await getCustomFeatureContext(req, res);
+  if (!ctx) return;
+  const parsed = featureRefineSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先用一句话说清楚你想怎么调整这个功能" });
+  }
+  const requestText = parsed.data.text;
+  const current = parsed.data.current && typeof parsed.data.current === "object"
+    ? sanitizeFeatureUpdate(parsed.data.current, ctx.feature, { text: requestText })
+    : ctx.feature;
+  const currentPrompt = {
+    label: current.label,
+    hint: current.hint,
+    instructions: current.instructions,
+    placeholder: current.placeholder,
+    examples: current.examples || [],
+    mode: current.mode || "guide",
+    web_research: current.web_research !== false,
+  };
+  try {
+    const result = await invokeKimiText({
+      systemPrompt: `你是心栈 SoulSentry 的搭子功能设计师。用户已经有一个可以点进去使用的功能，现在要按新的个性化要求修改它。要求：
+- 保留原来仍然有效的部分，只改用户明确想改的内容；
+- instructions 必须具体可执行：用户输入什么、搭子输出什么、如何优先使用用户上传的资料、先追问哪些最少的关键信息、专业边界是什么；
+- 不编造用户没有提供的数据，不写空泛陪伴话术；
+- 只输出严格 JSON，不要 markdown 或解释。`,
+      prompt: `搭子「${ctx.customBuddy.name}」，定位：${ctx.customBuddy.expertise || ctx.customBuddy.slogan || "围绕用户目标提供具体帮助"}。
+当前功能定义：
+${JSON.stringify(currentPrompt, null, 2)}
+
+用户的新要求：
+「${requestText}」
+
+请输出修改后的完整功能定义 JSON：
+{
+  "label": "功能名，2-8个字；没要求改就沿用原名",
+  "hint": "一句话说明这个入口能做什么（40字内）",
+  "instructions": "更新后的执行说明（150-500字）",
+  "placeholder": "输入框提示，20字内",
+  "examples": ["用户可能这样问1（30字内）", "用户可能这样问2"],
+  "icon": "从 sparkles/dumbbell/chef-hat/utensils/gauge/list-checks/notebook-pen/wallet/trophy/heart-pulse/calendar-check/cloud-sun/bot/brain/briefcase/messages-square 里选一个",
+  "mode": "guide|language|paper 三选一：口语/英语练习选 language，论文文献选 paper，其余 guide",
+  "web_research": true,
+  "summary": "一句话说明这次改了什么（40字内）"
+}`,
+      responseJsonSchema: true,
+      models: FAST_TEXT_MODELS,
+      maxTokens: 1800,
+      fetchTimeout: 25000,
+    });
+    const feature = sanitizeFeatureUpdate(result, current, { text: requestText });
+    return res.json({
+      feature,
+      reply: feature.summary || "已按你的要求更新这个功能，点保存后生效",
+    });
+  } catch (error) {
+    console.warn("[buddies/features] 功能调整 AI 失败:", error?.message || error);
+    return res.json({
+      feature: sanitizeFeatureUpdate(null, current, { text: requestText }),
+      degraded: true,
+      message: "AI 暂时没接上，先保留原功能定义，可以稍后再试",
+    });
+  }
+});
+
+const voiceCalibrateSchema = z.object({
+  transcript: z.string().trim().min(1).max(2000),
+  language: z.string().trim().max(24).optional().default("zh-CN"),
+  context: z.string().trim().max(600).optional().default(""),
+});
+
+// POST /api/buddies/:id/voice/calibrate —— 语音转写校准：只修 ASR 误差，不改写用户原意
+buddiesRouter.post("/:id/voice/calibrate", async (req, res) => {
+  const parsed = voiceCalibrateSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "没有收到可校准的语音转写" });
+  }
+  const buddyId = req.params.id;
+  let buddyName = "搭子";
+  try {
+    const { extra } = await readExtraFields(req.user.id);
+    buddyName = getCustomBuddy(extra, buddyId)?.name || buddyName;
+  } catch (_error) {
+    // 校准不依赖搭子配置，读不到就用通用称呼
+  }
+  const transcript = parsed.data.transcript;
+  const language = parsed.data.language;
+  try {
+    const result = await invokeKimiText({
+      systemPrompt: `你是语音转写校准器。用户用${language || "中文"}说话，语音服务给出的转写可能有同音字、断词、标点或语气词错误。请只做最小校正：
+- 保留原语言、原语法水平、口语风格和原意；不翻译、不扩写、不代写、不纠正语法；
+- 只修正明显的识别错误、缺失标点和断句；
+- 原文已经通顺时原样返回；不确定的地方保留原文，不要猜；
+- 只输出严格 JSON，不要 markdown 或解释。`,
+      prompt: `${parsed.data.context ? `当前场景/功能：${parsed.data.context}\n` : ""}搭子：${buddyName}
+原始语音转写：
+「${transcript}」
+
+请输出：
+{
+  "text": "校准后的同一句话",
+  "changes": [{"from": "原词", "to": "校准后", "reason": "同音/断词/标点（20字内）"}],
+  "confidence": 0.0到1.0
+}`,
+      responseJsonSchema: true,
+      models: FAST_TEXT_MODELS,
+      maxTokens: 700,
+      fetchTimeout: 15000,
+    });
+    return res.json({
+      calibration: sanitizeVoiceCalibration(result, transcript, language),
+    });
+  } catch (error) {
+    console.warn("[buddies/voice] 语音校准失败，保留原始转写:", error?.message || error);
+    return res.json({
+      calibration: sanitizeVoiceCalibration(null, transcript, language),
+    });
   }
 });
 

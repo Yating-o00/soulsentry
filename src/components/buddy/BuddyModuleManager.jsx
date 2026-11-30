@@ -28,7 +28,7 @@ const FEATURE_MODES = [
   { value: "paper", label: "论文修改" },
 ];
 
-function ModuleRow({ module, index, modules, tint, onMove, onRemove }) {
+function ModuleRow({ module, index, modules, tint, onMove, onRemove, onRefine }) {
   return (
     <div className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-2.5 py-2">
       <span
@@ -54,6 +54,17 @@ function ModuleRow({ module, index, modules, tint, onMove, onRemove }) {
       </div>
       {!module.locked && (
         <div className="flex shrink-0 items-center gap-0.5">
+          {module.type === "assistant" && !module.builtin && onRefine && (
+            <button
+              type="button"
+              onClick={() => onRefine(module)}
+              aria-label={`用 AI 调整 ${module.label}`}
+              title="用 AI 调整这个功能"
+              className="mr-0.5 inline-flex h-7 items-center gap-0.5 rounded-full border border-[#B89A6A]/45 px-1.5 text-[8px] font-medium text-[#8a6f48] hover:bg-[#B89A6A]/10"
+            >
+              <Sparkles className="h-2.5 w-2.5" /> AI
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onMove(index, -1)}
@@ -130,6 +141,13 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   const [customPlaceholder, setCustomPlaceholder] = useState("");
   const [customFeatureMode, setCustomFeatureMode] = useState("guide");
   const [customWebResearch, setCustomWebResearch] = useState(true);
+  const [customHint, setCustomHint] = useState("");
+  const [customExamples, setCustomExamples] = useState([]);
+  const [customIcon, setCustomIcon] = useState("");
+  const [aiDesigning, setAiDesigning] = useState(false);
+  const [refineTarget, setRefineTarget] = useState(null);
+  const [refineText, setRefineText] = useState("");
+  const [refining, setRefining] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -160,6 +178,13 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
     setCustomPlaceholder("");
     setCustomFeatureMode("guide");
     setCustomWebResearch(true);
+    setCustomHint("");
+    setCustomExamples([]);
+    setCustomIcon("");
+    setAiDesigning(false);
+    setRefineTarget(null);
+    setRefineText("");
+    setRefining(false);
   }, [open, buddy?.id]);
 
   const catalog = useMemo(() => moduleCatalogFor(buddy), [buddy]);
@@ -208,6 +233,100 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
     setModules((current) => current.filter((module) => module.id !== id || module.locked));
   };
 
+  const designWithAI = async () => {
+    const description = customInstructions.trim();
+    if (description.length < 4) {
+      toast.info("先描述一下你想要的功能");
+      return;
+    }
+    if (aiDesigning) return;
+    setAiDesigning(true);
+    try {
+      const result = await httpRequest(`/api/buddies/${buddy.id}/features/parse`, {
+        method: "POST",
+        body: { text: description },
+      });
+      const feature = result?.feature;
+      if (!feature) throw new Error(result?.message || "AI 没有返回功能设计");
+      setCustomLabel(feature.label || customLabel);
+      setCustomInstructions(feature.instructions || description);
+      setCustomPlaceholder(feature.placeholder || customPlaceholder);
+      setCustomHint(feature.hint || "");
+      setCustomExamples(Array.isArray(feature.examples) ? feature.examples : []);
+      setCustomIcon(feature.icon || "");
+      if (["language", "paper"].includes(feature.mode)) setCustomFeatureMode(feature.mode);
+      if (feature.web_research !== undefined) setCustomWebResearch(feature.web_research !== false);
+      toast.success("AI 已补全功能设计，可以继续修改后添加");
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "AI 暂时没接上，先手动填写也可以");
+    } finally {
+      setAiDesigning(false);
+    }
+  };
+
+  const refineModule = async () => {
+    const target = refineTarget;
+    const request = refineText.trim();
+    if (!target || request.length < 4) {
+      toast.info("先说说你想怎么调整这个功能");
+      return;
+    }
+    if (refining) return;
+    setRefining(true);
+    try {
+      const result = await httpRequest(`/api/buddies/${buddy.id}/features/${target.id}/refine`, {
+        method: "POST",
+        body: {
+          text: request,
+          current: {
+            label: target.label,
+            hint: target.hint,
+            instructions: target.instructions,
+            placeholder: target.placeholder,
+            examples: target.examples || [],
+            icon: target.icon,
+            mode: target.mode || "guide",
+            web_research: target.web_research !== false,
+          },
+        },
+      });
+      if (result?.degraded || !result?.feature) {
+        toast.error(result?.message || "AI 暂时没接上，再试一次");
+        return;
+      }
+      const feature = result.feature;
+      const nextLabel = feature.label && !modules.some((module) => module.id !== target.id && module.label === feature.label)
+        ? feature.label
+        : target.label;
+      setModules((current) => current.map((module) => (
+        module.id === target.id
+          ? {
+              ...module,
+              label: nextLabel,
+              hint: feature.hint || "",
+              instructions: feature.instructions || module.instructions,
+              placeholder: feature.placeholder || "",
+              examples: Array.isArray(feature.examples) ? feature.examples : module.examples,
+              icon: feature.icon || module.icon,
+              mode: ["language", "paper"].includes(feature.mode) ? feature.mode : (module.mode || "guide"),
+              web_research: feature.web_research !== false,
+            }
+          : module
+      )));
+      setRefineTarget(null);
+      setRefineText("");
+      toast.success(result.reply ? `已更新：${result.reply}` : "AI 已按你的要求更新，点保存后生效");
+    } catch (error) {
+      if (error?.status === 404) {
+        toast.info("这是还没保存的新功能，先点「保存」，重新打开后再让 AI 调整");
+      } else {
+        toast.error(error?.data?.message || error?.message || "AI 调整失败，再试一次");
+      }
+    } finally {
+      setRefining(false);
+    }
+  };
+
   const addCustom = () => {
     const description = customInstructions.trim();
     if (customType === "assistant" && !description) {
@@ -227,10 +346,11 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
       label: customLabel,
       type: customType,
       unit: customUnit,
-      hint: customType === "assistant" ? description.slice(0, 80) : "",
+      hint: customType === "assistant" ? (customHint || description.slice(0, 80)) : "",
       instructions: description,
       placeholder: customPlaceholder,
-      icon,
+      icon: customIcon || icon,
+      examples: customExamples,
       webResearch: customWebResearch,
       featureMode: customFeatureMode,
     });
@@ -253,6 +373,9 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
     setCustomPlaceholder("");
     setCustomFeatureMode("guide");
     setCustomWebResearch(true);
+    setCustomHint("");
+    setCustomExamples([]);
+    setCustomIcon("");
     setCustomOpen(false);
     toast.success(created.type === "assistant" ? "功能已添加，保存后可以在功能页上传参考资料" : "模块已添加，记得保存");
   };
@@ -319,9 +442,73 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
                 tint={tint}
                 onMove={moveModule}
                 onRemove={removeModule}
+                onRefine={(module) => {
+                  setRefineTarget(module);
+                  setRefineText("");
+                }}
               />
             ))}
           </div>
+
+          {refineTarget && (
+            <div className="rounded-xl border border-[#B89A6A]/45 bg-[#B89A6A]/5 p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-[11px] font-medium text-[#8a6f48]">
+                    <Sparkles className="h-3 w-3" /> AI 调整「{refineTarget.label}」
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[9px] leading-relaxed text-stone-500">
+                    {refineTarget.hint || refineTarget.instructions || "描述你想改的地方，AI 会保留没要求改的部分"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRefineTarget(null);
+                    setRefineText("");
+                  }}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-white"
+                  aria-label="关闭 AI 调整"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <textarea
+                value={refineText}
+                onChange={(event) => setRefineText(event.target.value.slice(0, 800))}
+                rows={3}
+                placeholder="例如：以后先问我膝盖有没有伤，再排训练；输出里加上每周动作清单和注意事项。"
+                className="mt-2 w-full resize-none rounded-lg border border-stone-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
+              />
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <span className="text-[8px] leading-relaxed text-stone-400">
+                  只改你描述的部分，原功能定义会保留
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRefineTarget(null);
+                      setRefineText("");
+                    }}
+                    className="rounded-full px-2 py-1 text-[9px] text-stone-500"
+                  >
+                    取消
+                  </button>
+                  <Button
+                    type="button"
+                    onClick={refineModule}
+                    disabled={refining || refineText.trim().length < 4}
+                    className="min-h-[30px] text-[10px] text-white"
+                    style={{ backgroundColor: "#8a6f48" }}
+                  >
+                    {refining ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
+                    {refining ? "正在调整…" : "让 AI 完善"}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {availableBuiltins.length > 0 && (
             <div>
@@ -474,6 +661,21 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
                     placeholder={customFeatureMode === "language" ? "描述陪练方式，例如：围绕日常场景用英语对话，给中文翻译、纠错和更自然的说法。" : "描述这个功能怎么帮你，例如：结合我上传的健身方案和身体数据，排每周训练，并给动作要点。"}
                     className="mt-1 w-full resize-none rounded-lg border border-stone-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
                   />
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <span className="text-[8px] leading-relaxed text-stone-400">
+                      描述得越具体，AI 补全的功能说明越准确
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={designWithAI}
+                      disabled={aiDesigning || customInstructions.trim().length < 4}
+                      className="min-h-[28px] shrink-0 border-[#B89A6A]/50 bg-[#B89A6A]/5 text-[10px] text-[#8a6f48]"
+                    >
+                      {aiDesigning ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
+                      {aiDesigning ? "AI 正在设计…" : "AI 生成功能设计"}
+                    </Button>
+                  </div>
                   <input
                     value={customPlaceholder}
                     onChange={(event) => setCustomPlaceholder(event.target.value.slice(0, 60))}

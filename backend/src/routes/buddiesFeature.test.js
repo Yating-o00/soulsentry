@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFeatureDegradedPayload, ensureTraceableFeatureSources, isTraceableReferenceUrl, sanitizeFeatureArtifact } from "./buddies.js";
+import {
+  buildFeatureDegradedPayload,
+  ensureTraceableFeatureSources,
+  isTraceableReferenceUrl,
+  sanitizeFeatureArtifact,
+  sanitizeFeatureUpdate,
+  sanitizeVoiceCalibration,
+} from "./buddies.js";
 
 test("智能功能结果保留案例详情、来源、可点击按钮和步骤完成状态", () => {
   const artifact = sanitizeFeatureArtifact({
@@ -76,6 +83,72 @@ test("功能生成超时且没有来源时，也给出可继续操作的重试�
   assert.match(payload.artifact.cards[0].detail, /案号|法条/);
   assert.ok(payload.artifact.actions.some((action) => action.label === "继续展开"));
   assert.ok(!payload.reply.includes("完整展开——你先告诉我"));
+});
+
+test("AI 调整功能时保留没被要求改的字段", () => {
+  const current = {
+    label: "训练计划",
+    hint: "按身体状态排训练",
+    instructions: "先问目标和器械，再给一周训练。",
+    placeholder: "说说目标",
+    examples: ["排一周训练"],
+    icon: "dumbbell",
+    mode: "guide",
+    web_research: true,
+  };
+  const updated = sanitizeFeatureUpdate(
+    { instructions: "先问膝盖是否有伤，再按伤势调整训练量。", summary: "增加膝盖伤询问" },
+    current,
+    { text: "先问我膝盖有没有伤" }
+  );
+  assert.equal(updated.label, "训练计划");
+  assert.equal(updated.hint, "按身体状态排训练");
+  assert.equal(updated.icon, "dumbbell");
+  assert.equal(updated.mode, "guide");
+  assert.match(updated.instructions, /膝盖/);
+  assert.equal(updated.summary, "增加膝盖伤询问");
+});
+
+test("AI 调整功能可以切换口语模式", () => {
+  const updated = sanitizeFeatureUpdate(
+    { label: "英语陪练", mode: "language", web_research: false },
+    { label: "练习", instructions: "练英语。", mode: "guide" },
+    { text: "改成英语口语陪练" }
+  );
+  assert.equal(updated.mode, "language");
+  assert.equal(updated.web_research, false);
+  assert.equal(updated.label, "英语陪练");
+});
+
+test("语音校准只接受接近原句的识别修正", () => {
+  const accepted = sanitizeVoiceCalibration(
+    {
+      text: "I went to the park yesterday.",
+      changes: [{ from: "go", to: "went", reason: "时态识别" }],
+      confidence: 0.9,
+    },
+    "I go to the park yesterday",
+    "en-US"
+  );
+  assert.equal(accepted.changed, true);
+  assert.equal(accepted.text, "I went to the park yesterday.");
+  assert.equal(accepted.changes.length, 1);
+
+  const translated = sanitizeVoiceCalibration(
+    { text: "我昨天去了公园。" },
+    "I went to the park yesterday",
+    "en-US"
+  );
+  assert.equal(translated.degraded, true);
+  assert.equal(translated.text, "I went to the park yesterday");
+
+  const expanded = sanitizeVoiceCalibration(
+    { text: "好的，我来帮你完整规划一份详细的训练方案，包括动作、组数、次数和休息时间。" },
+    "帮我排训练",
+    "zh-CN"
+  );
+  assert.equal(expanded.degraded, true);
+  assert.equal(expanded.text, "帮我排训练");
 });
 
 test("法条没有明确效力状态时默认标记为待核实", () => {

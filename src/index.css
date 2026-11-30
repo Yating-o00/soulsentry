@@ -1,4 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Liu+Jian+Mao+Cao&family=Caveat:wght@500;600&display=swap');
+/* 不再从 Google Fonts 远程加载字体：国内网络下它会阻塞首屏样式，导致启动页卡住。
+   手写体优先使用系统自带的楷体/行楷，缺失时自然回退。 */
 
 @tailwind base;
 @tailwind components;

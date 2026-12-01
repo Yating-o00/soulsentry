@@ -433,12 +433,12 @@ export default function BuddySpace() {
         {activeModule?.type === "chat" && buddyId === "running" && (
           <div className="space-y-3">
             {/* 跑步第一栏只留聊天：今日课表/周进度/身体信号都放进聊天里的训练卡 */}
-            <RunningChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
+            <RunningChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} allTasks={allTasks} />
           </div>
         )}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}
-        {activeModule?.type === "running_log" && <RunningLogPanel profile={profile} tint={tint} />}
+        {activeModule?.type === "running_log" && <RunningLogPanel profile={profile} tint={tint} projectTask={projectTask} />}
         {activeModule?.type === "running_body" && <RunningBodyPanel profile={profile} tint={tint} />}
         {activeModule?.type === "running_gear" && <RunningGearPanel profile={profile} tint={tint} />}
         {activeModule?.type === "inspiration" && (

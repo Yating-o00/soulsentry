@@ -24,6 +24,15 @@ function getTaskExtraFields(task) {
   return {};
 }
 
+/** 打卡同步到协同讨论的内容；只同步日期/进度，不泄露照片或私人附件。 */
+export function buildCheckinCollabMessage({ actor, task, note, total } = {}) {
+  const title = String(task?.title || "今日约定").slice(0, 50);
+  const cleanNote = String(note || "").trim().replace(/\s+/g, " ").slice(0, 300);
+  return `【打卡】${String(actor || "成员").slice(0, 20)} 完成了「${title}」今日打卡${
+    cleanNote ? `：${cleanNote}` : ""
+  }（累计 ${Math.max(0, Number(total) || 0)} 次）`;
+}
+
 function buildTaskMetadataWithExtra(task, patch) {
   const base = task?.metadata && typeof task.metadata === "object" ? { ...task.metadata } : {};
   const prev = base._extraFields && typeof base._extraFields === "object" ? { ...base._extraFields } : {};
@@ -146,6 +155,30 @@ checkinsRouter.post("/:id/checkins", async (req, res) => {
     orderBy: { createdAt: "asc" },
     select: { createdAt: true },
   });
+
+  // 打卡同步到协同：在协同讨论里留下一条 Agent 可见的打卡记录，
+  // 伙伴不需要回到搭子空间，也能看到今天谁完成了。
+  if (task.metadata && typeof task.metadata === "object" && task.metadata.collab) {
+    try {
+      const actor = req.user.displayName || req.user.email || req.user.phone || "成员";
+      await prisma.comment.create({
+        data: {
+          userId: null,
+          taskId: task.id,
+          content: buildCheckinCollabMessage({
+            actor,
+            task,
+            note: parsed.data.note,
+            total,
+          }),
+          agent: true,
+          topic: "打卡",
+        },
+      });
+    } catch (e) {
+      console.warn("[checkins] sync to collab failed:", e?.message || e);
+    }
+  }
 
   // 行为日志：驱动"全设备智能协同"等个性化分析
   try {

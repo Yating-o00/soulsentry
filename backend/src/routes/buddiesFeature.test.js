@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildFeatureDegradedPayload,
+  buildProjectTaskData,
   ensureTraceableFeatureSources,
   inferFeatureMode,
   isTraceableReferenceUrl,
+  looksLikePaperBuddy,
   sanitizeFeatureArtifact,
   sanitizeFeatureUpdate,
   sanitizeVoiceCalibration,
@@ -267,4 +269,27 @@ test("模型自造的、不在本次检索来源里的具体链接也会被清�
     [{ url: "https://wenshu.court.gov.cn/website/wenshu/181107ANFZ0BXSK4/index.html?docId=abc123" }]
   );
   assert.equal(artifact.cards[0].source_url, null);
+});
+
+test("论文搭子即使没显式声明打卡，也会创建每日学习打卡约定", () => {
+  const paper = {
+    name: "论文搭子",
+    slogan: "每天写一点，月底不熬夜",
+    abilities: ["逐句对照文献", "给下一节框架"],
+    capabilities: [{ key: "chat" }],
+  };
+  assert.equal(looksLikePaperBuddy(paper), true);
+  const task = buildProjectTaskData("custom_paper", { topic: "第三章" }, paper);
+  assert.equal(task.category, "checkin");
+  assert.equal(task.extra.repeat_rule, "daily");
+  assert.equal(task.extra.checkin_kind, "paper");
+
+  const normal = buildProjectTaskData("custom_photo", {}, {
+    name: "摄影搭子",
+    slogan: "每周拍一个主题",
+    capabilities: [{ key: "chat" }],
+  });
+  assert.equal(looksLikePaperBuddy(normal), false);
+  assert.equal(normal.category, "personal");
+  assert.equal(normal.extra.repeat_rule, undefined);
 });

@@ -269,8 +269,6 @@ export async function sendCheckinDigestForTask(task, now = new Date()) {
   const subtasks = await collectSubtasks(task.id);
   const spaceTasks = [task, ...subtasks];
   const checkinTasks = spaceTasks.filter((item) => item.category === "checkin");
-  if (checkinTasks.length === 0) return { sent: false, reason: "no_checkin_tasks" };
-
   const checkins = await prisma.checkin.findMany({
     where: {
       taskId: { in: spaceTasks.map((item) => item.id) },
@@ -278,6 +276,11 @@ export async function sendCheckinDigestForTask(task, now = new Date()) {
     },
     orderBy: { createdAt: "asc" },
   });
+  // 论文 / 跑步搭子的项目任务分类可能是 personal，但每日打卡会直接落在项目约定上；
+  // 只要今天确实有打卡，也应该生成协同打卡小结。
+  if (checkinTasks.length === 0 && checkins.length === 0) {
+    return { sent: false, reason: "no_checkin_tasks" };
+  }
   const digest = buildCheckinDigest({ task, members, checkins, date, settings });
   await postAgentMessage(task.id, {
     content: digest.content,

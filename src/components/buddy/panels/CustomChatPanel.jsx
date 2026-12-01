@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Bookmark,
@@ -95,17 +95,53 @@ export function normalizeCustomHome(home, buddy, profile) {
  * 自定义搭子声明了「每日打卡」能力时，认领后首页直接出现可用的打卡卡，
  * 而不是只在介绍里写一句「每天坚持」。
  */
-function CustomCheckinCard({ task, tint }) {
+function CustomCheckinCard({ task, tint, paper = false }) {
   const queryClient = useQueryClient();
+  const [note, setNote] = useState("");
   const { data } = useCheckins(task?.id || "", { enabled: !!task });
   const createCheckin = useCreateCheckin(task?.id || "");
   const todayDone = Boolean(data?.done_today);
   const total = data?.total ?? 0;
+  const hasCollab = Boolean(task?.metadata?.collab);
+  const todayNote = useMemo(() => {
+    const today = todayKey();
+    const item = (data?.items || []).find((entry) => {
+      if (entry.source === "public_share_visitor") return false;
+      const raw = entry.created_at || entry.created_date || entry.createdAt;
+      const time = new Date(raw);
+      if (!raw || Number.isNaN(time.getTime())) return false;
+      return new Date(time.getTime() + 8 * 3600000).toISOString().slice(0, 10) === today;
+    });
+    return String(item?.note || "");
+  }, [data]);
+  // 最近的学习记录：打卡时写的一句话会沉淀在这里，回看就能看到每天推进了什么。
+  const recentRecords = useMemo(
+    () =>
+      (data?.items || [])
+        .map((entry) => {
+          // 分享页访客的打卡只留在约定留痕里，不混进用户自己的学习记录。
+          if (entry.source === "public_share_visitor") return null;
+          const raw = entry.created_at || entry.created_date || entry.createdAt;
+          const time = new Date(raw);
+          if (!raw || Number.isNaN(time.getTime())) return null;
+          const key = new Date(time.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+          const note = String(entry.note || "").trim().replace(/\s+/g, " ");
+          return {
+            id: entry.id || `${key}-${note}`,
+            date: key.slice(5).replace("-", "/"),
+            note: note || (paper ? "完成今日推进" : "已打卡"),
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 4),
+    [data, paper]
+  );
 
   const week = useMemo(() => {
     const byDay = new Set(
       (data?.items || [])
         .map((item) => {
+          if (item.source === "public_share_visitor") return null;
           const raw = item.created_at || item.created_date || item.createdAt;
           const time = new Date(raw);
           if (!raw || Number.isNaN(time.getTime())) return null;
@@ -137,13 +173,29 @@ function CustomCheckinCard({ task, tint }) {
   const doCheckin = () => {
     if (!task || todayDone || createCheckin.isPending) return;
     createCheckin.mutate(
-      {},
+      {
+        ...(note.trim() ? { note: note.trim().slice(0, 300) } : {}),
+        source: "buddy_checkin",
+      },
       {
         onSuccess: () => {
-          toast.success("打卡成功，今天也往前挪了一点");
+          setNote("");
+          toast.success(
+            paper
+              ? (hasCollab ? "论文打卡成功，今天的推进已同步到协同" : "论文打卡成功，今天的推进已记下")
+              : "打卡成功，今天也往前挪了一点"
+          );
           queryClient.invalidateQueries({ queryKey: ["tasks"] });
         },
-        onError: (error) => toast.error(error?.message || "打卡没成功，再点一下试试"),
+        onError: (error) => {
+          // 每日打卡约定一天只能打一次：撞上 409 时刷新状态，按钮会变成「今日已打卡」。
+          if (error?.status === 409 || error?.data?.error === "ALREADY_CHECKED_TODAY") {
+            queryClient.invalidateQueries({ queryKey: ["checkins", task.id] });
+            toast.info("今天已经打过卡了，明天再来记一笔～");
+            return;
+          }
+          toast.error(error?.message || "打卡没成功，再点一下试试");
+        },
       }
     );
   };
@@ -161,7 +213,7 @@ function CustomCheckinCard({ task, tint }) {
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-[9px] tracking-widest text-stone-400">
-            每日打卡
+            {paper ? "论文打卡" : "每日打卡"}
             <span className="rounded-full bg-[#FAF9F7] px-1.5 py-0.5 text-[8px] tracking-normal text-stone-400">
               累计 {total} 次
             </span>
@@ -196,6 +248,45 @@ function CustomCheckinCard({ task, tint }) {
         </div>
         <span className="shrink-0 text-[9px] text-stone-400">连续 {streak} 天</span>
       </div>
+
+      {!todayDone && (
+        <input
+          value={note}
+          onChange={(event) => setNote(event.target.value.slice(0, 300))}
+          placeholder={paper ? "今天推进了哪部分？可选，会同步到协同" : "今天做了什么？可选"}
+          className="mt-2 w-full rounded-lg border border-stone-200 bg-[#FAF9F7] px-2.5 py-1.5 text-[10px] text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
+        />
+      )}
+
+      {todayDone && todayNote && (
+        <p className="mt-2 rounded-lg bg-[#FAF9F7] px-2.5 py-1.5 text-[9px] leading-relaxed text-stone-500">
+          今日记录：{todayNote}
+        </p>
+      )}
+
+      {recentRecords.length > 0 && (
+        <div className="mt-2 border-t border-stone-100 pt-1.5">
+          <div className="text-[8px] tracking-widest text-stone-400">
+            {paper ? "最近学习记录" : "最近记录"}
+          </div>
+          <ul className="mt-1 space-y-0.5">
+            {recentRecords.map((record) => (
+              <li key={record.id} className="flex items-start gap-1.5 text-[9px] leading-relaxed">
+                <span className="shrink-0 tabular-nums text-stone-400">{record.date}</span>
+                <span className="min-w-0 flex-1 truncate text-stone-600">{record.note}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <p className="mt-1.5 text-[8px] leading-relaxed text-stone-400">
+        {hasCollab
+          ? "打卡和每天写下的那句话会同步到协同讨论，伙伴能直接看到今天的进度。"
+          : paper
+            ? "每天记一句推进了什么；邀请伙伴开启协同后，打卡会自动同步过去。"
+            : "邀请伙伴开启协同后，打卡会自动同步到协同讨论。"}
+      </p>
     </section>
   );
 }
@@ -406,7 +497,23 @@ export default function CustomChatPanel({ buddy, profile, tint, projectTask = nu
   const declaresCheckin = (buddy.capabilities || []).some(
     (item) => (typeof item === "string" ? item : item?.key) === "checkin"
   );
-  const isCheckin = Boolean(projectTask) && (projectTask.category === "checkin" || declaresCheckin);
+  // 论文搭子默认就应该有「今天写了一点」的打卡，而不是要用户先在设计里声明 checkin 能力。
+  const isPaperBuddy = useMemo(() => {
+    const corpus = [
+      buddy.name,
+      buddy.slogan,
+      buddy.expertise,
+      ...(Array.isArray(buddy.abilities) ? buddy.abilities : []),
+      ...(Array.isArray(buddy.actions) ? buddy.actions : []),
+      ...(Array.isArray(buddy.modules) ? buddy.modules : []).flatMap((module) => [
+        module?.label,
+        module?.hint,
+        module?.instructions,
+      ]),
+    ].filter(Boolean).join(" ");
+    return /(论文|学术写作|paper|thesis)/i.test(corpus);
+  }, [buddy]);
+  const isCheckin = Boolean(projectTask) && (projectTask.category === "checkin" || declaresCheckin || isPaperBuddy);
   const effectiveProjectTask = useMemo(
     () => (isCheckin && projectTask && projectTask.category !== "checkin"
       ? { ...projectTask, category: "checkin" }
@@ -431,7 +538,7 @@ export default function CustomChatPanel({ buddy, profile, tint, projectTask = nu
       projectTask={effectiveProjectTask}
       artifacts={({ send, prefill, attach }) => (
         <div className="space-y-3">
-          {isCheckin && <CustomCheckinCard task={effectiveProjectTask} tint={tint} />}
+          {isCheckin && <CustomCheckinCard task={effectiveProjectTask} tint={tint} paper={isPaperBuddy} />}
           <CustomHomeArtifact
             buddy={buddy}
             profile={profile}

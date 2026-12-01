@@ -78,8 +78,29 @@ function fillPlanTemplate(template, answers = {}) {
   });
 }
 
+const PAPER_BUDDY_RE = /(论文|学术写作|paper|thesis)/i;
+
+/** 识别用户自设计的论文搭子：这类搭子默认需要「今天写了一点」的每日打卡。 */
+export function looksLikePaperBuddy(customBuddy) {
+  if (!customBuddy || typeof customBuddy !== "object") return false;
+  const corpus = [
+    customBuddy.name,
+    customBuddy.slogan,
+    customBuddy.description,
+    customBuddy.expertise,
+    ...(Array.isArray(customBuddy.abilities) ? customBuddy.abilities : []),
+    ...(Array.isArray(customBuddy.actions) ? customBuddy.actions : []),
+    ...(Array.isArray(customBuddy.modules) ? customBuddy.modules : []).flatMap((module) => [
+      module?.label,
+      module?.hint,
+      module?.instructions,
+    ]),
+  ].filter(Boolean).join(" ");
+  return PAPER_BUDDY_RE.test(corpus);
+}
+
 // 项目约定模板（认领即立项目）：标题与形态由服务端定型
-function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) {
+export function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) {
   const a = (k, d = "") => String(answers[k] || d).slice(0, 60);
   if (customBuddy) {
     const planTitle = fillPlanTemplate(customBuddy.plan?.title, answers) || `${customBuddy.name} · 陪伴计划`;
@@ -88,7 +109,10 @@ function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) {
         .map((item) => (typeof item === "string" ? item : item?.key))
         .filter(Boolean)
     );
-    const hasCheckin = capabilityKeys.has("checkin");
+    // 论文搭子即使设计时没显式勾选「每日打卡」，也默认带一条每日学习打卡约定：
+    // 论文推进靠的是每天写一点，而不是攒到 deadline 前一天。
+    const paperCheckin = looksLikePaperBuddy(customBuddy);
+    const hasCheckin = capabilityKeys.has("checkin") || paperCheckin;
     return {
       title: planTitle.slice(0, 60),
       description: `${customBuddy.name}：${customBuddy.slogan || ""}。能帮你：${(customBuddy.abilities || customBuddy.actions || []).slice(0, 2).join("；")}`.slice(0, 500),
@@ -96,6 +120,7 @@ function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) {
       category: hasCheckin ? "checkin" : "personal",
       extra: {
         ...(hasCheckin ? { repeat_rule: "daily" } : {}),
+        ...(paperCheckin ? { checkin_kind: "paper" } : {}),
         buddy_id: buddyId,
         buddy_name: customBuddy.name,
       },

@@ -175,7 +175,7 @@ function buildRunningPatch(state, profile, data, today) {
   const { log } = result;
   const pace = log.distance_km > 0 ? formatPace((log.duration_min * 60) / log.distance_km) : null;
   const detail = `${log.date} · ${log.distance_km} km · ${log.duration_min} 分钟${pace ? ` · ${pace}` : ""}`;
-  return { patch: result.patchData, detail };
+  return { patch: result.patchData, detail, log };
 }
 
 /**
@@ -198,6 +198,7 @@ export async function applyBuddyCapture({
   let patch = {};
   let title = "已记入日常记录";
   let detail = parsed.summary;
+  let runningLog = null;
 
   if (buddyId === "running") {
     const applied = buildRunningPatch(state, profile, data, today);
@@ -205,6 +206,7 @@ export async function applyBuddyCapture({
     patch = applied.patch;
     title = "已同步到跑步记录";
     detail = applied.detail;
+    runningLog = applied.log;
   } else if (buddyId === "reading") {
     const applied = buildReadingPatch(state, data, today);
     patch = applied.patch;
@@ -242,30 +244,36 @@ export async function applyBuddyCapture({
     }
   }
 
-  // 今日打卡：只对「每天打卡」的项目约定生效（读书 / 学习 / 早起），跑步和普通项目不写打卡
+  // 今日打卡：读书 / 学习 / 早起按「每天打卡」约定走；跑步只要今天记了真实跑量，
+  // 也顺手打卡——跑步搭子的打卡需要能同步给协同伙伴，而不只存在跑步记录里。
   let checkinState = null;
-  if (projectTask?.id && projectTask.category === "checkin") {
-    const shouldCheckin =
-      parsed.checkin ||
-      (buddyId === "reading" && ((toNumber(data.minutes) ?? 0) > 0 || (toNumber(data.pages_read) ?? 0) > 0));
-    if (shouldCheckin) {
-      const photo = attachments.find((att) => String(att?.type || "").startsWith("image/"));
-      try {
-        await httpRequest(`/api/tasks/${projectTask.id}/checkins`, {
-          method: "POST",
-          body: {
-            note: cleanText(parsed.summary || data.note, 200) || `来自${buddyId === "reading" ? "读书" : ""}搭子的对话记录`,
-            ...(photo?.url ? { photo_url: photo.url } : {}),
-            source: "buddy_chat",
-          },
-        });
-        checkinState = "done";
-        queryClient?.invalidateQueries({ queryKey: ["checkins", projectTask.id] });
-        queryClient?.invalidateQueries({ queryKey: ["tasks"] });
-      } catch (error) {
-        checkinState =
-          error?.status === 409 || error?.data?.error === "ALREADY_CHECKED_TODAY" ? "already" : "failed";
-      }
+  const isRunningToday = buddyId === "running" && runningLog?.date === today;
+  const shouldCheckin =
+    Boolean(projectTask?.id) &&
+    (isRunningToday ||
+      (projectTask.category === "checkin" &&
+        (parsed.checkin ||
+          (buddyId === "reading" && ((toNumber(data.minutes) ?? 0) > 0 || (toNumber(data.pages_read) ?? 0) > 0)))));
+  if (shouldCheckin) {
+    const photo = attachments.find((att) => String(att?.type || "").startsWith("image/"));
+    const runningNote = isRunningToday
+      ? `完成跑步：${runningLog.distance_km} km${runningLog.duration_min ? ` / ${runningLog.duration_min} 分钟` : ""}`
+      : "";
+    try {
+      await httpRequest(`/api/tasks/${projectTask.id}/checkins`, {
+        method: "POST",
+        body: {
+          note: runningNote || cleanText(parsed.summary || data.note, 200) || `来自${buddyId === "reading" ? "读书" : ""}搭子的对话记录`,
+          ...(photo?.url ? { photo_url: photo.url } : {}),
+          source: "buddy_chat",
+        },
+      });
+      checkinState = "done";
+      queryClient?.invalidateQueries({ queryKey: ["checkins", projectTask.id] });
+      queryClient?.invalidateQueries({ queryKey: ["tasks"] });
+    } catch (error) {
+      checkinState =
+        error?.status === 409 || error?.data?.error === "ALREADY_CHECKED_TODAY" ? "already" : "failed";
     }
   }
 

@@ -17,6 +17,38 @@ const LANGUAGE_PATTERNS = [
   { code: "zh-CN", pattern: /中文|汉语|普通话|chinese|mandarin/i },
 ];
 
+// 服务端阿里云一句话识别当前支持中文普通话与英文；其他语言只能依赖浏览器识别。
+const SERVER_ASR_LANGUAGES = new Set(["zh-CN", "en-US"]);
+
+export function serverAsrSupports(code) {
+  return SERVER_ASR_LANGUAGES.has(String(code || ""));
+}
+
+/** 口语/语言练习类搭子：语音输入要优先保证目标语言能被识别。 */
+export function isLanguagePracticeBuddy(buddy) {
+  if (!buddy || typeof buddy !== "object") return false;
+  const home = buddy.home && typeof buddy.home === "object" ? buddy.home : {};
+  const capabilityKeys = (Array.isArray(buddy.capabilities) ? buddy.capabilities : [])
+    .map((item) => (typeof item === "string" ? item : item?.key))
+    .filter(Boolean);
+  if (capabilityKeys.includes("language_practice") || home.kind === "language") return true;
+  const corpus = [
+    buddy.name,
+    buddy.slogan,
+    buddy.description,
+    buddy.expertise,
+    ...(Array.isArray(buddy.abilities) ? buddy.abilities : []),
+    ...(Array.isArray(buddy.actions) ? buddy.actions : []),
+    home.title,
+    home.subtitle,
+    home.level,
+    home.focus,
+    ...(Array.isArray(home.scenarios) ? home.scenarios.flatMap((item) => [item?.title, item?.goal, item?.prompt]) : []),
+    ...(Array.isArray(home.quick_actions) ? home.quick_actions.flatMap((item) => [item?.label, item?.prompt]) : []),
+  ].filter(Boolean).join(" ");
+  return /(口语|陪练|发音|朗读|外语|英语|日语|韩语|法语|西语|english|japanese|korean|french|spanish|pronunciation|language practice)/i.test(corpus);
+}
+
 export function voiceLanguageLabel(code) {
   return VOICE_LANGUAGES.find((item) => item.code === code)?.label || code || "中文";
 }

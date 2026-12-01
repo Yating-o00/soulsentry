@@ -128,8 +128,30 @@ export function useSpeechRecorder({ onText, maxSeconds = 45 } = {}) {
       // ScriptProcessor 已废弃但全平台可用；一次只录一句话，性能足够。
       const processor = ctx.createScriptProcessor(4096, 1, 1);
       const chunks = [];
+      let heardSpeech = false;
+      let voicedMs = 0;
+      let silenceMs = 0;
+      let autoStopRequested = false;
       processor.onaudioprocess = (event) => {
-        chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+        const input = event.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(input));
+        // 说完停顿约 2 秒自动结束并识别：用户不需要再点一次麦克风。
+        // 只统计到说话后的静音，避免一开始还没开口就自动停止。
+        let energy = 0;
+        for (let index = 0; index < input.length; index += 4) energy += input[index] * input[index];
+        const rms = Math.sqrt(energy / Math.max(1, Math.ceil(input.length / 4)));
+        const chunkMs = (input.length / ctx.sampleRate) * 1000;
+        if (rms >= 0.012) {
+          heardSpeech = true;
+          voicedMs += chunkMs;
+          silenceMs = 0;
+        } else if (heardSpeech) {
+          silenceMs += chunkMs;
+          if (!autoStopRequested && voicedMs >= 400 && silenceMs >= 1800) {
+            autoStopRequested = true;
+            stopRef.current?.();
+          }
+        }
       };
       source.connect(processor);
       processor.connect(ctx.destination);

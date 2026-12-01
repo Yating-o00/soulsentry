@@ -11,7 +11,14 @@ import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import LedgerPreviewCard from "@/components/buddy/LedgerPreviewCard";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
-import { VOICE_LANGUAGES, cleanSpeechText, detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
+import {
+  VOICE_LANGUAGES,
+  cleanSpeechText,
+  detectVoiceLanguage,
+  isLanguagePracticeBuddy,
+  serverAsrSupports,
+  voiceLanguageLabel,
+} from "@/lib/voiceLanguages";
 import { calibrateVoiceTranscript } from "@/lib/voiceCalibration";
 import { BuddyMsg, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import { PERSONAS, DEFAULT_PERSONA } from "@/lib/buddies";
@@ -89,6 +96,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const [voiceNote, setVoiceNote] = useState(null);
   const [voiceFallback, setVoiceFallback] = useState(false);
   const voiceQueueRef = useRef(Promise.resolve());
+  const voiceFallbackStartedRef = useRef(false);
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
   const composerRef = useRef(null);
@@ -130,6 +138,10 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   };
 
   const voiceRecorder = useSpeechRecorder({ onText: handleVoiceTranscript });
+  // 口语搭子的中/英文识别走已验证可用的录音转写；其他语种仍依赖浏览器语音服务。
+  const languagePractice = useMemo(() => isLanguagePracticeBuddy(buddy), [buddy]);
+  const serverAsr = serverAsrSupports(voiceLanguage);
+  const recorderUsable = voiceRecorder.supported && (!languagePractice || serverAsr);
   const {
     isListening,
     toggle: toggleVoice,
@@ -139,15 +151,28 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     lang: voiceLanguage,
     onInterim: setVoicePreview,
     onError: (error) => {
-      if ((error === "network" || error === "service-not-allowed") && voiceRecorder.supported) {
-        setVoiceFallback(true);
-        toast.info("浏览器语音服务不可用，已切换为录音识别，请再点一次麦克风");
+      if (error === "network" || error === "service-not-allowed") {
+        if (recorderUsable && !voiceFallbackStartedRef.current) {
+          voiceFallbackStartedRef.current = true;
+          setVoiceFallback(true);
+          toast.info("浏览器语音服务不可用，已切换为录音识别；请直接说话，停顿一下会自动识别");
+          // 不再要求用户再点一次：同一次操作里直接开始录音。
+          voiceRecorder.toggle();
+        } else if (!recorderUsable) {
+          toast.info(`当前网络下${voiceLanguageLabel(voiceLanguage)}语音识别不可用，先用键盘输入也可以`);
+        }
+        return;
+      }
+      if (error === "not-allowed") {
+        toast.error("需要麦克风权限才能语音输入");
+      } else if (error !== "aborted" && error !== "no-speech") {
+        toast.error("没有听清，再说一次试试");
       }
     },
   });
   const voiceWorking = voiceCalibrating || voiceRecorder.transcribing;
   const voiceActive = isListening || voiceRecorder.recording;
-  const preferRecorder = voiceFallback || !speechSupported;
+  const preferRecorder = recorderUsable && (voiceFallback || !speechSupported || (languagePractice && serverAsr));
 
   const toggleVoiceAll = () => {
     if (voiceWorking) return;
@@ -159,6 +184,15 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       voiceRecorder.toggle();
       return;
     }
+    if (!speechSupported) {
+      toast.info(
+        languagePractice && !serverAsr
+          ? `当前浏览器暂不支持${voiceLanguageLabel(voiceLanguage)}语音识别，先用键盘输入也可以`
+          : "当前浏览器不支持语音输入，先用键盘输入也可以"
+      );
+      return;
+    }
+    voiceFallbackStartedRef.current = false;
     toggleVoice();
   };
 
@@ -171,6 +205,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     setVoiceCalibrating(false);
     setVoiceNote(null);
     setVoiceFallback(false);
+    voiceFallbackStartedRef.current = false;
     voiceQueueRef.current = Promise.resolve();
     voiceUsedRef.current = false;
   }, [buddy.id]);
@@ -1085,7 +1120,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         <p className="mt-2 flex items-center gap-1.5 rounded-xl bg-[#FAF9F7] px-3 py-1.5 text-[11px] leading-relaxed text-stone-500">
           {(voiceRecorder.transcribing || voiceCalibrating) && <Loader2 className="h-3 w-3 animate-spin" />}
           {voiceRecorder.recording
-            ? "正在录音，说完再点一下麦克风…"
+            ? "正在录音，说完停顿一下会自动识别…"
             : voiceCalibrating
               ? "正在校准语音，只修正识别误差…"
               : voiceRecorder.transcribing
@@ -1140,7 +1175,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             title={voiceWorking
               ? "正在识别语音…"
               : voiceActive
-                ? (voiceRecorder.recording ? "停止录音并识别，说完再点一下" : "停止语音输入，说完再点一下")
+                ? (voiceRecorder.recording ? "停止录音并立即识别" : "停止语音输入")
                 : (preferRecorder ? "录音识别" : "用语音输入")}
             className={`mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
               voiceActive ? "bg-rose-50 text-rose-500" : "text-stone-400 hover:text-stone-600"
@@ -1175,7 +1210,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
               }
             }}
             placeholder={voiceRecorder.recording
-              ? "正在录音，说完再点一下麦克风…"
+              ? "正在录音，说完停顿一下会自动识别…"
               : voiceCalibrating
                 ? "正在校准语音…"
                 : voiceRecorder.transcribing

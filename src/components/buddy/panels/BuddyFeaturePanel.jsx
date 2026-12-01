@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import FeatureArtifact from "./FeatureArtifact";
 import { useBuddyAgent, useBuddyState } from "./shared";
-import { detectVoiceLanguage, voiceLanguageLabel } from "@/lib/voiceLanguages";
+import { detectVoiceLanguage, serverAsrSupports, voiceLanguageLabel } from "@/lib/voiceLanguages";
 import { isTraceableSourceUrl } from "@/lib/buddyLayouts";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
 import { calibrateVoiceTranscript } from "@/lib/voiceCalibration";
@@ -128,6 +128,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
   const fileRef = useRef(null);
   const scrollRef = useRef(null);
   const recognitionRef = useRef(null);
+  const voiceFallbackStartedRef = useRef(false);
   const accent = tint?.[2] || "#384877";
   const isLanguage = module.mode === "language";
   const speechLang = detectVoiceLanguage(
@@ -165,9 +166,12 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
   };
 
   const voiceRecorder = useSpeechRecorder({ onText: handleVoiceText });
+  // 口语功能的英文/中文走录音转写，保证国内网络下也能识别；小语种仍走浏览器识别。
+  const serverAsr = serverAsrSupports(speechLang);
+  const recorderUsable = voiceRecorder.supported && (!isLanguage || serverAsr);
   const voiceWorking = voiceCalibrating || voiceRecorder.transcribing;
   const voiceActive = listening || voiceRecorder.recording;
-  const preferRecorder = voiceRecorder.supported && (isLanguage || voiceFallback || !speechSupported);
+  const preferRecorder = recorderUsable && (isLanguage || voiceFallback || !speechSupported);
 
   const thread = Array.isArray(state?.feature_threads?.[module.id]) ? state.feature_threads[module.id] : [];
   // 旧数据只有一个「最新结果」；新数据把每一版结果都存在对应的助手消息里，历史版本不会被覆盖。
@@ -184,6 +188,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     setVoiceCalibrating(false);
     setVoiceNote(null);
     setVoiceFallback(false);
+    voiceFallbackStartedRef.current = false;
   }, [module.id, buddy.id]);
 
   const { data, isLoading } = useQuery({
@@ -264,11 +269,15 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     }
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Recognition) {
-      if (voiceRecorder.supported) {
+      if (recorderUsable) {
         voiceRecorder.toggle();
         return;
       }
-      toast.info("当前浏览器不支持语音识别，先用键盘输入也可以");
+      toast.info(
+        isLanguage && !serverAsr
+          ? `当前浏览器暂不支持${voiceLanguageLabel(speechLang)}语音识别，先用键盘输入也可以`
+          : "当前浏览器不支持语音识别，先用键盘输入也可以"
+      );
       return;
     }
     if (listening) {
@@ -299,9 +308,15 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
       };
       recognition.onerror = (event) => {
         setListening(false);
-        if ((event.error === "network" || event.error === "service-not-allowed") && voiceRecorder.supported) {
-          setVoiceFallback(true);
-          toast.info("浏览器语音服务不可用，已切换为录音识别，请再点一次麦克风");
+        if (event.error === "network" || event.error === "service-not-allowed") {
+          if (recorderUsable && !voiceFallbackStartedRef.current) {
+            voiceFallbackStartedRef.current = true;
+            setVoiceFallback(true);
+            toast.info("浏览器语音服务不可用，已切换为录音识别；请直接说话，停顿一下会自动识别");
+            voiceRecorder.toggle();
+          } else if (!recorderUsable) {
+            toast.info(`当前网络下${voiceLanguageLabel(speechLang)}语音识别不可用，先用键盘输入也可以`);
+          }
         } else if (event.error === "not-allowed") {
           toast.error("需要麦克风权限才能语音输入");
         } else if (event.error !== "aborted" && event.error !== "no-speech") {
@@ -313,6 +328,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
         recognitionRef.current = null;
       };
       recognitionRef.current = recognition;
+      voiceFallbackStartedRef.current = false;
       recognition.start();
       setListening(true);
     } catch (_error) {
@@ -723,7 +739,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
             }}
             rows={2}
             placeholder={voiceRecorder.recording
-              ? "正在录音，说完再点一下麦克风…"
+              ? "正在录音，说完停顿一下会自动识别…"
               : voiceCalibrating
                 ? "正在校准识别结果…"
                 : voiceRecorder.transcribing
@@ -736,7 +752,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           <div className="flex items-center justify-between gap-2 px-1">
             <span className="truncate text-[9px] text-stone-400">
               {voiceRecorder.recording
-                ? "正在录音，说完点一下麦克风停止并识别"
+                ? "正在录音，说完停顿一下会自动识别，也可以点麦克风立即结束"
                 : voiceCalibrating
                   ? "正在校准语音，只修正识别误差…"
                   : voiceRecorder.transcribing

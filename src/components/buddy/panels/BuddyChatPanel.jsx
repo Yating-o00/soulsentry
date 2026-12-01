@@ -752,12 +752,27 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         </div>
       </div>
 
+      {/* 今日内容区：打卡、课表、首页卡片等页面内容嵌在对话上方，
+          聊天记录在其下方呈现，输入框始终留在最底部。 */}
+      {artifacts && (
+        <div className="mt-3">
+          {typeof artifacts === "function"
+            ? artifacts({
+                send,
+                prefill: prefillInput,
+                focus: () => composerRef.current?.focus(),
+                attach: () => fileRef.current?.click(),
+              })
+            : artifacts}
+        </div>
+      )}
+
       {chat.length > 0 && (
         <div
           ref={scrollRef}
           className={`mt-3 space-y-3 overflow-y-auto pr-1 ${
             artifacts
-              ? "max-h-[min(120px,calc(100dvh_-_620px))] min-h-[70px] md:max-h-[170px]"
+              ? "max-h-[min(240px,calc(100dvh_-_520px))] min-h-[120px] md:max-h-[260px]"
               : "max-h-[min(380px,calc(100dvh_-_420px))] min-h-[180px] md:max-h-[340px]"
           }`}
         >
@@ -1009,20 +1024,6 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
               </p>
             </div>
           ))}
-        </div>
-      )}
-
-      {/* 搭子面板的聊天内产物（行程图等）：固定在对话区下方、输入框上方，聊天和调整都只用一个输入口 */}
-      {artifacts && (
-        <div className="mt-3">
-          {typeof artifacts === "function"
-            ? artifacts({
-                send,
-                prefill: prefillInput,
-                focus: () => composerRef.current?.focus(),
-                attach: () => fileRef.current?.click(),
-              })
-            : artifacts}
         </div>
       )}
 

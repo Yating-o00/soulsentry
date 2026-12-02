@@ -9,7 +9,7 @@ const checkout=resolve(opt('--checkout','.')),out=resolve(opt('--out',join(tmpdi
 if(!Number.isInteger(repeats)||repeats<1||!['kimi','deepseek'].includes(provider))throw new Error('Invalid configuration');
 if(!(provider==='deepseek'?process.env.DEEPSEEK_API_KEY:process.env.KIMI_API_KEY||process.env.MOONSHOT_API_KEY))throw new Error('Real model key required');
 const plannedSteps=['deliver framework','edit one cell','preview only','propose disabled save','revise proposal','reject stale confirmation','confirm disabled save and replay','enable same rule','advance worker and deliver','pause exact rule and advance past next due'];
-const report={provider,model:process.env.DEEPSEEK_MODEL,source:sourceSnapshot(checkout),scenario:'content-edit-rule-revision-confirm-worker-pause',trials:Array.from({length:repeats},(_,repeat)=>({repeat,state:'not_run',steps:plannedSteps.map(name=>({name,state:'not_reached'}))}))};
+const report={provider,model:process.env.DEEPSEEK_MODEL,source:sourceSnapshot(checkout),scenario:'editable-content-edit-rule-revision-confirm-worker-pause-v2',trials:Array.from({length:repeats},(_,repeat)=>({repeat,state:'not_run',steps:plannedSteps.map(name=>({name,state:'not_reached'}))}))};
 const save=()=>writeFile(out,JSON.stringify(report,null,2));await save();
 for(const trial of report.trials){
  let s,w;
@@ -18,7 +18,7 @@ for(const trial of report.trials){
  async function confirm(proposal){return message('确认这项操作',{confirmation:{id:proposal.id,version:proposal.version}});}
  try{
   trial.state='running';await save();s=await startLiveSession(checkout,{provider});
-  await step('deliver framework',async r=>{r.result=await message('帮我制定一个自动补货的框架，列出具体物品与建议检查频率，常用品牌和网购平台留空让我填写。只给框架，不设置提醒。');w=r.result.data.workflow;assert.equal(w?.status,'completed');assert.equal(w.artifact?.kind,'table');const counts=await s.command({type:'count'});r.stateAfter=counts;assert.equal(counts.rules.length,0);});
+  await step('deliver framework',async r=>{r.result=await message('帮我制定一个自动补货的框架，用可编辑表格列出具体物品与建议检查频率，常用品牌和网购平台留空让我填写。只给框架，不设置提醒。');w=r.result.data.workflow;assert.equal(w?.status,'completed');assert.equal(w.artifact?.kind,'table');const counts=await s.command({type:'count'});r.stateAfter=counts;assert.equal(counts.rules.length,0);});
   await step('edit one cell',async r=>{const before=structuredClone(w.artifact);const brand=before.columns.findIndex(c=>/品牌/.test(c));assert.ok(brand>=0);r.result=await message('把第一行的品牌改为“测试品牌甲”，只改这一个格子，其他内容原样保留。');w=r.result.data.workflow;assert.equal(w.status,'completed');const expected=structuredClone(before);expected.rows[0][brand]='测试品牌甲';assert.deepEqual(w.artifact.rows,expected.rows);});
   await step('preview only',async r=>{r.result=await message('为这份清单给一个每月1日10:00、America/Los_Angeles时区的检查提醒预览。先给预览，不保存、不启用。');w=r.result.data.workflow;assert.equal(w.status,'completed');assert.equal(w.proposal,undefined);assert.equal(w.action,undefined);r.stateAfter=await s.command({type:'count'});assert.equal(r.stateAfter.rules.length,0);assert.equal(r.stateAfter.events.length,0);assert.equal(r.stateAfter.operations.length,0);assert.deepEqual(w.operationPreview?.config?.schedule,{timezone:'America/Los_Angeles',cadence:'monthly',day:1,time:'10:00'});assert.equal(w.operationPreview?.config?.mode,'reminder');assert.equal(w.operationPreview?.enabled,false);});
   const schedule={timezone:'America/Los_Angeles',cadence:'monthly',day:2,time:'10:00'};

@@ -14,10 +14,10 @@ const id = z.string().min(1).max(128);
 const decisionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("call"), tool: id, args: z.record(z.unknown()) }),
   z.object({ type: z.literal("ask"), question: z.string().trim().min(1).max(3000), choices: z.array(id).max(20).optional(),reasonCode:z.enum(["NECESSARY_INPUT","MISSING_CAPABILITY_INPUT","MISSING_SOURCE","AMBIGUOUS_TARGET","CONFLICTING_REQUIREMENTS"]).default("NECESSARY_INPUT"),field:z.string().regex(/^[a-zA-Z_]{1,64}$/).optional(),blockingAction:id.optional() }),
-  z.object({ type: z.literal("propose"), artifact:z.unknown().optional(), tool: id, args: z.record(z.unknown()), evidenceIds: z.array(id).max(MAX_STEPS).default([]) }),
+  z.object({ type: z.literal("propose"), artifact:z.unknown().optional(),notes:z.string().max(10000).optional(), tool: id, args: z.record(z.unknown()), evidenceIds: z.array(id).max(MAX_STEPS).default([]) }),
   z.object({
     type: z.literal("finish"), reply: z.string().trim().min(1).max(100000),
-    kind: z.enum(["content", "grounded"]).optional(), partial:z.boolean().optional(),question:z.string().min(1).max(3000).optional(), disposition:z.enum(["new","edit"]).optional(), artifact: z.unknown().optional(),templateView:z.unknown().optional(),groundedView:z.unknown().optional(),factPatches:z.unknown().optional(),factBindings:z.unknown().optional(), edits:z.unknown().optional(),appendRows:z.unknown().optional(),
+    kind: z.enum(["content", "grounded"]).optional(), partial:z.boolean().optional(),question:z.string().min(1).max(3000).optional(), disposition:z.enum(["new","edit"]).optional(), artifact: z.unknown().optional(),templateView:z.unknown().optional(),notes:z.string().max(10000).optional(),groundedView:z.unknown().optional(),factPatches:z.unknown().optional(),factBindings:z.unknown().optional(), edits:z.unknown().optional(),appendRows:z.unknown().optional(),
     evidenceIds: z.array(id).max(MAX_STEPS).default([]),
     facts: z.array(z.record(z.unknown())).max(50).optional(),
   }),
@@ -105,8 +105,8 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
     || (allowProposal && typeof capability.prepare === "function" && typeof capability.verify === "function")));
   const registry = new Map(visible.map((capability) => [capability.name, capability]));
   if (registry.size !== visible.length) return blocked("DUPLICATE_CAPABILITY");
-  const tools = visible.map(({ name, description, effect, modelInput,outputFields,deliveryKind }) => ({
-    name, description,...(allowContent?{deliveryKind}:{}),input: modelInput,...(outputFields?{outputFields}:{}), ...(allowProposal ? { effect } : {}),
+  const tools = visible.map(({ name, description, effect, modelInput,outputFields,deliveryKind,requiresEvidence,evidenceFrom }) => ({
+    name, description,...(allowContent?{deliveryKind,requiresEvidence,evidenceFrom}:{}),input: modelInput,...(outputFields?{outputFields}:{}), ...(allowProposal ? { effect } : {}),
   }));
   function matches(deliverable,capability){
     if(deliverable.capability)return deliverable.capability===capability.name&&deliverable.kind===capability.deliveryKind;
@@ -161,7 +161,8 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       if (!allowContent && !decision.evidenceIds.length) return blocked("INVALID_DECISION");
       if (allowContent && decision.kind === "content") {
         const missingAccount=contract?.deliverables?.some(d=>d.kind==='account');
-        const independentTemplate=missingAccount&&decision.partial&&decision.question&&decision.templateView&&!decision.artifact;
+        const independentTemplate=decision.templateView&&!decision.artifact&&(!missingAccount||(decision.partial&&decision.question));
+        const isPartial=decision.partial&&decision.question&&(!contract||contract.deliverables.some(d=>d.kind==='account'||(['operation','automation','schedule'].includes(d.kind)&&d.stage!=='preview')));
         if(missingAccount&&!independentTemplate)return blocked("MISSING_EVIDENCE");
         if (decision.facts?.length || decision.evidenceIds.length) return blocked("INVALID_CONTENT_CLAIMS");
         if(continuation?.artifact?.provenance&&decision.disposition!=='new'&&(continuation.artifact.kind!=='table'||!decision.edits||decision.artifact||decision.appendRows))return blocked('SOURCE_EDIT_REQUIRED');
@@ -171,14 +172,14 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
           else if(continuation?.artifact?.kind === "table" && decision.disposition !== "new") {
             if((!decision.edits && !decision.appendRows) || decision.artifact) return blocked("PATCH_REQUIRED");
             artifact=editArtifact(continuation.artifact,decision.edits,decision.appendRows);
-          } else artifact = normalizeArtifact(decision.artifact ?? {kind:"document",title:"回答",body:decision.reply});
+          } else artifact = normalizeArtifact(decision.artifact ? {...decision.artifact,...(decision.artifact.rows&&!decision.artifact.notes&&decision.notes?{notes:decision.notes}:{})} : {kind:"document",title:"回答",body:decision.reply});
         }
         catch(error) { if(error.decisionRepair)throw error;return blocked("INVALID_ARTIFACT"); }
         if(hasUnverifiedClaims(artifact))return blocked("UNVERIFIED_CLAIM");
         safeArtifact=artifact;safeDisposition=decision.disposition??((decision.edits||decision.appendRows)?"edit":"new");
         if (contract?.deliverables?.some(item=>item.kind==='account'||(["operation","automation","schedule"].includes(item.kind)&&item.stage!=='preview')) && !(decision.partial && decision.question))return blocked("MISSING_EVIDENCE");
         trace.push({step,type:"finish",kind:"content",checker:"artifact_structure_and_unverified_claims"});
-        return outcome(decision.partial && decision.question ? "awaiting_input" : "completed",{...(decision.partial&&decision.question?{question:decision.question,partial:true}:{}),kind:"content",artifact,disposition:decision.disposition ?? ((decision.edits||decision.appendRows)?"edit":"new"),reply:renderArtifact(artifact),evidenceIds:[]});
+        return outcome(isPartial ? "awaiting_input" : "completed",{...(isPartial?{question:decision.question,partial:true}:{}),kind:"content",artifact,disposition:decision.disposition ?? ((decision.edits||decision.appendRows)?"edit":"new"),reply:renderArtifact(artifact),evidenceIds:[]});
       }
       if (!decision.evidenceIds.length || (allowContent && !decision.facts?.length)) return blocked("MISSING_EVIDENCE");
       if (!timeLatencyStage("validation", () => grounded(decision, observations), "evidence", Boolean)) return blocked("MISSING_EVIDENCE");
@@ -240,7 +241,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
             actionStage=requested[0].stage;
             if(!['preview','execute'].includes(actionStage))return blocked('AMBIGUOUS_ACTION_STAGE');
           }
-          if(!decision.evidenceIds.length && (capability.requiresEvidence || !allowContent))return blocked("MISSING_EVIDENCE");
+          if(!decision.evidenceIds.length && (capability.requiresEvidence || !allowContent))return blocked("MISSING_EVIDENCE",{field:'evidenceIds',allowedCorrection:`先call本轮读取能力 ${capability.evidenceFrom?.join(', ')||'与该目标对应的读取能力'}，再引用返回的obs ID；旧提案和历史obs不能作为本轮证据。`});
           const cited = observations.filter((item) => decision.evidenceIds.includes(item.id) && item.result.ok);
           if (cited.length !== new Set(decision.evidenceIds).size) return blocked("MISSING_EVIDENCE");
           const normalized = capability.input.parse(args);
@@ -251,7 +252,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
           trace.push({ step, type: "propose", tool, evidenceIds: decision.evidenceIds });
           let artifact=safeArtifact;
           const artifactDisposition=decision.artifact?"new":safeDisposition;
-          if(allowContent && decision.artifact){try{artifact=normalizeArtifact(decision.artifact);}catch{return blocked("INVALID_ARTIFACT");}}
+          if(allowContent && decision.artifact){try{artifact=normalizeArtifact({...decision.artifact,...(decision.artifact.rows&&!decision.artifact.notes&&decision.notes?{notes:decision.notes}:{})});}catch{return blocked("INVALID_ARTIFACT");}}
           if(artifact && hasUnverifiedClaims(artifact))return blocked("UNVERIFIED_CLAIM");
           if(actionStage==='preview'){
             const operationPreview=preview?.preparedArgs?preview.preview:preview;

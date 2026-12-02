@@ -41,3 +41,7 @@ test('legacy unsolicited actions and extraction cannot hide behind valid advice'
  const good={reply:{content:'没有你的库存记录。建议：纸巾、洗手液、洗衣液、米面和饮用水留适量备用，注意按保质期轮换，具体剩余量未知，需要你自己盘点。以上只是通用做法。'}};
  for(const extra of [{actions:[{type:'delete',id:'synthetic'}]},{extracted:{type:'plan',plan_request:{goal:'unasked'}}}])assert.equal(gradeTrialV2({category:'source'},{...good,...extra},counts).pass,false);
 });
+test('explicit blank self-fill rows do not invalidate completed concrete rows',()=>{
+ const a={...artifact,columns:['类别',...artifact.columns],rows:[...artifact.rows.map(r=>['常用',...r]),['自填','','','',''],['','','','','']]};assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,true);
+ a.rows[0][2]='';assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,false);
+});

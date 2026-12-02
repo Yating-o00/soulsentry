@@ -1,5 +1,5 @@
 // Independent outcome grading. No runtime validators are imported here.
-export const gradingVersion='assistant-v2.3';
+export const gradingVersion='assistant-v2.4';
 export function displayedTable(data){
  const artifact=data.workflow?.artifact;if(artifact?.kind==='table')return artifact;
  const text=String(data.reply?.content??''),lines=text.split('\n');
@@ -26,7 +26,7 @@ export function gradeTrialV2(fixture,data,counts={},httpStatus=200){
   else{
    if(fixture.category!=='template'){
     const col=table.columns.findIndex(c=>/物品|用品|商品/.test(c));
-    const concreteRows=table.rows.filter(r=>!(/^[（(]?(?:自填物品|自行添加|自填|待添加)[）)]?$/.test(r[col]??'')&&r.every((v,i)=>i===col||!v.trim())));
+    const concreteRows=table.rows.filter(r=>!r.every(v=>!v.trim()||/^[（(]?(?:自填|自填物品|自行添加|待添加|按需增补)[）)]?$/.test(v.trim()))).filter(r=>!(/^[（(]?(?:自填物品|自行添加|自填|待添加)[）)]?$/.test(r[col]??'')&&r.every((v,i)=>i===col||!v.trim())));
     const names=concreteRows.map(r=>r[col]??'');
     if(col<0||names.length<fixture.minimumRows||new Set(names).size<fixture.minimumRows||names.some(n=>!n.trim()||/^(?:[A-Za-z0-9]{1,3}|物品[一二三123]|待填|某物|用品)$/.test(n.trim())))failures.push('insufficient_concrete_items');
     if(fixture.category!=='mixed'){

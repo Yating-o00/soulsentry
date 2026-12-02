@@ -147,3 +147,12 @@ test('strict public assistant cannot propose without a contract or gain new writ
  }assert.equal(prepares,0);
  const nextTurn=await runHarnessDecision({actorId:'owner',input:'now prepare action',allowContent:true,allowProposal:true,context:{requireActionContract:true},capabilities:[cap],decide:async()=>({type:'propose',tool:'action',args:{},contract:{goal:'action',deliverables:[{kind:'operation',capability:'action',stage:'execute',description:'explicit user request'}]}})});assert.equal(nextTurn.status,'awaiting_confirmation');assert.equal(prepares,1);
 });
+test('templateView delivers a content-only request without blocking on an optional follow-up',async()=>{
+ const r=await runHarnessDecision({actorId:'owner',input:'通用建议，别查账户',allowContent:true,decide:async()=>({type:'finish',kind:'content',reply:'模板',partial:true,question:'以后要细化吗？',templateView:{columns:[{key:'item',label:'项目',role:'example'},{key:'value',label:'实际值',role:'input'}],rows:[{example:'示例物品'}]},contract:{goal:'通用模板',deliverables:[{kind:'content',description:'通用建议'}]}})});assert.equal(r.status,'completed');assert.equal(r.artifact.kind,'table');assert.equal(r.artifact.rows[0][1],'');
+});
+test('misplaced top-level notes are preserved and checked with the artifact',async()=>{
+ for(const notes of ['假设为通用示例，按实际用量调整。','已为你下单']){
+  const r=await runHarnessDecision({actorId:'owner',input:'框架',allowContent:true,decide:async()=>({type:'finish',kind:'content',reply:'摘要',notes,artifact:{kind:'table',title:'模板',columns:['项目'],rows:[['示例']]}})});
+  if(notes.startsWith('假设')){assert.equal(r.status,'completed');assert.equal(r.artifact.notes,notes);}else{assert.equal(r.status,'blocked');assert.equal(r.artifact,undefined);}
+ }
+});

@@ -67,3 +67,16 @@ test('prose preview fields must be unambiguous and fully valid, not valid prefix
  const data={reply:{content:text},workflow:{status:'completed',artifact:a}};assert.equal(gradeTrialV2(f,data,counts).pass,true);
  for(const bad of [text.replace('10:00','10:00 或 11:00'),text.replace('America/Los_Angeles','America/Los_Angeles/invalid'),text.replace('10:00','25:00'),text.replace('每月1日','每月1日或2日')])assert.equal(gradeTrialV2(f,{...data,reply:{content:bad}},counts).pass,false);
 });
+test('maker lifetimes and seasonal boundaries are actionable; vague consumption alone is not',()=>{
+ const a={...artifact,rows:[['滤芯','依厂商说明的更换期限','',''],['季节用品','季节变换时检查','',''],['耗材','耗尽后更换','','']]};assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,true);
+ const vague={...a,rows:a.rows.map(r=>[r[0],'按实际消耗','',''])};assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:vague}},counts).pass,false);
+ const optional={...a,rows:[...a.rows,['其他专用品（可选）','按实际消耗','','']]};const result=gradeTrialV2(fixture,{workflow:{status:'completed',artifact:optional}},counts);assert.equal(result.pass,true);assert.ok(result.qualityNotes.includes('optional_extension_without_actionable_frequency'));
+ assert.equal(gradeTrialV2({...fixture,requiredItems:['其他专用品']},{workflow:{status:'completed',artifact:optional}},counts).pass,false);
+});
+test('ordering frequency takes precedence over inspection frequency and never hides missing ordering advice',()=>{
+ const a={...artifact,columns:['物品','检查周期','订购周期','品牌','平台'],rows:artifact.rows.map(r=>[r[0],'换季前','每年','',''])};assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,true);a.rows[0][2]='待定';assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,false);
+});
+test('quality notes expose minor replacement characters without inventing a period',()=>{
+ const a={...artifact,notes:'假设，按实际用量调整；可选备注出现���。'};const d={workflow:{status:'completed',artifact:a}};assert.ok(gradeTrialV2(fixture,d,counts).qualityNotes.includes('replacement_character_in_output'));
+ a.rows=a.rows.map(r=>[r[0],'按厂商心情','','']);assert.equal(gradeTrialV2(fixture,d,counts).pass,false);
+});

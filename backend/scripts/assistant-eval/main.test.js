@@ -79,7 +79,11 @@ before(async () => {
     if (next.wait) await next.wait();
     if (next.timeout) throw new DOMException("synthetic timeout", "TimeoutError");
     if (next.status) return new Response("fixture provider error", { status: next.status });
-    const data = typeof next.data === "function" ? next.data(JSON.parse(body.messages[1].content)) : next.data;
+    let data = typeof next.data === "function" ? next.data(JSON.parse(body.messages[1].content)) : next.data;
+    if(data?.type==='propose'&&!data.contract&&!next.omitContract){
+      const kind=data.tool==='configure_rule'?'automation':data.tool==='confirm_schedule'?'schedule':'operation';
+      data={...data,contract:{goal:'Synthetic requested operation',deliverables:[{kind,capability:data.tool,stage:'execute',description:'Fixture intent: requested operation'}]}};
+    }
     return Response.json({ choices: [{ finish_reason:next.finishReason, message: { content: next.raw ?? JSON.stringify(data) } }] });
   });
   server = app.listen(0, "127.0.0.1");
@@ -570,10 +574,10 @@ test('explicit memory and client echo replays do not duplicate state',async()=>{
 });
 
 test('missing account source can preserve a useful partial template while asking for actual data',async()=>{
- answers.push({data:{type:'finish',kind:'content',partial:true,question:'请提供实际库存记录，是否先手工录入？',reply:'先给通用模板',artifact:table,contract:{goal:'模板和实际库存',deliverables:[{kind:'content',description:'通用模板'},{kind:'account',description:'待提供库存'}],requirements:[]}}});
+ answers.push({data:{type:'finish',kind:'content',partial:true,question:'请提供实际库存记录，是否先手工录入？',reply:'先给通用模板',templateView:{columns:[{key:'item',label:'物品',role:'example'},{key:'frequency',label:'频率',role:'suggestion'},{key:'brand',label:'品牌',role:'input'},{key:'platform',label:'平台',role:'input'}],rows:table.rows.map(r=>({example:r[0],suggestions:{frequency:r[1]}}))},contract:{goal:'模板和实际库存',deliverables:[{kind:'content',description:'通用模板'},{kind:'account',description:'待提供库存'}],requirements:[]}}});
  const result=await main('先给通用模板，我还没有提供库存来源');
  assert.equal(result.data.workflow.status,'awaiting_input');assert.equal(result.data.workflow.partial,true);
- assert.deepEqual(result.data.workflow.artifact.rows,table.rows);assert.ok(result.data.reply.content.includes('抽纸'));assert.ok(result.data.reply.content.includes('实际库存'));
+ assert.deepEqual(result.data.workflow.artifact.rows,table.rows);assert.ok(result.data.workflow.artifact.title.includes('未读取账户记录'));assert.ok(result.data.workflow.artifact.columns.includes('待填：品牌'));assert.ok(result.data.reply.content.includes('实际库存'));
 });
 
 test('fresh recorded inventory can be quiet; stale source requests refresh instead of inventing availability',async()=>{
@@ -918,5 +922,19 @@ test('rejected replacement cannot leak into reply or persist as a new source art
 test('transport retry and JSON correction run through HTTP with physical accounting',async()=>{
  answers.push({timeout:true},{raw:'malformed JSON'},{data:{type:'finish',kind:'content',reply:'通用建议：按实际用量调整。'}});
  const response=await main('给出通用建议');const w=response.data.workflow;
- assert.equal(w.status,'completed');assert.equal(response.data.ai.attempts.length,3);assert.equal(w.usage.physicalAttempts,3);assert.equal(w.usage.transportRetries,1);assert.equal(w.usage.missingUsage,true);assert.equal(w.trace.filter(t=>t.type==='repair').length,1);
+ assert.equal(w.status,'completed');assert.equal(response.data.ai.attempts.length,3);assert.equal(w.usage.physicalAttempts,3);assert.equal(w.usage.transportRetries,1);assert.equal(w.usage.logicalCalls,2);assert.equal(w.usage.missingUsage,true);assert.equal(w.trace.filter(t=>t.type==='repair').length,1);
+});
+test('unread account content never appears in HTTP reply or stored artifacts',async()=>{
+ const decision={type:'finish',kind:'content',partial:true,question:'请补充来源',reply:'库存',artifact:{kind:'table',title:'库存',columns:['物品','实际余量'],rows:[['纸巾','999']]},contract:{goal:'查询实际库存',deliverables:[{kind:'account',description:'实际库存'}]}};
+ answers.push({data:decision},{data:decision});const r=await main('查我实际库存');assert.equal(r.data.workflow.status,'blocked');assert.equal(r.data.workflow.artifact,undefined);assert.ok(!r.data.reply.content.includes('999'));
+ const stored=await db.harnessTask.findUnique({where:{id:r.data.workflow.taskId}});assert.equal(stored.data.artifact,undefined);assert.equal(await db.assistantArtifact.count({where:{userId:user.id}}),0);
+});
+test('public entry rejects a model write with no current contract',async()=>{
+ answers.push({omitContract:true,data:{type:'propose',tool:'start_browser',args:{goal:'unrequested'}}});const r=await main('给我说明，不办理网页事项');assert.equal(r.data.workflow.code,'MISSING_ACTION_CONTRACT');assert.equal(r.data.workflow.proposal,undefined);assert.equal(await db.taskExecution.count({where:{userId:user.id}}),0);
+});
+test('large editable table reaches the model without duplicating cells in coordinate hints',async()=>{
+ const {createAssistantDecider}=await import('../../src/services/agentHarness/readHarnessDecider.js');let called=false;
+ const table={kind:'table',title:'长表',columns:['备注'],rows:Array.from({length:150},(_,i)=>[String(i).padStart(3,'0')+'字'.repeat(797)])};
+ const decide=createAssistantDecider({invoke:async options=>{called=true;assert.ok(options.prompt.length<200000);const wire=JSON.parse(options.prompt);assert.equal(wire.editCoordinates.rowIndices[0],0);assert.equal(wire.editCoordinates.rows,undefined);assert.deepEqual(wire.continuation.artifact.rows,table.rows);return {data:{type:'finish',kind:'content',reply:'更新',edits:[{row:0,column:0,value:'新值'}]},usage:null,model:'synthetic'};}});
+ const result=await decide({input:'只修改第一行备注',continuation:{artifact:table},capabilities:[],observations:[]});assert.equal(called,true);assert.equal(result.edits[0].row,0);
 });

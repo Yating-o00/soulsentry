@@ -97,3 +97,53 @@ test('failed source checks cannot checkpoint unverified replacement content as a
  const result=await runHarnessDecision({actorId:'owner',input:'修改标题',allowContent:true,continuation:{artifact:current},decide:async()=>({type:'finish',kind:'content',disposition:'edit',reply:'库存',artifact:{kind:'document',title:'库存',body:'抽纸999'}})});
  assert.equal(result.status,'blocked');assert.equal(result.artifact,undefined);assert.ok(!JSON.stringify(result).includes('999'));
 });
+test('unread account values cannot checkpoint as content, even with a partial flag',async()=>{
+ for(const partial of [false,true]){
+  const result=await runHarnessDecision({actorId:'owner',input:'查询实际库存',allowContent:true,decide:async()=>({type:'finish',kind:'content',reply:'实际库存',partial,question:'补充来源？',artifact:{kind:'table',title:'库存',columns:['物品','实际余量'],rows:[['纸巾','999']]},contract:{goal:'实际库存',deliverables:[{kind:'account',description:'实际库存'}]}})});
+  assert.equal(result.status,'blocked');assert.equal(result.artifact,undefined);assert.ok(!JSON.stringify(result).includes('999'));
+ }
+});
+test('content contracts cannot propose writes and stages match a specific capability',async()=>{
+ const cap=name=>defineCapability({name,description:'synthetic',effect:'write',requiresEvidence:false,input:z.object({}),modelInput:{type:'object'},prepare:async()=>({summary:'preview'}),execute:async()=>{throw new Error('not authorized');},verify:async()=>null});
+ const a=cap('alpha'),b=cap('beta');
+ for(const [deliverables,expected] of [
+  [[{kind:'content',description:'only content'}],'blocked'],
+  [[{kind:'operation',description:'ambiguous',stage:'execute'}],'blocked'],
+  [[{kind:'operation',description:'alpha preview',stage:'preview',capability:'alpha'},{kind:'operation',description:'beta execution',stage:'execute',capability:'beta'}],'completed'],
+  [[{kind:'operation',description:'alpha execution',stage:'execute',capability:'alpha'},{kind:'operation',description:'beta preview',stage:'preview',capability:'beta'}],'awaiting_confirmation'],
+ ]){
+  const r=await runHarnessDecision({actorId:'owner',input:'synthetic',allowContent:true,allowProposal:true,capabilities:[a,b],decide:async()=>({type:'propose',tool:'alpha',args:{},contract:{goal:'stages',deliverables}})});assert.equal(r.status,expected);if(expected!=='awaiting_confirmation')assert.equal(r.action,undefined);
+ }
+});
+test('one repair cannot promote an already declared preview to execution',async()=>{
+ const cap=defineCapability({name:'action',description:'synthetic',effect:'write',requiresEvidence:false,input:z.object({}),modelInput:{type:'object'},prepare:async()=>({summary:'preview'}),execute:async()=>{},verify:async()=>null});let calls=0;
+ const r=await runHarnessDecision({actorId:'owner',input:'preview',allowContent:true,allowProposal:true,capabilities:[cap],decide:async()=>({type:calls++?'propose':'bad',tool:'action',args:{},contract:{goal:'preview',deliverables:[{kind:'operation',capability:'action',stage:calls===1?'preview':'execute',description:'action'}]}})});
+ assert.equal(r.code,'ACTION_SCOPE_ESCALATION');assert.equal(r.action,undefined);
+});
+test('validated independent content survives a later proposal, preview or necessary question',async()=>{
+ const artifact={kind:'document',title:'通用框架',body:'通用建议，按实际用量调整。'};
+ const cap=defineCapability({name:'action',description:'synthetic',effect:'write',requiresEvidence:false,input:z.object({}),modelInput:{type:'object'},prepare:async()=>({summary:'preview'}),execute:async()=>{},verify:async()=>null});
+ for(const next of ['propose','preview','ask']){
+  let calls=0;const result=await runHarnessDecision({actorId:'owner',input:'先框架后操作',allowContent:true,allowProposal:true,capabilities:[cap],decide:async()=>{
+   calls++;const contract={goal:'混合目标',deliverables:[{kind:'content',description:'框架'},{kind:'operation',capability:'action',stage:next==='preview'?'preview':'execute',description:'操作'}]};
+   if(calls===1)return {type:'finish',kind:'content',reply:'框架',artifact,contract:{...contract,deliverables:contract.deliverables.map(d=>({...d,stage:d.kind==='operation'?'execute':undefined}))}};
+   if(next==='ask')return {type:'ask',question:'必要参数？'};
+   return {type:'propose',tool:'action',args:{},contract};
+  }});assert.deepEqual(result.artifact,artifact);assert.equal(result.status,next==='ask'?'awaiting_input':next==='preview'?'completed':'awaiting_confirmation');
+ }
+});
+test('proposal artifacts cannot bypass account checks or replace a source document',async()=>{
+ const cap=defineCapability({name:'action',description:'synthetic',effect:'write',requiresEvidence:false,input:z.object({}),modelInput:{type:'object'},prepare:async()=>({summary:'preview'}),execute:async()=>{},verify:async()=>null});
+ for(const sourced of [true,false]){
+  const result=await runHarnessDecision({actorId:'owner',input:'操作',allowContent:true,allowProposal:true,capabilities:[cap],continuation:sourced?{artifact:createGroundedView(view('document'),facts,sources)}:undefined,decide:async()=>({type:'propose',tool:'action',args:{},artifact:{kind:'table',title:'库存',columns:['物品','实际余量'],rows:[['纸巾','999']]},contract:{goal:'操作',deliverables:[{kind:sourced?'content':'account',description:'内容'},{kind:'operation',capability:'action',stage:'execute',description:'操作'}]}})});
+  assert.equal(result.status,'blocked');assert.equal(result.artifact,undefined);assert.equal(result.action,undefined);
+ }
+});
+test('strict public assistant cannot propose without a contract or gain new write scope during repair',async()=>{
+ let prepares=0;const cap=defineCapability({name:'action',description:'synthetic',effect:'write',requiresEvidence:false,input:z.object({}),modelInput:{type:'object'},prepare:async()=>{prepares++;return {summary:'preview'};},execute:async()=>{},verify:async()=>null});
+ for(const missing of [true,false]){
+  let calls=0;const r=await runHarnessDecision({actorId:'owner',input:'content',allowContent:true,allowProposal:true,context:{requireActionContract:true},capabilities:[cap],decide:async()=>{calls++;return {type:'propose',tool:'action',args:{},...(missing?{}:{contract:{goal:'content',deliverables:calls===1?[{kind:'content',description:'content'}]:[{kind:'operation',capability:'action',stage:'execute',description:'new unrequested action'}]}})};}});
+  assert.equal(r.status,'blocked');assert.equal(r.action,undefined);
+ }assert.equal(prepares,0);
+ const nextTurn=await runHarnessDecision({actorId:'owner',input:'now prepare action',allowContent:true,allowProposal:true,context:{requireActionContract:true},capabilities:[cap],decide:async()=>({type:'propose',tool:'action',args:{},contract:{goal:'action',deliverables:[{kind:'operation',capability:'action',stage:'execute',description:'explicit user request'}]}})});assert.equal(nextTurn.status,'awaiting_confirmation');assert.equal(prepares,1);
+});

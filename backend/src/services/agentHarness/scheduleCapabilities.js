@@ -27,7 +27,7 @@ export function scheduleCapabilities(db){
   const version=stableHash(value);return [{id:version,version,...value}];
  }
  });
- const confirm=defineCapability({name:'confirm_schedule',effect:'write',description:'确认并保存本轮 schedule_draft 中经校验的日程，使用读取返回的 id/version。',input:z.object({id:z.string(),version:z.string(),draft:z.unknown().optional()}).strict(),
+ const confirm=defineCapability({name:'confirm_schedule',effect:'write',deliveryKind:'schedule',description:'确认并保存本轮 schedule_draft 中经校验的日程，使用读取返回的 id/version。',input:z.object({id:z.string(),version:z.string(),draft:z.unknown().optional()}).strict(),
  modelInput:{type:'object',properties:{id:{type:'string'},version:{type:'string'}},required:['id','version']},
  async prepare(args,{actorId,evidence}){
   const found=evidence.find(e=>e.id===args.id&&e.version===args.version&&e.extracted?.plan);

@@ -61,6 +61,7 @@ async function invokeDeepSeek(options, internalModel) {
       throw Object.assign(new Error(`DeepSeek upstream failed (${attempt.reason}, HTTP ${response.status})`),{status:response.status,retryAfterMs:Number(response.headers.get('retry-after'))*1000});
     }
     const result = await response.json();
+    if(typeof result.model==='string'&&result.model.length<=200)attempt.model=result.model;
     if(options.requireComplete && result.choices?.[0]?.finish_reason === "length")throw Object.assign(new Error("Output limit reached"),{code:"OUTPUT_LIMIT"});
     const content = result.choices?.[0]?.message?.content;
     if (!content) { attempt.reason = "empty_response"; throw Object.assign(new Error("DeepSeek returned an empty response"), { code: "PLAN_JSON", usage: result.usage }); }
@@ -68,7 +69,7 @@ async function invokeDeepSeek(options, internalModel) {
       const data = parseModelJson(content);
       attempt.outcome = "success";
       console.log(`[dashboardAi] provider=deepseek model=${model} success`);
-      return { data, usage: result.usage || null, model, callId: attempt.callId };
+      return { data, usage: result.usage || null, model:attempt.model, callId: attempt.callId };
     } catch {
       attempt.reason = "invalid_json";
       // Even malformed output can be billed.

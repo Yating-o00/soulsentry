@@ -1,3 +1,5 @@
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {sourceSnapshot} from './source-snapshot.js';
 import {writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -8,7 +10,7 @@ import {gradeTrialV2,gradingVersion} from './grading-v2.js';
 import {summarizeTrials} from './live-summary.js';
 import {startLiveSession} from './live-session.js';
 const option=(name,fallback)=>{const i=process.argv.indexOf(name);return i<0?fallback:process.argv[i+1];};
-const checkout=resolve(option('--checkout','.')),out=resolve(option('--out','assistant-live-v2.json')),provider=option('--provider','deepseek'),repeats=Number(option('--repeats','3'));
+const checkout=resolve(option('--checkout','.')),out=resolve(option('--out',join(tmpdir(),`assistant-live-v2-${randomUUID()}.json`))),provider=option('--provider','deepseek'),repeats=Number(option('--repeats','3'));
 if(!['kimi','deepseek'].includes(provider)||!Number.isInteger(repeats)||repeats<1)throw new Error('Invalid live configuration');
 if(!(provider==='deepseek'?process.env.DEEPSEEK_API_KEY:process.env.KIMI_API_KEY||process.env.MOONSHOT_API_KEY))throw new Error('Real model key missing');
 const fixtures=liveCases.map(f=>f.id==='household-2'?{...f,category:'template',minimumRows:undefined}:f);

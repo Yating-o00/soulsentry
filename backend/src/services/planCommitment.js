@@ -786,9 +786,9 @@ export function rebuildPatternsFromChildren(children) {
 
 export async function planCommitmentWithKimi({ goal, horizonDays, dailyMinutes, preferences, memoryContext, existing = [], insights = null, now = new Date(), constraints = {}, invoke = invokeDashboardAi, maxRepairs = 1, signal, onAttempt, onModelUsage } = {}) {
   const summedUsage={prompt_tokens:0,completion_tokens:0,total_tokens:0};let reportedUsage=false;
-  async function reportModel(usage,model){
+  async function reportModel(usage,model,metadata={}){
     if(usage){reportedUsage=true;for(const key of Object.keys(summedUsage))summedUsage[key]+=Number(usage[key])||0;}
-    await onModelUsage?.({usage:usage??null,model:model??null});
+    await onModelUsage?.({usage:usage??null,model:model??null,...metadata});
   }
   const ctx = {
     now,timezone:constraints.timezone??'Asia/Shanghai',
@@ -904,7 +904,7 @@ ${constraints.training ? "训练日的 description 必须列出具体动作及�
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           singleAttempt: Boolean(signal),
           withUsage: true,
-        }),{signal,onFailure:error=>reportModel(error.usage,error.model)}), attempt ? "repair" : "draft"));
+        }),{signal,onFailure:error=>reportModel(error.usage,error.model,{transportRetryFailure:true})}), attempt ? "repair" : "draft"));
       } catch (error) {
         await reportModel(error.usage,error.model);
         if (error.code === "PLAN_JSON" && constraints.checkWindows) return { malformedJson: true };

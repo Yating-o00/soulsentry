@@ -10,7 +10,7 @@ const reject=code=>{throw Object.assign(new Error(code),{code});};
 export function automationCapabilities(db,{now=()=>new Date()}={}) {
   const read=defineCapability({name:'automation_options',effect:'read',description:'读取本人自动化规则与支持能力：提醒或已录入库存检查。没有商家自动采购和实时库存接入。',input:z.object({}).strict(),modelInput:{type:'object',properties:{},additionalProperties:false},
     async execute(_args,{actorId}){return [{id:'automation-options',modes:['reminder','inventory_check'],purchases:false},...await db.assistantRule.findMany({where:{userId:actorId}}),...await db.assistantInventory.findMany({where:{userId:actorId}})];}});
-  const write=defineCapability({name:'configure_rule',effect:'write',description:'保存或启停一个版本化自动化规则，确认后生效。需要先读 automation_options；启用与草案不同。支持每日、每周或每月用户时区提醒。',input:argsSchema,
+  const write=defineCapability({name:'configure_rule',effect:'write',deliveryKind:'automation',description:'保存或启停一个版本化自动化规则，确认后生效。需要先读 automation_options；启用与草案不同。支持每日、每周或每月用户时区提醒。',input:argsSchema,
     modelInput: {
       type:'object', required:['title','enabled','config'],
       properties: {

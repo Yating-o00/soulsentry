@@ -11,13 +11,13 @@ export function assistantEnabled(actorId) {
 }
 export function createGeneralAssistant({db,decide,context={}}) {
   const usage={logicalCalls:0,promptTokens:0,completionTokens:0,totalTokens:0,missingUsage:false,models:[]};
-  const onUsage=({usage:report,model})=>{
+  const onUsage=({usage:report,model,transportRetryFailure=false})=>{
     const budget=currentModelBudget();if(budget){usage.physicalAttempts=budget.attempts;usage.transportRetries=budget.retries;}
-    usage.logicalCalls++;if(model&&!usage.models.includes(model))usage.models.push(model);
+    if(!transportRetryFailure)usage.logicalCalls++;if(model&&!usage.models.includes(model))usage.models.push(model);
     if(!report){usage.missingUsage=true;return;}
     usage.promptTokens+=Number(report.prompt_tokens)||0;usage.completionTokens+=Number(report.completion_tokens)||0;usage.totalTokens+=Number(report.total_tokens)||(Number(report.prompt_tokens)||0)+(Number(report.completion_tokens)||0);
   };
-  const runtimeContext={...context,onUsage,usageSummary:usage};
+  const runtimeContext={...context,requireActionContract:true,onUsage,usageSummary:usage};
   const catalog=assistantCapabilities(db);
   const workflow = createTaskWorkflow({store:createTaskWorkflowStore(db,{requestKey:context.requestKey,requestLeaseToken:context.requestLeaseToken}),capabilities:catalog,
     decide:decide ?? createAssistantDecider({context,onUsage}),allowContent:true,context:runtimeContext});

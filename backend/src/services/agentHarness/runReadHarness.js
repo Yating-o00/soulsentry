@@ -17,7 +17,7 @@ const decisionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("propose"), artifact:z.unknown().optional(),notes:z.string().max(10000).optional(), tool: id, args: z.record(z.unknown()), evidenceIds: z.array(id).max(MAX_STEPS).default([]) }),
   z.object({
     type: z.literal("finish"), reply: z.string().trim().min(1).max(100000),
-    kind: z.enum(["content", "grounded"]).optional(), partial:z.boolean().optional(),question:z.string().min(1).max(3000).optional(), disposition:z.enum(["new","edit"]).optional(), artifact: z.unknown().optional(),templateView:z.unknown().optional(),notes:z.string().max(10000).optional(),groundedView:z.unknown().optional(),factPatches:z.unknown().optional(),factBindings:z.unknown().optional(), edits:z.unknown().optional(),appendRows:z.unknown().optional(),
+    kind: z.enum(["content", "grounded"]).optional(), partial:z.boolean().optional(),questionKind:z.enum(["required","optional"]).default("required"),question:z.string().min(1).max(3000).optional(), disposition:z.enum(["new","edit"]).optional(), artifact: z.unknown().optional(),templateView:z.unknown().optional(),notes:z.string().max(10000).optional(),groundedView:z.unknown().optional(),factPatches:z.unknown().optional(),factBindings:z.unknown().optional(), edits:z.unknown().optional(),appendRows:z.unknown().optional(),
     evidenceIds: z.array(id).max(MAX_STEPS).default([]),
     facts: z.array(z.record(z.unknown())).max(50).optional(),
   }),
@@ -162,7 +162,9 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       if (allowContent && decision.kind === "content") {
         const missingAccount=contract?.deliverables?.some(d=>d.kind==='account');
         const independentTemplate=decision.templateView&&!decision.artifact&&(!missingAccount||(decision.partial&&decision.question));
-        const isPartial=decision.partial&&decision.question&&(!contract||contract.deliverables.some(d=>d.kind==='account'||(['operation','automation','schedule'].includes(d.kind)&&d.stage!=='preview')));
+        const pendingAction=contract?.deliverables.some(d=>['operation','automation','schedule'].includes(d.kind)&&d.stage!=='preview');
+        const isPartial=decision.partial&&decision.question&&(decision.questionKind!=='optional'||missingAccount||pendingAction);
+        if(independentTemplate&&continuation?.artifact&&decision.disposition!=='new')return blocked('PATCH_REQUIRED');
         if(missingAccount&&!independentTemplate)return blocked("MISSING_EVIDENCE");
         if (decision.facts?.length || decision.evidenceIds.length) return blocked("INVALID_CONTENT_CLAIMS");
         if(continuation?.artifact?.provenance&&decision.disposition!=='new'&&(continuation.artifact.kind!=='table'||!decision.edits||decision.artifact||decision.appendRows))return blocked('SOURCE_EDIT_REQUIRED');
@@ -179,7 +181,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
         safeArtifact=artifact;safeDisposition=decision.disposition??((decision.edits||decision.appendRows)?"edit":"new");
         if (contract?.deliverables?.some(item=>item.kind==='account'||(["operation","automation","schedule"].includes(item.kind)&&item.stage!=='preview')) && !(decision.partial && decision.question))return blocked("MISSING_EVIDENCE");
         trace.push({step,type:"finish",kind:"content",checker:"artifact_structure_and_unverified_claims"});
-        return outcome(isPartial ? "awaiting_input" : "completed",{...(isPartial?{question:decision.question,partial:true}:{}),kind:"content",artifact,disposition:decision.disposition ?? ((decision.edits||decision.appendRows)?"edit":"new"),reply:renderArtifact(artifact),evidenceIds:[]});
+        return outcome(isPartial ? "awaiting_input" : "completed",{...(isPartial?{question:decision.question,partial:true}:{}),kind:"content",artifact,...(decision.question&&!isPartial?{followUp:decision.question}:{}),disposition:decision.disposition ?? ((decision.edits||decision.appendRows)?"edit":"new"),reply:renderArtifact(artifact),evidenceIds:[]});
       }
       if (!decision.evidenceIds.length || (allowContent && !decision.facts?.length)) return blocked("MISSING_EVIDENCE");
       if (!timeLatencyStage("validation", () => grounded(decision, observations), "evidence", Boolean)) return blocked("MISSING_EVIDENCE");

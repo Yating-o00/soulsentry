@@ -32,7 +32,7 @@ export function presentOutcome(outcome) {
   if(outcome.status==='completed' && outcome.receipt?.status==='queued')return `浏览器执行单已排队，尚未核实启动；可在执行单中查看或重新发起办理。执行单：${outcome.receipt.executionId}`;
   if(outcome.status==='completed' && outcome.receipt?.status==='started')return `浏览器执行单已启动，网页事项的结果将另行回报。执行单：${outcome.receipt.executionId}`;
   if(outcome.status==='completed'){
-    if(outcome.reply)return outcome.reply;
+    if(outcome.reply)return outcome.reply+(outcome.followUp?`\n\n${outcome.followUp}`:"");
     if(outcome.receipt?.rule)return `${outcome.receipt.rule.enabled?'已启用':'已保存并停用'}规则：${outcome.receipt.rule.title}。`;
     if(outcome.receipt?.record)return `已完成：${outcome.receipt.record.title??'记录更新'}。`;
     return outcome.receipt?.summary??'操作结果已核实。';

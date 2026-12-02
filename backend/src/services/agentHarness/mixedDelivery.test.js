@@ -148,11 +148,20 @@ test('strict public assistant cannot propose without a contract or gain new writ
  const nextTurn=await runHarnessDecision({actorId:'owner',input:'now prepare action',allowContent:true,allowProposal:true,context:{requireActionContract:true},capabilities:[cap],decide:async()=>({type:'propose',tool:'action',args:{},contract:{goal:'action',deliverables:[{kind:'operation',capability:'action',stage:'execute',description:'explicit user request'}]}})});assert.equal(nextTurn.status,'awaiting_confirmation');assert.equal(prepares,1);
 });
 test('templateView delivers a content-only request without blocking on an optional follow-up',async()=>{
- const r=await runHarnessDecision({actorId:'owner',input:'通用建议，别查账户',allowContent:true,decide:async()=>({type:'finish',kind:'content',reply:'模板',partial:true,question:'以后要细化吗？',templateView:{columns:[{key:'item',label:'项目',role:'example'},{key:'value',label:'实际值',role:'input'}],rows:[{example:'示例物品'}]},contract:{goal:'通用模板',deliverables:[{kind:'content',description:'通用建议'}]}})});assert.equal(r.status,'completed');assert.equal(r.artifact.kind,'table');assert.equal(r.artifact.rows[0][1],'');
+ const r=await runHarnessDecision({actorId:'owner',input:'通用建议，别查账户',allowContent:true,decide:async()=>({type:'finish',kind:'content',reply:'模板',partial:true,questionKind:'optional',question:'以后要细化吗？',templateView:{columns:[{key:'item',label:'项目',role:'example'},{key:'value',label:'实际值',role:'input'}],rows:[{example:'示例物品'}]},contract:{goal:'通用模板',deliverables:[{kind:'content',description:'通用建议'}]}})});assert.equal(r.status,'completed');assert.equal(r.artifact.kind,'table');assert.equal(r.artifact.rows[0][1],'');
 });
 test('misplaced top-level notes are preserved and checked with the artifact',async()=>{
  for(const notes of ['假设为通用示例，按实际用量调整。','已为你下单']){
   const r=await runHarnessDecision({actorId:'owner',input:'框架',allowContent:true,decide:async()=>({type:'finish',kind:'content',reply:'摘要',notes,artifact:{kind:'table',title:'模板',columns:['项目'],rows:[['示例']]}})});
   if(notes.startsWith('假设')){assert.equal(r.status,'completed');assert.equal(r.artifact.notes,notes);}else{assert.equal(r.status,'blocked');assert.equal(r.artifact,undefined);}
  }
+});
+test('new templates cannot replace an existing edited table',async()=>{
+ const current={kind:'table',title:'原表',columns:['物品','平台'],rows:[['甲','平台A'],['乙','平台B']],notes:''};
+ const r=await runHarnessDecision({actorId:'owner',input:'只改第一格',allowContent:true,continuation:{artifact:current},decide:async()=>({type:'finish',kind:'content',reply:'新模板',disposition:'edit',templateView:{columns:[{key:'item',label:'项目',role:'example'},{key:'value',label:'平台',role:'input'}],rows:[{example:'新项目'}]},contract:{goal:'单格编辑',deliverables:[{kind:'content',description:'edit'}]}})});
+ assert.equal(r.status,'blocked');assert.equal(r.artifact,undefined);assert.deepEqual(current.rows,[['甲','平台A'],['乙','平台B']]);
+});
+test('a necessary missing input remains blocking for a content deliverable',async()=>{
+ const r=await runHarnessDecision({actorId:'owner',input:'比较两份方案',allowContent:true,decide:async()=>({type:'finish',kind:'content',partial:true,question:'请提供第二份方案',reply:'第一份已整理',artifact:{kind:'document',title:'已有部分',body:'第一份方案的摘要。'},contract:{goal:'比较两份',deliverables:[{kind:'content',description:'两份方案对比'}]}})});
+ assert.equal(r.status,'awaiting_input');assert.equal(r.question,'请提供第二份方案');assert.ok(r.artifact);
 });

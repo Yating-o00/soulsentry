@@ -12,7 +12,9 @@
     "eval:harness": "node --test scripts/harness-eval/*.test.js",
     "eval:memory": "node scripts/memory-eval/run.js",
     "db:seed": "node prisma/seed.js",
-    "eval:assistant": "node --test scripts/assistant-eval/*.test.js src/services/assistantAutomation/*.test.js"
+    "eval:assistant": "node --test scripts/assistant-eval/*.test.js src/services/assistantAutomation/*.test.js",
+    "eval:assistant:live": "node scripts/assistant-eval/live-v2.js",
+    "eval:assistant:chain": "node scripts/assistant-eval/live-chain.js"
   },
   "dependencies": {
     "@prisma/client": "^6.9.0",

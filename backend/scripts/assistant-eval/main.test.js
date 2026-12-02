@@ -492,7 +492,7 @@ test('schedule adapter uses pure generation and confirmation rather than chat si
 
 test('schedule provider failure never invokes the old chat browser fallback',async()=>{
  answers.push({data:{type:'call',tool:'schedule_draft',args:{goal:'项目安排',horizon_days:7,daily_minutes:45}}});
- answers.push({status:503});
+ answers.push({status:503});answers.push({status:503});
  answers.push({data:({observations})=>{assert.equal(observations[0].result.ok,false);return {type:'ask',question:'规划服务暂不可用，需要稍后继续吗？'};}});
  const result=await main('请打开 https://example.invalid 办理，另规划项目安排');
  assert.equal(result.data.workflow.status,'awaiting_input');
@@ -894,4 +894,29 @@ test('a sourced document refreshes in the same persisted artifact with other con
  assert.equal(b.status,'completed');assert.equal(b.artifactId,a.artifactId);assert.equal(b.artifactVersion,a.artifactVersion+1);
  const stored=await db.assistantArtifact.findUnique({where:{id:a.artifactId}});
  assert.ok(stored.data.body.includes('| 抽纸 | 5 | 建议每月检查'));assert.equal(stored.data.sourceTable.rows[0][3],'');assert.equal(stored.data.title,a.artifact.title);
+});
+
+test('preview-only contract creates no confirmable proposal even when model tries to enable',async()=>{
+ answers.push({data:{type:'call',tool:'automation_options',args:{}}});
+ answers.push({data:{type:'propose',tool:'configure_rule',artifact:table,args:{title:'仅预览',enabled:true,config:{mode:'reminder',message:'盘点',schedule:{timezone:'UTC',cadence:'monthly',day:1,time:'10:00'}}},evidenceIds:['obs-1'],contract:{goal:'仅预览',deliverables:[{kind:'content',description:'清单'},{kind:'automation',description:'仅预览，不保存',stage:'preview'}]}}});
+ const response=await main('只预览，不保存、不启用');const w=response.data.workflow;
+ assert.equal(w.status,'completed');assert.equal(w.proposal,undefined);assert.ok(response.data.reply.content.includes('仅预览'));assert.deepEqual(w.artifact.rows,table.rows);
+ assert.equal(await db.assistantRule.count({where:{userId:user.id}}),0);assert.equal(await db.assistantOperation.count({where:{userId:user.id}}),0);
+ const saved=await db.harnessTask.findUnique({where:{id:w.taskId}});assert.equal(saved.data.proposal,undefined);
+ const attempted=await main('确认',{task_id:w.taskId,confirmation:{id:w.taskId,version:1}});assert.equal(attempted.status,409);assert.equal(await db.assistantRule.count({where:{userId:user.id}}),0);
+});
+test('rejected replacement cannot leak into reply or persist as a new source artifact',async()=>{
+ await post('/api/assistant-workflows/inventory/entries',{request_id:randomUUID(),items:[{name:'抽纸',remaining:2,threshold:3}]});
+ answers.push({data:{type:'call',tool:'find_inventory_items',args:{}}});
+ answers.push({data:({observations})=>{const facts=observations[0].result.data.map(({id,name,remaining})=>({id,name,remaining}));return {type:'finish',kind:'grounded',reply:'库存表',facts,evidenceIds:['obs-1'],groundedView:{kind:'document',title:'库存',columns:[{role:'source',key:'name',label:'物品',field:'name'},{role:'source',key:'remaining',label:'记录库存',field:'remaining'}],rows:facts.map(f=>({factId:f.id,suggestions:{}}))}};}});
+ const first=await main('生成来源文档'),w=first.data.workflow;assert.equal(w.status,'completed');
+ const before=await db.assistantArtifact.findUnique({where:{id:w.artifactId}});
+ answers.push({data:{type:'finish',kind:'content',disposition:'edit',reply:'新标题',artifact:{kind:'document',title:'新标题',body:'抽纸999'}}});
+ const rejected=await main('只改标题',{task_id:w.taskId,expected_revision:w.revision});assert.equal(rejected.data.workflow.code,'SOURCE_EDIT_REQUIRED');assert.equal(rejected.data.workflow.artifact,undefined);assert.ok(!rejected.data.reply.content.includes('999'));
+ assert.equal(rejected.data.workflow.artifacts.length,1);assert.deepEqual((await db.assistantArtifact.findUnique({where:{id:w.artifactId}})).data,before.data);
+});
+test('transport retry and JSON correction run through HTTP with physical accounting',async()=>{
+ answers.push({timeout:true},{raw:'malformed JSON'},{data:{type:'finish',kind:'content',reply:'通用建议：按实际用量调整。'}});
+ const response=await main('给出通用建议');const w=response.data.workflow;
+ assert.equal(w.status,'completed');assert.equal(response.data.ai.attempts.length,3);assert.equal(w.usage.physicalAttempts,3);assert.equal(w.usage.transportRetries,1);assert.equal(w.usage.missingUsage,true);assert.equal(w.trace.filter(t=>t.type==='repair').length,1);
 });

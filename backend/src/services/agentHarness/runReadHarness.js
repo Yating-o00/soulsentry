@@ -8,7 +8,7 @@ import { normalizeArtifact, renderArtifact, editArtifact, hasUnverifiedClaims } 
 import { timeLatencyStage } from "../conversationLatency.js";
 
 const MAX_STEPS = 12;
-const RUN_TIMEOUT_MS = 60_000;
+const RUN_TIMEOUT_MS = 90_000;
 const id = z.string().min(1).max(128);
 const decisionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("call"), tool: id, args: z.record(z.unknown()) }),
@@ -86,7 +86,13 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
   let modelCalls = 0;
   let toolCalls = 0;
   const outcome = (status, details) => ({ taskId: currentTaskId, runId, status, ...(contract?{contract}:{}), ...details, modelCalls, toolCalls, trace });
-  const blocked = (code) => outcome("blocked", { code });
+  let processingDecision=false,repairs=0,feedback,safeArtifact;
+  const repairable=new Set(['INVALID_CONTRACT','INVALID_DECISION','MISSING_EVIDENCE','INVALID_CONTENT_CLAIMS','UNVERIFIED_CLAIM','MISSING_ARTIFACT','MISSING_OPERATION','INVALID_ARTIFACT']);
+  const blocked = (code) => {
+    if(processingDecision&&allowContent&&repairable.has(code)&&repairs<1)throw Object.assign(new Error(code),{decisionRepair:true,code});
+    if(allowContent)trace.push({type:'blocked',code,checker:'decision_validation'});
+    return outcome('blocked',{code,...(safeArtifact?{artifact:safeArtifact,disposition:'new',partial:true,retryable:true}:{} )});
+  };
   if (typeof actorId !== "string" || !actorId.trim()) return blocked("UNAUTHENTICATED");
   if (typeof input !== "string" || !input.trim() || (taskId !== undefined && !validTaskId)) return blocked("INVALID_INPUT");
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > MAX_STEPS) return blocked("INVALID_STEP_BUDGET");
@@ -98,6 +104,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
   const tools = visible.map(({ name, description, effect, modelInput,outputFields }) => ({
     name, description, input: modelInput,...(outputFields?{outputFields}:{}), ...(allowProposal ? { effect } : {}),
   }));
+  const runStarted=performance.now();
   const deadline = AbortSignal.timeout(RUN_TIMEOUT_MS);
   const activeSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
   const cancelled = () => blocked(activeSignal.reason?.name === "TimeoutError" ? "RUN_TIMEOUT" : "RUN_ABORTED");
@@ -109,12 +116,18 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
     try {
       raw = await timeLatencyStage("harness_decision", () => withSignal(() => {
         modelCalls += 1;
-        return decide({ input, continuation: structuredClone(continuation), capabilities: structuredClone(tools), observations: structuredClone(observations), signal: activeSignal });
+        return decide({ input, continuation: structuredClone(continuation), capabilities: structuredClone(tools), observations: structuredClone(observations), feedback,remainingMs:Math.max(0,RUN_TIMEOUT_MS-(performance.now()-runStarted)),signal: activeSignal });
       }, activeSignal));
     } catch(error) {
-      return activeSignal.aborted ? cancelled() : blocked(["OUTPUT_LIMIT","INPUT_LIMIT"].includes(error.code)?error.code:"MODEL_FAILURE");
+      if(allowContent&&!activeSignal.aborted&&error.code==='PLAN_JSON'&&repairs<1&&step<maxSteps){
+        repairs++;feedback={code:'PLAN_JSON',instruction:'上次响应不是有效JSON。只输出一个完整JSON决策对象，不含解释或Markdown围栏；复用已有观察。'};
+        trace.push({step,type:'repair',code:'PLAN_JSON',checker:'model_json'});continue;
+      }
+      return activeSignal.aborted ? cancelled() : blocked(feedback?.code??(["OUTPUT_LIMIT","INPUT_LIMIT","MODEL_BUDGET_EXHAUSTED"].includes(error.code)?error.code:"MODEL_FAILURE"));
     }
     if (activeSignal.aborted) return cancelled();
+    processingDecision=true;
+    try {
     if(allowContent && raw?.contract){
       const checked=contractSchema.safeParse(raw.contract);
       if(!checked.success)return blocked("INVALID_CONTRACT");
@@ -124,6 +137,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
     if (!parsed.success) return blocked("INVALID_DECISION");
     const decision = parsed.data;
 
+
     if (decision.type === "ask") {
       if (!timeLatencyStage("validation", () => groundedChoices(decision.choices, observations), "evidence", Boolean)) return blocked("MISSING_EVIDENCE");
       trace.push({ step, type: "ask",reasonCode:decision.reasonCode,field:decision.field,tool:decision.blockingAction });
@@ -132,7 +146,6 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
     if (decision.type === "finish") {
       if (!allowContent && !decision.evidenceIds.length) return blocked("INVALID_DECISION");
       if (allowContent && decision.kind === "content") {
-        if (contract?.deliverables?.some(item=>["account","operation","automation","schedule"].includes(item.kind)) && !(decision.partial && decision.question))return blocked("MISSING_EVIDENCE");
         if (decision.facts?.length || decision.evidenceIds.length) return blocked("INVALID_CONTENT_CLAIMS");
         if(continuation?.artifact?.provenance&&decision.disposition!=='new'&&(continuation.artifact.kind!=='table'||!decision.edits||decision.artifact||decision.appendRows))return blocked('SOURCE_EDIT_REQUIRED');
         let artifact;
@@ -144,6 +157,8 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
         }
         catch { return blocked("INVALID_ARTIFACT"); }
         if(hasUnverifiedClaims(artifact))return blocked("UNVERIFIED_CLAIM");
+        safeArtifact=artifact;
+        if (contract?.deliverables?.some(item=>item.kind==='account'||(["operation","automation","schedule"].includes(item.kind)&&item.stage!=='preview')) && !(decision.partial && decision.question))return blocked("MISSING_EVIDENCE");
         trace.push({step,type:"finish",kind:"content",checker:"artifact_structure_and_unverified_claims"});
         return outcome(decision.partial && decision.question ? "awaiting_input" : "completed",{...(decision.partial&&decision.question?{question:decision.question,partial:true}:{}),kind:"content",artifact,disposition:decision.disposition ?? ((decision.edits||decision.appendRows)?"edit":"new"),reply:renderArtifact(artifact),evidenceIds:[]});
       }
@@ -175,7 +190,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       const factsReply=artifact?'':allowContent?decision.facts.map(fact=>Object.entries(fact).filter(([key])=>!hiddenFields.has(key)).map(([key,value])=>`${sourceSpecs[fact.id]?.fields[key]??key}: ${typeof value==='string'?value:JSON.stringify(value)}`).join("；")).filter(Boolean).join("\n")||'已找到对应记录。':decision.reply;
       const details={kind:"grounded",...(artifact?{artifact,disposition}:{}),reply:artifact?renderArtifact(artifact):factsReply,factsReply,facts:decision.facts,evidenceIds};
       trace.push({step,type:"finish",evidenceIds,checker:"grounded_facts_and_artifact"});
-      const actionPending=contract?.deliverables?.some(item=>["operation","automation","schedule"].includes(item.kind));
+      const actionPending=contract?.deliverables?.some(item=>["operation","automation","schedule"].includes(item.kind)&&item.stage!=='preview');
       if(actionPending&&!(decision.partial&&decision.question))return outcome("blocked",{...details,code:"MISSING_OPERATION"});
       return outcome(decision.partial&&decision.question?"awaiting_input":"completed",{...details,...(decision.partial&&decision.question?{partial:true,question:decision.question}:{})});
     }
@@ -188,7 +203,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
       return blocked("INVALID_DECISION");
     }
     if (attempted.has(key)) return blocked("NO_PROGRESS");
-    attempted.add(key);
+    if(decision.type!=="propose")attempted.add(key);
 
     let result;
     const capability = registry.get(tool);
@@ -201,6 +216,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
           const cited = observations.filter((item) => decision.evidenceIds.includes(item.id) && item.result.ok);
           if (cited.length !== new Set(decision.evidenceIds).size) return blocked("MISSING_EVIDENCE");
           const normalized = capability.input.parse(args);
+          attempted.add(key);
           const preview = await timeLatencyStage("capability", () => withSignal(() => invokeCapability(capability, normalized, {
             ...context, actorId, evidence: structuredClone(cited.flatMap(({ result }) => result.data)),
           }, { signal: activeSignal, phase: "prepare" }), activeSignal), "prepare");
@@ -208,6 +224,12 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
           let artifact;
           if(allowContent && decision.artifact){try{artifact=normalizeArtifact(decision.artifact);}catch{return blocked("INVALID_ARTIFACT");}}
           if(artifact && hasUnverifiedClaims(artifact))return blocked("UNVERIFIED_CLAIM");
+          const actionsRequired=contract?.deliverables?.filter(d=>['operation','automation','schedule'].includes(d.kind))??[];
+          if(allowContent&&actionsRequired.length&&actionsRequired.every(d=>d.stage==='preview')){
+            const operationPreview=preview?.preparedArgs?preview.preview:preview;
+            trace.push({step,type:'preview',tool,checker:'preview_has_no_executable_action'});
+            return outcome('completed',{...(artifact?{artifact,disposition:'new'}:{}),operationPreview,reply:`${artifact?renderArtifact(artifact)+'\n\n':''}仅预览，未保存或执行：\n${operationPreview?.summary??operationPreview?.markdown??JSON.stringify(operationPreview)}`});
+          }
           return outcome("awaiting_confirmation", { ...(artifact?{artifact,disposition:"new"}:{}),action: { capability: tool, args: preview?.preparedArgs ? capability.input.parse(preview.preparedArgs) : normalized }, preview:preview?.preparedArgs ? preview.preview : preview });
         }
         const value = await timeLatencyStage("capability", () => withSignal(() => {
@@ -216,6 +238,7 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
         }, activeSignal), "read");
         result = { ok: true, data: JSON.parse(JSON.stringify(value)) };
       } catch (error) {
+        if(error.decisionRepair)throw error;
         if (activeSignal.aborted) return cancelled();
         result = { ok: false, code: toolFailure(error) };
       }
@@ -224,6 +247,12 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
     const observationId = `obs-${observations.length + 1}`;
     observations.push({ id: observationId, tool, args, result });
     trace.push({ step, type: "call", tool, observationId, ...(result.ok ? {} : { code: result.code }) });
+    }catch(error){
+      if(!error.decisionRepair)throw error;
+      repairs++;feedback={code:error.code,instruction:'修正当前决策。区分通用建议、仅预览与执行；已有观察可复用。只读事实不能证明执行；不要新增用户未要求的操作。'};
+      trace.push({step,type:'repair',code:error.code,checker:'decision_validation'});
+      if(step===maxSteps)return outcome('blocked',{code:error.code,...(safeArtifact?{artifact:safeArtifact,partial:true,retryable:true}:{} )});
+    }finally{processingDecision=false;}
   }
   return blocked("BUDGET_EXHAUSTED");
 }

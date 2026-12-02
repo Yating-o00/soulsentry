@@ -1,3 +1,4 @@
+import {reserveModelAttempt} from './modelBudget.js';
 import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiModelCall, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
 import { invokeKimiText, parseModelJson } from "./kimi.js";
 import { withChinaTimeContext } from "./chinaTime.js";
@@ -35,8 +36,9 @@ async function invokeDeepSeek(options, internalModel) {
     ? [{ role: "system", content: options.systemPrompt }, { role: "user", content: options.prompt }]
     : [{ role: "user", content: options.prompt }]);
 
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const attempt = { provider: "deepseek", endpoint: "deepseek", model, outcome: "pending" };
+  const attemptTimeout=reserveModelAttempt(options.fetchTimeout||30000,options.signal);
   recordAiAttempt(attempt);
   try {
     const response = await fetch(`${baseUrl}/chat/completions`, {
@@ -49,14 +51,14 @@ async function invokeDeepSeek(options, internalModel) {
         temperature: options.temperature,
         max_tokens: options.maxTokens,
       }),
-      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(options.fetchTimeout || 30000)])
-        : AbortSignal.timeout(options.fetchTimeout || 30000),
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(attemptTimeout)])
+        : AbortSignal.timeout(attemptTimeout),
     });
     attempt.status = response.status;
     attempt.upstreamRequestId = upstreamErrorDetails(response).upstreamRequestId;
     if (!response.ok) {
       Object.assign(attempt, upstreamErrorDetails(response, await response.text()));
-      throw new Error(`DeepSeek upstream failed (${attempt.reason}, HTTP ${response.status})`);
+      throw Object.assign(new Error(`DeepSeek upstream failed (${attempt.reason}, HTTP ${response.status})`),{status:response.status,retryAfterMs:Number(response.headers.get('retry-after'))*1000});
     }
     const result = await response.json();
     if(options.requireComplete && result.choices?.[0]?.finish_reason === "length")throw Object.assign(new Error("Output limit reached"),{code:"OUTPUT_LIMIT"});
@@ -76,7 +78,7 @@ async function invokeDeepSeek(options, internalModel) {
     attempt.reason ||= classifyAiError({ error });
     throw error;
   } finally {
-    attempt.elapsedMs = Date.now() - startedAt;
+    attempt.elapsedMs = performance.now() - startedAt;
     if (attempt.outcome === "pending") attempt.outcome = "error";
     recordAiAttempt(attempt);
   }

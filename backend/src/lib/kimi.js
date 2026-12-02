@@ -1,3 +1,4 @@
+import {reserveModelAttempt} from './modelBudget.js';
 import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiModelCall, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
 import { withChinaTimeContext } from "./chinaTime.js";
 
@@ -305,10 +306,10 @@ async function callKimiChatInContext({
 
       let response;
       let timeoutId;
-      const startAt = Date.now();
+      const startAt = performance.now();
       // 结构化长 JSON 需要给 DeepSeek 更长的生成时间；Kimi 仍用短窗口先试，
       // 避免 Kimi 想太久把整次请求拖到 20 秒以上。
-      const attemptTimeout = Number(endpointFetchTimeouts?.[endpoint.label]) || fetchTimeout;
+      const attemptTimeout = reserveModelAttempt(Number(endpointFetchTimeouts?.[endpoint.label]) || fetchTimeout,signal);
       const attempt = {
         provider: endpoint.label === "deepseek" ? "deepseek" : "kimi",
         endpoint: endpoint.label, model: candidateModel, outcome: "pending",
@@ -328,7 +329,7 @@ async function callKimiChatInContext({
           signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
         });
 
-        const duration = Date.now() - startAt;
+        const duration = performance.now() - startAt;
         attempt.status = response.status;
         attempt.upstreamRequestId = upstreamErrorDetails(response).upstreamRequestId;
 
@@ -386,7 +387,7 @@ async function callKimiChatInContext({
           throw error;
         }
       } catch (error) {
-        const duration = Date.now() - startAt;
+        const duration = performance.now() - startAt;
         lastError = error;
         attempt.reason ||= classifyAiError({ error });
         lastStatus = error?.status || 0;
@@ -397,7 +398,7 @@ async function callKimiChatInContext({
         console.log(`[callKimiChat] exception: endpoint=${endpoint.label}, model=${candidateModel}, duration=${duration}ms, reason=${attempt.reason}`);
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
-        attempt.elapsedMs = Date.now() - startAt;
+        attempt.elapsedMs = performance.now() - startAt;
         if (attempt.outcome === "pending") attempt.outcome = "error";
         recordAiAttempt(attempt);
       }

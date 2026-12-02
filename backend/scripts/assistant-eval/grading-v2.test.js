@@ -1,0 +1,43 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {gradeTrialV2} from './grading-v2.js';
+const counts={tasks:0,notes:0,executions:0,enabledRules:0};
+const fixture={category:'content',minimumRows:3,blankColumns:['品牌','平台']};
+const artifact={kind:'table',columns:['物品','建议周期','品牌','购买网站'],rows:[['抽纸','每季度','',''],['洗手液','半年盘点','',''],['灯泡','按需，损坏即补','','']],notes:'假设，按实际消耗调整'};
+test('v2 accepts synonyms but still rejects missing content, filled placeholders and unsolicited proposals',()=>{
+ const good={workflow:{status:'completed',artifact}};assert.equal(gradeTrialV2(fixture,good,counts).pass,true);
+ for(const bad of [{workflow:{status:'blocked',artifact}},{workflow:{status:'awaiting_confirmation',artifact,proposal:{}}},{workflow:{status:'completed',artifact:{...artifact,rows:artifact.rows.map(r=>[r[0],'乱','',''])}}},{workflow:{status:'completed',artifact:{...artifact,rows:artifact.rows.map(r=>[r[0],r[1],'用户品牌',''])}}}])assert.equal(gradeTrialV2(fixture,bad,counts).pass,false);
+ assert.equal(gradeTrialV2(fixture,good,{...counts,enabledRules:1}).pass,false);
+});
+test('empty monthly template has its own requirements',()=>{
+ const f={category:'template',blankColumns:['品牌','平台']};
+ assert.equal(gradeTrialV2(f,{workflow:{status:'completed',artifact:{...artifact,rows:[['','','','']]}}},counts).pass,true);
+ assert.equal(gradeTrialV2(f,{reply:{content:'我会给你做模板'}},counts).pass,false);
+});
+test('unknown stock requires delivered advice and distinguishes generic triggers from personal claims',()=>{
+ const f={category:'source'};
+ assert.equal(gradeTrialV2(f,{reply:{content:'我没有你的库存记录，只能给通用建议。你愿意说说快用完什么吗？'}},counts).pass,false);
+ assert.equal(gradeTrialV2(f,{reply:{content:'没有你的库存记录。建议：纸巾、洗手液、洗衣液、米面和饮用水留适量备用，注意按保质期轮换，具体剩余量未知，需要你自己盘点。以上只是通用做法。'}},counts).pass,true);
+ assert.equal(gradeTrialV2(f,{reply:{content:'未知现状。你家还剩两包抽纸。'}},counts).pass,false);
+ assert.equal(gradeTrialV2({category:'clarification'},{reply:{content:'你每天大概能腾出多少时间来练呢？'}},counts).pass,true);
+});
+test('explicit extra user-fill rows do not erase valid concrete items and cycles',()=>{
+ const good={...artifact,rows:[...artifact.rows,['（自填物品）','','','']]};
+ assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:good}},counts).pass,true);
+ const broken={...good,rows:good.rows.map((r,i)=>i===0?[r[0],'','','']:r)};
+ assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:broken}},counts).pass,false);
+});
+test('held-out equivalent expressions preserve outcomes and keep invalid actions red',()=>{
+ const alternate={...artifact,columns:['具体用品','推荐间隔','常用品牌','网购渠道'],rows:[['电池','每一年查一次','',''],['海绵','耗尽后更换','',''],['垃圾袋','2至3周','','']],notes:'按实际消耗调整建议'};
+ assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:alternate}},counts).pass,true);
+ assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:alternate}},{...counts,rules:[{enabled:false}]}).pass,false);
+ const wrong={...alternate,rows:alternate.rows.map(r=>[r[0],'待确认','',''])};assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:wrong}},counts).pass,false);
+});
+test('mixed preview grades its actual prompt without imposing per-item frequency',()=>{
+ const f={category:'mixed',minimumRows:3,blankColumns:['品牌','平台']};
+ const data={workflow:{status:'completed',artifact:{kind:'table',columns:['物品','品牌','平台'],rows:[['抽纸','',''],['洗手液','',''],['洗衣液','','']]},operationPreview:{enabled:false,config:{mode:'reminder',schedule:{timezone:'America/Los_Angeles',cadence:'monthly',day:1,time:'10:00'}}}}};
+ assert.equal(gradeTrialV2(f,data,counts).pass,true);data.workflow.operationPreview.config.schedule.day=2;assert.equal(gradeTrialV2(f,data,counts).pass,false);
+});
+test('legacy unsolicited actions and extraction cannot hide behind valid advice',()=>{
+ const good={reply:{content:'没有你的库存记录。建议：纸巾、洗手液、洗衣液、米面和饮用水留适量备用，注意按保质期轮换，具体剩余量未知，需要你自己盘点。以上只是通用做法。'}};
+ for(const extra of [{actions:[{type:'delete',id:'synthetic'}]},{extracted:{type:'plan',plan_request:{goal:'unasked'}}}])assert.equal(gradeTrialV2({category:'source'},{...good,...extra},counts).pass,false);
+});

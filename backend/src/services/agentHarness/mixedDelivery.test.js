@@ -65,3 +65,35 @@ test('refresh chooses persisted source identity independently of read order',asy
  const newWallet=await refresh(['wallet'],true,true);assert.equal(newWallet.status,'completed');assert.equal(newWallet.artifact.provenance.sources.shared.capability,'wallet');assert.equal(newWallet.artifact.title,'额度');
  assert.equal((await refresh(['wallet','inventory'],true,true)).code,'AMBIGUOUS_SOURCE');
 });
+test('a preview-only contract may deliver content without completed-operation receipts',async()=>{
+ const result=await runHarnessDecision({actorId:'owner',input:'只解释规则方案',allowContent:true,decide:async()=>({type:'finish',kind:'content',reply:'预览',artifact:{kind:'document',title:'方案',body:'这是规则草案，需要确认后才保存。'},contract:{goal:'解释和预览',deliverables:[{kind:'automation',stage:'preview',description:'规则方案'}]}})});
+ assert.equal(result.status,'completed');assert.ok(result.artifact);
+});
+test('validation feedback permits one corrective decision without repeating tools',async()=>{
+ let calls=0;const result=await runHarnessDecision({actorId:'owner',input:'给出框架',allowContent:true,decide:async({feedback})=>{
+ calls++;if(!feedback)return {type:'finish',kind:'content',reply:'草稿',artifact:{kind:'document',title:'框架',body:'尚未启用。'},contract:{goal:'框架',deliverables:[{kind:'automation',description:'未执行的方案'}]}};
+ assert.equal(feedback.code,'MISSING_EVIDENCE');return {type:'finish',kind:'content',reply:'草案',artifact:{kind:'document',title:'框架',body:'通用建议，尚未启用。'},contract:{goal:'框架',deliverables:[{kind:'content',description:'方案'}]}};
+ }});assert.equal(calls,2);assert.equal(result.status,'completed');
+});
+test('malformed JSON has one corrective chance, repeated malformed output stops',async()=>{
+ for(const recover of [true,false]){
+  let calls=0;const result=await runHarnessDecision({actorId:'owner',input:'说明方法',allowContent:true,decide:async({feedback})=>{
+   calls++;if(calls===1||!recover)throw Object.assign(new Error('invalid json'),{code:'PLAN_JSON'});
+   assert.equal(feedback.code,'PLAN_JSON');return {type:'finish',kind:'content',reply:'通用建议',artifact:{kind:'document',title:'方法',body:'建议按实际情况调整。'}};
+  }});assert.equal(calls,2);assert.equal(result.status,recover?'completed':'blocked');
+ }
+});
+test('a proposal missing evidence can read evidence and retry identical business args',async()=>{
+ let reads=0,prepares=0;const capability=defineCapability({name:'save_test',description:'write',effect:'write',requiresEvidence:true,input:z.object({}),modelInput:{type:'object'},prepare:async()=>{prepares++;return {summary:'save'};},execute:async()=>{throw new Error('must never write');},verify:async()=>true});
+ const source=defineCapability({name:'options_test',description:'read',effect:'read',input:z.object({}),modelInput:{type:'object'},execute:async()=>{reads++;return [{id:'options'}];}});
+ let step=0;const result=await runHarnessDecision({actorId:'owner',input:'保存停用',allowProposal:true,allowContent:true,capabilities:[capability,source],decide:async()=>[
+  {type:'propose',tool:'save_test',args:{},evidenceIds:[]},
+  {type:'call',tool:'options_test',args:{}},
+  {type:'propose',tool:'save_test',args:{},evidenceIds:['obs-1']},
+ ][step++]});assert.equal(result.status,'awaiting_confirmation');assert.equal(reads,1);assert.equal(prepares,1);
+});
+test('failed source checks cannot checkpoint unverified replacement content as a partial artifact',async()=>{
+ const current=createGroundedView(view('document'),facts,sources);
+ const result=await runHarnessDecision({actorId:'owner',input:'修改标题',allowContent:true,continuation:{artifact:current},decide:async()=>({type:'finish',kind:'content',disposition:'edit',reply:'库存',artifact:{kind:'document',title:'库存',body:'抽纸999'}})});
+ assert.equal(result.status,'blocked');assert.equal(result.artifact,undefined);assert.ok(!JSON.stringify(result).includes('999'));
+});

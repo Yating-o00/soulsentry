@@ -18,13 +18,11 @@ const EXAMPLES = [
 ];
 
 const MATERIAL_ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
-const MATERIAL_LIMIT = 5;
 const MATERIAL_MAX_SIZE = 20 * 1024 * 1024;
 
 function DesignMaterials({ materials, existingCount = 0, uploading, onAdd, onRemove, className = "" }) {
   const inputRef = useRef(null);
   const total = existingCount + materials.length;
-  const full = total >= MATERIAL_LIMIT;
   return (
     <div className={`rounded-2xl border border-stone-200 bg-white p-3 ${className}`}>
       <div className="flex items-center justify-between gap-2">
@@ -32,7 +30,7 @@ function DesignMaterials({ materials, existingCount = 0, uploading, onAdd, onRem
           <FileText className="h-3.5 w-3.5 text-stone-400" />
           给它几份参考资料（可选）
         </div>
-        <span className="text-[10px] tabular-nums text-stone-400">{total}/{MATERIAL_LIMIT}</span>
+        <span className="text-[10px] tabular-nums text-stone-400">{total} 份</span>
       </div>
       <p className="mt-1 text-[10px] leading-relaxed text-stone-400">
         比如菜谱、营养笔记、你的做菜心得。心栈会先读一遍，把里面的方法和标准融进它的专业能力。
@@ -74,11 +72,11 @@ function DesignMaterials({ materials, existingCount = 0, uploading, onAdd, onRem
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        disabled={uploading || full}
+        disabled={uploading}
         className="mt-2 flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-full border border-dashed border-stone-300 text-[11px] text-stone-500 hover:border-[#384877] hover:text-[#384877] disabled:opacity-50"
       >
         {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-        {uploading ? "正在读资料…" : full ? `最多 ${MATERIAL_LIMIT} 份资料` : "添加资料"}
+        {uploading ? "正在读资料…" : "添加资料"}
       </button>
     </div>
   );
@@ -166,12 +164,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
   }, [open, editingBuddy]);
 
   const addMaterials = async (fileList) => {
-    const room = MATERIAL_LIMIT - existingMaterials.length - materials.length;
-    if (room <= 0) {
-      toast.info(`最多 ${MATERIAL_LIMIT} 份参考资料`);
-      return;
-    }
-    const files = Array.from(fileList || []).slice(0, room);
+    const files = Array.from(fileList || []);
     if (files.length === 0) return;
     setMaterialUploading(true);
     const added = [];
@@ -197,7 +190,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
         toast.error(error?.message || `「${file.name}」没能读出来`);
       }
     }
-    if (added.length > 0) setMaterials((current) => [...current, ...added].slice(0, MATERIAL_LIMIT));
+    if (added.length > 0) setMaterials((current) => [...current, ...added]);
     setMaterialUploading(false);
   };
 

@@ -248,7 +248,6 @@ const materialSchema = z.object({
   type: z.string().max(100).optional().nullable(),
 });
 
-const DESIGN_MATERIAL_LIMIT = 5;
 
 function readMaterialText(att) {
   return readAttachmentText(att, { maxChars: MATERIAL_MAX_CHARS, preserveLines: true });
@@ -325,10 +324,12 @@ buddiesRouter.post("/custom/materials/inspect", async (req, res) => {
   });
 });
 
-// 设计/保存时读取用户随请求带来的资料，统一成注入提示词的上下文
+// 设计/保存时读取用户随请求带来的资料，统一成注入提示词的上下文。
+// 资料上传不设份数上限；这里只按提示词字符预算截取，避免一次塞入过多全文。
 async function collectMaterialContext(items = []) {
-  const list = Array.isArray(items) ? items.slice(0, DESIGN_MATERIAL_LIMIT) : [];
+  const list = Array.isArray(items) ? items : [];
   const parts = [];
+  let total = 0;
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     let text = readableMaterialText(item.text);
@@ -340,24 +341,30 @@ async function collectMaterialContext(items = []) {
       }).catch(() => ""));
     }
     if (!text) continue;
-    parts.push(`【${String(item.name || "资料").slice(0, 200)}】\n${text}`);
+    const block = `【${String(item.name || "资料").slice(0, 200)}】\n${text}`;
+    if (total + block.length > 6000) {
+      const room = 6000 - total - 16;
+      if (room > 80) parts.push(block.slice(0, room));
+      break;
+    }
+    parts.push(block);
+    total += block.length;
   }
-  return parts.join("\n\n").slice(0, 6000);
+  return parts.join("\n\n");
 }
 
 async function persistCustomMaterials(userId, buddyId, items = []) {
-  const list = Array.isArray(items) ? items.slice(0, DESIGN_MATERIAL_LIMIT) : [];
+  const list = Array.isArray(items) ? items : [];
   if (list.length === 0) return { added: 0, skipped: 0 };
   const existingRows = await prisma.buddyMaterial.findMany({
     where: { userId, buddyId, ...excludePaperDrafts() },
     select: { fileUrl: true },
   });
   const seenUrls = new Set(existingRows.map((row) => row.fileUrl).filter(Boolean));
-  let count = existingRows.length;
   let added = 0;
   let skipped = 0;
   for (const item of list) {
-    if (!item || typeof item !== "object" || count >= DESIGN_MATERIAL_LIMIT) {
+    if (!item || typeof item !== "object") {
       skipped += 1;
       continue;
     }
@@ -386,7 +393,6 @@ async function persistCustomMaterials(userId, buddyId, items = []) {
       },
     });
     if (fileUrl) seenUrls.add(fileUrl);
-    count += 1;
     added += 1;
   }
   return { added, skipped };
@@ -751,7 +757,6 @@ buddiesRouter.get("/:id/materials", async (req, res) => {
       chars: String(row.text || "").length,
       created_at: row.createdAt,
     })),
-    limit: 5,
   });
 });
 
@@ -761,12 +766,6 @@ buddiesRouter.post("/:id/materials", async (req, res) => {
   const parsed = materialSchema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
-  }
-  const count = await prisma.buddyMaterial.count({
-    where: { userId: req.user.id, buddyId: ctx.buddyId, ...excludePaperDrafts() },
-  });
-  if (count >= 5) {
-    return res.status(400).json({ error: "LIMIT_REACHED", message: "最多上传 5 份专属资料，先删掉旧的再加" });
   }
   const text = await readMaterialText({
     url: parsed.data.file_url,
@@ -2057,7 +2056,7 @@ buddiesRouter.get("/:id/features/:featureId/materials", async (req, res) => {
     orderBy: { createdAt: "desc" },
     select: { id: true, name: true, fileUrl: true, fileType: true, text: true, createdAt: true },
   });
-  return res.json({ materials: rows.map(publicMaterial), limit: 5 });
+  return res.json({ materials: rows.map(publicMaterial) });
 });
 
 buddiesRouter.post("/:id/features/:featureId/materials", async (req, res) => {
@@ -2068,12 +2067,6 @@ buddiesRouter.post("/:id/features/:featureId/materials", async (req, res) => {
     return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
   }
   const scope = featureMaterialScope(ctx.buddyId, ctx.feature.id);
-  const count = await prisma.buddyMaterial.count({
-    where: { userId: req.user.id, buddyId: scope, ...excludePaperDrafts() },
-  });
-  if (count >= 5) {
-    return res.status(400).json({ error: "LIMIT_REACHED", message: "这个功能最多保留 5 份参考资料，先删掉旧的再加" });
-  }
   const text = await readMaterialText({
     url: parsed.data.file_url,
     name: parsed.data.name,
@@ -2141,12 +2134,6 @@ buddiesRouter.post("/:id/features/:featureId/materials/text", async (req, res) =
     });
   }
   const scope = featureMaterialScope(ctx.buddyId, ctx.feature.id);
-  const count = await prisma.buddyMaterial.count({
-    where: { userId: req.user.id, buddyId: scope, ...excludePaperDrafts() },
-  });
-  if (count >= 5) {
-    return res.status(400).json({ error: "LIMIT_REACHED", message: "这个功能最多保留 5 份参考资料，先删掉旧的再加" });
-  }
   const material = await prisma.buddyMaterial.create({
     data: {
       userId: req.user.id,

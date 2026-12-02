@@ -4,7 +4,6 @@ import { FileText, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 
-const MAX_MATERIALS = 5;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 
@@ -26,20 +25,15 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
     enabled: !!buddy?.id,
   });
   const materials = data?.materials || [];
-  const full = materials.length >= MAX_MATERIALS;
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["buddy", buddy.id, "materials"] });
 
   const upload = async (files) => {
     const list = Array.from(files || []);
     if (list.length === 0) return;
-    if (full) {
-      toast.info(`最多 ${MAX_MATERIALS} 份资料，先删掉一份再加`);
-      return;
-    }
     setUploading(true);
     let added = 0;
-    for (const file of list.slice(0, MAX_MATERIALS - materials.length)) {
+    for (const file of list) {
       if (file.size > MAX_FILE_SIZE) {
         toast.error(`「${file.name}」超过 20MB，换个小一点的文件`);
         continue;
@@ -96,7 +90,7 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold text-stone-900">给{buddy.name}的资料</h2>
             <p className="mt-1 text-[12px] leading-relaxed text-stone-500">
-              上传你熟悉的领域资料，{buddy.name}会先读这些再回答。最多 {MAX_MATERIALS} 份，支持 PDF、Word/WPS、PPT、表格、文本和图片；扫描件会自动尝试 OCR。
+              上传你熟悉的领域资料，{buddy.name}会先读这些再回答。支持 PDF、Word/WPS、PPT、表格、文本和图片，可一次多选；扫描件会自动尝试 OCR。
             </p>
           </div>
         </div>
@@ -156,12 +150,12 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
         <button
           type="button"
           onClick={() => fileRef.current?.click()}
-          disabled={uploading || full}
+          disabled={uploading}
           className="mt-4 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border text-[13px] font-medium disabled:opacity-50"
           style={{ borderColor: accent, color: accent }}
         >
           {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-          {uploading ? "正在读这份资料…" : full ? `已满 ${MAX_MATERIALS} 份` : "上传一份资料"}
+          {uploading ? "正在读资料…" : "上传资料"}
         </button>
         <p className="mt-2 text-center text-[10px] leading-relaxed text-stone-400">
           资料只供你这颗搭子使用；在你发起的协同里，Agent 会按它给出建议，但不会把原文展示给伙伴。

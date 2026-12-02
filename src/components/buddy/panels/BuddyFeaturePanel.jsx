@@ -14,7 +14,6 @@ import { isTraceableSourceUrl } from "@/lib/buddyLayouts";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
 import { calibrateVoiceTranscript } from "@/lib/voiceCalibration";
 
-const MAX_MATERIALS = 5;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 
@@ -197,7 +196,6 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
     enabled: !!buddy?.id && !!module?.id,
   });
   const materials = data?.materials || [];
-  const full = materials.length >= MAX_MATERIALS;
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 99999, behavior: "smooth" });
@@ -439,13 +437,9 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
   const upload = async (fileList) => {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
-    if (full) {
-      toast.info(`这个功能最多保留 ${MAX_MATERIALS} 份参考资料，先删掉一份再加`);
-      return;
-    }
     setUploading(true);
     let added = 0;
-    for (const file of files.slice(0, MAX_MATERIALS - materials.length)) {
+    for (const file of files) {
       if (file.size > MAX_FILE_SIZE) {
         toast.error(`「${file.name}」超过 20MB，换个小一点的文件`);
         continue;
@@ -540,12 +534,12 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[10px] font-medium text-stone-600">
               <FileText className="h-3 w-3" /> 参考资料
-              <span className="font-normal text-stone-400">{materials.length}/{MAX_MATERIALS}</span>
+              <span className="font-normal text-stone-400">{materials.length} 份</span>
             </div>
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              disabled={uploading || full}
+              disabled={uploading}
               className="inline-flex min-h-[26px] items-center gap-1 rounded-full border border-stone-200 bg-white px-2 text-[9px] text-stone-500 disabled:opacity-40"
             >
               {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}

@@ -3,13 +3,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
-import { Sparkles, Plus, Pencil, Trash2, Loader2, Share2 } from "lucide-react";
+import { Sparkles, Plus, Pencil, Trash2, Loader2, Share2, QrCode, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import Orb from "@/components/buddy/Orb";
 import { BUDDY_TINTS, personaName } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
 import CustomBuddyDesigner from "@/components/buddy/CustomBuddyDesigner";
 import BuddyShareDialog from "@/components/buddy/BuddyShareDialog";
+import BuddyQrScannerDialog from "@/components/buddy/BuddyQrScannerDialog";
 
 // 搭子Store —— 货架上卖的不是一次性 Agent，而是一段长期关系（六要素知情认领）
 export default function BuddyStore() {
@@ -20,6 +21,7 @@ export default function BuddyStore() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [shareBuddy, setShareBuddy] = useState(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const closeDesigner = () => {
     setDesignerOpen(false);
     setEditingBuddy(null);
@@ -79,6 +81,24 @@ export default function BuddyStore() {
       <p className="text-[13px] leading-relaxed text-stone-500 md:mt-1.5 md:text-sm">
         每颗搭子都有自己的专业、记忆和陪伴时长，认领后常驻首页。
       </p>
+
+      {/* 扫码添加：朋友分享的自定义搭子会生成邀请二维码，扫码后走既有邀请接受流程 */}
+      <button
+        type="button"
+        onClick={() => setScannerOpen(true)}
+        className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-dashed border-[#c9d5ef] bg-[#f6f8fd] px-4 py-3.5 text-left transition-colors hover:border-[#384877] hover:bg-[#eef2ff]/60"
+      >
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#384877] shadow-sm">
+          <QrCode className="h-5 w-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[14px] font-semibold text-stone-900">扫码添加朋友的搭子</span>
+          <span className="mt-0.5 block text-[11px] leading-relaxed text-stone-500">
+            扫描朋友分享的搭子二维码，接受后直接放进你的 Store。
+          </span>
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0 text-stone-300" />
+      </button>
 
       <div className="mt-5 space-y-4 lg:mt-6 lg:grid lg:grid-cols-2 lg:gap-5 lg:space-y-0 lg:items-start">
         {buddies.map((buddy) => {
@@ -269,6 +289,15 @@ export default function BuddyStore() {
         buddy={shareBuddy}
         open={Boolean(shareBuddy)}
         onClose={() => setShareBuddy(null)}
+      />
+
+      <BuddyQrScannerDialog
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onCode={(code) => {
+          setScannerOpen(false);
+          navigate(`/invite/${encodeURIComponent(code)}`);
+        }}
       />
 
       {deleteTarget && (

@@ -149,6 +149,9 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
                 <QRCodeImage value={fullUrl} size={160} className="w-36 h-36" alt="邀请二维码" />
               </div>
             </div>
+            <p className="text-center text-[10px] leading-relaxed text-stone-400">
+              对方在「搭子 Store → 扫码添加朋友的搭子」里扫描这张码即可
+            </p>
 
             <Button
               variant="outline"

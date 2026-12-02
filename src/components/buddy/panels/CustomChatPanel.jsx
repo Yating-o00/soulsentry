@@ -8,12 +8,16 @@ import {
   Loader2,
   MessageCircle,
   Mic,
+  Music2,
   NotebookPen,
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { useBuddyState, todayKey } from "./shared";
+import { buildMusicSlides, isMusicTeachingBuddy } from "@/lib/musicBuddy";
+import { detectPianoAnimationRequest } from "@/lib/pianoSongs";
+import MusicLessonStage from "./MusicLessonStage";
 import BuddyChatPanel from "./BuddyChatPanel";
 
 const HOME_KIND_LABEL = {
@@ -521,8 +525,18 @@ export default function CustomChatPanel({ buddy, profile, tint, projectTask = nu
     [isCheckin, projectTask]
   );
 
+  // 音乐教学搭子：把首页的场景 / 清单 / 计划转成动画课节；其他搭子保持原有卡片。
+  const musicBuddy = useMemo(() => isMusicTeachingBuddy(buddy), [buddy]);
+  const musicHome = useMemo(() => normalizeCustomHome(buddy?.home, buddy, profile), [buddy, profile]);
+  const musicSlides = useMemo(() => (musicBuddy ? buildMusicSlides(musicHome) : []), [musicBuddy, musicHome]);
+  const today = todayKey();
+  const checkedItems = useMemo(() => {
+    const day = state.home_checks?.[today];
+    return day && typeof day === "object" ? Object.keys(day).filter((key) => day[key]) : [];
+  }, [state.home_checks, today]);
+  const musicView = state.music_view === "text" ? "text" : "animation";
+
   const toggleCheck = (item, checked) => {
-    const today = todayKey();
     const current = state.home_checks?.[today] && typeof state.home_checks[today] === "object"
       ? { ...state.home_checks[today] }
       : {};
@@ -536,19 +550,48 @@ export default function CustomChatPanel({ buddy, profile, tint, projectTask = nu
       profile={profile}
       tint={tint}
       projectTask={effectiveProjectTask}
+      onBeforeSend={({ text }) => detectPianoAnimationRequest(text)}
       artifacts={({ send, prefill, attach }) => (
         <div className="space-y-3">
           {isCheckin && <CustomCheckinCard task={effectiveProjectTask} tint={tint} paper={isPaperBuddy} />}
-          <CustomHomeArtifact
-            buddy={buddy}
-            profile={profile}
-            state={state}
-            tint={tint}
-            onSend={send}
-            onPrefill={prefill}
-            onAttach={attach}
-            onToggleCheck={toggleCheck}
-          />
+          {musicBuddy && musicView === "animation" ? (
+            <MusicLessonStage
+              buddy={buddy}
+              home={musicHome}
+              slides={musicSlides}
+              tint={tint}
+              checkedItems={checkedItems}
+              onToggleCheck={toggleCheck}
+              onSend={send}
+              onPrefill={prefill}
+              onAttach={attach}
+              onShowText={() => patch({ music_view: "text" })}
+            />
+          ) : (
+            <div className="space-y-2">
+              {musicBuddy && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => patch({ music_view: "animation" })}
+                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[9px] text-stone-500 transition-colors hover:border-stone-300 hover:text-stone-700"
+                  >
+                    <Music2 className="h-3 w-3" /> 切换动画课堂
+                  </button>
+                </div>
+              )}
+              <CustomHomeArtifact
+                buddy={buddy}
+                profile={profile}
+                state={state}
+                tint={tint}
+                onSend={send}
+                onPrefill={prefill}
+                onAttach={attach}
+                onToggleCheck={toggleCheck}
+              />
+            </div>
+          )}
         </div>
       )}
     />

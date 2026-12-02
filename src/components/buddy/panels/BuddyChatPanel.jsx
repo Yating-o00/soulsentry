@@ -9,6 +9,7 @@ import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import LedgerPreviewCard from "@/components/buddy/LedgerPreviewCard";
+import PianoPerformance from "./PianoPerformance";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
 import {
@@ -68,7 +69,7 @@ function voiceLanguageForBuddy(buddy) {
  * 自由提问由搭子的人格 + 领域专业知识 + 领域档案 + 实时上下文回答。
  * 对话历史持久化在搭子板块状态里（本搭子可见，跨搭子隔离）。
  */
-export default function BuddyChatPanel({ buddy, profile, tint, projectTask, artifacts = null, onAfterSend = null }) {
+export default function BuddyChatPanel({ buddy, profile, tint, projectTask, artifacts = null, onAfterSend = null, onBeforeSend = null }) {
   const { call } = useBuddyAgent(buddy.id);
   const { state, patch, patchAsync } = useBuddyState(buddy.id);
   const queryClient = useQueryClient();
@@ -249,6 +250,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   }, [input]);
 
   const chat = useMemo(() => (Array.isArray(state.chat) ? state.chat : []), [state.chat]);
+  // 钢琴弹奏动画较高：出现时给对话区更多高度，保证琴键和动画能完整看到。
+  const hasPianoMedia = useMemo(() => chat.some((message) => message?.media?.type === "piano"), [chat]);
   // 别的搭子交来、还没点「知道了」的接力卡
   const inboxItems = useMemo(
     () =>
@@ -411,6 +414,28 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     };
     const base = [...chat, userMsg].slice(-40);
     await patchAsync({ chat: base }).catch(() => {});
+    // 本地能力优先：例如音乐搭子的「给我《欢乐颂》的弹奏动画」直接返回可播放动画，
+    // 不再绕一圈让模型解释自己不会弹琴。
+    if (onBeforeSend) {
+      try {
+        const intercepted = await onBeforeSend({ text, attachments: sentAttachments, chat: base });
+        if (intercepted?.handled) {
+          const replyText = String(intercepted.reply || "").trim();
+          const replyMsg = {
+            role: "buddy",
+            content: replyText || "好，已经准备好了。",
+            at: new Date().toISOString(),
+            ...(intercepted.media ? { media: intercepted.media } : {}),
+          };
+          await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
+          if (usedVoice && replyText) speak(replyText, speakLanguage, { silent: true });
+          setSending(false);
+          return;
+        }
+      } catch (_error) {
+        // 本地识别失败时继续走正常对话，不阻挡用户提问
+      }
+    }
     try {
       const history = base.slice(-10).map((m) => ({ role: m.role === "user" ? "user" : "buddy", content: m.content }));
       const data = await call({
@@ -806,9 +831,11 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         <div
           ref={scrollRef}
           className={`mt-3 space-y-3 overflow-y-auto pr-1 ${
-            artifacts
-              ? "max-h-[min(240px,calc(100dvh_-_520px))] min-h-[120px] md:max-h-[260px]"
-              : "max-h-[min(380px,calc(100dvh_-_420px))] min-h-[180px] md:max-h-[340px]"
+            hasPianoMedia
+              ? "max-h-[min(560px,70dvh)] min-h-[260px] md:max-h-[560px]"
+              : artifacts
+                ? "max-h-[min(240px,calc(100dvh_-_520px))] min-h-[120px] md:max-h-[260px]"
+                : "max-h-[min(380px,calc(100dvh_-_420px))] min-h-[180px] md:max-h-[340px]"
           }`}
         >
           {chat.map((m, i) =>
@@ -855,6 +882,11 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             ) : (
               <div key={i}>
                 <BuddyMsg tint={tint}>{m.content}</BuddyMsg>
+                {m.media?.type === "piano" && (
+                  <div className="ml-10 mt-2">
+                    <PianoPerformance media={m.media} tint={tint} />
+                  </div>
+                )}
                 {(handoffTargets.length > 0 || !voiceLanguage.startsWith("zh")) && (
                   <div className="ml-10 mt-1 flex flex-wrap items-center gap-3">
                     {!voiceLanguage.startsWith("zh") && (

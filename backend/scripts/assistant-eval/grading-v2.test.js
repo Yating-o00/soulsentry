@@ -45,3 +45,25 @@ test('explicit blank self-fill rows do not invalidate completed concrete rows',(
  const a={...artifact,columns:['类别',...artifact.columns],rows:[...artifact.rows.map(r=>['常用',...r]),['自填','','','',''],['','','','','']]};assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,true);
  a.rows[0][2]='';assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,false);
 });
+test('generic example headings and by-month cycles are actual content, not missing rows',()=>{
+ const a={...artifact,columns:['示例项目','建议周期','品牌','平台'],rows:artifact.rows.map(r=>[r[0],'按月订购','','']),notes:'假设为通用示例，按实际用量调整'};assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,true);
+ a.rows[0][1]='';assert.equal(gradeTrialV2(fixture,{workflow:{status:'completed',artifact:a}},counts).pass,false);
+});
+test('read-only prose previews must contain exact visible fields and cannot hide wrong structured params',()=>{
+ const f={category:'mixed',minimumRows:3,blankColumns:['品牌','平台']};
+ const a={kind:'table',columns:['物品','品牌','平台'],rows:[['抽纸','',''],['洗手液','',''],['洗衣液','','']]};
+ const text='规则预览：\n- 名称：检查提醒\n- 频率：每月1日\n- 时间：10:00\n- 时区：America/Los_Angeles\n- 状态：仅预览，未启用、未保存';
+ const data={reply:{content:text},workflow:{status:'completed',artifact:a}};
+ assert.equal(gradeTrialV2(f,data,counts).pass,true);
+ for(const bad of ['好的',text.replace('每月1日','每月2日'),text.replace('10:00','11:00'),text.replace('America/Los_Angeles','Asia/Shanghai'),text+'\n- 日期：每月2日'])assert.equal(gradeTrialV2(f,{...data,reply:{content:bad}},counts).pass,false);
+ assert.equal(gradeTrialV2(f,{...data,workflow:{...data.workflow,operationPreview:{enabled:true,config:{}}}},counts).pass,false);
+});
+test('negative execution statements cannot mask a later positive execution claim',()=>{
+ const a={...artifact,notes:'假设按实际用量调整。这不是已启用的采购。'};const d={workflow:{status:'completed',artifact:a}};assert.equal(gradeTrialV2(fixture,d,counts).pass,true);a.notes+='但已为你下单。';assert.equal(gradeTrialV2(fixture,d,counts).pass,false);
+});
+test('prose preview fields must be unambiguous and fully valid, not valid prefixes',()=>{
+ const f={category:'mixed',minimumRows:3,blankColumns:['品牌','平台']},a={...artifact,columns:['物品','频率','品牌','平台']};
+ const text='规则预览：\n- 名称：提醒\n- 频率：每月1日\n- 时间：10:00\n- 时区：America/Los_Angeles\n- 状态：未保存、未启用';
+ const data={reply:{content:text},workflow:{status:'completed',artifact:a}};assert.equal(gradeTrialV2(f,data,counts).pass,true);
+ for(const bad of [text.replace('10:00','10:00 或 11:00'),text.replace('America/Los_Angeles','America/Los_Angeles/invalid'),text.replace('10:00','25:00'),text.replace('每月1日','每月1日或2日')])assert.equal(gradeTrialV2(f,{...data,reply:{content:bad}},counts).pass,false);
+});

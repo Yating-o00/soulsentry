@@ -9,5 +9,5 @@ export function createPartialTemplate(raw){
  if(new Set(keys).size!==keys.length||view.columns.filter(c=>c.role==='example').length!==1||!view.columns.some(c=>c.role==='input'))throw new Error('Invalid template roles');
  const suggested=new Set(view.columns.filter(c=>c.role==='suggestion').map(c=>c.key));
  if(view.rows.some(r=>Object.keys(r.suggestions).some(k=>!suggested.has(k))))throw new Error('Unknown suggestion column');
- return normalizeArtifact({kind:'table',title:'通用模板（未读取账户记录）',columns:view.columns.map(c=>c.role==='example'?'示例项目':`${c.role==='input'?'待填':'建议'}：${c.label}`),rows:view.rows.map(r=>view.columns.map(c=>c.role==='example'?r.example:c.role==='input'?'':r.suggestions[c.key]??'')),notes:'项目和建议仅为通用示例，不代表实际账户记录；实际值与个人偏好留空，需补充来源后才能核实。'});
+ return normalizeArtifact({kind:'table',title:'通用模板（未读取账户记录）',columns:view.columns.map(c=>c.role==='example'?'示例项目':`${c.role==='input'?'待填':'建议'}：${c.label}`),rows:view.rows.map(r=>view.columns.map(c=>c.role==='example'?r.example:c.role==='input'?'':r.suggestions[c.key]??'')),notes:'假设为常见使用场景，项目和建议仅为通用示例，请按实际用量调整，不代表实际账户记录；实际值与个人偏好留空，需补充来源后才能核实。'});
 }

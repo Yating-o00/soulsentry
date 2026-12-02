@@ -7,8 +7,13 @@ export const artifactSchema = z.discriminatedUnion('kind', [
   z.object({ kind:z.literal('table'), title:z.string().min(1).max(200), columns:z.array(z.string().min(1).max(200)).min(1).max(30), rows:z.array(z.array(z.string().max(10000))).min(1).max(500), notes:z.string().max(10000).default('') }).strict(),
 ]);
 export function normalizeArtifact(raw) {
-  const artifact = artifactSchema.parse({kind:raw?.kind ?? (raw?.rows ? 'table' : 'document'),...raw});
-  if (artifact.kind === 'table' && artifact.rows.some(row=>row.length!==artifact.columns.length)) throw Object.assign(new Error('Invalid table width'),{code:'INVALID_ARTIFACT'});
+  const value=raw&&typeof raw==='object'?{...raw}:raw;
+  if(value&&['new','edit'].includes(value.disposition))delete value.disposition;
+  const artifact = artifactSchema.parse({kind:value?.kind ?? (value?.rows ? 'table' : 'document'),...value});
+  if(artifact.kind==='table'){
+    if(artifact.rows.some(row=>row.length>artifact.columns.length))throw Object.assign(new Error('Invalid table width'),{code:'INVALID_ARTIFACT'});
+    artifact.rows=artifact.rows.map(row=>[...row,...Array(artifact.columns.length-row.length).fill('')]);
+  }
   return artifact;
 }
 const cell = value => value.replace(/\|/g,'\\|').replace(/\r?\n/g,'<br>');
@@ -38,7 +43,7 @@ export function editArtifact(current,rawEdits,appendRows=[],{verifiedSource=fals
 // is supplemental: open prose still needs semantic evals; actual action state
 // is rendered solely from server receipts.
 export function hasUnverifiedClaims(artifact) {
-  const clauses=renderArtifact(artifact).replace(/[“「][^”」]*[”」]/g,'').split(/[。！!\n，,；;]|(?:但是|但|不过|然而)/);
+  const clauses=renderArtifact(artifact).replace(/[“「][^”」]*[”」]/g,'').replace(/(?:不是|并非|不等于|不代表)\s*(?:已经?|成功)(?:为你|替你|帮你)?(?:启用|购买|下单|保存|创建|安排|发送|提交|开通)/g,'').split(/[。！!\n，,；;]|(?:但是|但|不过|然而)/);
   const text=clauses.filter(clause=>!/(?:尚未|没有|未能|无法|未成功|未提交|失败)/.test(clause)).join('。');
   return /(?:已经?|成功)(?:为你|替你|帮你)?(?:启用|购买|下单|保存|创建|安排|发送|提交|开通)|(?:你(?:家|的)?(?:上次|目前|当前)|您(?:上次|目前|当前)|你家).{0,40}(?:购买|库存(?:为|是)|还剩|花了|余额)|your (?:last purchase|current (?:inventory|balance)) (?:was|is)|\b(?:I(?:'ve| have)?|we(?:'ve| have)?) (?:enabled|purchased|ordered|submitted|sent)\b/i.test(text);
 }

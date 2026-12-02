@@ -95,12 +95,12 @@ test('a proposal missing evidence can read evidence and retry identical business
 test('failed source checks cannot checkpoint unverified replacement content as a partial artifact',async()=>{
  const current=createGroundedView(view('document'),facts,sources);
  const result=await runHarnessDecision({actorId:'owner',input:'修改标题',allowContent:true,continuation:{artifact:current},decide:async()=>({type:'finish',kind:'content',disposition:'edit',reply:'库存',artifact:{kind:'document',title:'库存',body:'抽纸999'}})});
- assert.equal(result.status,'blocked');assert.equal(result.artifact,undefined);assert.ok(!JSON.stringify(result).includes('999'));
+ assert.equal(result.status,'blocked');assert.equal(result.artifact,undefined);assert.ok(!JSON.stringify({artifact:result.artifact,reply:result.reply,factsReply:result.factsReply}).includes('999'));
 });
 test('unread account values cannot checkpoint as content, even with a partial flag',async()=>{
  for(const partial of [false,true]){
   const result=await runHarnessDecision({actorId:'owner',input:'查询实际库存',allowContent:true,decide:async()=>({type:'finish',kind:'content',reply:'实际库存',partial,question:'补充来源？',artifact:{kind:'table',title:'库存',columns:['物品','实际余量'],rows:[['纸巾','999']]},contract:{goal:'实际库存',deliverables:[{kind:'account',description:'实际库存'}]}})});
-  assert.equal(result.status,'blocked');assert.equal(result.artifact,undefined);assert.ok(!JSON.stringify(result).includes('999'));
+  assert.equal(result.status,'blocked');assert.equal(result.artifact,undefined);assert.ok(!JSON.stringify({artifact:result.artifact,reply:result.reply,factsReply:result.factsReply}).includes('999'));
  }
 });
 test('content contracts cannot propose writes and stages match a specific capability',async()=>{

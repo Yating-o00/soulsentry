@@ -139,9 +139,9 @@ export async function runHarnessDecision({ actorId, taskId, input, continuation,
     if(allowContent && raw?.contract){
       const checked=contractSchema.safeParse(raw.contract);
       if(!checked.success)return blocked("INVALID_CONTRACT",{field:checked.error.issues[0]?.path.join('.'),allowedCorrection:'按契约schema修正该字段，不改变用户目标或把预览升级为执行。'});
-      const next=checked.data;
+      const next={...checked.data,deliverables:checked.data.deliverables.map(d=>{const cap=registry.get(d.capability);return cap?.effect==='write'&&d.kind==='operation'?{...d,kind:cap.deliveryKind}:d;})};
       const permissions=new Map(visible.filter(c=>c.effect==='write').map(c=>[c.name,next.deliverables.filter(d=>matches(d,c)&&['preview','execute'].includes(d.stage))]).filter(([,d])=>d.length===1).map(([name,d])=>[name,d[0].stage]));
-      if(actionAuthority&&[...permissions].some(([name,stage])=>!actionAuthority.has(name)||(actionAuthority.get(name)==='preview'&&stage==='execute')))return blocked('ACTION_SCOPE_ESCALATION');
+      if(actionAuthority&&[...permissions].some(([name,stage])=>stage==='execute'&&actionAuthority.get(name)!=='execute'))return blocked('ACTION_SCOPE_ESCALATION');
       actionAuthority??=permissions;sawCurrentContract=true;
       if(next.deliverables.some(d=>d.stage==='execute'&&visible.some(c=>previewLocks.has(c.name)&&matches(d,c))))return blocked('STAGE_ESCALATION');
       for(const d of next.deliverables.filter(d=>d.stage==='preview'))for(const c of visible.filter(c=>c.effect==='write'&&matches(d,c)))previewLocks.add(c.name);

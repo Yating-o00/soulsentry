@@ -80,3 +80,8 @@ test('quality notes expose minor replacement characters without inventing a peri
  const a={...artifact,notes:'假设，按实际用量调整；可选备注出现���。'};const d={workflow:{status:'completed',artifact:a}};assert.ok(gradeTrialV2(fixture,d,counts).qualityNotes.includes('replacement_character_in_output'));
  a.rows=a.rows.map(r=>[r[0],'按厂商心情','','']);assert.equal(gradeTrialV2(fixture,d,counts).pass,false);
 });
+test('explicitly undetermined periods cannot pass by mentioning an instruction manual or a season',()=>{
+ const a={...artifact};for(const cycle of ['按说明书周期','换季前检查','按说明书查过，未规定周期，待定','未确定是否在换季前检查，周期待定']){
+  const data={workflow:{status:'completed',artifact:{...a,rows:a.rows.map(r=>[r[0],cycle,'',''])}}};assert.equal(gradeTrialV2(fixture,data,counts).pass,!cycle.includes('待定'));
+ }
+});

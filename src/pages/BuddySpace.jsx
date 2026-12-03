@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft, Check, Footprints, GraduationCap, Loader2, Users2, Sparkles, Trash2, Pencil,
-  LayoutGrid,
+  LayoutGrid, Share2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
@@ -17,6 +17,7 @@ import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins
 import CollabCreateDialog from "@/components/tasks/CollabCreateDialog";
 import BuddyCollabPanel from "@/components/collab/BuddyCollabPanel";
 import CustomBuddyDesigner from "@/components/buddy/CustomBuddyDesigner";
+import BuddyShareDialog from "@/components/buddy/BuddyShareDialog";
 import SolvePanel from "@/components/buddy/panels/SolvePanel";
 import CustomMaterialsPanel from "@/components/buddy/panels/CustomMaterialsPanel";
 import WeekPanel from "@/components/buddy/panels/WeekPanel";
@@ -136,6 +137,7 @@ export default function BuddySpace() {
   const [designOpen, setDesignOpen] = useState(false);
   const [designBuddy, setDesignBuddy] = useState(null);
   const [modulesOpen, setModulesOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   // 用户收起当前板块或保存布局后，回到首页，避免停在一个已经不存在的标签上。
   const moduleSignature = modules.map((module) => module.id).join("|");
@@ -361,6 +363,16 @@ export default function BuddySpace() {
             <Pencil className="w-5 h-5" />
           </button>
         )}
+        {profile?.status === "active" && (
+          <button
+            onClick={() => setShareOpen(true)}
+            aria-label="分享搭子"
+            title="分享这颗搭子给朋友"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877]"
+          >
+            <Share2 className="w-5 h-5" />
+          </button>
+        )}
         <button
           onClick={() => setModulesOpen(true)}
           aria-label="调整页面模块"
@@ -522,6 +534,13 @@ export default function BuddySpace() {
         editingBuddy={designBuddy}
         claimed={profile?.status === "active"}
         onClose={() => setDesignOpen(false)}
+      />
+
+      {/* 搭子空间内分享：内置搭子生成认领链接，自定义搭子生成共享副本邀请 */}
+      <BuddyShareDialog
+        buddy={buddy}
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
       />
 
       {/* 新建子项目：同一颗搭子下并行推进多条线 */}

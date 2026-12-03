@@ -5,6 +5,7 @@ import {
   buildProjectTaskData,
   ensureTraceableFeatureSources,
   inferFeatureMode,
+  isReusableBuddyCollabTask,
   isTraceableReferenceUrl,
   looksLikePaperBuddy,
   sanitizeFeatureArtifact,
@@ -292,4 +293,13 @@ test("论文搭子即使没显式声明打卡，也会创建每日学习打卡�
   assert.equal(looksLikePaperBuddy(normal), false);
   assert.equal(normal.category, "personal");
   assert.equal(normal.extra.repeat_rule, undefined);
+});
+
+test("分享搭子只复用真正的协同约定，不复用认领时的项目约定", () => {
+  const projectTask = { metadata: { _extraFields: { buddy_id: "custom_x" } } };
+  const collabTask = { metadata: { collab: { scenario: "friends" }, _extraFields: { buddy_id: "custom_x" } } };
+  const otherBuddyCollab = { metadata: { collab: {}, _extraFields: { buddy_id: "custom_y" } } };
+  assert.equal(isReusableBuddyCollabTask(projectTask, "custom_x"), false);
+  assert.equal(isReusableBuddyCollabTask(collabTask, "custom_x"), true);
+  assert.equal(isReusableBuddyCollabTask(otherBuddyCollab, "custom_x"), false);
 });

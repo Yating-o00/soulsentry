@@ -141,6 +141,12 @@ export default function InviteLanding() {
     window.location.href = createPageUrl("BuddyStore");
   };
 
+  // 接受分享后直接进入这颗定制搭子的认领流，少跳一步，朋友马上就能用上。
+  const openSharedClaim = () => {
+    if (!sharedResult?.buddy_id) return;
+    window.location.href = `${createPageUrl("BuddyClaim")}?buddy=${encodeURIComponent(sharedResult.buddy_id)}`;
+  };
+
   const respond = async (action) => {
     if (responding) return;
     setResponding(true);
@@ -410,6 +416,16 @@ export default function InviteLanding() {
                 </p>
               )}
               <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {sharedResult && ["shared", "already_shared"].includes(sharedResult.status) && (
+                  <button
+                    type="button"
+                    onClick={openSharedClaim}
+                    className="rounded-full px-4 py-2 text-[12px] font-medium text-white"
+                    style={{ backgroundColor: "#384877" }}
+                  >
+                    去认领「{sharedResult.name}」
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => openCollab(

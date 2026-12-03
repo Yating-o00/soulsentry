@@ -656,13 +656,23 @@ function shareActorName(user) {
   return user?.displayName || user?.email?.split("@")[0] || user?.phone || "伙伴";
 }
 
+/**
+ * 分享搭子复用的必须是真正的协同约定（metadata.collab）。
+ * 认领搭子时创建的项目约定也带 buddy_id，但没有 collab 元数据；
+ * 误复用它会让邀请页判定为「邀请不存在或已失效」。
+ */
+export function isReusableBuddyCollabTask(task, buddyId) {
+  return Boolean(task?.metadata?.collab && typeof task.metadata.collab === "object")
+    && task.metadata?._extraFields?.buddy_id === buddyId;
+}
+
 async function findOrCreateBuddyCollabTask(userId, buddyId, buddy) {
   const candidates = await prisma.task.findMany({
     where: { userId, deletedAt: null, parentTaskId: null },
     orderBy: { createdAt: "desc" },
     take: 50,
   });
-  const existing = candidates.find((t) => t.metadata?._extraFields?.buddy_id === buddyId);
+  const existing = candidates.find((t) => isReusableBuddyCollabTask(t, buddyId));
   if (existing) return existing;
 
   return prisma.task.create({

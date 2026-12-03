@@ -1,0 +1,479 @@
+import crypto from "node:crypto";
+import { prisma } from "../lib/prisma.js";
+
+// 搭子空间里的 Agent 要能像用户一样看到这颗搭子的全部数据，
+// 并能在用户明确要求时，把讨论/附件里的内容写回其它功能模块。
+// 这里集中维护：模块数据快照（注入提示词）+ 跨模块动作白名单（写回状态）。
+// 新增搭子能力时，在 ALLOWED_ACTIONS / buildBuddyActionSpec / applyAction 三处登记即可。
+
+const BUDDY_NAMES = {
+  study: "学习搭子",
+  travel: "旅游搭子",
+  reading: "读书搭子",
+  morning: "早起搭子",
+  running: "跑步搭子",
+};
+
+const MAX_CONTEXT_CHARS = 2400;
+const MAX_LIST = 100;
+const MAX_ACTIONS = 4;
+const CAPTURE_KIND = {
+  study: "study_log",
+  travel: "travel_note",
+  reading: "reading_log",
+  morning: "wake_log",
+  running: "daily_note",
+};
+const ALLOWED_ACTIONS = {
+  reading: ["reading_add_books", "buddy_add_capture"],
+  travel: ["travel_add_checklist_items", "buddy_add_capture"],
+  running: ["running_log_run", "buddy_add_capture"],
+  study: ["buddy_add_capture"],
+  morning: ["buddy_add_capture"],
+};
+
+const ADD_INTENT_RE = /(加|放|添加|加入|放进|加到|同步|记录|记一下|记下|记进|登记|存进|存到|收录|整理|排进|排在|更新|上架)/;
+const MODULE_WORD_RE = {
+  reading_add_books: /(书架|想读|书单|书目)/,
+  travel_add_checklist_items: /(清单|行李|打包)/,
+  running_log_run: /(跑步|跑量|公里|km|配速|记录)/i,
+  buddy_add_capture: /(记录|记一下|记下|记进|存进|日常|模块)/,
+};
+
+function asObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function cleanText(value, max = 200) {
+  return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function cleanBook(value) {
+  return String(value ?? "").replace(/[《》]/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+function toNumber(value, min, max) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  return Math.min(max, Math.max(min, number));
+}
+
+function todayKeyBJ() {
+  return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+}
+
+function extraOf(pref) {
+  const metadata = pref?.metadata;
+  return asObject(metadata?._extraFields);
+}
+
+function profileOf(extra, buddyId) {
+  const profiles = asObject(extra.buddy_profiles);
+  return profiles[buddyId] && typeof profiles[buddyId] === "object" ? profiles[buddyId] : null;
+}
+
+function captureRecords(state) {
+  return Array.isArray(state.captures) ? state.captures : [];
+}
+
+function resolveBuddy(buddyId) {
+  const custom = buddyId && String(buddyId).startsWith("custom_");
+  return { isCustom: custom, actions: ALLOWED_ACTIONS[buddyId] || ["buddy_add_capture"] };
+}
+
+/* ---------- 模块数据快照：让 Agent 看到搭子的全部数据 ---------- */
+
+/**
+ * 把一颗搭子的领域档案、各模块状态、日常记录、相关约定与沉淀压成一段提示词上下文。
+ * 只读；任何异常都返回空字符串，不影响协同主流程。
+ */
+export async function loadBuddyModuleContext(userId, buddyId) {
+  if (!userId || !buddyId) return "";
+  try {
+    const pref = await prisma.userPreference.findUnique({ where: { userId } });
+    const extra = extraOf(pref);
+    const profile = profileOf(extra, buddyId);
+    if (!profile) return "";
+
+    const customBuddy = asObject(asObject(extra.custom_buddies)[buddyId]);
+    const name = cleanText(customBuddy.name || BUDDY_NAMES[buddyId] || "搭子", 20);
+    const answers = asObject(profile.answers);
+    const state = asObject(profile.state);
+    const today = todayKeyBJ();
+    const lines = [];
+
+    const answerBits = Object.values(answers).map((value) => cleanText(value, 30)).filter(Boolean).slice(0, 8);
+    lines.push(`这颗搭子：${name}${answerBits.length ? `（领域档案：${answerBits.join("；")}）` : ""}`);
+
+    if (buddyId === "reading") {
+      const current = cleanBook(state.current_book || answers.book);
+      if (current) lines.push(`正在读：《${current}》`);
+      const want = (Array.isArray(state.shelf_want) ? state.shelf_want : []).map(cleanBook).filter(Boolean);
+      if (want.length > 0) {
+        lines.push(`书架·想读（${want.length} 本）：${want.slice(0, 20).map((book) => `《${book}》`).join("、")}${want.length > 20 ? "…" : ""}`);
+      }
+      const done = (Array.isArray(state.shelf_done) ? state.shelf_done : [])
+        .map((item) => cleanBook(item?.title || item))
+        .filter(Boolean);
+      if (done.length > 0) lines.push(`书架·读完：${done.slice(0, 12).map((book) => `《${book}》`).join("、")}`);
+      const todayMins = Number(state.mins?.[today]) || 0;
+      if (todayMins > 0) lines.push(`今日已读 ${todayMins} 分钟`);
+      const notes = (Array.isArray(state.notes) ? state.notes : [])
+        .filter((note) => note && (note.text || note.quote))
+        .slice(-4)
+        .map((note) => `《${cleanBook(note.book) || "在读"}》${cleanText(note.text || note.quote, 36)}`);
+      if (notes.length > 0) lines.push(`最近读书笔记：${notes.join("；")}`);
+    }
+
+    if (buddyId === "travel") {
+      const itinerary = asObject(state.itinerary);
+      const dest = cleanText(itinerary.dest || answers.dest, 30);
+      if (dest) lines.push(`目的地：${dest}`);
+      if (itinerary.summary) lines.push(`行程概要：${cleanText(itinerary.summary, 120)}`);
+      const checklist = (Array.isArray(state.checklist_extra) ? state.checklist_extra : []).map((item) => cleanText(item, 40)).filter(Boolean);
+      if (checklist.length > 0) lines.push(`行前清单（追加项）：${checklist.slice(0, 20).join("、")}`);
+      const ideas = (Array.isArray(state.inspiration?.ideas) ? state.inspiration.ideas : [])
+        .map((idea) => cleanText(idea?.name, 30))
+        .filter(Boolean);
+      if (ideas.length > 0) lines.push(`当地灵感：${ideas.slice(0, 10).join("、")}`);
+    }
+
+    if (buddyId === "running") {
+      const logs = (Array.isArray(state.logs) ? state.logs : []).slice(0, 5);
+      if (logs.length > 0) {
+        lines.push(
+          `最近跑步记录：${logs
+            .map((log) => `${cleanText(log.date || log.created_at, 10)} ${Number(log.distance_km) || 0} km/${Number(log.duration_min) || 0} 分钟${log.note ? `（${cleanText(log.note, 20)}）` : ""}`)
+            .join("；")}`
+        );
+      }
+      const injuries = (Array.isArray(state.injuries) ? state.injuries : [])
+        .filter((item) => item?.status !== "recovered")
+        .map((item) => cleanText(item.area, 20))
+        .filter(Boolean);
+      if (injuries.length > 0) lines.push(`在跟踪的伤病：${injuries.slice(0, 3).join("、")}`);
+      const body = (Array.isArray(state.body) ? [...state.body] : [])
+        .sort((a, b) => String(b?.date || "").localeCompare(String(a?.date || "")))[0];
+      if (body) lines.push(`最近身体状态：睡眠 ${body.sleep_h || "?"} 小时，疲劳 ${body.fatigue || "?"}/5`);
+      const shoes = Array.isArray(state.gear?.shoes) ? state.gear.shoes : [];
+      const defaultShoe = shoes.find((shoe) => shoe.id === state.gear?.default_shoe_id) || shoes[0];
+      if (defaultShoe) lines.push(`默认跑鞋 ${cleanText(defaultShoe.name, 20) || "未命名"} 已跑 ${Math.round(Number(defaultShoe.km) || 0)} km`);
+      if (state.last_feedback?.text) lines.push(`最近一次反馈：${cleanText(state.last_feedback.text, 120)}`);
+    }
+
+    if (buddyId === "study" && state.weekly && typeof state.weekly === "object") {
+      const weekly = state.weekly;
+      if (weekly.done_count != null) {
+        lines.push(`本周学习打卡 ${weekly.done_count} 天${weekly.streak ? `，连续 ${weekly.streak} 天` : ""}`);
+      }
+    }
+
+    // 所有搭子通用的日常记录与接力收件箱
+    const captures = captureRecords(state).slice(-5);
+    if (captures.length > 0) {
+      lines.push(
+        `最近日常记录：${captures
+          .map((capture) => `${cleanText(capture.day, 10)} ${cleanText(capture.topic || capture.text, 30)}`)
+          .filter(Boolean)
+          .join("；")}`
+      );
+    }
+    const handoffs = (Array.isArray(state.inbox) ? state.inbox : [])
+      .filter((item) => item && item.status !== "dismissed")
+      .slice(0, 3);
+    if (handoffs.length > 0) {
+      lines.push(`其他搭子交来的内容：${handoffs.map((item) => cleanText(item.title || item.from_buddy_name, 30)).join("；")}`);
+    }
+
+    // 自定义搭子：把模块状态压成 key=value，避免 Agent 看不到用户自己维护的数据
+    if (!BUDDY_NAMES[buddyId]) {
+      const stateBits = Object.entries(state)
+        .filter(([key, value]) => value != null && !["captures", "inbox", "notes", "mins", "shelf_want", "shelf_done"].includes(key))
+        .slice(0, 6)
+        .map(([key, value]) => `${key}=${cleanText(typeof value === "string" ? value : JSON.stringify(value), 80)}`);
+      if (stateBits.length > 0) lines.push(`模块状态：${stateBits.join("；")}`);
+    }
+
+    // 搭子名下的顶层约定：让 Agent 知道哪些内容已经落到约定里
+    try {
+      const tasks = await prisma.task.findMany({
+        where: { userId, deletedAt: null, parentTaskId: null },
+        orderBy: { createdAt: "desc" },
+        take: 80,
+        select: { title: true, status: true, metadata: true },
+      });
+      const related = tasks
+        .filter((task) => task.metadata?._extraFields?.buddy_id === buddyId)
+        .slice(0, 5);
+      if (related.length > 0) {
+        lines.push(`搭子名下的约定：${related.map((task) => `${cleanText(task.title, 30)}（${task.status || "进行中"}）`).join("；")}`);
+      }
+    } catch (error) {
+      console.warn("[buddyModuleData] 读取搭子约定失败:", error?.message || error);
+    }
+
+    // 与这颗搭子相关的沉淀笔记
+    try {
+      const notes = await prisma.note.findMany({
+        where: { userId, deletedAt: null },
+        orderBy: { createdAt: "desc" },
+        take: 40,
+        select: { title: true, plainText: true, content: true, sourceType: true, metadata: true },
+      });
+      const related = notes
+        .filter(
+          (note) =>
+            note.metadata?._extraFields?.source_buddy === buddyId ||
+            (buddyId === "study" && note.sourceType === "buddy_solve") ||
+            (buddyId === "reading" && note.sourceType === "buddy_reading")
+        )
+        .slice(0, 3)
+        .map((note) => cleanText(note.title || note.plainText || note.content, 40))
+        .filter(Boolean);
+      if (related.length > 0) lines.push(`最近沉淀：${related.map((text) => `「${text}」`).join("、")}`);
+    } catch (error) {
+      console.warn("[buddyModuleData] 读取搭子沉淀失败:", error?.message || error);
+    }
+
+    return lines.join("\n").slice(0, MAX_CONTEXT_CHARS);
+  } catch (error) {
+    console.warn("[buddyModuleData] 读取搭子模块数据失败:", error?.message || error);
+    return "";
+  }
+}
+
+/* ---------- 跨模块动作：白名单 + 状态写回 ---------- */
+
+/** 告诉模型这颗搭子有哪些可写回的动作；非搭子主人时明确禁止写。 */
+export function buildBuddyActionSpec(buddyId, { canWrite = false } = {}) {
+  const { isCustom, actions } = resolveBuddy(buddyId);
+  if (!buddyId) return "当前协同没有绑定搭子，buddyActions 固定返回空数组。";
+  if (!canWrite) return "当前 @ 你的人不是这颗搭子的主人，不能修改搭子数据，buddyActions 固定返回空数组。";
+
+  const lines = [];
+  if (actions.includes("reading_add_books")) {
+    lines.push('{"type":"reading_add_books","books":["书名1","书名2"]}：把成员明确要求加入书架的书排进「想读」；只收讨论/附件里真实出现的书名，不要编造，已在读、想读或读完的书不要重复加');
+  }
+  if (actions.includes("travel_add_checklist_items")) {
+    lines.push('{"type":"travel_add_checklist_items","items":["清单项1","清单项2"]}：把成员明确要求加入行前清单的准备事项加进「行前清单」；只收讨论/附件里真实出现的条目');
+  }
+  if (actions.includes("running_log_run")) {
+    lines.push('{"type":"running_log_run","distance_km":5.2,"duration_min":32,"date":"YYYY-MM-DD","note":"路线或感受"}：成员明确要求把一次跑步数据记入跑步记录时使用；距离/用时至少一项，数据必须来自成员消息或附件');
+  }
+  if (actions.includes("buddy_add_capture") || isCustom) {
+    lines.push('{"type":"buddy_add_capture","topic":"主题","note":"要记下的内容"}：把成员明确要求记录的讨论要点/日常进展存进这颗搭子的「日常记录」');
+  }
+  const hint = "只有成员在本次 @ 消息里明确提出「加到/记进/同步到」等要求时才输出动作，内容必须来自讨论或附件，不能编造；同一件事只选一个最具体的动作，不要既写模块又重复记日常记录；没有明确要求就返回空数组。";
+  return `${lines.join("；")}。${hint}`;
+}
+
+function allowedActionTypes(buddyId) {
+  return new Set(resolveBuddy(buddyId).actions);
+}
+
+function hasActionIntent(type, requestText) {
+  const text = String(requestText || "");
+  if (!text) return false;
+  const moduleWords = MODULE_WORD_RE[type];
+  return ADD_INTENT_RE.test(text) && (!moduleWords || moduleWords.test(text));
+}
+
+/** 把模型输出的动作清洗成只含白名单类型与合法字段的数组。 */
+export function sanitizeBuddyActions(rawActions, buddyId) {
+  let actions = rawActions;
+  if (typeof actions === "string") {
+    try {
+      actions = JSON.parse(actions);
+    } catch (_error) {
+      actions = null;
+    }
+  }
+  const allowed = allowedActionTypes(buddyId);
+  const out = [];
+  for (const raw of Array.isArray(actions) ? actions.slice(0, MAX_ACTIONS) : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const type = cleanText(raw.type, 40);
+    if (!allowed.has(type)) continue;
+    if (type === "reading_add_books") {
+      const books = Array.from(
+        new Set((Array.isArray(raw.books) ? raw.books : []).map(cleanBook).filter(Boolean))
+      ).slice(0, 20);
+      if (books.length > 0) out.push({ type, books });
+    } else if (type === "travel_add_checklist_items") {
+      const items = Array.from(
+        new Set((Array.isArray(raw.items) ? raw.items : []).map((item) => cleanText(item, 50)).filter(Boolean))
+      ).slice(0, 20);
+      if (items.length > 0) out.push({ type, items });
+    } else if (type === "running_log_run") {
+      const distance = toNumber(raw.distance_km, 0, 200);
+      const duration = toNumber(raw.duration_min, 0, 1440);
+      if (!distance && !duration) continue;
+      out.push({
+        type,
+        distance_km: distance ? Math.round(distance * 100) / 100 : 0,
+        duration_min: duration ? Math.round(duration) : 0,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date || "")) ? String(raw.date) : todayKeyBJ(),
+        note: cleanText(raw.note, 80),
+      });
+    } else if (type === "buddy_add_capture") {
+      const topic = cleanText(raw.topic, 30);
+      const note = cleanText(raw.note, 200);
+      if (!topic && !note) continue;
+      out.push({ type, topic: topic || note.slice(0, 30), note });
+    }
+  }
+  return out;
+}
+
+/** 读书：加入书架「想读」，与在读（含认领档案里的那本）/想读/读完去重。 */
+export function mergeReadingBooks(state, books, currentFallback = "") {
+  const current = cleanBook(state.current_book || currentFallback);
+  const want = (Array.isArray(state.shelf_want) ? state.shelf_want : []).map(cleanBook).filter(Boolean);
+  const done = new Set(
+    (Array.isArray(state.shelf_done) ? state.shelf_done : [])
+      .map((item) => cleanBook(item?.title || item))
+      .filter(Boolean)
+  );
+  const existing = new Set([current, ...want, ...done].filter(Boolean));
+  const added = [];
+  for (const book of books) {
+    const title = cleanBook(book);
+    if (!title || existing.has(title) || want.length + added.length >= MAX_LIST) continue;
+    existing.add(title);
+    added.push(title);
+  }
+  return {
+    added,
+    patch: added.length > 0 ? { shelf_want: [...want, ...added] } : null,
+  };
+}
+
+/** 旅行：追加行前清单项并去重。 */
+export function mergeTravelChecklist(state, items) {
+  const current = Array.isArray(state.checklist_extra) ? state.checklist_extra : [];
+  const existing = new Set(current.map((item) => cleanText(item, 50)).filter(Boolean));
+  const added = [];
+  for (const item of items) {
+    const text = cleanText(item, 50);
+    if (!text || existing.has(text) || current.length + added.length >= MAX_LIST) continue;
+    existing.add(text);
+    added.push(text);
+  }
+  return {
+    added,
+    patch: added.length > 0 ? { checklist_extra: [...current, ...added] } : null,
+  };
+}
+
+/** 跑步：追加一条跑步记录。 */
+export function mergeRunningLog(state, action) {
+  const log = {
+    id: `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+    date: action.date || todayKeyBJ(),
+    type: "easy",
+    title: "跑步",
+    distance_km: Number(action.distance_km) || 0,
+    duration_min: Number(action.duration_min) || 0,
+    rpe: 3,
+    feel: "不错",
+    avg_hr: null,
+    note: cleanText(action.note, 80),
+    source: "collab_agent",
+    created_at: new Date().toISOString(),
+  };
+  return {
+    log,
+    patch: { logs: [log, ...(Array.isArray(state.logs) ? state.logs : [])].slice(0, 150) },
+  };
+}
+
+/** 通用：追加一条日常记录（学习 / 早起 / 读书 / 旅行 / 自定义搭子共用）。 */
+export function mergeCapture(state, buddyId, action) {
+  const record = {
+    id: `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+    day: todayKeyBJ(),
+    kind: CAPTURE_KIND[buddyId] || "daily_note",
+    topic: cleanText(action.topic, 40),
+    text: cleanText(action.note, 200),
+    data: { topic: cleanText(action.topic, 40), note: cleanText(action.note, 200) },
+    at: new Date().toISOString(),
+  };
+  return {
+    record,
+    patch: { captures: [...captureRecords(state), record].slice(-60) },
+  };
+}
+
+function applyAction(state, buddyId, action, { currentBook = "" } = {}) {
+  if (action.type === "reading_add_books") {
+    const result = mergeReadingBooks(state, action.books, currentBook);
+    if (!result.patch) return null;
+    Object.assign(state, result.patch);
+    return { type: action.type, detail: `已加入书架·想读：${result.added.map((book) => `《${book}》`).join("、")}` };
+  }
+  if (action.type === "travel_add_checklist_items") {
+    const result = mergeTravelChecklist(state, action.items);
+    if (!result.patch) return null;
+    Object.assign(state, result.patch);
+    return { type: action.type, detail: `已加入行前清单：${result.added.join("、")}` };
+  }
+  if (action.type === "running_log_run") {
+    const result = mergeRunningLog(state, action);
+    Object.assign(state, result.patch);
+    return {
+      type: action.type,
+      detail: `已记入跑步记录：${result.log.date} · ${result.log.distance_km || "?"} km · ${result.log.duration_min || "?"} 分钟`,
+    };
+  }
+  if (action.type === "buddy_add_capture") {
+    const result = mergeCapture(state, buddyId, action);
+    Object.assign(state, result.patch);
+    return { type: action.type, detail: `已记入日常记录：${result.record.topic || result.record.text}` };
+  }
+  return null;
+}
+
+/**
+ * 把 Agent 的动作写入搭子状态。
+ * 仅搭子主人可写；动作类型、字段和触发意图都在服务端再校验一遍。
+ * 返回 { applied: [{type, detail}] }，供 Agent 回复时附上回执。
+ */
+export async function applyBuddyModuleActions({ userId, buddyId, actions, requestText = "" }) {
+  const cleanActions = sanitizeBuddyActions(actions, buddyId)
+    .filter((action) => hasActionIntent(action.type, requestText));
+  // 同一批动作里已有更具体的模块写入（书架/清单/跑步）时，不再重复记一条日常记录。
+  const specificActions = cleanActions.filter((action) => action.type !== "buddy_add_capture");
+  const finalActions = specificActions.length > 0 ? specificActions : cleanActions;
+  if (finalActions.length === 0) return { applied: [] };
+
+  const pref = await prisma.userPreference.findUnique({ where: { userId } });
+  const extra = extraOf(pref);
+  const profile = profileOf(extra, buddyId);
+  if (!profile || profile.status !== "active") return { applied: [] };
+
+  const state = { ...(profile.state && typeof profile.state === "object" ? profile.state : {}) };
+  const currentBook = buddyId === "reading" ? asObject(profile.answers).book || "" : "";
+  const applied = [];
+  for (const action of finalActions) {
+    try {
+      const receipt = applyAction(state, buddyId, action, { currentBook });
+      if (receipt) applied.push(receipt);
+    } catch (error) {
+      console.warn("[buddyModuleData] 执行搭子动作失败:", action?.type, error?.message || error);
+    }
+  }
+  if (applied.length === 0) return { applied: [] };
+
+  const profiles = { ...asObject(extra.buddy_profiles), [buddyId]: { ...profile, state } };
+  const metadata = {
+    ...(pref.metadata && typeof pref.metadata === "object" ? pref.metadata : {}),
+    _extraFields: { ...extra, buddy_profiles: profiles },
+  };
+  await prisma.userPreference.update({ where: { id: pref.id }, data: { metadata } });
+  return { applied };
+}
+
+/** 供协同 Agent 判断是否该执行写回：只有搭子主人发起的 @ 才允许。 */
+export function canWriteBuddyData(taskOwnerId, userId) {
+  return Boolean(taskOwnerId && userId && taskOwnerId === userId);
+}

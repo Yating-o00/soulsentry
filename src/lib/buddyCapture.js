@@ -1,5 +1,6 @@
 import { httpRequest } from "@/api/httpClient";
 import { buildRunningLogPatch, buildRunnerProfile, formatPace, todayKeyBJ } from "@/lib/running";
+import { buildReadingPatch, cleanText, toNumber } from "./buddyCapturePatch.js";
 
 /**
  * 搭子对话里的「随口记录」落到真实数据：
@@ -13,20 +14,6 @@ import { buildRunningLogPatch, buildRunnerProfile, formatPace, todayKeyBJ } from
  */
 
 const MIN_CONFIDENCE = 0.6;
-
-function toNumber(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-function cleanText(value, max = 120) {
-  return String(value ?? "").trim().slice(0, max);
-}
-
-function cleanBook(value) {
-  return cleanText(value, 40).replace(/^《|》$/g, "").trim();
-}
 
 function normalizeCapture(capture) {
   let raw = capture;
@@ -80,76 +67,6 @@ function makeCaptureRecord(kind, data, summary, today) {
 function appendCapture(state, record) {
   const list = Array.isArray(state.captures) ? state.captures : [];
   return [...list, record].slice(-60);
-}
-
-/** 读书：分钟数 / 笔记 / 读完 / 换读，一次合并成一个 state patch */
-function buildReadingPatch(state, data, today) {
-  const patch = {};
-  const details = [];
-  const book = cleanBook(data.book);
-  const currentBook = book || cleanBook(state.current_book) || "在读的书";
-
-  const minutes = Math.max(0, Math.min(600, toNumber(data.minutes) ?? 0));
-  const pages = Math.max(0, Math.min(2000, toNumber(data.pages_read) ?? 0));
-  if (minutes > 0) {
-    const prev = Math.max(0, toNumber(state.mins?.[today]) ?? 0);
-    patch.mins = { [today]: Math.round((prev + minutes) * 10) / 10 };
-    details.push(`+${minutes} 分钟`);
-  }
-  if (pages > 0) details.push(`${pages} 页`);
-
-  if (book) {
-    if (book !== cleanBook(state.current_book)) {
-      patch.current_book = book;
-      patch.daily_question = null;
-    }
-    details.unshift(`《${book}》`);
-  }
-
-  const noteText = cleanText(data.summary, 80) || cleanText(data.quote, 120);
-  if (noteText) {
-    const notes = Array.isArray(state.notes) ? state.notes : [];
-    const last = notes[notes.length - 1];
-    const duplicated = last && last.day === today && last.text === noteText;
-    if (!duplicated) {
-      patch.notes = [
-        ...notes,
-        {
-          text: noteText,
-          ...(cleanText(data.quote, 120) ? { quote: cleanText(data.quote, 120) } : {}),
-          book: currentBook,
-          day: today,
-          reply: "",
-          question: "",
-          source: "chat",
-        },
-      ].slice(-200);
-      details.push("已存入读书笔记");
-    }
-  }
-
-  if (data.finished === true && book) {
-    const doneList = Array.isArray(state.shelf_done) ? state.shelf_done : [];
-    if (!doneList.some((item) => cleanBook(item?.title) === book)) {
-      const noteCount = (Array.isArray(state.notes) ? state.notes : []).filter(
-        (note) => cleanBook(note?.book) === book
-      ).length;
-      patch.shelf_done = [
-        ...doneList,
-        { title: book, finished_at: today, notes: noteCount + (noteText ? 1 : 0) },
-      ];
-      details.push("已读完");
-    }
-    const want = Array.isArray(state.shelf_want) ? state.shelf_want : [];
-    const readingSameBook = !state.current_book || cleanBook(state.current_book) === book;
-    if (readingSameBook && want[0]) {
-      patch.current_book = want[0];
-      patch.shelf_want = want.slice(1);
-      patch.daily_question = null;
-    }
-  }
-
-  return { patch, details };
 }
 
 function buildRunningPatch(state, profile, data, today) {
@@ -208,7 +125,11 @@ export async function applyBuddyCapture({
     detail = applied.detail;
     runningLog = applied.log;
   } else if (buddyId === "reading") {
-    const applied = buildReadingPatch(state, data, today);
+    // 认领时填过的书可能还没写进 state.current_book，去重时把它当成在读，避免又排进想读。
+    const readingState = state.current_book
+      ? state
+      : { ...state, current_book: profile?.answers?.book || "" };
+    const applied = buildReadingPatch(readingState, data, today);
     patch = applied.patch;
     const hasSomething =
       Object.keys(patch).length > 0 ||

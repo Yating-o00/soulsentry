@@ -2687,7 +2687,7 @@ function buildCaptureSpec(buddyId, custom = false, capabilities = []) {
     case "running":
       return `${head}跑步：kind="running_log"，data={"distance_km":本次公里数或null,"duration_min":本次用时分钟数或null,"avg_hr":平均心率或null,"date":"YYYY-MM-DD"或null,"note":"身体感受或路线（30字内）"}。距离和用时至少有一项才记录；用户只是问训练问题、没有报告本次跑步数据时 kind="none"。`;
     case "reading":
-      return `${head}读书：kind="reading_log"，data={"book":"书名（不带书名号）或null","minutes":本次新增阅读分钟数或null,"pages_read":读了多少页或null,"summary":"用户读到或讲到的内容概述（60字内），没有就空字符串","quote":"原文摘录或null","finished":是否读完 true/false,"note":"感受（30字内）"}。用户上传书页、读书截图或摘抄并说明自己读了，也按此提取，checkin=true；用户说「今天一共读了30分钟」时，用上下文里今日已读分钟数换算成本次新增，无法确定就 minutes=null；只是问书、求推荐、讨论观点时 kind="none"。`;
+      return `${head}读书：kind="reading_log"，data={"book":"书名（不带书名号）或null","want_books":["用户明确要求加入书架/想读的书名"],"minutes":本次新增阅读分钟数或null,"pages_read":读了多少页或null,"summary":"用户读到或讲到的内容概述（60字内），没有就空字符串","quote":"原文摘录或null","finished":是否读完 true/false,"note":"感受（30字内）"}。用户上传书页、读书截图或摘抄并说明自己读了，也按此提取，checkin=true；用户上传书单或读书进展并要求「加到书架/加进想读」时，把书名放进 want_books，book 留 null；want_books 只收用户要求加入的书，不要编造，没有就空数组；用户说「今天一共读了30分钟」时，用上下文里今日已读分钟数换算成本次新增，无法确定就 minutes=null；只是问书、求推荐、讨论观点时 kind="none"。`;
     case "study":
       return `${head}学习：kind="study_log"，data={"minutes":本次新增学习分钟数或null,"topic":"学习内容（30字内）","accuracy":正确率百分数或null,"note":"卡点或感受（30字内）"}。用户说今天已学完/完成今日学习任务时 checkin=true。`;
     case "morning":
@@ -3270,11 +3270,21 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
       lines.push(`跑步档案：${bits.join("；")}`);
     }
 
-    // 读书：最近笔记 + 今日分钟数，让对话接着上次读到的地方聊
+    // 读书：在读/想读/已读完 + 最近笔记 + 今日分钟数，让对话接着书架和上次读到的地方聊
     if (buddyId === "reading" && profile?.state && typeof profile.state === "object") {
       const st = profile.state;
       const chinaToday = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
       if (st.current_book) lines.push(`当前在读《${String(st.current_book).slice(0, 30)}》`);
+      const shelfWant = (Array.isArray(st.shelf_want) ? st.shelf_want : [])
+        .map((title) => String(title || "").replace(/[《》]/g, "").trim().slice(0, 30))
+        .filter(Boolean);
+      if (shelfWant.length > 0) {
+        lines.push(`书架想读：${shelfWant.slice(0, 12).map((title) => `《${title}》`).join("、")}${shelfWant.length > 12 ? "…" : ""}`);
+      }
+      const shelfDone = (Array.isArray(st.shelf_done) ? st.shelf_done : [])
+        .map((item) => String(item?.title || item || "").replace(/[《》]/g, "").trim().slice(0, 30))
+        .filter(Boolean);
+      if (shelfDone.length > 0) lines.push(`已读完：${shelfDone.slice(0, 8).map((title) => `《${title}》`).join("、")}`);
       const todayMins = Number(st.mins?.[chinaToday]) || 0;
       if (todayMins > 0) lines.push(`今日已读 ${todayMins} 分钟`);
       const recentNotes = (Array.isArray(st.notes) ? st.notes : [])

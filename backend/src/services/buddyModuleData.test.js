@@ -1,0 +1,94 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildBuddyActionSpec,
+  canWriteBuddyData,
+  mergeCapture,
+  mergeReadingBooks,
+  mergeRunningLog,
+  mergeTravelChecklist,
+  sanitizeBuddyActions,
+} from "./buddyModuleData.js";
+
+test("读书书单会去掉书名号、去重并排进想读队列", () => {
+  const result = mergeReadingBooks(
+    {
+      current_book: "人类简史",
+      shelf_want: ["置身事内"],
+      shelf_done: [{ title: "活着" }],
+    },
+    ["《人类简史》", "置身事内", "活着", "纳瓦尔宝典", "《纳瓦尔宝典》", "原则"]
+  );
+  assert.deepEqual(result.added, ["纳瓦尔宝典", "原则"]);
+  assert.deepEqual(result.patch, { shelf_want: ["置身事内", "纳瓦尔宝典", "原则"] });
+});
+
+test("书单全部已存在时不重复写入", () => {
+  const result = mergeReadingBooks({ current_book: "人类简史", shelf_want: ["活着"] }, ["人类简史", "活着"]);
+  assert.deepEqual(result.added, []);
+  assert.equal(result.patch, null);
+  // 认领档案里的书也算在读，不重复排进想读
+  const withAnswerBook = mergeReadingBooks({ shelf_want: [] }, ["人类简史"], "人类简史");
+  assert.deepEqual(withAnswerBook.added, []);
+});
+
+test("行前清单追加项去重", () => {
+  const result = mergeTravelChecklist({ checklist_extra: ["身份证"] }, ["身份证", "充电宝", " 充电宝 "]);
+  assert.deepEqual(result.added, ["充电宝"]);
+  assert.deepEqual(result.patch.checklist_extra, ["身份证", "充电宝"]);
+});
+
+test("跑步记录写回使用结构化字段并置顶", () => {
+  const state = { logs: [{ id: "old", date: "2026-11-30" }] };
+  const result = mergeRunningLog(state, {
+    distance_km: 5.2,
+    duration_min: 32,
+    date: "2026-12-03",
+    note: "公园夜跑",
+  });
+  assert.equal(result.log.distance_km, 5.2);
+  assert.equal(result.log.duration_min, 32);
+  assert.equal(result.log.source, "collab_agent");
+  assert.equal(result.patch.logs[0].id, result.log.id);
+  assert.equal(result.patch.logs[1].id, "old");
+});
+
+test("日常记录会追加到 captures 并保留搭子类型", () => {
+  const result = mergeCapture({ captures: [{ id: "old" }] }, "study", { topic: "高数", note: "复习了极限" });
+  assert.equal(result.record.kind, "study_log");
+  assert.equal(result.record.topic, "高数");
+  assert.equal(result.patch.captures.length, 2);
+  assert.equal(result.patch.captures[1].text, "复习了极限");
+});
+
+test("动作白名单按搭子收口，非法动作被丢弃", () => {
+  assert.deepEqual(
+    sanitizeBuddyActions(
+      [
+        { type: "reading_add_books", books: ["人类简史"] },
+        { type: "travel_add_checklist_items", items: ["护照"] },
+        { type: "running_log_run", distance_km: 5 },
+      ],
+      "reading"
+    ),
+    [{ type: "reading_add_books", books: ["人类简史"] }]
+  );
+  assert.deepEqual(sanitizeBuddyActions([{ type: "unknown", books: ["x"] }], "reading"), []);
+  assert.deepEqual(
+    sanitizeBuddyActions([{ type: "buddy_add_capture", topic: "讨论", note: "记下结论" }], "study"),
+    [{ type: "buddy_add_capture", topic: "讨论", note: "记下结论" }]
+  );
+  // 模型偶尔把数组写成 JSON 字符串，也要能解析
+  assert.deepEqual(
+    sanitizeBuddyActions('[{"type":"reading_add_books","books":["人类简史"]}]', "reading"),
+    [{ type: "reading_add_books", books: ["人类简史"] }]
+  );
+});
+
+test("只有搭子主人发起时才开放写回动作", () => {
+  assert.equal(canWriteBuddyData("owner", "owner"), true);
+  assert.equal(canWriteBuddyData("owner", "member"), false);
+  assert.match(buildBuddyActionSpec("reading", { canWrite: false }), /不能修改搭子数据/);
+  assert.match(buildBuddyActionSpec("reading", { canWrite: true }), /reading_add_books/);
+  assert.match(buildBuddyActionSpec("travel", { canWrite: true }), /travel_add_checklist_items/);
+});

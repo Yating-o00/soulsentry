@@ -364,10 +364,13 @@ function DiscussionView({ taskId, highlightId, onClearHighlight, currentUserId, 
     if (latestAgent) {
       setAgentPendingSince(null);
       setFlashingId(latestAgent.id);
+      // Agent 可能已把讨论/附件写回搭子的其它模块（书架、跑步记录、行前清单…），
+      // 主动刷新搭子数据，切到对应板块时立刻能看到新内容。
+      queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
       setTimeout(() => scrollStreamToBottom(), 100);
       setTimeout(() => setFlashingId(null), 2200);
     }
-  }, [messages, agentPendingSince]);
+  }, [messages, agentPendingSince, queryClient]);
 
   // 光标前出现 @xx 时自动弹出 Agent 选项
   const detectMention = (value, cursorPos) => {
@@ -954,7 +957,7 @@ function DiscussionView({ taskId, highlightId, onClearHighlight, currentUserId, 
                   <Sparkles className="h-3 w-3" style={{ color: "#384877" }} />
                 </span>
                 <span className="mt-0.5 block text-[11px] leading-4" style={{ color: "#77736c" }}>
-                  总结讨论 · 查外部攻略 · 转成子约定 / 节点 / 沉淀
+                  总结讨论 · 查外部攻略 · 转成子约定 / 节点 / 沉淀 · 同步到搭子模块
                 </span>
               </span>
               <span className="shrink-0 font-mono text-[9px]" style={{ color: "#b8b4ab" }}>Enter</span>

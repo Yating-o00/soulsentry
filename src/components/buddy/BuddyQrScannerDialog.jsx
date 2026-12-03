@@ -1,5 +1,6 @@
-// 搭子 Store 扫码添加：扫描朋友分享的搭子二维码（/invite/:code），
-// 识别后进入既有邀请页完成预览和接受；同时支持上传二维码截图、粘贴邀请链接。
+// 搭子 Store 扫码添加：扫描朋友分享的搭子二维码，
+// 自定义搭子走 /invite/:code 接受共享副本，内置搭子走认领页直接认领；
+// 同时支持上传二维码截图、拍照识别和粘贴分享链接。
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
 import { Camera, ImageUp, Keyboard, Loader2, QrCode } from "lucide-react";
@@ -13,7 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { parseBuddyInviteCode } from "@/lib/buddyInvite";
+import { parseBuddyShareTarget } from "@/lib/buddyInvite";
 
 const SCAN_INTERVAL_MS = 280;
 const MAX_IMAGE_SIDE = 1200;
@@ -26,7 +27,7 @@ function stopStream(stream) {
   }
 }
 
-export default function BuddyQrScannerDialog({ open, onClose, onCode }) {
+export default function BuddyQrScannerDialog({ open, onClose, onScan }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const timerRef = useRef(null);
@@ -52,28 +53,28 @@ export default function BuddyQrScannerDialog({ open, onClose, onCode }) {
     if (videoRef.current) videoRef.current.srcObject = null;
   }, []);
 
-  const finish = useCallback((code) => {
-    if (!code || scanStateRef.current.done) return;
+  const finish = useCallback((target) => {
+    if (!target || scanStateRef.current.done) return;
     scanStateRef.current.done = true;
     stopCamera();
-    onCode?.(code);
-  }, [onCode, stopCamera]);
+    onScan?.(target);
+  }, [onScan, stopCamera]);
   finishRef.current = finish;
 
   const handleValue = useCallback((value) => {
-    const code = parseBuddyInviteCode(value);
-    if (!code) {
+    const target = parseBuddyShareTarget(value);
+    if (!target) {
       const now = Date.now();
       const state = scanStateRef.current;
       // 同一个无关二维码不反复弹提示，但允许用户换一张继续扫。
       if (value !== state.lastValue || now - state.lastAt > 2500) {
         state.lastValue = value;
         state.lastAt = now;
-        toast.info("这不是搭子邀请二维码，请扫描朋友分享的搭子二维码");
+        toast.info("这不是搭子分享二维码，请扫描朋友分享的搭子二维码");
       }
       return false;
     }
-    finish(code);
+    finish(target);
     return true;
   }, [finish]);
   handleValueRef.current = handleValue;
@@ -185,12 +186,12 @@ export default function BuddyQrScannerDialog({ open, onClose, onCode }) {
   }, [open, stopCamera]);
 
   const submitManual = () => {
-    const code = parseBuddyInviteCode(manual);
-    if (!code) {
-      toast.info("请输入完整邀请链接或邀请码");
+    const target = parseBuddyShareTarget(manual);
+    if (!target) {
+      toast.info("请输入完整的搭子分享链接或邀请码");
       return;
     }
-    finishRef.current?.(code);
+    finishRef.current?.(target);
   };
 
   return (
@@ -202,7 +203,7 @@ export default function BuddyQrScannerDialog({ open, onClose, onCode }) {
             扫码添加搭子
           </DialogTitle>
           <DialogDescription className="text-xs leading-relaxed text-stone-500">
-            扫描朋友分享的搭子二维码，接受后会作为共享搭子放进你的 Store。
+            扫描朋友分享的搭子二维码：内置搭子直接认领，自定义搭子接受后作为共享副本放进你的 Store。
           </DialogDescription>
         </DialogHeader>
 
@@ -278,7 +279,7 @@ export default function BuddyQrScannerDialog({ open, onClose, onCode }) {
 
         <div className="space-y-1.5">
           <div className="flex items-center gap-1 text-[10px] tracking-wide text-stone-400">
-            <Keyboard className="h-3 w-3" /> 或粘贴朋友发来的邀请链接 / 邀请码
+            <Keyboard className="h-3 w-3" /> 或粘贴朋友发来的分享链接 / 邀请码
           </div>
           <div className="flex items-center gap-2">
             <Input
@@ -290,7 +291,7 @@ export default function BuddyQrScannerDialog({ open, onClose, onCode }) {
                   submitManual();
                 }
               }}
-              placeholder="https://…/invite/…"
+              placeholder="粘贴分享链接或邀请码"
               className="h-9 text-xs"
             />
             <Button

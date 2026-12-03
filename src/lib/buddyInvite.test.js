@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseBuddyInviteCode } from "./buddyInvite.js";
+import { parseBuddyInviteCode, parseBuddyShareTarget } from "./buddyInvite.js";
 
 test("从搭子邀请链接、站内路径和纯邀请码里取出邀请码", () => {
   assert.equal(
@@ -23,4 +23,31 @@ test("普通链接和无效内容不会被当成邀请码", () => {
   assert.equal(parseBuddyInviteCode("https://example.com/invite/short"), null);
   assert.equal(parseBuddyInviteCode(""), null);
   assert.equal(parseBuddyInviteCode(null), null);
+});
+
+test("二维码内容能区分协同邀请和搭子认领页", () => {
+  assert.deepEqual(
+    parseBuddyShareTarget("https://www.xinzhan-soulsentry.cn/invite/AbCd1234xyz"),
+    { type: "invite", code: "AbCd1234xyz" }
+  );
+  // 内置搭子的分享链接：进入认领流程
+  assert.deepEqual(
+    parseBuddyShareTarget("https://www.xinzhan-soulsentry.cn/buddyclaim?buddy=running"),
+    { type: "claim", buddyId: "running" }
+  );
+  assert.deepEqual(
+    parseBuddyShareTarget("/BuddyClaim/?buddy=study"),
+    { type: "claim", buddyId: "study" }
+  );
+  assert.deepEqual(
+    parseBuddyShareTarget("www.xinzhan-soulsentry.cn/buddyclaim?from=share&buddy=morning"),
+    { type: "claim", buddyId: "morning" }
+  );
+});
+
+test("无关二维码不会被当成搭子分享", () => {
+  assert.equal(parseBuddyShareTarget("https://example.com/"), null);
+  assert.equal(parseBuddyShareTarget("https://example.com/buddyclaim"), null);
+  assert.equal(parseBuddyShareTarget(""), null);
+  assert.equal(parseBuddyShareTarget(null), null);
 });

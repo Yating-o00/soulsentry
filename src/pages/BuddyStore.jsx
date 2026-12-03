@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
-import { Sparkles, Plus, Pencil, Trash2, Loader2, Share2, QrCode, ChevronRight } from "lucide-react";
+import { Sparkles, Plus, Pencil, Trash2, Loader2, Share2, QrCode } from "lucide-react";
 import { toast } from "sonner";
 import Orb from "@/components/buddy/Orb";
 import { BUDDY_TINTS, personaName } from "@/lib/buddies";
@@ -82,22 +82,14 @@ export default function BuddyStore() {
         每颗搭子都有自己的专业、记忆和陪伴时长，认领后常驻首页。
       </p>
 
-      {/* 扫码添加：朋友分享的自定义搭子会生成邀请二维码，扫码后走既有邀请接受流程 */}
+      {/* 扫码添加：朋友分享的搭子会生成二维码，扫码后进入邀请或认领流程 */}
       <button
         type="button"
         onClick={() => setScannerOpen(true)}
-        className="mt-4 flex w-full items-center gap-3 rounded-2xl border border-dashed border-[#c9d5ef] bg-[#f6f8fd] px-4 py-3.5 text-left transition-colors hover:border-[#384877] hover:bg-[#eef2ff]/60"
+        className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-[12px] font-medium text-[#384877] transition-colors hover:border-[#384877] hover:bg-[#eef2ff]/60"
       >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#384877] shadow-sm">
-          <QrCode className="h-5 w-5" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-semibold text-stone-900">扫码添加朋友的搭子</span>
-          <span className="mt-0.5 block text-[11px] leading-relaxed text-stone-500">
-            扫描朋友分享的搭子二维码，接受后直接放进你的 Store。
-          </span>
-        </span>
-        <ChevronRight className="h-4 w-4 shrink-0 text-stone-300" />
+        <QrCode className="h-3.5 w-3.5" />
+        扫码添加搭子
       </button>
 
       <div className="mt-5 space-y-4 lg:mt-6 lg:grid lg:grid-cols-2 lg:gap-5 lg:space-y-0 lg:items-start">
@@ -194,43 +186,46 @@ export default function BuddyStore() {
               </div>
 
               <div className="px-5 pb-5">
-                {buddy.custom && (
-                  <div className="mb-2 flex items-center justify-center gap-4 py-1 text-[12px] text-stone-400">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingBuddy(buddy);
-                        setDesignerOpen(true);
-                      }}
-                      className="flex items-center gap-1.5 transition-colors hover:text-[#384877]"
-                    >
-                      <Pencil className="h-3 w-3" />
-                      调整设计
-                    </button>
-                    {claimed && (
-                      <>
-                        <span className="h-3 w-px bg-stone-200" />
-                        <button
-                          type="button"
-                          onClick={() => setShareBuddy(buddy)}
-                          className="flex items-center gap-1.5 transition-colors hover:text-[#384877]"
-                        >
-                          <Share2 className="h-3 w-3" />
-                          分享搭子
-                        </button>
-                      </>
-                    )}
-                    <span className="h-3 w-px bg-stone-200" />
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(buddy)}
-                      className="flex items-center gap-1.5 transition-colors hover:text-rose-500"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      删除搭子
-                    </button>
-                  </div>
-                )}
+                {/* 每颗搭子都能分享：内置搭子分享认领链接，自定义搭子分享共享副本邀请 */}
+                <div className="mb-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 py-1 text-[12px] text-stone-400">
+                  {buddy.custom && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingBuddy(buddy);
+                          setDesignerOpen(true);
+                        }}
+                        className="flex items-center gap-1.5 transition-colors hover:text-[#384877]"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        调整设计
+                      </button>
+                      <span className="h-3 w-px bg-stone-200" />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShareBuddy(buddy)}
+                    className="flex items-center gap-1.5 transition-colors hover:text-[#384877]"
+                  >
+                    <Share2 className="h-3 w-3" />
+                    分享搭子
+                  </button>
+                  {buddy.custom && (
+                    <>
+                      <span className="h-3 w-px bg-stone-200" />
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(buddy)}
+                        className="flex items-center gap-1.5 transition-colors hover:text-rose-500"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        删除搭子
+                      </button>
+                    </>
+                  )}
+                </div>
                 {claimed ? (
                   <button
                     onClick={() => navigate(`${createPageUrl("BuddySpace")}?buddy=${buddy.id}`)}
@@ -294,9 +289,13 @@ export default function BuddyStore() {
       <BuddyQrScannerDialog
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
-        onCode={(code) => {
+        onScan={(target) => {
           setScannerOpen(false);
-          navigate(`/invite/${encodeURIComponent(code)}`);
+          if (target.type === "claim") {
+            navigate(`${createPageUrl("BuddyClaim")}?buddy=${encodeURIComponent(target.buddyId)}`);
+            return;
+          }
+          navigate(`/invite/${encodeURIComponent(target.code)}`);
         }}
       />
 

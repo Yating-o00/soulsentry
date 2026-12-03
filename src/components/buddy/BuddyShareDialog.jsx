@@ -1,4 +1,6 @@
-// 自定义搭子分享弹窗：一键生成邀请链接，对方接受后获得搭子共享副本并可进入协同空间
+// 搭子分享弹窗：
+// - 内置搭子：直接生成认领页分享链接和二维码，朋友打开即可认领同款搭子
+// - 自己设计的搭子：生成协同邀请，对方接受后获得共享副本并可进入协同空间
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Dialog,
@@ -13,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Copy, Link as LinkIcon, Loader2, Share2, Check } from "lucide-react";
 import QRCodeImage from "@/components/ui/QRCode";
 import { httpRequest } from "@/api/httpClient";
+import { createPageUrl } from "@/utils";
 import { toast } from "sonner";
 
 function copyText(text) {
@@ -42,22 +45,31 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef(null);
 
+  // 内置搭子不需要生成邀请：直接分享认领页链接，朋友打开就能认领同款搭子。
+  const isBuiltin = Boolean(buddy) && !buddy.custom;
+  const builtinUrl = useMemo(() => {
+    if (!isBuiltin || !buddy?.id) return "";
+    const url = new URL(createPageUrl("BuddyClaim"), window.location.origin);
+    url.searchParams.set("buddy", buddy.id);
+    return url.toString();
+  }, [isBuiltin, buddy?.id]);
+
   const fullUrl = useMemo(() => {
+    if (isBuiltin) return builtinUrl;
     if (!invite?.code) return "";
     return `${window.location.origin}/invite/${invite.code}`;
-  }, [invite]);
+  }, [isBuiltin, builtinUrl, invite]);
+  const shareReady = Boolean(fullUrl);
 
   useEffect(() => {
-    if (!open) {
-      setNote("");
-      setInvite(null);
-      setCopied(false);
-      if (copiedTimerRef.current) {
-        clearTimeout(copiedTimerRef.current);
-        copiedTimerRef.current = null;
-      }
+    setNote("");
+    setInvite(null);
+    setCopied(false);
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
     }
-  }, [open]);
+  }, [open, buddy?.id]);
 
   const createInvite = async () => {
     if (!buddy?.id || creating) return;
@@ -98,11 +110,13 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
             分享「{buddy?.name || "搭子"}」
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
-            对方接受邀请后，会获得这颗搭子的共享副本，并可与你一起使用协同空间。
+            {isBuiltin
+              ? "把链接或二维码发给朋友，对方打开后即可认领同款搭子。"
+              : "对方接受邀请后，会获得这颗搭子的共享副本，并可与你一起使用协同空间。"}
           </DialogDescription>
         </DialogHeader>
 
-        {!invite ? (
+        {!shareReady ? (
           <div className="space-y-3">
             <Textarea
               value={note}
@@ -124,7 +138,9 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
         ) : (
           <div className="space-y-4">
             <div className="rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2.5 text-[12px] leading-5 text-[#4d6180]">
-              链接发给朋友后，对方打开即可预览并接受；接受后「{buddy?.name}」会出现在 TA 的搭子 Store 里。
+              {isBuiltin
+                ? `链接发给朋友后，对方打开即可认领「${buddy?.name}」，和你用同款搭子。`
+                : `链接发给朋友后，对方打开即可预览并接受；接受后「${buddy?.name}」会出现在 TA 的搭子 Store 里。`}
             </div>
 
             <div className="flex items-center gap-2">
@@ -150,20 +166,22 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
               </div>
             </div>
             <p className="text-center text-[10px] leading-relaxed text-stone-400">
-              对方在「搭子 Store → 扫码添加朋友的搭子」里扫描这张码即可
+              对方打开链接，或在「搭子 Store → 扫码添加朋友的搭子」里扫描这张码即可
             </p>
 
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={() => {
-                setInvite(null);
-                setNote("");
-                setCopied(false);
-              }}
-            >
-              生成新的链接
-            </Button>
+            {!isBuiltin && (
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  setInvite(null);
+                  setNote("");
+                  setCopied(false);
+                }}
+              >
+                生成新的链接
+              </Button>
+            )}
           </div>
         )}
       </DialogContent>

@@ -84,6 +84,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [handoffSource, setHandoffSource] = useState("");
   const [sendingHandoff, setSendingHandoff] = useState(false);
+  const [processingInbox, setProcessingInbox] = useState("");
+  const [expandedInbox, setExpandedInbox] = useState({});
   const [savingLedgerIndex, setSavingLedgerIndex] = useState(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -721,6 +723,43 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     });
   };
 
+  // 接力不是「知道了」就结束：让目标搭子真正把内容变成可执行方案并保存回接力卡。
+  const processInbox = async (item) => {
+    if (!item?.id || processingInbox) return;
+    setProcessingInbox(item.id);
+    try {
+      const result = await call({ mode: "handoff", payload: { handoff: item } });
+      if (!result || result.failed || (!Array.isArray(result.sections) || result.sections.length === 0)) {
+        toast.info("这次没有生成完整方案，再点一次试试");
+        return;
+      }
+      const list = Array.isArray(state.inbox) ? state.inbox : [];
+      const next = list.map((entry) => (
+        entry?.id === item.id
+          ? { ...entry, status: "processed", result, processed_at: new Date().toISOString() }
+          : entry
+      ));
+      // 状态有 6 万字上限：只保留最近几条的完整来源和完整方案。
+      const compact = next.slice(0, 20).map((entry, index) => (
+        index < 3
+          ? entry
+          : {
+              ...entry,
+              source_text: undefined,
+              ...(entry.result ? { result: { ...entry.result, sections: [], checklist: [], notes: [] } } : {}),
+            }
+      ));
+      await patchAsync({ inbox: compact });
+      setExpandedInbox((current) => ({ ...current, [item.id]: true }));
+      const count = result.sections?.length || 0;
+      toast.success(count > 0 ? `${item.from_buddy_name || "搭子"}交来的内容已变成 ${count} 步可执行方案` : "方案已生成");
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "生成方案失败，再试一次");
+    } finally {
+      setProcessingInbox("");
+    }
+  };
+
   // 对话里的协同小组提案：确认后直接创建一场归属本搭子的协同约定
   const createGroup = async (proposal, index) => {
     if (!proposal || creatingProposal) return;
@@ -1102,6 +1141,72 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                   ? `已排进想读 · ${item.auto_applied.reading_books} 本`
                   : item.summary || "在下面的对话里可以接着聊这些内容"}
               </p>
+
+              {item.result ? (
+                <div className="mt-2 overflow-hidden rounded-xl border border-emerald-200 bg-white/80">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedInbox((current) => ({ ...current, [item.id]: !current[item.id] }))}
+                    className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1 text-[10px] font-medium text-emerald-700">
+                      <Sparkles className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{item.result.title || "可执行方案"}</span>
+                    </span>
+                    <span className="shrink-0 text-[9px] text-stone-400">{expandedInbox[item.id] ? "收起方案" : "查看完整方案"}</span>
+                  </button>
+                  {expandedInbox[item.id] && (
+                    <div className="max-h-[46vh] overflow-y-auto border-t border-emerald-100 px-2.5 py-2">
+                      {item.result.summary && <p className="text-[10px] leading-relaxed text-stone-600">{item.result.summary}</p>}
+                      <div className="mt-1.5 space-y-1.5">
+                        {(item.result.sections || []).map((section, index) => (
+                          <div key={`${section.title}-${index}`} className="rounded-lg bg-[#FAF9F7] px-2 py-1.5">
+                            <div className="text-[10px] font-semibold text-stone-700">{section.title}</div>
+                            {section.content && <p className="mt-0.5 whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">{section.content}</p>}
+                            {(section.items || []).length > 0 && (
+                              <ul className="mt-0.5 space-y-0.5">
+                                {section.items.map((entry, entryIndex) => (
+                                  <li key={entryIndex} className="text-[9px] leading-relaxed text-stone-500">· {entry}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      {(item.result.checklist || []).length > 0 && (
+                        <div className="mt-1.5 rounded-lg border border-stone-100 bg-white px-2 py-1.5">
+                          <div className="text-[9px] font-medium text-stone-500">采购 / 准备清单</div>
+                          <ul className="mt-0.5 space-y-0.5">
+                            {item.result.checklist.map((entry, index) => (
+                              <li key={index} className="text-[9px] leading-relaxed text-stone-600">· {entry}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {(item.result.notes || []).length > 0 && (
+                        <div className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1.5">
+                          <div className="text-[9px] font-medium text-amber-700">执行提醒</div>
+                          <ul className="mt-0.5 space-y-0.5">
+                            {item.result.notes.map((entry, index) => (
+                              <li key={index} className="text-[9px] leading-relaxed text-amber-700">· {entry}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => processInbox(item)}
+                  disabled={Boolean(processingInbox)}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-xl bg-[#384877] px-2.5 py-1.5 text-[10px] font-medium text-white disabled:opacity-50"
+                >
+                  {processingInbox === item.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                  {processingInbox === item.id ? "正在把它变成可执行方案…" : "生成可执行方案"}
+                </button>
+              )}
             </div>
           ))}
         </div>

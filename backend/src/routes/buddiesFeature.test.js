@@ -340,6 +340,32 @@ test("家庭医生的录入、护理、问诊、用药与报告都生成安全�
   assert.match(report.systemPrompt, /不诊断/);
 });
 
+test("厨房搭子接住家庭医生的菜单后，提示词要求产出七天可执行饮食规划", () => {
+  const prompt = buildAgentPrompt(
+    "custom_kitchen",
+    "handoff",
+    {
+      handoff: {
+        from_buddy_name: "家庭医生搭子",
+        title: "爸爸的一周饮食菜单",
+        summary: "高血压，少盐，青霉素过敏",
+        items: [{ title: "周一早餐" }, { title: "采购清单" }],
+        source_text: "周一：早餐燕麦粥、午餐番茄牛肉面、晚餐清蒸鱼。\n周二：早餐鸡蛋羹……",
+      },
+    },
+    "gentle",
+    {},
+    { name: "厨房搭子", abilities: ["一周菜谱", "按现有食材做饭"] }
+  );
+  assert.match(prompt.systemPrompt, /厨房/);
+  assert.match(prompt.systemPrompt, /一周饮食规划/);
+  assert.match(prompt.systemPrompt, /周一至周日/);
+  assert.match(prompt.systemPrompt, /早餐、午餐、晚餐和加餐/);
+  assert.match(prompt.systemPrompt, /采购清单/);
+  assert.match(prompt.systemPrompt, /确认收到/);
+  assert.match(prompt.prompt, /"plan_type"/);
+});
+
 test("用户明确要全文时才放宽详情长度，平时仍保持紧凑", () => {
   assert.equal(wantsFullText("请给我这个案例的全文信息"), true);
   assert.equal(wantsFullText("查看案例原文"), true);

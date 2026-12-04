@@ -16,6 +16,7 @@ import {
   extractHandoffItems,
   listHandoffTargets,
   sanitizeHandoffItems,
+  sanitizeHandoffPlan,
   sanitizeHandoffSuggestion,
 } from "../services/buddyHandoff.js";
 import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision.js";
@@ -2805,7 +2806,7 @@ const agentSchema = z.object({
   mode: z.enum([
     "solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk",
     "chat", "greeting", "feature", "expand", "run_parse", "read_parse", "paper",
-    "parenting_growth", "parenting_archive", "family_health",
+    "parenting_growth", "parenting_archive", "family_health", "handoff",
   ]),
   payload: z.record(z.any()).optional().default({}),
 });
@@ -3299,6 +3300,33 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
         prompt: `用户此刻的真实状态：${context}\n\n以${buddyName}的身份写一句今日开场白（60字内）：结合ta当下的真实进展，先肯定已经发生的努力，再给一句具体、有专业含量的提醒或鼓励。不许用「今天也要加油」之类的套话，每次都要不一样。只输出 JSON：{"text":"..."}`,
       };
     }
+    case "handoff": {
+      const handoff = payload.handoff && typeof payload.handoff === "object" ? payload.handoff : {};
+      const fromName = String(handoff.from_buddy_name || "另一颗搭子").slice(0, 20);
+      const sourceText = String(handoff.source_text || handoff.source_preview || "").slice(0, 8000);
+      const itemLines = (Array.isArray(handoff.items) ? handoff.items : [])
+        .slice(0, 12)
+        .map((item) => `- ${String(item?.title || "").slice(0, 80)}${item?.note ? `（${String(item.note).slice(0, 100)}）` : ""}`)
+        .filter((line) => line.length > 2)
+        .join("\n");
+      const targetCorpus = [
+        buddyName,
+        buddyMeta.slogan,
+        buddyMeta.expertise,
+        ...(Array.isArray(buddyMeta.abilities) ? buddyMeta.abilities : []),
+        ...(Array.isArray(buddyMeta.actions) ? buddyMeta.actions : []),
+      ].filter(Boolean).join(" ");
+      const isKitchen = /(厨房|厨|饮食|菜谱|菜单|做饭|烹饪|餐食|meal|kitchen|recipe|chef)/i.test(targetCorpus);
+      const domainRule = isKitchen
+        ? "这是厨房/饮食搭子：必须给出具体的一周饮食规划。sections 按周一至周日 7 节，每节写清早餐、午餐、晚餐和加餐的菜名、主要食材与简要做法；食材和做法要能直接采购、直接开火。checklist 写按类别整理的采购清单和可提前完成的备餐顺序；notes 写过敏、慢病、少盐少油等限制。不要只写「均衡饮食」「按计划执行」，也不要原样复述交接内容。"
+        : "在你的专业领域内把交接内容变成可直接执行的方案：sections 每一步写清做什么、做到什么标准、需要什么材料；checklist 写开始前要准备的事项；notes 写限制条件和风险提醒。不要只回复「收到」或复述交接内容。";
+      return {
+        systemPrompt: `${base}${expertise}你是「${buddyName}」。另一颗搭子「${fromName}」把一项内容交给你，这不是一条通知，而是需要你真正接力完成的任务。你要在自己的专业领域内产出用户可以直接执行的方案，而不是确认收到、重复摘要或只给形式。${domainRule}`,
+        prompt: `来自「${fromName}」的接力内容：\n标题：${String(handoff.title || "未命名接力").slice(0, 60)}\n摘要：${String(handoff.summary || "").slice(0, 300)}\n${itemLines ? `交接条目：\n${itemLines}\n` : ""}${sourceText ? `完整来源内容：\n${sourceText}\n` : ""}\n今天是 ${beijingToday()}。用户已经把这项内容交给你，请直接产出最终方案，不要反问用户或要求用户再确认一次。只输出 JSON：
+{"reply":"一句说明（80字内）","title":"方案标题（40字内）","summary":"一句话概括（160字内）","plan_type":"week_menu|study_plan|reading_plan|travel_plan|training_plan|general","sections":[{"title":"周一/第一步/阶段名（24字内）","content":"具体内容（450字内，厨房要写清三餐加餐、食材和做法）","items":["可勾选的准备/执行项"]}],"checklist":["采购或开始前准备清单"],"notes":["限制条件、风险提醒或保存方式"]}
+要求：厨房一周菜单必须 7 天齐全，每天都要有早餐/午餐/晚餐/加餐，不能只写几天或用「同上」占位；如果来源里有过敏、慢病或饮食禁忌，必须逐条遵守并写进 notes。其他搭子也要给出与自身专业匹配的具体安排，而不是泛泛而谈。`,
+      };
+    }
     case "family_health": {
       const action = ["extract", "care", "consult", "medication", "report"].includes(payload.action)
         ? payload.action
@@ -3360,7 +3388,7 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
       }
       if (action === "care") {
         return {
-          systemPrompt: `${systemPrompt}\n现在做「轻护理」：根据成员的健康状况给出运动护理、饮食护理、心理护理、日常卫生防护、应急预案、慢病护理中真正适用的部分。用户点名某一类就重点写这一类；没有点名就只写与成员情况相关的 3-5 类，不硬凑。每条都要具体到做什么、做多少、注意什么，并给危险信号。`,
+          systemPrompt: `${systemPrompt}\n现在做「轻护理」：根据成员的健康状况给出运动护理、饮食护理、心理护理、日常卫生防护、应急预案、慢病护理中真正适用的部分。用户点名某一类就重点写这一类；没有点名就只写与成员情况相关的 3-5 类，不硬凑。每条都要具体到做什么、做多少、注意什么，并给危险信号。\n如果用户要「一周饮食菜单 / 一周食谱 / 饮食规划」：sections 按周一至周日 7 节，每节写清早餐、午餐、晚餐和加餐的具体菜名、主要食材与简要做法；再加一节「采购清单」，items 列出需要采购的食材；所有安排必须遵守成员的过敏史和慢病禁忌（如高血压少盐、糖尿病控糖）。不要只写「均衡饮食」或只给几天。`,
           prompt: `${contextBlock}\n\n请输出轻护理方案，只输出 JSON：
 {"title":"方案标题（30字内）","summary":"一句话说明（120字内）","sections":[{"title":"运动护理|饮食护理|心理护理|日常卫生防护|应急预案|慢病护理","content":"具体怎么做（300字内）","items":["可执行要点"]}],"red_flags":["出现即需就医的表现"],"references":[{"title":"来源名称","url":"白名单链接"}],"disclaimer":"不替代医生"}
 要求：不诊断、不承诺疗效；慢病护理要提醒按医嘱复诊和监测；应急预案要写清家庭处理、何时拨打 120；饮食建议要照顾过敏史和慢病禁忌。`,
@@ -3807,10 +3835,11 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     : Array.isArray(payload.messages)
       ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
       : "";
-  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper", "parenting_growth", "parenting_archive", "family_health"].includes(parsed.data.mode);
+  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper", "parenting_growth", "parenting_archive", "family_health", "handoff"].includes(parsed.data.mode);
   const isParentingGrowth = parsed.data.mode === "parenting_growth";
   const isParentingArchive = parsed.data.mode === "parenting_archive";
   const isFamilyHealth = parsed.data.mode === "family_health";
+  const isHandoff = parsed.data.mode === "handoff";
   const familyHealthAction = ["extract", "care", "consult", "medication", "report"].includes(payload.action)
     ? payload.action
     : "consult";
@@ -4061,17 +4090,25 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         models: isParentingArchive ? FAST_TEXT_MODELS : isStructured ? STRUCTURED_TEXT_MODELS : isFeature ? FEATURE_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
         // Kimi K3 / K2.7 的推理 token 也占输出预算，预算太小会返回空内容；
         // 留足预算，失败时再由 callKimiChat 切 DeepSeek
-        maxTokens: isParentingGrowth ? 8000 : isFamilyHealth ? 6000 : isParentingArchive ? 1600 : isStructured ? structuredMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
-        fetchTimeout: isParentingGrowth ? 45000 : isFamilyHealth ? 40000 : isParentingArchive ? 25000 : isStructured ? structuredFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
+        maxTokens: isParentingGrowth ? 8000 : isFamilyHealth || isHandoff ? 6000 : isParentingArchive ? 1600 : isStructured ? structuredMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
+        fetchTimeout: isParentingGrowth ? 45000 : isFamilyHealth || isHandoff ? 40000 : isParentingArchive ? 25000 : isStructured ? structuredFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
         endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : isPaperMode ? paperEndpointTimeouts : isFeature ? featureEndpointTimeouts : undefined,
       }),
       new Promise((_, reject) =>
         setTimeout(
           () => reject(new Error("AGENT_TIMEOUT")),
-          isParentingGrowth ? 55000 : isFamilyHealth ? 50000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
+          isParentingGrowth ? 55000 : isFamilyHealth || isHandoff ? 50000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
         )
       ),
     ]);
+    if (isHandoff) {
+      return res.json({
+        data: {
+          ...sanitizeHandoffPlan(data),
+          generated_at: new Date().toISOString(),
+        },
+      });
+    }
     if (isFamilyHealth) {
       const sanitized = sanitizeFamilyHealth(data, familyHealthAction);
       applyFamilyHealthSafety(sanitized, {
@@ -4236,6 +4273,17 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         if (fullTextRef) degraded.full_text_ref = fullTextRef;
       }
       return res.json({ data: degraded });
+    }
+    if (isInteractive && isHandoff) {
+      return res.json({
+        data: {
+          ...sanitizeHandoffPlan({
+            title: "这次没生成完",
+            summary: "模型暂时没有返回完整方案，可以重试一次。交接内容已经保存在目标搭子的接力卡里。",
+          }),
+          failed: true,
+        },
+      });
     }
     if (isInteractive && isFamilyHealth) {
       // 家庭健康结果没生成成功时也要接住用户：明确重试，危急情况直接引导急诊/120。

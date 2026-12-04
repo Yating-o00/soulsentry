@@ -457,7 +457,7 @@ export default function BuddySpace() {
           <ParentingArchivePanel buddy={buddy} profile={profile} tint={tint} />
         )}
         {activeModule?.type === "family_doctor" && (
-          <FamilyDoctorPanel buddy={buddy} profile={profile} tint={tint} />
+          <FamilyDoctorPanel buddy={buddy} mine={mine} tint={tint} />
         )}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}

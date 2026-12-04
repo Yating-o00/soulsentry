@@ -2,6 +2,8 @@
 // 健康档案（成员/病史/设备/截图/语音/手动录入）→ 轻护理 → 轻问诊 → 用药管理 → 报告评估。
 // 所有 AI 结果都只做健康管理与就医决策参考，不替代医生；危险信号优先引导 120/急诊。
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import {
   Activity, AlertTriangle, Bluetooth, Camera, Check, ChevronDown, ClipboardList, FileText,
   HeartPulse, History, Loader2, Mic, MicOff, Pencil, Pill, Plus, Send, ShieldCheck,
@@ -9,6 +11,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import { createPageUrl } from "@/utils";
+import { listHandoffTargets } from "@/lib/buddyHandoff";
+import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
 import {
   familyMemberLabel, latestRecordForMember, memberAgeLabel, medicationsForMember,
@@ -35,7 +40,7 @@ const METRIC_TYPES = [
   { key: "other", label: "其他指标", unit: "", placeholder: "如 腰围 85" },
 ];
 
-const CARE_QUICK = ["运动护理", "饮食护理", "心理护理", "日常卫生防护", "应急预案", "慢病护理"];
+const CARE_QUICK = ["一周饮食菜单", "运动护理", "饮食护理", "心理护理", "日常卫生防护", "应急预案", "慢病护理"];
 const CONSULT_QUICK = ["发烧", "咳嗽", "腹痛", "头晕", "失眠", "皮疹", "血压升高", "血糖波动"];
 const MED_STATUS = [
   { key: "active", label: "每日服用" },
@@ -322,7 +327,9 @@ function DeviceModal({ open, onClose, onReading, onConnected, devices, tint }) {
   );
 }
 
-export default function FamilyDoctorPanel({ buddy, tint }) {
+export default function FamilyDoctorPanel({ buddy, mine, tint }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { state, patch } = useBuddyState(buddy.id);
   const { call } = useBuddyAgent(buddy.id);
   const accent = tint?.[2] || "#384877";
@@ -364,6 +371,13 @@ export default function FamilyDoctorPanel({ buddy, tint }) {
   const [reportDraft, setReportDraft] = useState(null);
   const [reportSaving, setReportSaving] = useState(false);
   const [expandedReportId, setExpandedReportId] = useState("");
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [autoPlanning, setAutoPlanning] = useState(false);
+  const handoffTargets = useMemo(() => listHandoffTargets(mine, buddy.id), [mine, buddy.id]);
+  const kitchenTarget = useMemo(
+    () => handoffTargets.find((target) => /(厨房|厨|饮食|菜谱|菜单|做饭|烹饪|meal|kitchen|recipe|chef)/i.test(`${target.name} ${target.hint}`)) || null,
+    [handoffTargets]
+  );
 
   const voice = useSpeechRecorder({
     onText: (text) => {
@@ -386,6 +400,23 @@ export default function FamilyDoctorPanel({ buddy, tint }) {
   const consult = selectedId ? health.consults?.[selectedId] : null;
   const medGuide = selectedId ? health.med_guides?.[selectedId] : null;
   const medLogsToday = health.med_logs?.[todayKey()] || {};
+  const careHandoffText = useMemo(() => {
+    if (!carePlan) return "";
+    const memberLine = activeMember
+      ? `家庭成员：${familyMemberLabel(activeMember)}${activeMember.relation ? `（${activeMember.relation}）` : ""}${activeMember.allergies ? `；过敏：${activeMember.allergies}` : ""}${activeMember.conditions ? `；慢病/病史：${activeMember.conditions}` : ""}`
+      : "";
+    const sections = (carePlan.sections || []).map((section) => {
+      const items = (section.items || []).length > 0 ? `\n${section.items.map((item) => `· ${item}`).join("\n")}` : "";
+      return `${section.title}：${section.content || ""}${items}`;
+    }).join("\n\n");
+    return [
+      memberLine,
+      carePlan.title,
+      carePlan.summary,
+      sections,
+      (carePlan.red_flags || []).length > 0 ? `需要立即就医的情况：${carePlan.red_flags.join("；")}` : "",
+    ].filter(Boolean).join("\n\n").slice(0, 8000);
+  }, [carePlan, activeMember]);
   const medsEndingSoon = useMemo(() => {
     const today = new Date(`${todayKey()}T00:00:00`);
     return memberMeds.filter((med) => {
@@ -732,6 +763,45 @@ export default function FamilyDoctorPanel({ buddy, tint }) {
       toast.error(error?.data?.message || error?.message || "这次没生成成功，再试一次");
     } finally {
       setCareLoading(false);
+    }
+  };
+
+  // 交给厨房搭子后不只停在「已收到」：顺手让目标搭子把菜单排成一周可执行方案。
+  const generateTargetPlan = async (record, target) => {
+    if (!record || !target?.id || !kitchenTarget || target.id !== kitchenTarget.id) return;
+    setAutoPlanning(true);
+    toast.info(`${target.name}正在把菜单排成一周可执行计划…`);
+    try {
+      const res = await httpRequest(`/api/buddies/${target.id}/agent`, {
+        method: "POST",
+        body: { mode: "handoff", payload: { handoff: record } },
+      });
+      const plan = res?.data;
+      if (!plan?.sections?.length) {
+        toast.info(`菜单已交给${target.name}，去它的聊天里点「生成可执行方案」`);
+        return;
+      }
+      const targetState = mine?.buddies?.[target.id]?.state || {};
+      const inbox = Array.isArray(targetState.inbox) ? targetState.inbox : [];
+      const nextInbox = [
+        { ...record, status: "processed", result: plan, processed_at: new Date().toISOString() },
+        ...inbox.filter((item) => item?.id !== record.id),
+      ].slice(0, 20);
+      await httpRequest(`/api/buddies/${target.id}/state`, {
+        method: "POST",
+        body: { patch: { inbox: nextInbox } },
+      });
+      queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+      toast.success(`${target.name}已生成一周可执行方案`, {
+        action: {
+          label: "去看看",
+          onClick: () => navigate(`${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(target.id)}`),
+        },
+      });
+    } catch (error) {
+      toast.info(`${target.name}已收到菜单，打开它就能生成完整方案`);
+    } finally {
+      setAutoPlanning(false);
     }
   };
 
@@ -1212,6 +1282,21 @@ export default function FamilyDoctorPanel({ buddy, tint }) {
                   <RedFlags items={carePlan.red_flags || []} />
                   <ReferenceList references={carePlan.references || []} />
                   <Disclaimer text={carePlan.disclaimer} />
+                  {handoffTargets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setHandoffOpen(true)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2 text-[10px] font-medium text-[#384877] hover:border-[#9fb2d9]"
+                    >
+                      <Send className="h-3 w-3" />
+                      {kitchenTarget ? `把这份护理/菜单交给${kitchenTarget.name}` : "交给别的搭子继续执行"}
+                    </button>
+                  )}
+                  {autoPlanning && (
+                    <p className="flex items-center gap-1 text-[9px] leading-relaxed text-stone-400">
+                      <Loader2 className="h-3 w-3 animate-spin" /> 正在让厨房搭子把菜单排成一周可执行计划…
+                    </p>
+                  )}
                 </div>
               ) : (
                 <p className="mt-2 rounded-xl border border-dashed border-stone-200 px-3 py-4 text-center text-[10px] text-stone-400">还没有护理方案，写下需求让搭子按成员情况生成</p>
@@ -1516,6 +1601,16 @@ export default function FamilyDoctorPanel({ buddy, tint }) {
           </div>
         </div>
       )}
+
+      <BuddyHandoffDialog
+        open={handoffOpen}
+        onClose={() => setHandoffOpen(false)}
+        fromBuddy={buddy}
+        mine={mine}
+        sourceText={careHandoffText}
+        initialTargetId={kitchenTarget?.id || ""}
+        onSent={(res, target) => generateTargetPlan(res?.handoff, target)}
+      />
 
       <DeviceModal
         open={deviceOpen}

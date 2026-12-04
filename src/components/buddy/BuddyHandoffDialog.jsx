@@ -1,6 +1,7 @@
 // 搭子接力弹窗：把当前搭子的一段产出交给另一颗已认领的搭子继续跟进。
 // 用户会先看到将要存进目标搭子的条目，确认后才写入，不做隐式跨搭子同步。
 import React, { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, Check, Loader2, Plus, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -15,8 +16,9 @@ import { httpRequest } from "@/api/httpClient";
 import { createPageUrl } from "@/utils";
 import { extractHandoffItems, listHandoffTargets } from "@/lib/buddyHandoff";
 
-export default function BuddyHandoffDialog({ open, onClose, fromBuddy, mine, sourceText = "", onSent }) {
+export default function BuddyHandoffDialog({ open, onClose, fromBuddy, mine, sourceText = "", initialTargetId = "", onSent }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const targets = useMemo(() => listHandoffTargets(mine, fromBuddy?.id), [mine, fromBuddy?.id]);
   const [targetId, setTargetId] = useState("");
   const [items, setItems] = useState([]);
@@ -26,14 +28,15 @@ export default function BuddyHandoffDialog({ open, onClose, fromBuddy, mine, sou
   // 每次打开或切换目标：重新按目标搭子的领域提取条目（读书抽书名，其他按重点行）。
   useEffect(() => {
     if (!open) return;
-    const nextId = targets.some((item) => item.id === targetId) ? targetId : targets[0]?.id || "";
+    const preferred = targets.some((item) => item.id === initialTargetId) ? initialTargetId : "";
+    const nextId = preferred || (targets.some((item) => item.id === targetId) ? targetId : targets[0]?.id || "");
     if (nextId !== targetId) setTargetId(nextId);
     if (nextId) {
       setItems(extractHandoffItems(sourceText, nextId));
       setDraft("");
     }
     // 切换目标时由点击处理里重算条目；这里只处理打开弹窗和来源内容变化
-  }, [open, targets, sourceText]);
+  }, [open, targets, sourceText, initialTargetId]);
 
   const target = targets.find((item) => item.id === targetId) || null;
 
@@ -60,6 +63,7 @@ export default function BuddyHandoffDialog({ open, onClose, fromBuddy, mine, sou
           source_text: String(sourceText || "").slice(0, 8000),
         },
       });
+      queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
       toast.success(
         res?.applied?.reading_books > 0
           ? `已交给${target.name}，${res.applied.reading_books} 本排进了想读`

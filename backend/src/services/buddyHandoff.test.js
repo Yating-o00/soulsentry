@@ -5,6 +5,7 @@ import {
   buildHandoffRecord,
   extractHandoffItems,
   listHandoffTargets,
+  sanitizeHandoffPlan,
   sanitizeHandoffSuggestion,
 } from "./buddyHandoff.js";
 
@@ -79,6 +80,61 @@ test("接力给普通搭子只写 inbox，不改动它的领域数据", () => {
   assert.equal(state.inbox.length, 1);
   assert.equal(applied.reading_books, 0);
   assert.equal(state.captures[0].text, "旧记录");
+});
+
+test("接力记录保留完整来源内容，目标搭子才能生成可执行方案", () => {
+  const source = "一周饮食菜单：\n周一：早餐鸡蛋羹、午餐番茄牛肉面、晚餐小米粥。\n周二：早餐燕麦粥……";
+  const record = buildHandoffRecord({
+    fromBuddyId: "custom_health",
+    fromBuddyName: "家庭医生搭子",
+    toBuddyId: "custom_kitchen",
+    toBuddyName: "厨房搭子",
+    title: "一周饮食菜单",
+    items: [{ title: "周一菜单" }, { title: "周二菜单" }],
+    sourceText: source,
+  });
+  assert.equal(record.source_text, source);
+  assert.equal(record.source_preview.includes("一周饮食菜单"), true);
+});
+
+test("厨房搭子生成的方案会保留七天菜单、采购清单和注意事项", () => {
+  const plan = sanitizeHandoffPlan({
+    reply: "已经把家庭医生的饮食限制落成一周菜单。",
+    title: "爸爸的一周低盐饮食规划",
+    summary: "每天三餐加餐，采购和备餐按清单执行。",
+    plan_type: "week_menu",
+    sections: [
+      { title: "周一", content: "早餐：燕麦粥；午餐：番茄牛肉面；晚餐：清蒸鱼；加餐：苹果。", items: ["燕麦 200g"] },
+      { title: "周二", content: "早餐：鸡蛋羹；午餐：杂粮饭；晚餐：冬瓜汤。", items: [] },
+    ],
+    checklist: ["燕麦、鸡蛋、番茄、牛肉、鱼、冬瓜"],
+    notes: ["少盐，避免腌制品", "对青霉素过敏不影响饮食，但用药需避开"],
+  });
+  assert.equal(plan.plan_type, "week_menu");
+  assert.equal(plan.title, "爸爸的一周低盐饮食规划");
+  assert.equal(plan.sections.length, 2);
+  assert.equal(plan.sections[0].content.includes("早餐"), true);
+  assert.equal(plan.checklist.length, 1);
+  assert.equal(plan.notes.length, 2);
+});
+
+test("旧接力只保留摘要，避免完整来源撑爆搭子状态", () => {
+  const state = { inbox: [] };
+  for (let index = 0; index < 8; index += 1) {
+    const record = buildHandoffRecord({
+      fromBuddyId: "custom_health",
+      fromBuddyName: "家庭医生搭子",
+      toBuddyId: "custom_kitchen",
+      toBuddyName: "厨房搭子",
+      title: `第 ${index + 1} 次接力`,
+      items: [{ title: "一周菜单" }],
+      sourceText: "很长的菜单内容".repeat(200),
+    });
+    Object.assign(state, applyHandoffToState(state, record, "custom_kitchen").state);
+  }
+  assert.equal(state.inbox.length, 8);
+  assert.ok(state.inbox[0].source_text.length > 0);
+  assert.equal(state.inbox[7].source_text, undefined);
 });
 
 test("模型提出的接力建议必须指向已认领搭子，且条目不能为空", () => {

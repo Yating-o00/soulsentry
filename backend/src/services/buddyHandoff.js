@@ -23,6 +23,47 @@ function cleanText(value, max = 80) {
     .slice(0, max);
 }
 
+function cleanMultiline(value, max = 1200) {
+  return String(value ?? "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\r/g, "")
+    .trim()
+    .slice(0, max);
+}
+
+/** 目标搭子把接力内容变成可执行方案后的结构化清洗。 */
+export function sanitizeHandoffPlan(raw) {
+  const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const planType = ["week_menu", "study_plan", "reading_plan", "travel_plan", "training_plan", "general"].includes(data.plan_type)
+    ? data.plan_type
+    : "general";
+  return {
+    reply: cleanText(data.reply, 300),
+    title: cleanText(data.title, 60) || "接力方案",
+    summary: cleanText(data.summary, 400),
+    plan_type: planType,
+    sections: (Array.isArray(data.sections) ? data.sections : [])
+      .slice(0, 10)
+      .map((section) => ({
+        title: cleanText(section?.title, 30),
+        content: cleanMultiline(section?.content, 700),
+        items: (Array.isArray(section?.items) ? section.items : [])
+          .map((item) => cleanText(item, 160))
+          .filter(Boolean)
+          .slice(0, 8),
+      }))
+      .filter((section) => section.title && (section.content || section.items.length > 0)),
+    checklist: (Array.isArray(data.checklist) ? data.checklist : [])
+      .map((item) => cleanText(item, 120))
+      .filter(Boolean)
+      .slice(0, 20),
+    notes: (Array.isArray(data.notes) ? data.notes : [])
+      .map((item) => cleanText(item, 160))
+      .filter(Boolean)
+      .slice(0, 8),
+  };
+}
+
 function cleanBookTitle(value) {
   return cleanText(value, 60).replace(/^《|》$/g, "").replace(/^["'「『]|["'」』]$/g, "").trim();
 }
@@ -172,6 +213,9 @@ export function buildHandoffRecord({
     title: cleanText(title, 30) || `来自${cleanText(fromBuddyName, 20) || "搭子"}的接力`,
     summary: cleanText(summary, 120),
     items: cleanItems,
+    // 目标搭子要基于完整内容生成可执行方案，不能只看到 200 字摘要；
+    // 状态体积由 applyHandoffToState 控制（只保留最近几条的全文）。
+    source_text: cleanMultiline(sourceText, 8000),
     source_preview: cleanText(sourceText, 200),
     status: "unread",
     at: new Date().toISOString(),
@@ -187,9 +231,18 @@ export function buildHandoffRecord({
 export function applyHandoffToState(state, record, targetId) {
   const base = state && typeof state === "object" && !Array.isArray(state) ? state : {};
   const inbox = Array.isArray(base.inbox) ? base.inbox.filter((item) => item && typeof item === "object") : [];
+  const nextInbox = [record, ...inbox].slice(0, MAX_INBOX).map((item, index) => {
+    if (index < 3) return item;
+    // 旧接力只保留摘要，避免 20 条 × 全文撑爆搭子状态（状态接口上限 6 万字）。
+    return {
+      ...item,
+      source_text: undefined,
+      ...(item.result ? { result: { ...item.result, sections: [], checklist: [], notes: [] } } : {}),
+    };
+  });
   const next = {
     ...base,
-    inbox: [record, ...inbox].slice(0, MAX_INBOX),
+    inbox: nextInbox,
   };
   const applied = { reading_books: 0 };
 

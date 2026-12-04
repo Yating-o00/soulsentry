@@ -4083,26 +4083,36 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         `[buddies/agent] paper ${buddyId}/${feature.id} degraded: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms reason=${error?.message || error}`
       );
       const refs = sanitizeFeatureReferences(webReferences);
-      return res.json({
-        data: {
-          reply: "这次分析有点长，我先把你上传的论文接住了。可以重试，或先选中具体句子让我逐句补文献。",
-          title: "论文分析 · 已接住",
-          literature: refs.slice(0, 4).map((ref) => ({
-            title: ref.title || "来源",
-            authors: "",
-            year: "",
-            conclusion: "",
-            url: ref.url,
-            source: ref.title || "",
-          })),
-          sentence_flags: [],
-          sentence_detail: null,
-          next_section: null,
-          continuation: "",
-          references: refs,
-          degraded: true,
-        },
-      });
+      const degraded = {
+        reply: "这次分析有点长，我先把你上传的论文接住了。可以重试，或先选中具体句子让我逐句补文献。",
+        title: "论文分析 · 已接住",
+        literature: refs.slice(0, 4).map((ref) => ({
+          title: ref.title || "来源",
+          authors: "",
+          year: "",
+          conclusion: "",
+          url: ref.url,
+          source: ref.title || "",
+        })),
+        sentence_flags: [],
+        sentence_detail: null,
+        next_section: null,
+        continuation: "",
+        references: refs,
+        degraded: true,
+      };
+      if (fullTextIntent) {
+        const fullTextRef = await resolveFullTextRef({
+          userId: req.user.id,
+          buddyId,
+          featureId: feature.id,
+          query: String(payload.query || payload.sentence || "").slice(0, 600),
+          references: degraded.literature,
+          preferMaterial: true,
+        });
+        if (fullTextRef) degraded.full_text_ref = fullTextRef;
+      }
+      return res.json({ data: degraded });
     }
     if (isInteractive && feature) {
       // 功能模式失败时不能退回到「你先告诉我最想解决哪一步」——用户已经说得很具体了。
@@ -4110,9 +4120,20 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       console.warn(
         `[buddies/agent] feature ${buddyId}/${feature.id} degraded: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms reason=${error?.message || error}`
       );
-      return res.json({
-        data: buildFeatureDegradedPayload({ feature, lastUserText, webReferences }),
-      });
+      const degraded = buildFeatureDegradedPayload({ feature, lastUserText, webReferences });
+      // 即使模型超时，用户要的全文也要接住：上传资料或来源原文仍然直接可读。
+      if (fullTextIntent && degraded?.artifact) {
+        const fullTextRef = await resolveFullTextRef({
+          userId: req.user.id,
+          buddyId,
+          featureId: feature.id,
+          query: lastUserText,
+          artifact: degraded.artifact,
+          references: webReferences,
+        });
+        if (fullTextRef) degraded.artifact.full_text_ref = fullTextRef;
+      }
+      return res.json({ data: degraded });
     }
     if (isInteractive) {
       // 兜底也要接住用户刚才说的话，而不是给一句通用话术

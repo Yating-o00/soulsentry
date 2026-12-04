@@ -63,6 +63,7 @@ const TYPE_ICONS = {
   assistant: Sparkles,
   parenting_growth: Ruler,
   parenting_archive: Baby,
+  family_doctor: HeartPulse,
 };
 
 /** 统一渲染搭子模块图标，避免每个页面各维护一套映射。 */

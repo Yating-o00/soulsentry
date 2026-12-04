@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildAgentPrompt,
   buildFeatureDegradedPayload,
   buildProjectTaskData,
   ensureTraceableFeatureSources,
@@ -294,6 +295,49 @@ test("论文搭子即使没显式声明打卡，也会创建每日学习打卡�
   assert.equal(looksLikePaperBuddy(normal), false);
   assert.equal(normal.category, "personal");
   assert.equal(normal.extra.repeat_rule, undefined);
+});
+
+test("家庭医生的录入、护理、问诊、用药与报告都生成安全的结构化提示词", () => {
+  const member = {
+    name: "爸爸",
+    relation: "父亲",
+    birth_date: "1965-01-01",
+    allergies: "青霉素",
+    conditions: "高血压",
+  };
+  const base = {
+    member,
+    records: [{ date: "2026-12-04", metrics: [{ type: "blood_pressure", label: "血压", value: "135/85", unit: "mmHg" }] }],
+    medications: [{ name: "氨氯地平", dose: "5mg", frequency: "每日一次" }],
+    request: "最近血压有点高",
+  };
+  const buddyMeta = { name: "家庭医生搭子", custom: true, expertise: "家庭健康管理" };
+
+  const extract = buildAgentPrompt("custom_family", "family_health", { ...base, action: "extract" }, "gentle", {}, buddyMeta);
+  assert.match(extract.prompt, /"records"/);
+  assert.match(extract.prompt, /"metrics"/);
+  assert.match(extract.prompt, /不要臆造数值/);
+
+  const care = buildAgentPrompt("custom_family", "family_health", { ...base, action: "care" }, "gentle", {}, buddyMeta);
+  assert.match(care.prompt, /运动护理/);
+  assert.match(care.prompt, /饮食护理/);
+  assert.match(care.prompt, /"red_flags"/);
+
+  const consult = buildAgentPrompt("custom_family", "family_health", { ...base, action: "consult" }, "gentle", {}, buddyMeta);
+  assert.match(consult.systemPrompt, /不做诊断/);
+  assert.match(consult.systemPrompt, /120/);
+  assert.match(consult.prompt, /"urgency"/);
+  assert.match(consult.prompt, /"care_pathway"/);
+
+  const medication = buildAgentPrompt("custom_family", "family_health", { ...base, action: "medication" }, "gentle", {}, buddyMeta);
+  assert.match(medication.prompt, /"contraindications"/);
+  assert.match(medication.prompt, /"interactions"/);
+  assert.match(medication.systemPrompt, /处方药/);
+
+  const report = buildAgentPrompt("custom_family", "family_health", { ...base, action: "report" }, "gentle", {}, buddyMeta);
+  assert.match(report.prompt, /"risk_level"/);
+  assert.match(report.prompt, /"abnormal_findings"/);
+  assert.match(report.systemPrompt, /不诊断/);
 });
 
 test("用户明确要全文时才放宽详情长度，平时仍保持紧凑", () => {

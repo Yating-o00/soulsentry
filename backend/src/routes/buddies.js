@@ -30,6 +30,14 @@ import {
   sanitizeParentingGuidance,
   summarizeParentingState,
 } from "../services/parentingGuidance.js";
+import {
+  FAMILY_HEALTH_DISCLAIMER,
+  applyFamilyHealthSafety,
+  familyHealthSourcesPrompt,
+  looksLikeFamilyDoctorBuddy,
+  sanitizeFamilyHealth,
+  summarizeFamilyHealthState,
+} from "../services/familyHealth.js";
 
 /**
  * 搭子（Buddy）L1 底座：
@@ -1240,7 +1248,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -2797,7 +2805,7 @@ const agentSchema = z.object({
   mode: z.enum([
     "solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk",
     "chat", "greeting", "feature", "expand", "run_parse", "read_parse", "paper",
-    "parenting_growth", "parenting_archive",
+    "parenting_growth", "parenting_archive", "family_health",
   ]),
   payload: z.record(z.any()).optional().default({}),
 });
@@ -2980,7 +2988,7 @@ function buildLedgerContext(ledger) {
   return `系统刚从用户上传的纸面记账单里识别出结构化账单：共 ${ledger.entries.length} 笔，支出 ${ledger.totals.expense} 元，收入 ${ledger.totals.income} 元，结余 ${ledger.totals.balance} 元；明细：${entries || "无"}${warnings ? `；需要提醒用户核对：${warnings}` : ""}。回复必须以这份识别结果为准，绝对不要自行改动金额；有不确定项时提醒用户核对后再保存。`;
 }
 
-function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMeta = {}) {
+export function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMeta = {}) {
   const buddyName = buddyMeta.name || BUDDY_NAMES[buddyId] || "搭子";
   const expertise = buddyMeta.expertise || BUDDY_EXPERTISE[buddyId] || "";
   const profileLine =
@@ -3291,6 +3299,96 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
         prompt: `用户此刻的真实状态：${context}\n\n以${buddyName}的身份写一句今日开场白（60字内）：结合ta当下的真实进展，先肯定已经发生的努力，再给一句具体、有专业含量的提醒或鼓励。不许用「今天也要加油」之类的套话，每次都要不一样。只输出 JSON：{"text":"..."}`,
       };
     }
+    case "family_health": {
+      const action = ["extract", "care", "consult", "medication", "report"].includes(payload.action)
+        ? payload.action
+        : "consult";
+      const member = payload.member && typeof payload.member === "object" ? payload.member : {};
+      const genderLabel = member.gender === "male" ? "男" : member.gender === "female" ? "女" : member.gender === "other" ? "其他" : "";
+      const memberLine = [
+        String(member.name || "").slice(0, 20),
+        String(member.relation || "").slice(0, 20),
+        genderLabel,
+        String(member.birth_date || "").slice(0, 10) ? `出生日期 ${String(member.birth_date).slice(0, 10)}` : "",
+        String(member.blood_type || "").trim() ? `血型 ${String(member.blood_type).slice(0, 10)}` : "",
+      ].filter(Boolean).join("，");
+      const historyLine = [
+        member.allergies ? `过敏史：${String(member.allergies).slice(0, 300)}` : "",
+        member.conditions ? `既往/慢病：${String(member.conditions).slice(0, 300)}` : "",
+        member.medical_history ? `病史：${String(member.medical_history).slice(0, 1000)}` : "",
+      ].filter(Boolean).join("；");
+      const records = (Array.isArray(payload.records) ? payload.records : [])
+        .slice(-15)
+        .map((record) => {
+          const metrics = (Array.isArray(record?.metrics) ? record.metrics : [])
+            .map((metric) => `${String(metric?.label || metric?.type || "指标").slice(0, 20)} ${String(metric?.value || "").slice(0, 40)}${String(metric?.unit || "").slice(0, 16)}`)
+            .filter(Boolean)
+            .join("、");
+          return `${String(record?.date || "").slice(0, 10)} ${metrics}${record?.note ? `（${String(record.note).slice(0, 60)}）` : ""}`;
+        })
+        .filter(Boolean)
+        .join("\n");
+      const medications = (Array.isArray(payload.medications) ? payload.medications : [])
+        .slice(0, 12)
+        .map((med) => `${String(med?.name || "").slice(0, 40)} ${String(med?.dose || "").slice(0, 40)} ${String(med?.frequency || "").slice(0, 40)}${med?.purpose ? `（${String(med.purpose).slice(0, 60)}）` : ""}`)
+        .filter(Boolean)
+        .join("\n");
+      const recentReports = (Array.isArray(payload.reports) ? payload.reports : [])
+        .slice(0, 5)
+        .map((report) => `${String(report?.date || "").slice(0, 10)} ${String(report?.title || "报告").slice(0, 40)}${report?.summary ? `：${String(report.summary).slice(0, 120)}` : ""}`)
+        .join("\n");
+      const attachmentText = String(payload.attachment_text || "").trim().slice(0, 9000);
+      const request = String(payload.request || payload.message || "").slice(0, 1200);
+      const contextBlock = [
+        `家庭成员：${memberLine || "（未选择/未填写）"}`,
+        historyLine,
+        records ? `最近健康记录（按时间正序）：\n${records}` : "最近健康记录：（暂无）",
+        medications ? `正在服用的药物：\n${medications}` : "正在服用的药物：（暂无）",
+        recentReports ? `既往报告摘要：\n${recentReports}` : "",
+        attachmentText ? `本次上传的截图/报告/化验单识别内容：\n${attachmentText}` : "",
+        `用户这次的需求：${request || "（未填写）"}`,
+      ].filter(Boolean).join("\n");
+      const systemPrompt = `${base}${expertise}你是家庭医生搭子，负责家庭健康档案、轻护理、轻问诊、用药管理和医学报告解读。你不是执业医师，不做诊断、不开处方、不替代线下就医；你的价值是把复杂信息整理清楚，帮用户判断下一步该怎么做、什么时候必须就医。涉及危急症状（胸痛、呼吸困难、意识不清、抽搐、大出血、严重过敏、卒中表现等）时必须明确建议立即拨打 120。用药只讲说明书和权威机构已公开的功效、禁忌、相互作用和监测要点，绝不建议自行加减或停用处方药。报告解读只解释指标含义和就医建议，不把推测说成诊断。来源只能从下列权威机构中选择，url 必须与给定完全一致，不得编造：\n${familyHealthSourcesPrompt()}`;
+      const disclaimer = `${FAMILY_HEALTH_DISCLAIMER} 来源仅作核对入口。`;
+      if (action === "extract") {
+        return {
+          systemPrompt: `${systemPrompt}\n现在只做「健康数据录入整理」：从用户提供的文字、语音转写、截图/设备读数中提取家庭成员信息与健康指标。不要臆造数值；缺失就留空；日期无法确定就填今天。指标单位要保留（mmHg、mmol/L、kg、次/分、℃ 等）。`,
+          prompt: `${contextBlock}\n\n今天是 ${beijingToday()}。请把这次提供的信息整理成结构化记录。只输出 JSON：
+{"member":{"name":"","relation":"","birth_date":"YYYY-MM-DD","gender":"male|female|other|","blood_type":"","allergies":"","conditions":"","medical_history":""},"records":[{"date":"YYYY-MM-DD","source":"manual|device|screenshot|voice","note":"","metrics":[{"type":"blood_pressure|blood_glucose|weight|heart_rate|temperature|spo2|other","label":"血压/血糖/体重…","value":"135/85","unit":"mmHg","note":""}]}],"summary":"一句话说明这次整理结果","alerts":["需要关注的异常，没有就空数组"],"followups":["还需要补充的信息"]}
+要求：只整理资料里真实出现的内容，不要臆造数值；不要把正常范围写成诊断；发现明显异常时在 alerts 提醒复测或就医，但不要制造恐慌。`,
+        };
+      }
+      if (action === "care") {
+        return {
+          systemPrompt: `${systemPrompt}\n现在做「轻护理」：根据成员的健康状况给出运动护理、饮食护理、心理护理、日常卫生防护、应急预案、慢病护理中真正适用的部分。用户点名某一类就重点写这一类；没有点名就只写与成员情况相关的 3-5 类，不硬凑。每条都要具体到做什么、做多少、注意什么，并给危险信号。`,
+          prompt: `${contextBlock}\n\n请输出轻护理方案，只输出 JSON：
+{"title":"方案标题（30字内）","summary":"一句话说明（120字内）","sections":[{"title":"运动护理|饮食护理|心理护理|日常卫生防护|应急预案|慢病护理","content":"具体怎么做（300字内）","items":["可执行要点"]}],"red_flags":["出现即需就医的表现"],"references":[{"title":"来源名称","url":"白名单链接"}],"disclaimer":"不替代医生"}
+要求：不诊断、不承诺疗效；慢病护理要提醒按医嘱复诊和监测；应急预案要写清家庭处理、何时拨打 120；饮食建议要照顾过敏史和慢病禁忌。`,
+        };
+      }
+      if (action === "medication") {
+        return {
+          systemPrompt: `${systemPrompt}\n现在做「用药管理」：围绕用户正在服用的药、临时急用药或需要提前准备的药，说明功效、用法、禁忌、相互作用、观察要点和续方/备药提醒。必须区分处方药与非处方药；处方药只能按医生处方使用，不能建议自行加量、减量、停药或替换。任何具体剂量只能引用说明书/医嘱原文；不确定就写「以说明书或医生医嘱为准」。`,
+          prompt: `${contextBlock}\n\n请输出用药管理结果，只输出 JSON：
+{"title":"用药指导标题（30字内）","medications":[{"name":"药名","purpose":"治什么","efficacy":"功效（200字内，通俗说明）","dosage":"用法用量（仅写说明书/医嘱，不确定就写以说明书为准）","contraindications":["禁忌人群/情况"],"interactions":["需要避免或注意的相互作用"],"monitoring":["需要观察的指标或不良反应"],"preparation":"提前准备/续方提醒","authority_note":"权威依据说明"}],"general_advice":["日常用药监督要点"],"red_flags":["需要立即就医或停药咨询医生的表现"],"references":[{"title":"来源名称","url":"白名单链接"}],"disclaimer":"不自行调整处方药"}
+要求：严格说明功效和禁忌；不要给出「自行服用某药」的处方建议；临时急用药也要说明适用边界和何时必须就医。`,
+        };
+      }
+      if (action === "report") {
+        return {
+          systemPrompt: `${systemPrompt}\n现在做「医学报告评估」：解读体检报告、药单、化验单。只解释报告里能看到的指标和含义，不诊断疾病；先标出异常项和风险等级，再给复查/就医建议和该问医生的问题。看不清或信息不全就明确说明，不能猜。`,
+          prompt: `${contextBlock}\n\n请解读这次报告，只输出 JSON：
+{"title":"报告解读标题（40字内）","report_type":"体检/化验/药单/影像/其他","risk_level":"low|medium|high","summary":"一句话结论（120字内）","abnormal_findings":[{"item":"指标/项目","value":"报告里的值","meaning":"通俗解释","urgency":"观察/复查/尽快就医"}],"normal_findings":["正常或无需处理的关键项"],"what_it_means":"整体说明（400字内）","next_steps":["下一步做什么"],"questions_for_doctor":["就诊时可以问医生的问题"],"follow_up":"建议多久复查","references":[{"title":"来源名称","url":"白名单链接"}],"disclaimer":"不替代医生"}
+要求：不把指标异常直接等同于疾病；高风险或危急值必须明确建议尽快就医；药单只做用途和注意事项解释，不调整处方。`,
+        };
+      }
+      return {
+        systemPrompt: `${systemPrompt}\n现在做「轻问诊」：先判断紧急程度（green 可居家观察 / yellow 建议近期就医 / red 需立即就医或拨打 120），再用通俗语言帮用户定位可能的问题方向，给出家庭处理和就医路径。不能给确定诊断；不能承诺「没事」；危险信号优先于一切建议。`,
+        prompt: `${contextBlock}\n\n请输出轻问诊建议，只输出 JSON：
+{"title":"问诊标题（30字内）","urgency":"green|yellow|red","summary":"一句话结论（120字内）","assessment":"根据现有信息能判断到什么程度（300字内，不写确诊）","possible_directions":["可能的方向，用「需要排除/可能与…有关」表述"],"home_care":["现在可以在家做什么"],"red_flags":["出现即需立即就医/拨打120的表现"],"care_pathway":[{"level":"居家观察|社区/门诊|专科门诊|急诊","department":"建议科室","when":"多久内/什么情况下","notes":"去之前准备什么"}],"questions_for_doctor":["就诊时问医生的问题"],"references":[{"title":"来源名称","url":"白名单链接"}],"disclaimer":"不替代医生"}
+要求：如果出现任何危险信号，urgency 必须是 red 并在 summary 里直接写「请立即拨打 120/去急诊」；不要因为「可能是小问题」而淡化风险。`,
+      };
+    }
     case "parenting_growth": {
       const child = payload.child && typeof payload.child === "object" ? payload.child : {};
       const genderLabel = child.gender === "male" ? "男孩" : child.gender === "female" ? "女孩" : child.gender === "other" ? "其他" : "";
@@ -3354,8 +3452,11 @@ ${parentingSourcesPrompt()}
       const languageRule = userLanguage
         ? `用户刚用语音输入，语言代码 ${userLanguage}；请用同一种语言自然回复，不要先翻译成中文。`
         : "如果用户使用外语，直接用同一种语言自然回复，不要先翻译成中文。";
+      const familyDoctorRule = looksLikeFamilyDoctorBuddy({ name: buddyName, ...buddyMeta })
+        ? "这是家庭医生场景：不做诊断、不开处方、不替代线下就医；遇到胸痛、呼吸困难、意识不清、抽搐、大出血等危险信号必须直接建议拨打 120/去急诊；用药只讲说明书和权威机构内容，绝不建议自行加减或停用处方药；需要完整健康档案、护理方案、用药指导或报告解读时，提醒用户打开「家庭医生」面板，那里会按成员档案结构化保存并持续监测。"
+        : "";
       return {
-        systemPrompt: `${base}${expertise}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
+        systemPrompt: `${base}${expertise}${familyDoctorRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
         prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进展，肯定用户已经做过的一件具体事情，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
@@ -3608,6 +3709,10 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
     const parentingBits = summarizeParentingState(profile);
     if (parentingBits) lines.push(parentingBits);
 
+    // 家庭医生搭子：家庭成员、最近指标、在服药物与报告，让聊天接得住健康档案
+    const familyHealthBits = summarizeFamilyHealthState(profile);
+    if (familyHealthBits) lines.push(`家庭健康数据：${familyHealthBits}`);
+
     // 对话里随口记下的日常记录（学习 / 早起 / 旅行 / 自定义搭子…），下次对话要接得住
     const recentCaptures = Array.isArray(profile?.state?.captures) ? profile.state.captures.slice(-5) : [];
     if (recentCaptures.length > 0) {
@@ -3702,9 +3807,13 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     : Array.isArray(payload.messages)
       ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
       : "";
-  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper", "parenting_growth", "parenting_archive"].includes(parsed.data.mode);
+  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper", "parenting_growth", "parenting_archive", "family_health"].includes(parsed.data.mode);
   const isParentingGrowth = parsed.data.mode === "parenting_growth";
   const isParentingArchive = parsed.data.mode === "parenting_archive";
+  const isFamilyHealth = parsed.data.mode === "family_health";
+  const familyHealthAction = ["extract", "care", "consult", "medication", "report"].includes(payload.action)
+    ? payload.action
+    : "consult";
   // 用户要全文时，结果不再被「摘要式」长度限制卡住，并附上可读取的原文。
   // 论文正文里经常出现「原文」二字，只有检索框里明确要全文才算，避免误触发。
   const fullTextIntent = parsed.data.mode === "paper"
@@ -3829,7 +3938,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const wantsLedger = parsed.data.mode === "chat"
     && imageAttachments.length > 0
     && shouldParseLedgerImage({ customBuddy, text: lastUserText });
-  if (hasAttachments && ["chat", "solve_locate", "run_parse", "read_parse", "paper", "parenting_archive", "parenting_growth"].includes(parsed.data.mode)) {
+  if (hasAttachments && ["chat", "solve_locate", "run_parse", "read_parse", "paper", "parenting_archive", "parenting_growth", "family_health"].includes(parsed.data.mode)) {
     const parts = [];
     // 成长档案的照片往往是纯画面：让视觉模型描述孩子的动作与环境，而不是只做 OCR。
     const imageOptions = isParentingArchive
@@ -3846,7 +3955,8 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       });
       if (text) parts.push(text);
     }
-    const attachmentText = parts.join("\n\n").slice(0, 6000);
+    // 家庭医生要看体检/化验单，保留更多识别文字；其他模式仍按 6000 字控制上下文。
+    const attachmentText = parts.join("\n\n").slice(0, isFamilyHealth ? 12000 : 6000);
     if (attachmentText) payload = { ...payload, attachment_text: attachmentText };
   }
 
@@ -3951,17 +4061,30 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         models: isParentingArchive ? FAST_TEXT_MODELS : isStructured ? STRUCTURED_TEXT_MODELS : isFeature ? FEATURE_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
         // Kimi K3 / K2.7 的推理 token 也占输出预算，预算太小会返回空内容；
         // 留足预算，失败时再由 callKimiChat 切 DeepSeek
-        maxTokens: isParentingGrowth ? 8000 : isParentingArchive ? 1600 : isStructured ? structuredMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
-        fetchTimeout: isParentingGrowth ? 45000 : isParentingArchive ? 25000 : isStructured ? structuredFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
+        maxTokens: isParentingGrowth ? 8000 : isFamilyHealth ? 6000 : isParentingArchive ? 1600 : isStructured ? structuredMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
+        fetchTimeout: isParentingGrowth ? 45000 : isFamilyHealth ? 40000 : isParentingArchive ? 25000 : isStructured ? structuredFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
         endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : isPaperMode ? paperEndpointTimeouts : isFeature ? featureEndpointTimeouts : undefined,
       }),
       new Promise((_, reject) =>
         setTimeout(
           () => reject(new Error("AGENT_TIMEOUT")),
-          isParentingGrowth ? 55000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
+          isParentingGrowth ? 55000 : isFamilyHealth ? 50000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
         )
       ),
     ]);
+    if (isFamilyHealth) {
+      const sanitized = sanitizeFamilyHealth(data, familyHealthAction);
+      applyFamilyHealthSafety(sanitized, {
+        action: familyHealthAction,
+        request: `${payload.request || payload.message || ""}${payload.attachment_text ? `\n${payload.attachment_text}` : ""}`,
+      });
+      return res.json({
+        data: {
+          ...sanitized,
+          generated_at: new Date().toISOString(),
+        },
+      });
+    }
     if (isParentingGrowth) {
       return res.json({ data: { ...sanitizeParentingGuidance(data), generated_at: new Date().toISOString() } });
     }
@@ -4113,6 +4236,18 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         if (fullTextRef) degraded.full_text_ref = fullTextRef;
       }
       return res.json({ data: degraded });
+    }
+    if (isInteractive && isFamilyHealth) {
+      // 家庭健康结果没生成成功时也要接住用户：明确重试，危急情况直接引导急诊/120。
+      console.warn(`[buddies/agent] family_health ${buddyId}/${familyHealthAction} degraded: ${error?.message || error}`);
+      const fallback = sanitizeFamilyHealth({
+        title: "这次没整理完",
+        summary: "网络或模型暂时没有返回结果，可以稍后重试。如果症状紧急或持续加重，请直接就医或拨打 120。",
+        urgency: "yellow",
+        risk_level: "medium",
+        red_flags: [],
+      }, familyHealthAction);
+      return res.json({ data: { ...fallback, failed: true } });
     }
     if (isInteractive && feature) {
       // 功能模式失败时不能退回到「你先告诉我最想解决哪一步」——用户已经说得很具体了。

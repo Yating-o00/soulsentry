@@ -37,3 +37,46 @@ test("已保存布局缺少育儿模块时会自动补齐", () => {
   assert.ok(modules.some((module) => module.type === "parenting_growth"));
   assert.ok(modules.some((module) => module.type === "parenting_archive"));
 });
+
+const familyDoctorBuddy = {
+  custom: true,
+  name: "家庭医生搭子",
+  slogan: "全家人的健康管家",
+  abilities: ["健康档案", "轻问诊", "用药管理"],
+  sections: ["今天", "协同", "资料", "画像"],
+  modules: [],
+};
+
+test("家庭医生搭子固定带一个家庭医生入口", () => {
+  const modules = resolveBuddyModules(familyDoctorBuddy, null);
+  const family = modules.filter((module) => module.type === "family_doctor");
+  assert.equal(family.length, 1);
+  assert.equal(family[0].locked, true);
+  assert.equal(family[0].label, "家庭医生");
+});
+
+test("已有的健康档案清单会升级成家庭医生入口", () => {
+  const buddy = {
+    ...familyDoctorBuddy,
+    modules: [{ id: "cap_health_archive", label: "健康档案", type: "checklist", icon: "list-checks" }],
+  };
+  const modules = resolveBuddyModules(buddy, null);
+  const archive = modules.find((module) => module.id === "cap_health_archive");
+  assert.equal(archive.type, "family_doctor");
+  assert.equal(modules.filter((module) => module.type === "family_doctor").length, 1);
+});
+
+test("普通搭子不会被塞入家庭医生入口", () => {
+  const modules = resolveBuddyModules({ custom: true, name: "摄影搭子", slogan: "每周拍一个主题", sections: ["今天", "协同"] }, null);
+  assert.equal(modules.some((module) => module.type === "family_doctor"), false);
+});
+
+test("已有家庭医生/体检报告板块时也会升级成统一入口", () => {
+  const modules = resolveBuddyModules({
+    custom: true,
+    name: "健康搭子",
+    slogan: "帮家人看体检",
+    sections: ["今天", "协同", "体检报告"],
+  }, null);
+  assert.equal(modules.filter((module) => module.type === "family_doctor").length, 1);
+});

@@ -4,6 +4,7 @@
 // 首页聊天永远第一栏，协同永远第二栏，其余模块由用户安排。
 
 import { isParentingBuddy } from "./parentingBuddy.js";
+import { isFamilyDoctorBuddy } from "./familyDoctor.js";
 
 export const MAX_BUDDY_MODULES = 8;
 
@@ -36,7 +37,7 @@ const BUILTIN_RENDER = {
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor"]);
 
 const PRO_TEMPLATES = {
   travel: [
@@ -257,6 +258,7 @@ const TYPE_LABELS = {
   assistant: "智能功能",
   parenting_growth: "成长曲线",
   parenting_archive: "成长档案",
+  family_doctor: "家庭医生",
   upcoming: "预告",
 };
 
@@ -461,6 +463,64 @@ function padParentingModules(buddy, modules, profile) {
   return unique.slice(0, MAX_BUDDY_MODULES);
 }
 
+const FAMILY_DOCTOR_MODULE_DEF = {
+  id: "family_doctor",
+  label: "家庭医生",
+  type: "family_doctor",
+  icon: "heart-pulse",
+  hint: "家庭健康档案、轻护理、轻问诊、用药管理与报告解读",
+};
+const FAMILY_DOCTOR_RE = /家庭医生|健康管家|健康档案|家庭健康|用药管理|报告评估|体检报告/;
+
+/** 家庭医生搭子固定带一个健康管理入口：档案 / 护理 / 问诊 / 用药 / 报告。 */
+function padFamilyDoctorModule(buddy, modules, profile) {
+  const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
+  const archived = archivedEntries.some((item) => {
+    if (!item || typeof item !== "object") return false;
+    return item.type === "family_doctor" || FAMILY_DOCTOR_RE.test(String(item.label || ""));
+  });
+  const hasState = Boolean(profile?.state?.family_doctor);
+  const detected = isFamilyDoctorBuddy(buddy);
+  const hasType = modules.some((module) => module.type === "family_doctor");
+  const hasFamilyLabel = modules.some((module) => FAMILY_DOCTOR_RE.test(String(module.label || "")));
+  if (!detected && !hasType && !hasState && !hasFamilyLabel) return modules;
+
+  let upgraded = false;
+  const out = [];
+  for (const module of modules) {
+    if (!module?.id) continue;
+    let next = module;
+    if (!hasType && !upgraded && (detected || hasFamilyLabel) && ["checklist", "notes", "tracker", "upcoming"].includes(module.type) && FAMILY_DOCTOR_RE.test(String(module.label || ""))) {
+      next = {
+        ...module,
+        type: "family_doctor",
+        label: "家庭医生",
+        icon: "heart-pulse",
+        hint: FAMILY_DOCTOR_MODULE_DEF.hint,
+      };
+      upgraded = true;
+    }
+    if (next.type === "family_doctor") {
+      next = { ...next, builtin: false, locked: true, label: "家庭医生", icon: "heart-pulse", hint: next.hint || FAMILY_DOCTOR_MODULE_DEF.hint };
+    }
+    out.push(next);
+  }
+
+  if (!out.some((module) => module.type === "family_doctor") && !archived) {
+    const module = { ...FAMILY_DOCTOR_MODULE_DEF, builtin: false, locked: true };
+    const collabIndex = out.findIndex((item) => item.type === "collab" || item.id === "协同");
+    if (collabIndex >= 0) out.splice(collabIndex + 1, 0, module);
+    else out.splice(Math.min(1, out.length), 0, module);
+  }
+
+  const seen = new Set();
+  return out.filter((module) => {
+    if (!module?.id || seen.has(module.id)) return false;
+    seen.add(module.id);
+    return true;
+  }).slice(0, MAX_BUDDY_MODULES);
+}
+
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
   const defaults = getDefaultModules(buddy);
@@ -474,7 +534,7 @@ export function resolveBuddyModules(buddy, profile) {
       .map(safeCustomModule)
       .filter(Boolean)
       .slice(0, Math.max(0, MAX_BUDDY_MODULES - defaults.length));
-    if (capabilityModules.length === 0) return padParentingModules(buddy, defaults, profile);
+    if (capabilityModules.length === 0) return padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile);
     const result = [];
     let inserted = false;
     for (const item of defaults) {
@@ -491,7 +551,7 @@ export function resolveBuddyModules(buddy, profile) {
       seen.add(item.id);
       return true;
     });
-    return padParentingModules(buddy, merged, profile);
+    return padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile);
   }
 
   const byId = new Map(defaults.map((item) => [item.id, item]));
@@ -523,7 +583,7 @@ export function resolveBuddyModules(buddy, profile) {
     result.push(item);
     if (result.length >= MAX_BUDDY_MODULES) break;
   }
-  return padParentingModules(buddy, result.length > 0 ? result : defaults, profile);
+  return padFamilyDoctorModule(buddy, padParentingModules(buddy, result.length > 0 ? result : defaults, profile), profile);
 }
 
 // 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，

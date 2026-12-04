@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 import { looksLikeParentingBuddy, summarizeParentingState } from "./parentingGuidance.js";
+import { summarizeFamilyHealthState } from "./familyHealth.js";
 
 // 搭子空间里的 Agent 要能像用户一样看到这颗搭子的全部数据，
 // 并能在用户明确要求时，把讨论/附件里的内容写回其它功能模块。
@@ -177,6 +178,10 @@ export async function loadBuddyModuleContext(userId, buddyId) {
     const parentingBits = summarizeParentingState(profile);
     if (parentingBits) lines.push(`育儿成长数据：${parentingBits}`);
 
+    // 家庭医生搭子：家庭成员、最近指标、在服药物与报告
+    const familyHealthBits = summarizeFamilyHealthState(profile);
+    if (familyHealthBits) lines.push(`家庭健康数据：${familyHealthBits}`);
+
     // 所有搭子通用的日常记录与接力收件箱
     const captures = captureRecords(state).slice(-5);
     if (captures.length > 0) {
@@ -197,7 +202,7 @@ export async function loadBuddyModuleContext(userId, buddyId) {
     // 自定义搭子：把模块状态压成 key=value，避免 Agent 看不到用户自己维护的数据
     if (!BUDDY_NAMES[buddyId]) {
       const stateBits = Object.entries(state)
-        .filter(([key, value]) => value != null && !["captures", "inbox", "notes", "mins", "shelf_want", "shelf_done", "parenting"].includes(key))
+        .filter(([key, value]) => value != null && !["captures", "inbox", "notes", "mins", "shelf_want", "shelf_done", "parenting", "family_doctor"].includes(key))
         .slice(0, 6)
         .map(([key, value]) => `${key}=${cleanText(typeof value === "string" ? value : JSON.stringify(value), 80)}`);
       if (stateBits.length > 0) lines.push(`模块状态：${stateBits.join("；")}`);

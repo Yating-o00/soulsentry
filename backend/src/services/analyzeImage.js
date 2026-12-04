@@ -240,7 +240,7 @@ function normalizeDraft(result) {
   };
 }
 
-export async function analyzeImage({ fileUrl }) {
+export async function analyzeImage({ fileUrl, systemPrompt = SYSTEM_PROMPT, userPrompt = "请识别这张图并给出结构化草稿。" }) {
   const filePath = resolveUploadPath(fileUrl);
   if (!filePath) {
     const error = new Error("无效的图片地址");
@@ -265,11 +265,11 @@ export async function analyzeImage({ fileUrl }) {
   const dataUri = `data:${mime};base64,${fs.readFileSync(filePath).toString("base64")}`;
 
   const messages = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: systemPrompt },
     {
       role: "user",
       content: [
-        { type: "text", text: "请识别这张图并给出结构化草稿。" },
+        { type: "text", text: userPrompt },
         { type: "image_url", image_url: { url: dataUri } }
       ]
     }

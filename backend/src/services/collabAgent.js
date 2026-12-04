@@ -21,6 +21,7 @@ import {
   canWriteBuddyData,
   loadBuddyModuleContext,
 } from "./buddyModuleData.js";
+import { looksLikeParentingBuddy } from "./parentingGuidance.js";
 
 const COST = () => AI_CALL_COSTS.collab_agent || 2;
 const MAX_SUBTASKS_PER_RUN = 10;
@@ -425,7 +426,7 @@ export async function loadSpaceSnapshot(task) {
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }]
     }),
     prisma.collabDoc.findMany({
-      where: { taskId: task.id },
+      where: { taskId: task.id, docType: { not: "parenting_archive" } },
       orderBy: { updatedAt: "desc" }
     })
   ]);
@@ -1099,7 +1100,7 @@ export async function cascadeNodeCompletion(node, { byAgent = false } = {}) {
 }
 
 // ── 动作执行 ──
-async function runAction({ action, task, snapshot, system, user, commentId, buddyId = null, buddyContext = "", canWriteBuddy = false }) {
+async function runAction({ action, task, snapshot, system, user, commentId, buddyId = null, buddyContext = "", canWriteBuddy = false, parentingBuddy = false }) {
   // 搭子主人视角的完整数据：讨论空间 + 这颗搭子其它模块（书架/跑步记录/行前清单/日常记录…）
   const spaceText = [
     formatSpaceData(task, snapshot),
@@ -1254,7 +1255,7 @@ ${threadText}
     const target = snapshot.comments.find((c) => c.id === commentId);
     if (!target) throw errorWith(404, "NOT_FOUND", "要回复的讨论不存在");
     // 这颗搭子当前允许 Agent 写回的其它模块；只有搭子主人发起的 @ 才开放。
-    const buddyActionSpec = buildBuddyActionSpec(buddyId, { canWrite: canWriteBuddy });
+    const buddyActionSpec = buildBuddyActionSpec(buddyId, { canWrite: canWriteBuddy, parenting: parentingBuddy });
     const thread = target.parentId
       ? snapshot.comments.filter((c) => c.id === target.parentId || c.parentId === target.parentId)
       : snapshot.comments.filter((c) => c.id === target.id || c.parentId === target.id);
@@ -1412,6 +1413,7 @@ ${threadText}
           buddyId,
           actions: data.buddyActions,
           requestText,
+          parenting: parentingBuddy,
         }).catch((error) => {
           console.warn("[collabAgent] 写回搭子模块失败:", error?.message || error);
           return { applied: [] };
@@ -1739,6 +1741,7 @@ async function runCollabAgentLocked({ taskId, action, user, commentId = null }) 
     buddyId,
     buddyContext,
     canWriteBuddy: canWriteBuddyData(task.userId, user.id),
+    parentingBuddy: looksLikeParentingBuddy(customContext?.customBuddy),
   });
 
   // 结算：竞态余额不足只告警放行（沿用 functions.js settleCredits 惯例）

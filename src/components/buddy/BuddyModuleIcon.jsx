@@ -1,9 +1,9 @@
 import React from "react";
 import {
-  ArrowDown, ArrowUp, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
+  ArrowDown, ArrowUp, Baby, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
   Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, ClipboardList, CloudSun,
   Dumbbell, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, LayoutGrid, Library, Lightbulb,
-  ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Sparkles, StickyNote, Sun,
+  ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Ruler, Sparkles, StickyNote, Sun,
   Target, Trophy, UserCircle, Users, Utensils, Wallet,
 } from "lucide-react";
 
@@ -49,6 +49,8 @@ const MODULE_ICONS = {
   "utensils": Utensils,
   "arrow-up": ArrowUp,
   "arrow-down": ArrowDown,
+  ruler: Ruler,
+  baby: Baby,
 };
 
 const TYPE_ICONS = {
@@ -59,6 +61,8 @@ const TYPE_ICONS = {
   notes: StickyNote,
   tracker: Gauge,
   assistant: Sparkles,
+  parenting_growth: Ruler,
+  parenting_archive: Baby,
 };
 
 /** 统一渲染搭子模块图标，避免每个页面各维护一套映射。 */

@@ -3,7 +3,9 @@
 // 适合自己场景的专业模块（清单 / 笔记 / 数值追踪）。
 // 首页聊天永远第一栏，协同永远第二栏，其余模块由用户安排。
 
-export const MAX_BUDDY_MODULES = 6;
+import { isParentingBuddy } from "./parentingBuddy.js";
+
+export const MAX_BUDDY_MODULES = 8;
 
 const BUILTIN_ICONS = {
   今日: "sun",
@@ -34,7 +36,7 @@ const BUILTIN_RENDER = {
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive"]);
 
 const PRO_TEMPLATES = {
   travel: [
@@ -253,6 +255,8 @@ const TYPE_LABELS = {
   notes: "笔记",
   tracker: "追踪",
   assistant: "智能功能",
+  parenting_growth: "成长曲线",
+  parenting_archive: "成长档案",
   upcoming: "预告",
 };
 
@@ -265,6 +269,8 @@ export function builtinModuleType(buddy, label, index) {
   if (label === "协同") return "collab";
   if (label === "画像") return "profile";
   if (label === "资料") return buddy?.custom ? "custom_materials" : "upcoming";
+  if (/健康观察|观察清单|健康清单/.test(label)) return "parenting_archive";
+  if (/生长曲线|身高体重|成长曲线|发育曲线/.test(label)) return "parenting_growth";
   return BUILTIN_RENDER[buddy?.id]?.[label] || "upcoming";
 }
 
@@ -308,9 +314,16 @@ export function moduleCatalogFor(buddy) {
   const templates = (PRO_TEMPLATES[key] || [])
     .filter((item) => !seenLabels.has(item.label))
     .map((item) => ({ ...item, items: Array.isArray(item.items) ? [...item.items] : undefined }));
+  // 育儿搭子：成长曲线 / 成长档案即使被收起，也能从模块面板重新加回。
+  const parentingTemplates = isParentingBuddy(buddy)
+    ? PARENTING_MODULE_DEFS
+        .filter((def) => !existingIds.has(def.id) && !seenLabels.has(def.label))
+        .map((def) => ({ ...def, builtin: false, locked: false }))
+    : [];
   return [
     ...defaults.map((item) => ({ ...item, hint: "" })),
     ...capabilityModules,
+    ...parentingTemplates,
     ...templates,
   ];
 }
@@ -356,6 +369,98 @@ function safeCustomModule(entry) {
  * 读取用户保存的布局；旧数据 / 未知模块自动回退。
  * 首页和协同无论用户怎么排都固定在前面，避免两个核心入口被误删。
  */
+const PARENTING_MODULE_DEFS = [
+  {
+    id: "parenting_growth",
+    label: "成长曲线",
+    type: "parenting_growth",
+    icon: "ruler",
+    hint: "记录身高体重，按趋势生成本周食谱、健康指导与急救要点",
+  },
+  {
+    id: "parenting_archive",
+    label: "成长档案",
+    type: "parenting_archive",
+    icon: "baby",
+    hint: "用照片和时间线记录成长，AI 会温暖回应；可分享给协同家长",
+  },
+];
+
+const PARENTING_GROWTH_RE = /生长曲线|生长|身高体重|成长曲线|发育|growth/i;
+const PARENTING_ARCHIVE_RE = /健康观察|观察清单|健康清单|成长档案|成长记录|成长相册|archive/i;
+
+function padParentingModules(buddy, modules, profile) {
+  const hasParentingModule = [
+    ...(Array.isArray(buddy?.modules) ? buddy.modules : []),
+    ...modules,
+    ...(Array.isArray(profile?.layout?.modules) ? profile.layout.modules : []),
+  ].some((module) => {
+    const label = String(module?.label || "");
+    return PARENTING_GROWTH_RE.test(label) || PARENTING_ARCHIVE_RE.test(label);
+  });
+  if (!isParentingBuddy(buddy) && !hasParentingModule && !profile?.state?.parenting) return modules;
+  const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
+  const archivedIds = new Set(
+    archivedEntries
+      .map((item) => (typeof item === "string" ? item : item?.id))
+      .filter(Boolean)
+  );
+  const out = [];
+  const seen = new Set();
+  for (const module of modules) {
+    if (!module?.id) continue;
+    let next = module;
+    const label = String(module.label || "");
+    if (module.type === "checklist" && PARENTING_ARCHIVE_RE.test(label)) {
+      next = {
+        ...module,
+        type: "parenting_archive",
+        label: "成长档案",
+        icon: "baby",
+        hint: PARENTING_MODULE_DEFS[1].hint,
+      };
+    } else if (module.type === "tracker" && PARENTING_GROWTH_RE.test(label)) {
+      next = {
+        ...module,
+        type: "parenting_growth",
+        label: "成长曲线",
+        icon: "ruler",
+        hint: PARENTING_MODULE_DEFS[0].hint,
+      };
+    }
+    if (seen.has(next.id)) continue;
+    seen.add(next.id);
+    out.push(next);
+  }
+  const hasType = (type) => out.some((module) => module.type === type);
+  const wasArchived = (def, type) =>
+    archivedIds.has(def.id)
+    || archivedEntries.some((item) => {
+      if (!item || typeof item !== "object") return false;
+      return item.type === type || (type === "parenting_growth" ? PARENTING_GROWTH_RE.test(item.label) : PARENTING_ARCHIVE_RE.test(item.label));
+    });
+  for (const def of PARENTING_MODULE_DEFS) {
+    if (hasType(def.type) || wasArchived(def, def.type)) continue;
+    // 育儿核心模块固定在协同之后，避免普通用户误删后成长数据入口消失。
+    const module = { ...def, builtin: false, locked: true };
+    const collabIndex = out.findIndex((item) => item.type === "collab" || item.id === "协同");
+    if (collabIndex >= 0) out.splice(collabIndex + 1, 0, module);
+    else out.splice(Math.min(1, out.length), 0, module);
+  }
+  const seenType = new Set();
+  const unique = out.filter((module, index, list) => {
+    if (list.findIndex((item) => item.id === module.id) !== index) return false;
+    if (module.type === "parenting_growth" || module.type === "parenting_archive") {
+      if (seenType.has(module.type)) return false;
+      seenType.add(module.type);
+      // 系统自带的育儿入口固定展示；从原清单升级来的模块保留用户原来的管理权限。
+      if (module.id === "parenting_growth" || module.id === "parenting_archive") module.locked = true;
+    }
+    return true;
+  });
+  return unique.slice(0, MAX_BUDDY_MODULES);
+}
+
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
   const defaults = getDefaultModules(buddy);
@@ -369,7 +474,7 @@ export function resolveBuddyModules(buddy, profile) {
       .map(safeCustomModule)
       .filter(Boolean)
       .slice(0, Math.max(0, MAX_BUDDY_MODULES - defaults.length));
-    if (capabilityModules.length === 0) return defaults;
+    if (capabilityModules.length === 0) return padParentingModules(buddy, defaults, profile);
     const result = [];
     let inserted = false;
     for (const item of defaults) {
@@ -381,11 +486,12 @@ export function resolveBuddyModules(buddy, profile) {
     }
     if (!inserted) result.splice(1, 0, ...capabilityModules);
     const seen = new Set();
-    return result.filter((item) => {
+    const merged = result.filter((item) => {
       if (!item?.id || seen.has(item.id)) return false;
       seen.add(item.id);
       return true;
     });
+    return padParentingModules(buddy, merged, profile);
   }
 
   const byId = new Map(defaults.map((item) => [item.id, item]));
@@ -417,7 +523,7 @@ export function resolveBuddyModules(buddy, profile) {
     result.push(item);
     if (result.length >= MAX_BUDDY_MODULES) break;
   }
-  return result.length > 0 ? result : defaults;
+  return padParentingModules(buddy, result.length > 0 ? result : defaults, profile);
 }
 
 // 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，

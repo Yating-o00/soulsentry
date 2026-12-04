@@ -23,6 +23,13 @@ import { loadBuddyKnowledge } from "../services/buddyKnowledge.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
+import {
+  PARENTING_PHOTO_SYSTEM_PROMPT,
+  parentingSourcesPrompt,
+  sanitizeParentingArchiveReply,
+  sanitizeParentingGuidance,
+  summarizeParentingState,
+} from "../services/parentingGuidance.js";
 
 /**
  * 搭子（Buddy）L1 底座：
@@ -737,6 +744,138 @@ buddiesRouter.post("/:id/share", async (req, res) => {
   });
 });
 
+/* ---------- 育儿成长档案：主人发布 → 协同成员可查看、点赞、留言 ---------- */
+
+const parentingArchivePublishSchema = z.object({
+  visible: z.boolean(),
+  child: z.object({
+    name: z.string().trim().max(20).optional().default(""),
+    birth_date: z.string().trim().max(10).optional().default(""),
+    gender: z.string().trim().max(10).optional().default(""),
+  }).optional().default({}),
+  entries: z.array(z.object({
+    id: z.string().trim().min(1).max(48),
+    date: z.string().trim().max(10).optional().default(""),
+    title: z.string().trim().max(40).optional().default(""),
+    text: z.string().trim().max(1000).optional().default(""),
+    photo_url: z.string().trim().max(500).optional().nullable(),
+    ai_reply: z.string().trim().max(500).optional().default(""),
+    ai_highlight: z.string().trim().max(100).optional().default(""),
+    created_at: z.string().trim().max(40).optional().default(""),
+  })).max(50).optional().default([]),
+});
+
+function sanitizeArchivePhoto(url) {
+  const text = String(url || "").trim().slice(0, 500);
+  if (!text) return "";
+  if (text.startsWith("/uploads/") || /^https?:\/\//i.test(text)) return text;
+  return "";
+}
+
+function sanitizeArchiveEntries(entries) {
+  const seen = new Set();
+  return (Array.isArray(entries) ? entries : [])
+    .map((entry) => {
+      const id = String(entry?.id || "").trim().slice(0, 48);
+      if (!id || seen.has(id)) return null;
+      seen.add(id);
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(entry?.date || "")) ? String(entry.date) : "";
+      const text = String(entry?.text || "").trim().slice(0, 1000);
+      const photo = sanitizeArchivePhoto(entry?.photo_url);
+      if (!date && !text && !photo) return null;
+      return {
+        id,
+        date,
+        title: String(entry?.title || "").trim().slice(0, 40),
+        text,
+        photo_url: photo,
+        ai_reply: String(entry?.ai_reply || "").trim().slice(0, 500),
+        ai_highlight: String(entry?.ai_highlight || "").trim().slice(0, 100),
+        created_at: /^\d{4}-\d{2}-\d{2}T/.test(String(entry?.created_at || ""))
+          ? String(entry.created_at)
+          : new Date().toISOString(),
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 30);
+}
+
+// POST /api/buddies/:id/parenting/archive/publish — 把成长档案快照发布到本搭子的协同空间
+buddiesRouter.post("/:id/parenting/archive/publish", async (req, res) => {
+  const buddyId = req.params.id;
+  const parsed = parentingArchivePublishSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
+  }
+  const { extra, profile } = await getActiveProfile(req.user.id, buddyId);
+  if (!isKnownBuddyId(BUDDY_IDS, extra, buddyId)) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "这颗搭子还没有来到货架" });
+  }
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+  }
+  const customBuddy = getCustomBuddy(extra, buddyId);
+  const buddy = customBuddy || { name: BUDDY_NAMES[buddyId] || "育儿搭子" };
+  const task = await findOrCreateBuddyCollabTask(req.user.id, buddyId, buddy);
+  // 成长档案放在协同文档里，而不是任务 metadata：公开分享任务时不会把孩子的照片和记录带出去。
+  const existingDoc = await prisma.collabDoc.findFirst({
+    where: { taskId: task.id, docType: "parenting_archive" },
+    orderBy: { updatedAt: "desc" },
+  });
+  if (parsed.data.visible !== true) {
+    if (existingDoc) await prisma.collabDoc.delete({ where: { id: existingDoc.id } });
+    return res.json({ visible: false, task_id: task.id, updated_at: new Date().toISOString() });
+  }
+  let existingArchive = {};
+  try {
+    existingArchive = existingDoc ? JSON.parse(existingDoc.content || "{}") : {};
+  } catch (_error) {
+    existingArchive = {};
+  }
+  const entries = sanitizeArchiveEntries(parsed.data.entries);
+  const validIds = new Set(entries.map((entry) => entry.id));
+  const reactions = {};
+  if (existingArchive?.reactions && typeof existingArchive.reactions === "object") {
+    for (const [entryId, value] of Object.entries(existingArchive.reactions)) {
+      if (validIds.has(entryId) && value && typeof value === "object") reactions[entryId] = value;
+    }
+  }
+  const archive = {
+    visible: true,
+    owner_id: req.user.id,
+    owner_name: shareActorName(req.user),
+    child: {
+      name: String(parsed.data.child?.name || "").trim().slice(0, 20),
+      birth_date: String(parsed.data.child?.birth_date || "").trim().slice(0, 10),
+      gender: String(parsed.data.child?.gender || "").trim().slice(0, 10),
+    },
+    entries,
+    reactions,
+    updated_at: new Date().toISOString(),
+  };
+  const content = JSON.stringify(archive);
+  if (existingDoc) {
+    await prisma.collabDoc.update({
+      where: { id: existingDoc.id },
+      data: { content, title: "育儿成长档案", status: "confirmed", version: existingDoc.version + 1 },
+    });
+  } else {
+    await prisma.collabDoc.create({
+      data: {
+        taskId: task.id,
+        userId: req.user.id,
+        title: "育儿成长档案",
+        docType: "parenting_archive",
+        content,
+        version: 1,
+        history: [],
+        status: "confirmed",
+      },
+    });
+  }
+  return res.json({ visible: true, task_id: task.id, updated_at: archive.updated_at });
+});
+
 /* ---------- 专属搭子资料：让自定义搭子在特定方向更专业 ---------- */
 
 async function assertCustomBuddy(req, res) {
@@ -1101,7 +1240,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -1117,7 +1256,7 @@ const layoutModuleShape = z.object({
 });
 
 const layoutModuleSchema = z.object({
-  modules: z.array(layoutModuleShape).min(1).max(6),
+  modules: z.array(layoutModuleShape).min(1).max(8),
   archived: z.array(layoutModuleShape).max(12).optional().default([]),
 });
 
@@ -2613,7 +2752,11 @@ const PERSONA_TONES = {
 };
 
 const agentSchema = z.object({
-  mode: z.enum(["solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk", "chat", "greeting", "feature", "expand", "run_parse", "read_parse", "paper"]),
+  mode: z.enum([
+    "solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk",
+    "chat", "greeting", "feature", "expand", "run_parse", "read_parse", "paper",
+    "parenting_growth", "parenting_archive",
+  ]),
   payload: z.record(z.any()).optional().default({}),
 });
 
@@ -3067,6 +3210,47 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
         prompt: `用户此刻的真实状态：${context}\n\n以${buddyName}的身份写一句今日开场白（60字内）：结合ta当下的真实进展，先肯定已经发生的努力，再给一句具体、有专业含量的提醒或鼓励。不许用「今天也要加油」之类的套话，每次都要不一样。只输出 JSON：{"text":"..."}`,
       };
     }
+    case "parenting_growth": {
+      const child = payload.child && typeof payload.child === "object" ? payload.child : {};
+      const genderLabel = child.gender === "male" ? "男孩" : child.gender === "female" ? "女孩" : child.gender === "other" ? "其他" : "";
+      const childLine = [
+        String(child.name || "").slice(0, 20),
+        genderLabel,
+        String(child.birth_date || "").slice(0, 10) ? `出生日期 ${String(child.birth_date).slice(0, 10)}` : "",
+      ].filter(Boolean).join("，");
+      const records = (Array.isArray(payload.records) ? payload.records : [])
+        .slice(-20)
+        .map((record) => `${String(record?.date || "").slice(0, 10)}：身高 ${Number(record?.height_cm) || "?"} cm，体重 ${Number(record?.weight_kg) || "?"} kg${record?.note ? `，${String(record.note).slice(0, 40)}` : ""}`)
+        .join("\n");
+      const note = String(payload.note || "").slice(0, 300);
+      const attachmentText = String(payload.attachment_text || "").trim().slice(0, 4000);
+      return {
+        systemPrompt: `${base}${expertise}你是循证育儿与儿童生长发育顾问，熟悉 WHO 儿童生长标准、中国居民膳食指南、国家卫健委儿童健康管理规范与儿科急救。你不做医学诊断、不替代儿科医生；涉及持续偏离、发育迟缓、急症时明确建议就医或拨打 120。建议要具体到食材、做法、活动量和观察指标，拒绝空泛。`,
+        prompt: `今天是 ${beijingToday()}。孩子信息：${childLine || "（未填写）"}。
+最近身高体重记录（按时间正序）：
+${records || "（还没有记录）"}
+${attachmentText ? `家长上传的成长记录/截图识别内容：\n${attachmentText}\n` : ""}${note ? `家长补充：${note}\n` : ""}
+请基于记录趋势（不要只看单点）给出本周养育方案，只输出 JSON：
+{"summary":"整体判断（150字内，温和、具体，不做诊断）","growth":{"status":"身高体重趋势与需要关注的点（120字内）","highlights":["值得肯定的进展1"],"watch":["需要留意的1-3项，明确何时该就医"]},"weekly_recipes":[{"day":"周一","breakfast":"早餐（含食材和简单做法）","lunch":"午餐","dinner":"晚餐","snack":"加餐","note":"适龄提醒（如质地/过敏/分量）"}],"nutrition":["营养补充与饮食重点1-4条"],"exercise":["适龄运动/活动建议1-4条"],"other":["睡眠、口腔、视力、情绪等其他方向1-4条"],"first_aid":[{"scenario":"高热惊厥 / 噎住窒息 / 跌落 / 过敏 / 烫伤等","steps":["按顺序的可执行步骤"],"call_emergency":true}],"references":[{"title":"来源名称","url":"来源链接"}]}
+要求：weekly_recipes 必须给满 7 天且符合孩子月龄与咀嚼能力；first_aid 给 3-4 个常见突发情况，步骤清晰，明确「出现什么情况立即拨打 120」；references 只能从下列权威来源中选择，url 必须与给定完全一致，不得编造其他链接：
+${parentingSourcesPrompt()}`,
+      };
+    }
+    case "parenting_archive": {
+      const child = payload.child && typeof payload.child === "object" ? payload.child : {};
+      const genderLabel = child.gender === "male" ? "男孩" : child.gender === "female" ? "女孩" : child.gender === "other" ? "其他" : "";
+      const childLine = [
+        String(child.name || "").slice(0, 20),
+        genderLabel,
+        String(child.birth_date || "").slice(0, 10) ? `出生日期 ${String(child.birth_date).slice(0, 10)}` : "",
+      ].filter(Boolean).join("，");
+      const entry = payload.entry && typeof payload.entry === "object" ? payload.entry : {};
+      const attachmentText = String(payload.attachment_text || "").trim().slice(0, 4000);
+      return {
+        systemPrompt: `${base}${expertise}你正在看一个家庭刚记录的育儿成长瞬间。你的回应要温暖、具体、正向：先看见孩子或家长做到的一个具体细节，再给一句真诚的鼓励；如果合适，给一个很小的下一步。不要评判、不制造焦虑、不做医学诊断。`,
+        prompt: `孩子信息：${childLine || "（未填写）"}。\n这次记录：${String(entry.date || "").slice(0, 10)} ${String(entry.title || "").slice(0, 40)}\n${String(entry.text || "（家长只上传了照片）").slice(0, 800)}\n${attachmentText ? `照片/附件里识别到的内容：\n${attachmentText}\n` : ""}\n请只输出 JSON：{"reply":"给家长的温暖回应（80字内，具体、正向，不要用「很棒」这类空泛词）","highlight":"你具体看见了什么（30字内）","suggestion":"可选的一个很小下一步（40字内，没有就空字符串）"}`,
+      };
+    }
     case "chat": {
       const context = String(payload.context || "").slice(0, 3600);
       const ledgerContext = String(payload.ledger_context || "").slice(0, 1200);
@@ -3331,6 +3515,10 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
       );
     }
 
+    // 育儿搭子：孩子信息、最近身高体重和成长档案，让聊天接得住成长进展
+    const parentingBits = summarizeParentingState(profile);
+    if (parentingBits) lines.push(parentingBits);
+
     // 对话里随口记下的日常记录（学习 / 早起 / 旅行 / 自定义搭子…），下次对话要接得住
     const recentCaptures = Array.isArray(profile?.state?.captures) ? profile.state.captures.slice(-5) : [];
     if (recentCaptures.length > 0) {
@@ -3425,7 +3613,9 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     : Array.isArray(payload.messages)
       ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
       : "";
-  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper"].includes(parsed.data.mode);
+  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper", "parenting_growth", "parenting_archive"].includes(parsed.data.mode);
+  const isParentingGrowth = parsed.data.mode === "parenting_growth";
+  const isParentingArchive = parsed.data.mode === "parenting_archive";
 
   // 资料库检索、联网检索、实时上下文互不依赖：并行启动，避免三段等待串行叠加。
   const knowledgePromise = customBuddy
@@ -3545,8 +3735,12 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const wantsLedger = parsed.data.mode === "chat"
     && imageAttachments.length > 0
     && shouldParseLedgerImage({ customBuddy, text: lastUserText });
-  if (hasAttachments && ["chat", "solve_locate", "run_parse", "read_parse", "paper"].includes(parsed.data.mode)) {
+  if (hasAttachments && ["chat", "solve_locate", "run_parse", "read_parse", "paper", "parenting_archive", "parenting_growth"].includes(parsed.data.mode)) {
     const parts = [];
+    // 成长档案的照片往往是纯画面：让视觉模型描述孩子的动作与环境，而不是只做 OCR。
+    const imageOptions = isParentingArchive
+      ? { imageSystemPrompt: PARENTING_PHOTO_SYSTEM_PROMPT, imagePrompt: "请描述这张育儿照片里可观察到的成长细节。" }
+      : {};
     for (const att of attachments) {
       // 记账单走专用视觉链路，避免再用通用 analyzeImage 重复识别一次图片
       if (wantsLedger && isImageAttachment(att)) continue;
@@ -3554,6 +3748,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         url: att.url || att.file_url,
         name: att.name || att.file_name,
         type: att.type || att.file_type,
+        ...imageOptions,
       });
       if (text) parts.push(text);
     }
@@ -3659,20 +3854,26 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         prompt: built.prompt,
         systemPrompt: built.systemPrompt,
         responseJsonSchema: true,
-        models: isStructured ? STRUCTURED_TEXT_MODELS : isFeature ? FEATURE_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
+        models: isParentingArchive ? FAST_TEXT_MODELS : isStructured ? STRUCTURED_TEXT_MODELS : isFeature ? FEATURE_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
         // Kimi K3 / K2.7 的推理 token 也占输出预算，预算太小会返回空内容；
         // 留足预算，失败时再由 callKimiChat 切 DeepSeek
-        maxTokens: isStructured ? structuredMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
-        fetchTimeout: isStructured ? structuredFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
+        maxTokens: isParentingGrowth ? 8000 : isParentingArchive ? 1600 : isStructured ? structuredMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
+        fetchTimeout: isParentingGrowth ? 45000 : isParentingArchive ? 25000 : isStructured ? structuredFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
         endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : isPaperMode ? paperEndpointTimeouts : isFeature ? featureEndpointTimeouts : undefined,
       }),
       new Promise((_, reject) =>
         setTimeout(
           () => reject(new Error("AGENT_TIMEOUT")),
-          isStructured ? structuredOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
+          isParentingGrowth ? 55000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
         )
       ),
     ]);
+    if (isParentingGrowth) {
+      return res.json({ data: { ...sanitizeParentingGuidance(data), generated_at: new Date().toISOString() } });
+    }
+    if (isParentingArchive) {
+      return res.json({ data: sanitizeParentingArchiveReply(data) });
+    }
     if (parsed.data.mode === "solve_locate" && payload.attachment_text) {
       return res.json({ data: { ...(data && typeof data === "object" ? data : {}), problem_text: payload.attachment_text } });
     }

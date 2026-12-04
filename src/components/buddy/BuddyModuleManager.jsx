@@ -192,7 +192,15 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
     ? [...CUSTOM_TYPES, { value: "assistant", label: "智能功能", hint: "AI 回答" }]
     : CUSTOM_TYPES;
   const availableBuiltins = catalog.filter((item) => item.builtin && !modules.some((module) => module.id === item.id));
-  const availableProfessional = catalog.filter((item) => !item.builtin && !modules.some((module) => module.id === item.id));
+  const availableProfessional = catalog.filter((item) => {
+    if (item.builtin) return false;
+    if (modules.some((module) => module.id === item.id)) return false;
+    // 育儿的成长曲线/成长档案同一时间只保留一个入口
+    if (item.type === "parenting_growth" || item.type === "parenting_archive") {
+      return !modules.some((module) => module.type === item.type);
+    }
+    return true;
+  });
   const availableArchived = archived.filter((item) => !modules.some((module) => module.id === item.id));
 
   const addModule = (item) => {

@@ -24,6 +24,7 @@ import WeekPanel from "@/components/buddy/panels/WeekPanel";
 import { TravelChatPanel, InspirationPanel } from "@/components/buddy/panels/TravelPanels";
 import { StudyChatPanel } from "@/components/buddy/panels/StudyPanels";
 import { ReadingChatPanel, ShelfPanel, ReadingNotesPanel } from "@/components/buddy/panels/ReadingPanels";
+import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/panels/ParentingPanels";
 import { MorningChatPanel, HabitChainPanel } from "@/components/buddy/panels/MorningPanels";
 import {
   RunningChatPanel,
@@ -447,6 +448,12 @@ export default function BuddySpace() {
             {/* 跑步第一栏只留聊天：今日课表/周进度/身体信号都放进聊天里的训练卡 */}
             <RunningChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} allTasks={allTasks} />
           </div>
+        )}
+        {activeModule?.type === "parenting_growth" && (
+          <ParentingGrowthPanel buddy={buddy} profile={profile} tint={tint} />
+        )}
+        {activeModule?.type === "parenting_archive" && (
+          <ParentingArchivePanel buddy={buddy} profile={profile} tint={tint} />
         )}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}

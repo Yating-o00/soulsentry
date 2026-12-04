@@ -8,7 +8,7 @@ import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { createPageUrl } from "@/utils";
 import { Button } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
+import { Baby, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import AgreementHead from "@/components/collab/AgreementHead";
@@ -342,6 +342,29 @@ export default function CollabSpace({ taskId: taskIdProp, embedded = false, mini
                     复用：继承子约定结构与执行节点、保留成员，重置确认与完成状态，不复制历史讨论/文件/邀请记录。
                   </p>
                 </div>
+              </section>
+            )}
+            {summary.parenting_archive?.visible && summary.task?.metadata?._extraFields?.buddy_id && (
+              <section className="px-4 pt-5 sm:px-6" aria-label="育儿成长档案">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const buddyId = summary.task.metadata._extraFields.buddy_id;
+                    navigate(`/buddyspace?buddy=${encodeURIComponent(buddyId)}&tab=${encodeURIComponent("协同")}&collab=${encodeURIComponent(summary.task.id)}&archive=1`);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-2xl border border-[#c9d5ef] bg-[#f6f8fd] px-4 py-3 text-left transition-colors hover:border-[#384877]"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#384877] shadow-sm">
+                    <Baby className="h-5 w-5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[14px] font-semibold text-stone-900">育儿成长档案</span>
+                    <span className="mt-0.5 block text-[11px] leading-relaxed text-stone-500">
+                      查看家长分享的照片、成长记录，点赞或留言
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[11px] text-[#384877]">查看 →</span>
+                </button>
               </section>
             )}
             <DigestCard doc={summary.docs?.find((d) => d.doc_type === "digest")} />

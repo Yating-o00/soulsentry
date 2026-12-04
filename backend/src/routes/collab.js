@@ -2,6 +2,7 @@
 // 统一前置：requireAuth + assertTaskAccess + 任务已开启协同（metadata.collab）
 import { Router } from "express";
 import { z } from "zod";
+import crypto from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
 import { rejectIfRisky } from "../services/contentSecurity.js";
@@ -351,19 +352,32 @@ collabRouter.get("/:taskId/summary", async (req, res) => {
   if (!result) return;
   const { task } = result;
 
-  const [memberships, subtasks, nodes, docs, commentMarks, recentLogs] = await Promise.all([
+  const [memberships, subtasks, nodes, docs, commentMarks, recentLogs, parentingArchiveDoc] = await Promise.all([
     prisma.taskMember.findMany({ where: { taskId: task.id }, include: { user: true }, orderBy: { createdAt: "asc" } }),
     collectSubtasks(task.id),
     prisma.collabNode.findMany({ where: { taskId: task.id }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }),
-    prisma.collabDoc.findMany({ where: { taskId: task.id }, orderBy: { updatedAt: "desc" } }),
+    prisma.collabDoc.findMany({ where: { taskId: task.id, docType: { not: "parenting_archive" } }, orderBy: { updatedAt: "desc" } }),
     prisma.comment.findMany({ where: { taskId: task.id }, select: { mark: true } }),
     prisma.taskChangeLog.findMany({
       where: { OR: [{ taskId: task.id }, { parentTaskId: task.id }] },
       orderBy: { createdAt: "desc" },
       take: 10,
       include: { user: true }
+    }),
+    prisma.collabDoc.findFirst({
+      where: { taskId: task.id, docType: "parenting_archive" },
+      orderBy: { updatedAt: "desc" },
+      select: { content: true },
     })
   ]);
+
+  const parentingArchiveVisible = (() => {
+    try {
+      return JSON.parse(parentingArchiveDoc?.content || "{}").visible === true;
+    } catch (_error) {
+      return false;
+    }
+  })();
 
   const members = [
     {
@@ -400,6 +414,7 @@ collabRouter.get("/:taskId/summary", async (req, res) => {
     subtasks: tree,
     nodes: nodes.map(serializeNode),
     docs: docs.map(serializeDoc),
+    parenting_archive: { visible: parentingArchiveVisible },
     stats: {
       progress: task.progress,
       next_node: nextNode ? serializeNode(nextNode) : null,
@@ -408,6 +423,136 @@ collabRouter.get("/:taskId/summary", async (req, res) => {
       recent_activity: recentLogs.map(serializeActivity)
     }
   });
+});
+
+/* ---------- 育儿成长档案：协同成员查看 / 点赞 / 留言 ---------- */
+
+async function loadParentingArchiveDoc(taskId) {
+  const doc = await prisma.collabDoc.findFirst({
+    where: { taskId, docType: "parenting_archive" },
+    orderBy: { updatedAt: "desc" },
+  });
+  if (!doc) return null;
+  try {
+    const archive = JSON.parse(doc.content || "{}");
+    if (!archive || archive.visible !== true) return null;
+    return { doc, archive };
+  } catch (_error) {
+    return null;
+  }
+}
+
+async function saveParentingArchiveDoc(doc, archive) {
+  const updated = { ...archive, updated_at: new Date().toISOString() };
+  await prisma.collabDoc.update({
+    where: { id: doc.id },
+    data: { content: JSON.stringify(updated), version: (doc.version || 1) + 1 },
+  });
+  return updated;
+}
+
+function serializeParentingArchive(archive, viewer) {
+  const reactions = archive.reactions && typeof archive.reactions === "object" ? archive.reactions : {};
+  const entries = (Array.isArray(archive.entries) ? archive.entries : []).map((entry) => {
+    const reaction = reactions[entry.id] && typeof reactions[entry.id] === "object" ? reactions[entry.id] : {};
+    const likes = (Array.isArray(reaction.likes) ? reaction.likes : []).filter((item) => item?.user_id);
+    const comments = (Array.isArray(reaction.comments) ? reaction.comments : [])
+      .filter((item) => item && item.text)
+      .slice(-50)
+      .map((item) => ({
+        id: item.id,
+        name: item.name || "家长",
+        text: String(item.text).slice(0, 300),
+        created_at: item.created_at,
+        mine: item.user_id === viewer?.id,
+      }));
+    return {
+      ...entry,
+      likes: likes.map((item) => item.name || "家长"),
+      like_count: likes.length,
+      liked_by_me: likes.some((item) => item.user_id === viewer?.id),
+      comments,
+    };
+  });
+  return {
+    visible: true,
+    owner_name: archive.owner_name || "家长",
+    child: archive.child && typeof archive.child === "object" ? archive.child : {},
+    entries,
+    updated_at: archive.updated_at,
+  };
+}
+
+function archiveReaction(archive, entryId) {
+  const entry = (Array.isArray(archive.entries) ? archive.entries : []).find((item) => item.id === entryId);
+  if (!entry) return null;
+  if (!archive.reactions || typeof archive.reactions !== "object") archive.reactions = {};
+  const current = archive.reactions[entryId] && typeof archive.reactions[entryId] === "object"
+    ? archive.reactions[entryId]
+    : { likes: [], comments: [] };
+  if (!Array.isArray(current.likes)) current.likes = [];
+  if (!Array.isArray(current.comments)) current.comments = [];
+  return current;
+}
+
+// GET /api/collab/:taskId/parenting/archive — 成员查看已发布的育儿成长档案
+collabRouter.get("/:taskId/parenting/archive", async (req, res) => {
+  const result = await loadCollabSpace(req, res);
+  if (!result) return;
+  const loaded = await loadParentingArchiveDoc(result.task.id);
+  if (!loaded) return res.json({ visible: false, entries: [] });
+  return res.json(serializeParentingArchive(loaded.archive, req.user));
+});
+
+// POST /api/collab/:taskId/parenting/archive/:entryId/like — 点赞 / 取消点赞
+collabRouter.post("/:taskId/parenting/archive/:entryId/like", async (req, res) => {
+  const result = await loadCollabSpace(req, res);
+  if (!result) return;
+  const loaded = await loadParentingArchiveDoc(result.task.id);
+  const current = loaded ? archiveReaction(loaded.archive, req.params.entryId) : null;
+  if (!loaded || !current) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "成长档案不存在或未开放" });
+  }
+  const index = current.likes.findIndex((item) => item?.user_id === req.user.id);
+  if (index >= 0) current.likes.splice(index, 1);
+  else current.likes.push({ user_id: req.user.id, name: actorName(req.user), at: new Date().toISOString() });
+  loaded.archive.reactions[req.params.entryId] = {
+    ...current,
+    likes: current.likes.slice(-200),
+    comments: current.comments.slice(-50),
+  };
+  await saveParentingArchiveDoc(loaded.doc, loaded.archive);
+  return res.json({ liked: index < 0, like_count: loaded.archive.reactions[req.params.entryId].likes.length });
+});
+
+// POST /api/collab/:taskId/parenting/archive/:entryId/comment — 给成长档案留言
+collabRouter.post("/:taskId/parenting/archive/:entryId/comment", async (req, res) => {
+  const parsed = z.object({ text: z.string().trim().min(1).max(300) }).safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "留言最多 300 字" });
+  }
+  if (await rejectIfRisky(res, parsed.data.text, req.user.id)) return;
+  const result = await loadCollabSpace(req, res);
+  if (!result) return;
+  const loaded = await loadParentingArchiveDoc(result.task.id);
+  const current = loaded ? archiveReaction(loaded.archive, req.params.entryId) : null;
+  if (!loaded || !current) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "成长档案不存在或未开放" });
+  }
+  const comment = {
+    id: crypto.randomUUID(),
+    user_id: req.user.id,
+    name: actorName(req.user),
+    text: parsed.data.text.slice(0, 300),
+    created_at: new Date().toISOString(),
+  };
+  loaded.archive.reactions[req.params.entryId] = {
+    ...current,
+    likes: current.likes.slice(-200),
+    comments: [...current.comments, comment].slice(-50),
+  };
+  await saveParentingArchiveDoc(loaded.doc, loaded.archive);
+  return res.status(201).json({ comment: { ...comment, mine: true } });
 });
 
 // POST /api/collab/:taskId/members — owner 按手机号/邮箱添加已注册成员
@@ -685,7 +830,7 @@ collabRouter.get("/:taskId/docs", async (req, res) => {
   const result = await loadCollabSpace(req, res);
   if (!result) return;
   const docs = await prisma.collabDoc.findMany({
-    where: { taskId: result.task.id },
+    where: { taskId: result.task.id, docType: { not: "parenting_archive" } },
     orderBy: { updatedAt: "desc" }
   });
   return res.json(docs.map(serializeDoc));
@@ -741,6 +886,9 @@ collabRouter.patch("/:taskId/docs/:docId", async (req, res) => {
   }
   const doc = await prisma.collabDoc.findFirst({ where: { id: req.params.docId, taskId: task.id } });
   if (!doc) return res.status(404).json({ error: "NOT_FOUND", message: "文档不存在" });
+  if (doc.docType === "parenting_archive") {
+    return res.status(403).json({ error: "FORBIDDEN", message: "成长档案由家长本人在搭子空间更新" });
+  }
 
   const data = {};
   const details = [];
@@ -776,6 +924,9 @@ collabRouter.post("/:taskId/docs/:docId/confirm", async (req, res) => {
   const { task } = result;
   const doc = await prisma.collabDoc.findFirst({ where: { id: req.params.docId, taskId: task.id } });
   if (!doc) return res.status(404).json({ error: "NOT_FOUND", message: "文档不存在" });
+  if (doc.docType === "parenting_archive") {
+    return res.status(403).json({ error: "FORBIDDEN", message: "成长档案无需协同确认" });
+  }
   const history = Array.isArray(doc.history) ? [...doc.history] : [];
   history.push({ content: doc.content, at: new Date().toISOString(), by: req.user.id, event: "confirm" });
   const updated = await prisma.collabDoc.update({

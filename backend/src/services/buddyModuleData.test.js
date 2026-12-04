@@ -92,3 +92,16 @@ test("只有搭子主人发起时才开放写回动作", () => {
   assert.match(buildBuddyActionSpec("reading", { canWrite: true }), /reading_add_books/);
   assert.match(buildBuddyActionSpec("travel", { canWrite: true }), /travel_add_checklist_items/);
 });
+
+test("育儿搭子可以记生长曲线和成长档案，普通搭子不允许", () => {
+  const actions = [
+    { type: "parenting_add_growth_record", date: "2026-12-03", height_cm: 101.2, weight_kg: 16.1 },
+    { type: "parenting_add_archive_entry", date: "2026-12-03", title: "第一次走路", text: "自己走了三步" },
+  ];
+  assert.deepEqual(sanitizeBuddyActions(actions, "custom_baby", false), []);
+  const cleaned = sanitizeBuddyActions(actions, "custom_baby", true);
+  assert.equal(cleaned.length, 2);
+  assert.equal(cleaned[0].height_cm, 101.2);
+  assert.equal(cleaned[1].title, "第一次走路");
+  assert.match(buildBuddyActionSpec("custom_baby", { canWrite: true, parenting: true }), /parenting_add_growth_record/);
+});

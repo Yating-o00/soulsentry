@@ -412,9 +412,13 @@ export async function extractFileText(fileUrl, fileName, options = {}) {
 /**
  * 图片内容识别：复用 analyzeImage 视觉管线（OCR 转录 + 结构化摘要），失败返回 null。
  */
-export async function extractImageText(fileUrl, fileName, { maxChars = DEFAULT_MAX_ATTACHMENT_CHARS } = {}) {
+export async function extractImageText(fileUrl, fileName, { maxChars = DEFAULT_MAX_ATTACHMENT_CHARS, imageSystemPrompt = "", imagePrompt = "" } = {}) {
   try {
-    const r = await analyzeImage({ fileUrl });
+    const r = await analyzeImage({
+      fileUrl,
+      ...(imageSystemPrompt ? { systemPrompt: imageSystemPrompt } : {}),
+      ...(imagePrompt ? { userPrompt: imagePrompt } : {}),
+    });
     if (!r) return null;
     const suggestion = r.suggestion && typeof r.suggestion === "object"
       ? (r.suggestion.summary || r.suggestion.title || "")

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { prisma } from "../lib/prisma.js";
+import { looksLikeParentingBuddy, summarizeParentingState } from "./parentingGuidance.js";
 
 // 搭子空间里的 Agent 要能像用户一样看到这颗搭子的全部数据，
 // 并能在用户明确要求时，把讨论/附件里的内容写回其它功能模块。
@@ -32,12 +33,14 @@ const ALLOWED_ACTIONS = {
   morning: ["buddy_add_capture"],
 };
 
-const ADD_INTENT_RE = /(加|放|添加|加入|放进|加到|同步|记录|记一下|记下|记进|登记|存进|存到|收录|整理|排进|排在|更新|上架)/;
+const ADD_INTENT_RE = /(加|放|添加|加入|放进|加到|同步|记录|记一下|记下|记进|记到|记在|记入|登记|存进|存到|收录|整理|排进|排在|更新|上架|录入)/;
 const MODULE_WORD_RE = {
   reading_add_books: /(书架|想读|书单|书目)/,
   travel_add_checklist_items: /(清单|行李|打包)/,
   running_log_run: /(跑步|跑量|公里|km|配速|记录)/i,
   buddy_add_capture: /(记录|记一下|记下|记进|存进|日常|模块)/,
+  parenting_add_growth_record: /(成长|身高|体重|曲线|发育)/,
+  parenting_add_archive_entry: /(成长|档案|记录|瞬间)/,
 };
 
 function asObject(value) {
@@ -76,9 +79,11 @@ function captureRecords(state) {
   return Array.isArray(state.captures) ? state.captures : [];
 }
 
-function resolveBuddy(buddyId) {
+function resolveBuddy(buddyId, parenting = false) {
   const custom = buddyId && String(buddyId).startsWith("custom_");
-  return { isCustom: custom, actions: ALLOWED_ACTIONS[buddyId] || ["buddy_add_capture"] };
+  const actions = [...(ALLOWED_ACTIONS[buddyId] || ["buddy_add_capture"])];
+  if (parenting) actions.push("parenting_add_growth_record", "parenting_add_archive_entry");
+  return { isCustom: custom, actions: [...new Set(actions)] };
 }
 
 /* ---------- 模块数据快照：让 Agent 看到搭子的全部数据 ---------- */
@@ -168,6 +173,10 @@ export async function loadBuddyModuleContext(userId, buddyId) {
       }
     }
 
+    // 育儿搭子：孩子信息、最近身高体重、成长档案与本周养育方案
+    const parentingBits = summarizeParentingState(profile);
+    if (parentingBits) lines.push(`育儿成长数据：${parentingBits}`);
+
     // 所有搭子通用的日常记录与接力收件箱
     const captures = captureRecords(state).slice(-5);
     if (captures.length > 0) {
@@ -188,7 +197,7 @@ export async function loadBuddyModuleContext(userId, buddyId) {
     // 自定义搭子：把模块状态压成 key=value，避免 Agent 看不到用户自己维护的数据
     if (!BUDDY_NAMES[buddyId]) {
       const stateBits = Object.entries(state)
-        .filter(([key, value]) => value != null && !["captures", "inbox", "notes", "mins", "shelf_want", "shelf_done"].includes(key))
+        .filter(([key, value]) => value != null && !["captures", "inbox", "notes", "mins", "shelf_want", "shelf_done", "parenting"].includes(key))
         .slice(0, 6)
         .map(([key, value]) => `${key}=${cleanText(typeof value === "string" ? value : JSON.stringify(value), 80)}`);
       if (stateBits.length > 0) lines.push(`模块状态：${stateBits.join("；")}`);
@@ -245,12 +254,18 @@ export async function loadBuddyModuleContext(userId, buddyId) {
 /* ---------- 跨模块动作：白名单 + 状态写回 ---------- */
 
 /** 告诉模型这颗搭子有哪些可写回的动作；非搭子主人时明确禁止写。 */
-export function buildBuddyActionSpec(buddyId, { canWrite = false } = {}) {
-  const { isCustom, actions } = resolveBuddy(buddyId);
+export function buildBuddyActionSpec(buddyId, { canWrite = false, parenting = false } = {}) {
+  const { isCustom, actions } = resolveBuddy(buddyId, parenting);
   if (!buddyId) return "当前协同没有绑定搭子，buddyActions 固定返回空数组。";
   if (!canWrite) return "当前 @ 你的人不是这颗搭子的主人，不能修改搭子数据，buddyActions 固定返回空数组。";
 
   const lines = [];
+  if (actions.includes("parenting_add_growth_record")) {
+    lines.push('{"type":"parenting_add_growth_record","date":"YYYY-MM-DD","height_cm":101.2,"weight_kg":16.1,"note":"可选的备注"}：把讨论或附件里明确出现的孩子身高体重记入成长曲线；没有测量值就不要输出');
+  }
+  if (actions.includes("parenting_add_archive_entry")) {
+    lines.push('{"type":"parenting_add_archive_entry","date":"YYYY-MM-DD","title":"成长瞬间标题","text":"发生了什么"}：把讨论里真实的育儿成长瞬间收进成长档案；不要编造');
+  }
   if (actions.includes("reading_add_books")) {
     lines.push('{"type":"reading_add_books","books":["书名1","书名2"]}：把成员明确要求加入书架的书排进「想读」；只收讨论/附件里真实出现的书名，不要编造，已在读、想读或读完的书不要重复加');
   }
@@ -267,8 +282,8 @@ export function buildBuddyActionSpec(buddyId, { canWrite = false } = {}) {
   return `${lines.join("；")}。${hint}`;
 }
 
-function allowedActionTypes(buddyId) {
-  return new Set(resolveBuddy(buddyId).actions);
+function allowedActionTypes(buddyId, parenting = false) {
+  return new Set(resolveBuddy(buddyId, parenting).actions);
 }
 
 function hasActionIntent(type, requestText) {
@@ -279,7 +294,7 @@ function hasActionIntent(type, requestText) {
 }
 
 /** 把模型输出的动作清洗成只含白名单类型与合法字段的数组。 */
-export function sanitizeBuddyActions(rawActions, buddyId) {
+export function sanitizeBuddyActions(rawActions, buddyId, parenting = false) {
   let actions = rawActions;
   if (typeof actions === "string") {
     try {
@@ -288,7 +303,7 @@ export function sanitizeBuddyActions(rawActions, buddyId) {
       actions = null;
     }
   }
-  const allowed = allowedActionTypes(buddyId);
+  const allowed = allowedActionTypes(buddyId, parenting);
   const out = [];
   for (const raw of Array.isArray(actions) ? actions.slice(0, MAX_ACTIONS) : []) {
     if (!raw || typeof raw !== "object") continue;
@@ -320,6 +335,27 @@ export function sanitizeBuddyActions(rawActions, buddyId) {
       const note = cleanText(raw.note, 200);
       if (!topic && !note) continue;
       out.push({ type, topic: topic || note.slice(0, 30), note });
+    } else if (type === "parenting_add_growth_record") {
+      const height = toNumber(raw.height_cm, 0, 250);
+      const weight = toNumber(raw.weight_kg, 0, 200);
+      if (!height && !weight) continue;
+      out.push({
+        type,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date || "")) ? String(raw.date) : todayKeyBJ(),
+        height_cm: height ? Math.round(height * 10) / 10 : null,
+        weight_kg: weight ? Math.round(weight * 10) / 10 : null,
+        note: cleanText(raw.note, 80),
+      });
+    } else if (type === "parenting_add_archive_entry") {
+      const title = cleanText(raw.title, 40);
+      const text = cleanText(raw.text, 500);
+      if (!title && !text) continue;
+      out.push({
+        type,
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date || "")) ? String(raw.date) : todayKeyBJ(),
+        title,
+        text,
+      });
     }
   }
   return out;
@@ -430,6 +466,42 @@ function applyAction(state, buddyId, action, { currentBook = "" } = {}) {
     Object.assign(state, result.patch);
     return { type: action.type, detail: `已记入日常记录：${result.record.topic || result.record.text}` };
   }
+  if (action.type === "parenting_add_growth_record") {
+    const parenting = asObject(state.parenting);
+    const growth = Array.isArray(parenting.growth) ? [...parenting.growth] : [];
+    const record = {
+      id: `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+      date: action.date,
+      height_cm: action.height_cm,
+      weight_kg: action.weight_kg,
+      note: action.note || "",
+      created_at: new Date().toISOString(),
+    };
+    const next = [...growth.filter((item) => item?.date !== action.date), record]
+      .sort((a, b) => String(a?.date || "").localeCompare(String(b?.date || "")))
+      .slice(-200);
+    state.parenting = { ...parenting, growth: next };
+    return {
+      type: action.type,
+      detail: `已记入成长曲线：${action.date}${action.height_cm ? ` 身高 ${action.height_cm} cm` : ""}${action.weight_kg ? ` 体重 ${action.weight_kg} kg` : ""}`,
+    };
+  }
+  if (action.type === "parenting_add_archive_entry") {
+    const parenting = asObject(state.parenting);
+    const archive = Array.isArray(parenting.archive) ? [...parenting.archive] : [];
+    const entry = {
+      id: `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+      date: action.date,
+      title: action.title || "",
+      text: action.text || "",
+      photo_url: "",
+      ai_reply: "",
+      ai_highlight: "",
+      created_at: new Date().toISOString(),
+    };
+    state.parenting = { ...parenting, archive: [entry, ...archive].slice(0, 50) };
+    return { type: action.type, detail: `已收进成长档案：${action.title || action.text.slice(0, 20)}` };
+  }
   return null;
 }
 
@@ -438,18 +510,22 @@ function applyAction(state, buddyId, action, { currentBook = "" } = {}) {
  * 仅搭子主人可写；动作类型、字段和触发意图都在服务端再校验一遍。
  * 返回 { applied: [{type, detail}] }，供 Agent 回复时附上回执。
  */
-export async function applyBuddyModuleActions({ userId, buddyId, actions, requestText = "" }) {
-  const cleanActions = sanitizeBuddyActions(actions, buddyId)
-    .filter((action) => hasActionIntent(action.type, requestText));
-  // 同一批动作里已有更具体的模块写入（书架/清单/跑步）时，不再重复记一条日常记录。
-  const specificActions = cleanActions.filter((action) => action.type !== "buddy_add_capture");
-  const finalActions = specificActions.length > 0 ? specificActions : cleanActions;
-  if (finalActions.length === 0) return { applied: [] };
-
+export async function applyBuddyModuleActions({ userId, buddyId, actions, requestText = "", parenting = false }) {
   const pref = await prisma.userPreference.findUnique({ where: { userId } });
   const extra = extraOf(pref);
   const profile = profileOf(extra, buddyId);
   if (!profile || profile.status !== "active") return { applied: [] };
+
+  // 育儿动作只有确认是育儿搭子时才开放：搭子设计命中育儿语义词，或已经存在育儿数据。
+  const isParenting = parenting === true
+    || looksLikeParentingBuddy(asObject(asObject(extra.custom_buddies)[buddyId]))
+    || Boolean(profile.state?.parenting);
+  const cleanActions = sanitizeBuddyActions(actions, buddyId, isParenting)
+    .filter((action) => hasActionIntent(action.type, requestText));
+  // 同一批动作里已有更具体的模块写入（书架/清单/跑步/育儿）时，不再重复记一条日常记录。
+  const specificActions = cleanActions.filter((action) => action.type !== "buddy_add_capture");
+  const finalActions = specificActions.length > 0 ? specificActions : cleanActions;
+  if (finalActions.length === 0) return { applied: [] };
 
   const state = { ...(profile.state && typeof profile.state === "object" ? profile.state : {}) };
   const currentBook = buddyId === "reading" ? asObject(profile.answers).book || "" : "";

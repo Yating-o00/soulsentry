@@ -12,6 +12,7 @@ import ConversationPane from "./ConversationPane";
 import CollabAutomationSettings from "./CollabAutomationSettings";
 import CollabInviteDialog from "@/components/tasks/CollabInviteDialog";
 import Orb from "@/components/buddy/Orb";
+import { ParentingSharedArchive } from "@/components/buddy/panels/ParentingPanels";
 import { MemberAvatar } from "./Common";
 
 const toPlain = (value) =>
@@ -77,6 +78,7 @@ export default function BuddyCollabPanel({ taskId, buddy, tint, profile = null, 
 
   const task = summary?.task;
   const collab = task?.metadata?.collab;
+  const hasGrowthArchive = Boolean(summary?.parenting_archive?.visible);
   const agentActive = collab?.agent?.enabled !== false && !collab?.agent?.paused;
   const members = summary?.members || [];
   const ownerMember = members.find((member) => member.role === "owner");
@@ -89,6 +91,15 @@ export default function BuddyCollabPanel({ taskId, buddy, tint, profile = null, 
     welcomeSentRef.current = taskId;
     httpRequest(`/api/collab/${taskId}/welcome`, { method: "POST" }).catch(() => {});
   }, [taskId, task]);
+
+  // 成长档案深链：从完整协同空间的卡片直接打开「成长」页
+  useEffect(() => {
+    if (searchParams.get("archive") === "1") setView("growth");
+  }, [searchParams]);
+  // 档案被家长关闭后，停留在空的成长页会自动回到讨论
+  useEffect(() => {
+    if (view === "growth" && summary && !hasGrowthArchive) setView("chat");
+  }, [view, summary, hasGrowthArchive]);
   const tree = summary?.subtasks || [];
   const docs = summary?.docs || [];
   const digest = docs.find((doc) => doc.doc_type === "digest");
@@ -189,6 +200,7 @@ export default function BuddyCollabPanel({ taskId, buddy, tint, profile = null, 
     { key: "chat", label: "讨论" },
     { key: "pacts", label: `约定 ${pactRows.length}` },
     { key: "knowledge", label: `沉淀 ${sediments.length}` },
+    ...(hasGrowthArchive ? [{ key: "growth", label: "成长" }] : []),
   ];
 
   const otherMembers = members.filter((m) => m.user_id !== currentUser?.id && m.id !== currentUser?.id);
@@ -268,7 +280,7 @@ export default function BuddyCollabPanel({ taskId, buddy, tint, profile = null, 
         </div>
 
         {/* 三个内容切换：2区，上下压缩 */}
-        <div className="mt-1 grid grid-cols-3 gap-1 rounded-full bg-[#F3F0E8] p-0.5" role="tablist" aria-label="协同内容">
+        <div className={cn("mt-1 grid gap-1 rounded-full bg-[#F3F0E8] p-0.5", tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")} role="tablist" aria-label="协同内容">
           {tabs.map((tab) => (
             <button
               key={tab.key}
@@ -434,6 +446,10 @@ export default function BuddyCollabPanel({ taskId, buddy, tint, profile = null, 
               ))
             )}
           </div>
+        )}
+
+        {view === "growth" && hasGrowthArchive && (
+          <ParentingSharedArchive taskId={taskId} tint={tint} />
         )}
       </div>
 

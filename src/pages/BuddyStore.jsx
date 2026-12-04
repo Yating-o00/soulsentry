@@ -86,9 +86,9 @@ export default function BuddyStore() {
       <button
         type="button"
         onClick={() => setScannerOpen(true)}
-        className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-[12px] font-medium text-[#384877] transition-colors hover:border-[#384877] hover:bg-[#eef2ff]/60"
+        className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#384877] px-4 py-2 text-[13px] font-medium text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#2e3a62]"
       >
-        <QrCode className="h-3.5 w-3.5" />
+        <QrCode className="h-4 w-4" />
         扫码添加搭子
       </button>
 

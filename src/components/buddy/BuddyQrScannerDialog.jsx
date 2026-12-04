@@ -3,7 +3,7 @@
 // 同时支持上传二维码截图、拍照识别和粘贴分享链接。
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import jsQR from "jsqr";
-import { Camera, ImageUp, Keyboard, Loader2, QrCode } from "lucide-react";
+import { Camera, ImageUp, Loader2, QrCode } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -196,18 +196,15 @@ export default function BuddyQrScannerDialog({ open, onClose, onScan }) {
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose?.()}>
-      <DialogContent className="max-w-sm max-h-[92vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+      <DialogContent className="max-w-sm max-h-[92vh] overflow-y-auto p-4">
+        <DialogHeader className="pb-2">
+          <DialogTitle className="flex items-center gap-2 text-base">
             <QrCode className="h-5 w-5 text-[#384877]" />
             扫码添加搭子
           </DialogTitle>
-          <DialogDescription className="text-xs leading-relaxed text-stone-500">
-            扫描朋友分享的搭子二维码：内置搭子直接认领，自定义搭子接受后作为共享副本放进你的 Store。
-          </DialogDescription>
         </DialogHeader>
 
-        <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-stone-900">
+        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl bg-stone-900">
           <video
             ref={videoRef}
             className="h-full w-full object-cover"
@@ -218,10 +215,10 @@ export default function BuddyQrScannerDialog({ open, onClose, onScan }) {
           />
           {!cameraError && (
             <div className="pointer-events-none absolute inset-0">
-              <div className="absolute inset-[12%] rounded-2xl border-2 border-white/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.38)]" />
-              <div className="absolute left-1/2 top-[12%] h-[2px] w-[76%] -translate-x-1/2 animate-pulse bg-emerald-300/90" />
+              <div className="absolute inset-[10%] rounded-2xl border-2 border-white/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.38)]" />
+              <div className="absolute left-1/2 top-[10%] h-[2px] w-[80%] -translate-x-1/2 animate-pulse bg-emerald-300/90" />
               <div className="absolute inset-x-0 bottom-3 text-center text-[10px] text-white/85">
-                把搭子二维码放进框内
+                把二维码放进框内
               </div>
             </div>
           )}
@@ -239,7 +236,7 @@ export default function BuddyQrScannerDialog({ open, onClose, onScan }) {
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid gap-2 sm:grid-cols-2">
           <Button
             type="button"
             variant="outline"
@@ -248,7 +245,7 @@ export default function BuddyQrScannerDialog({ open, onClose, onScan }) {
             onClick={() => fileRef.current?.click()}
           >
             {uploading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <ImageUp className="mr-1.5 h-4 w-4" />}
-            {uploading ? "识别中…" : "上传二维码截图"}
+            {uploading ? "识别中…" : "上传截图"}
           </Button>
           <Button
             type="button"
@@ -277,37 +274,28 @@ export default function BuddyQrScannerDialog({ open, onClose, onScan }) {
           onChange={(event) => decodeBlob(event.target.files?.[0])}
         />
 
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1 text-[10px] tracking-wide text-stone-400">
-            <Keyboard className="h-3 w-3" /> 或粘贴朋友发来的分享链接 / 邀请码
-          </div>
-          <div className="flex items-center gap-2">
-            <Input
-              value={manual}
-              onChange={(event) => setManual(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  submitManual();
-                }
-              }}
-              placeholder="粘贴分享链接或邀请码"
-              className="h-9 text-xs"
-            />
-            <Button
-              type="button"
-              className="h-9 shrink-0 bg-[#384877] text-xs hover:bg-[#2e3a62]"
-              disabled={!manual.trim()}
-              onClick={submitManual}
-            >
-              打开
-            </Button>
-          </div>
+        <div className="flex items-center gap-2">
+          <Input
+            value={manual}
+            onChange={(event) => setManual(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                submitManual();
+              }
+            }}
+            placeholder="粘贴分享链接或邀请码"
+            className="h-9 text-xs"
+          />
+          <Button
+            type="button"
+            className="h-9 shrink-0 bg-[#384877] px-3 text-xs hover:bg-[#2e3a62]"
+            disabled={!manual.trim()}
+            onClick={submitManual}
+          >
+            打开
+          </Button>
         </div>
-
-        <p className="text-center text-[10px] leading-relaxed text-stone-400">
-          二维码只用于打开邀请页，不会上传或保存摄像头画面。
-        </p>
       </DialogContent>
     </Dialog>
   );

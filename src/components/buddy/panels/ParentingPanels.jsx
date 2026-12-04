@@ -25,26 +25,26 @@ function parentingOf(state) {
 function MiniChart({ series, label, unit, tint }) {
   if (!series) {
     return (
-      <div className="rounded-xl bg-[#FAF9F7] px-3 py-4 text-center text-[11px] text-stone-400">
-        再记录一次{label}，就能看到变化趋势
+      <div className="rounded-xl bg-[#FAF9F7] px-3 py-3 text-center text-[11px] text-stone-400">
+        再记录一次{label}
       </div>
     );
   }
   const delta = Math.round((series.latest.value - series.first.value) * 10) / 10;
   return (
-    <div className="rounded-xl border border-stone-100 bg-white px-3 py-2.5">
+    <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
       <div className="flex items-baseline justify-between">
         <span className="text-[10px] tracking-widest text-stone-400">{label}</span>
         <span className="text-[11px] text-stone-500">
-          最新 <strong className="text-stone-800">{series.latest.value}</strong> {unit}
+          <strong className="text-stone-800">{series.latest.value}</strong> {unit}
           <span className={`ml-1 ${delta >= 0 ? "text-emerald-600" : "text-rose-500"}`}>
             {delta >= 0 ? "+" : ""}{delta}
           </span>
         </span>
       </div>
-      <svg viewBox="0 0 300 96" className="mt-1.5 h-20 w-full" role="img" aria-label={`${label}趋势`}>
+      <svg viewBox="0 0 300 80" className="mt-1 h-16 w-full" role="img" aria-label={`${label}趋势`}>
         <path
-          d={`${series.path} L300,96 L0,96 Z`}
+          d={`${series.path} L300,80 L0,80 Z`}
           fill={`${tint?.[1] || "#5b6c9e"}18`}
           stroke="none"
         />
@@ -64,20 +64,19 @@ function MiniChart({ series, label, unit, tint }) {
 function ReferenceList({ references = [] }) {
   if (references.length === 0) return null;
   return (
-    <div className="rounded-xl bg-[#FAF9F7] px-3 py-2.5">
-      <div className="text-[10px] tracking-widest text-stone-400">权威来源</div>
-      <div className="mt-1.5 space-y-1">
+    <div className="rounded-xl bg-[#FAF9F7] px-3 py-2">
+      <div className="text-[10px] tracking-widest text-stone-400">参考来源</div>
+      <div className="mt-1 space-y-0.5">
         {references.map((reference) => (
           <a
             key={reference.url}
             href={reference.url}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-1.5 text-[11px] leading-5 text-[#384877] hover:underline"
+            className="flex items-center gap-1 text-[11px] leading-5 text-[#384877] hover:underline"
           >
             <ExternalLink className="h-3 w-3 shrink-0" />
             <span className="truncate">{reference.title}</span>
-            {reference.org && <span className="shrink-0 text-stone-400">· {reference.org}</span>}
           </a>
         ))}
       </div>
@@ -200,17 +199,17 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
   const recipes = Array.isArray(weekly?.weekly_recipes) ? weekly.weekly_recipes : [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 md:space-y-4">
       <PanelCard>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-full" style={{ backgroundColor: `${tint?.[1] || "#5b6c9e"}18`, color: tint?.[2] || "#384877" }}>
-              <Baby className="h-4.5 w-4.5" />
+            <span className="flex h-8 w-8 items-center justify-center rounded-full" style={{ backgroundColor: `${tint?.[1] || "#5b6c9e"}18`, color: tint?.[2] || "#384877" }}>
+              <Baby className="h-4 w-4" />
             </span>
             <div>
-              <h3 className="text-[15px] font-semibold text-stone-900">{child.name || "孩子"}的成长曲线</h3>
-              <p className="text-[11px] text-stone-400">
-                {ageLabel(child.birth_date) || "补上出生日期，按年龄看趋势"}
+              <h3 className="text-[14px] font-semibold text-stone-900 md:text-[15px]">{child.name || "孩子"}</h3>
+              <p className="text-[10px] text-stone-400 md:text-[11px]">
+                {ageLabel(child.birth_date) || "设置出生日期"}
                 {formatGender(child.gender) ? ` · ${formatGender(child.gender)}` : ""}
               </p>
             </div>
@@ -218,18 +217,18 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
           <button
             type="button"
             onClick={() => setEditingChild((value) => !value)}
-            className="rounded-full border border-stone-200 px-3 py-1.5 text-[11px] text-stone-500 hover:border-stone-300"
+            className="rounded-full border border-stone-200 px-2.5 py-1 text-[10px] text-stone-500 hover:border-stone-300 md:px-3 md:text-[11px]"
           >
-            {editingChild ? "收起" : "编辑信息"}
+            {editingChild ? "完成" : "编辑"}
           </button>
         </div>
 
         {editingChild && (
-          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <div className="mt-2.5 grid gap-2 sm:grid-cols-4">
             <input
               value={childForm.name}
               onChange={(event) => setChildForm((cur) => ({ ...cur, name: event.target.value }))}
-              placeholder="孩子的小名"
+              placeholder="小名"
               maxLength={20}
               className="rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-[#384877]"
             />
@@ -244,27 +243,27 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
               onChange={(event) => setChildForm((cur) => ({ ...cur, gender: event.target.value }))}
               className="rounded-xl border border-stone-200 px-3 py-2 text-sm text-stone-700 outline-none focus:border-[#384877]"
             >
-              <option value="">性别（选填）</option>
-              <option value="male">男孩</option>
-              <option value="female">女孩</option>
+              <option value="">性别</option>
+              <option value="male">男</option>
+              <option value="female">女</option>
               <option value="other">其他</option>
             </select>
             <button
               type="button"
               onClick={saveChild}
-              className="rounded-xl bg-[#384877] px-3 py-2 text-sm font-medium text-white sm:col-span-3"
+              className="rounded-xl bg-[#384877] px-3 py-2 text-sm font-medium text-white"
             >
-              保存孩子信息
+              保存
             </button>
           </div>
         )}
 
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
           <MiniChart series={heightSeries} label="身高" unit="cm" tint={tint} />
           <MiniChart series={weightSeries} label="体重" unit="kg" tint={tint} />
         </div>
 
-        <form onSubmit={addRecord} className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_1fr_1.4fr_auto]">
+        <form onSubmit={addRecord} className="mt-2.5 grid gap-2 sm:grid-cols-[1fr_1fr_1fr_1.4fr_auto]">
           <input
             type="date"
             value={recordForm.date}
@@ -294,81 +293,77 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
           <input
             value={recordForm.note}
             onChange={(event) => setRecordForm((cur) => ({ ...cur, note: event.target.value }))}
-            placeholder="备注（选填）"
+            placeholder="备注"
             maxLength={120}
             className="rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-[#384877]"
           />
-          <TintButton tint={tint} className="!min-h-[38px] !px-4 text-sm">
+          <TintButton tint={tint} className="!min-h-[38px] !px-3 text-sm">
             记录
           </TintButton>
         </form>
         {latest && (
-          <p className="mt-2 text-[10px] text-stone-400">
-            最近一次：{latest.date} · 身高 {latest.height_cm || "—"} cm · 体重 {latest.weight_kg || "—"} kg
+          <p className="mt-1.5 text-[10px] text-stone-400">
+            最近 {latest.date} · {latest.height_cm ? `身高 ${latest.height_cm} cm` : ""} {latest.weight_kg ? `体重 ${latest.weight_kg} kg` : ""}
           </p>
         )}
       </PanelCard>
 
       <PanelCard>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-1.5 text-[11px] tracking-widest text-stone-400">
-              <ChefHat className="h-3.5 w-3.5" /> 本周食谱与健康指导
-            </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-stone-400">
-              基于孩子的身高体重趋势、月龄和季节生成；不做医学诊断，异常情况请就医。
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] tracking-widest text-stone-400 md:text-xs">
+            <ChefHat className="h-3.5 w-3.5" /> 本周食谱与健康
           </div>
-          <TintButton tint={tint} onClick={generatePlan} disabled={generating} className="!min-h-[36px] !px-3.5 text-xs">
-            {generating ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Sparkles className="mr-1 h-3.5 w-3.5" />}
-            {generating ? "生成中…" : isWeeklyPlanStale(weekly) ? "更新本周方案" : "重新生成"}
+          <TintButton tint={tint} onClick={generatePlan} disabled={generating} className="!min-h-[32px] !px-3 text-[11px]">
+            {generating ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
+            {generating ? "生成中…" : isWeeklyPlanStale(weekly) ? "更新" : "重新生成"}
           </TintButton>
         </div>
         <textarea
           value={note}
           onChange={(event) => setNote(event.target.value)}
-          placeholder="这周有什么想特别照顾的？如挑食、过敏、便秘、最近胃口差…（选填）"
+          placeholder="这周想特别照顾什么？如挑食、过敏、便秘…"
           rows={2}
           maxLength={300}
-          className="mt-2.5 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[13px] outline-none focus:border-[#384877]"
+          className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[13px] outline-none focus:border-[#384877] sm:text-sm"
         />
 
         {!weekly ? (
-          <div className="mt-3 rounded-2xl border border-dashed border-stone-200 px-4 py-6 text-center">
-            <ChefHat className="mx-auto h-6 w-6 text-stone-300" />
-            <p className="mt-2 text-[12px] text-stone-500">记录几次身高体重后，让搭子按生长趋势排一周食谱。</p>
-            <p className="mt-1 text-[10px] text-stone-400">会同时给出营养、运动、睡眠、其他方向与急救要点，并附权威来源。</p>
+          <div className="mt-2 rounded-2xl border border-dashed border-stone-200 px-4 py-5 text-center">
+            <ChefHat className="mx-auto h-5 w-5 text-stone-300" />
+            <p className="mt-1.5 text-[12px] text-stone-500">记录身高体重后生成本周方案</p>
           </div>
         ) : (
-          <div className="mt-3 space-y-3">
-            <div className="rounded-xl bg-[#FAF9F7] px-3 py-2.5 text-[12px] leading-relaxed text-stone-600">
-              {weekly.summary}
-            </div>
+          <div className="mt-2 space-y-2.5">
+            {weekly.summary && (
+              <div className="rounded-xl bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-600">
+                {weekly.summary}
+              </div>
+            )}
             {weekly.growth?.status && (
-              <div className="rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2.5 text-[12px] leading-relaxed text-[#4d6180]">
-                <span className="font-medium">生长趋势：</span>{weekly.growth.status}
+              <div className="rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2 text-[12px] leading-relaxed text-[#4d6180]">
+                {weekly.growth.status}
               </div>
             )}
             <div className="grid gap-2 sm:grid-cols-2">
               {(weekly.growth?.highlights || []).map((item) => (
-                <p key={item} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] leading-5 text-emerald-700">✓ {item}</p>
+                <p key={item} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] leading-5 text-emerald-700">{item}</p>
               ))}
               {(weekly.growth?.watch || []).map((item) => (
-                <p key={item} className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-5 text-amber-700">! {item}</p>
+                <p key={item} className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-5 text-amber-700">{item}</p>
               ))}
             </div>
 
             {recipes.length > 0 && (
               <div>
                 <div className="text-[10px] tracking-widest text-stone-400">一周食谱</div>
-                <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+                <div className="mt-1 grid gap-2 sm:grid-cols-2">
                   {recipes.map((day, index) => (
-                    <div key={`${day.day}-${index}`} className="rounded-xl border border-stone-100 bg-white p-3">
+                    <div key={`${day.day}-${index}`} className="rounded-xl border border-stone-100 bg-white p-2.5 md:p-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[12px] font-semibold text-stone-800">{day.day || WEEK_DAYS[index] || `第 ${index + 1} 天`}</span>
                         {day.note && <span className="max-w-[60%] truncate text-[9px] text-stone-400">{day.note}</span>}
                       </div>
-                      <div className="mt-1.5 space-y-1 text-[11px] leading-5 text-stone-600">
+                      <div className="mt-1 space-y-0.5 text-[11px] leading-5 text-stone-600">
                         {day.breakfast && <p><span className="text-stone-400">早</span> {day.breakfast}</p>}
                         {day.lunch && <p><span className="text-stone-400">午</span> {day.lunch}</p>}
                         {day.dinner && <p><span className="text-stone-400">晚</span> {day.dinner}</p>}
@@ -380,11 +375,11 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
               </div>
             )}
 
-            {[["营养与饮食", weekly.nutrition], ["运动与活动", weekly.exercise], ["其他方向", weekly.other]].map(([label, items]) => (
+            {[["饮食", weekly.nutrition], ["运动", weekly.exercise], ["其他", weekly.other]].map(([label, items]) => (
               Array.isArray(items) && items.length > 0 ? (
                 <div key={label}>
                   <div className="text-[10px] tracking-widest text-stone-400">{label}</div>
-                  <ul className="mt-1 space-y-1">
+                  <ul className="mt-1 space-y-0.5">
                     {items.map((item) => (
                       <li key={item} className="flex items-start gap-1.5 text-[12px] leading-5 text-stone-600">
                         <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint?.[1] || "#5b6c9e" }} />
@@ -397,18 +392,18 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
             ))}
 
             {Array.isArray(weekly.first_aid) && weekly.first_aid.length > 0 && (
-              <div className="rounded-xl border border-rose-100 bg-rose-50/60 p-3">
+              <div className="rounded-xl border border-rose-100 bg-rose-50/60 p-2.5 md:p-3">
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-rose-700">
-                  <AlertTriangle className="h-3.5 w-3.5" /> 突发情况急救要点
+                  <AlertTriangle className="h-3.5 w-3.5" /> 急救要点
                 </div>
-                <div className="mt-2 space-y-2">
+                <div className="mt-1.5 space-y-1.5">
                   {weekly.first_aid.map((item) => (
                     <details key={item.scenario} className="rounded-lg bg-white px-2.5 py-2">
                       <summary className="cursor-pointer text-[12px] font-medium text-stone-700">
                         {item.scenario}
-                        {item.call_emergency && <span className="ml-1.5 rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] text-rose-600">必要时拨打 120</span>}
+                        {item.call_emergency && <span className="ml-1.5 rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] text-rose-600">120</span>}
                       </summary>
-                      <ol className="mt-1.5 list-decimal space-y-0.5 pl-4 text-[11px] leading-5 text-stone-600">
+                      <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[11px] leading-5 text-stone-600">
                         {item.steps.map((step, stepIndex) => <li key={`${step}-${stepIndex}`}>{step}</li>)}
                       </ol>
                     </details>
@@ -418,9 +413,6 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
             )}
 
             <ReferenceList references={weekly.references || []} />
-            <p className="text-[9px] leading-relaxed text-stone-400">
-              以上为日常养育参考，不替代儿科医生诊断。孩子出现持续高热、呼吸困难、精神差、抽搐、误吞异物等情况，请立即就医或拨打 120。
-            </p>
           </div>
         )}
       </PanelCard>
@@ -546,16 +538,11 @@ export function ParentingArchivePanel({ buddy, profile, tint }) {
   const sorted = [...archive].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 md:space-y-4">
       <PanelCard>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-1.5 text-[11px] tracking-widest text-stone-400">
-              <Camera className="h-3.5 w-3.5" /> 成长档案
-            </div>
-            <p className="mt-1 text-[12px] leading-relaxed text-stone-500">
-              用照片和文字留下孩子的成长瞬间；搭子会认真看见每一个细节，给你温暖的回应。
-            </p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] tracking-widest text-stone-400 md:text-xs">
+            <Camera className="h-3.5 w-3.5" /> 成长档案
           </div>
           <button
             type="button"
@@ -563,7 +550,7 @@ export function ParentingArchivePanel({ buddy, profile, tint }) {
             aria-checked={share.visible === true}
             onClick={toggleShare}
             disabled={publishing}
-            className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium transition-colors md:px-3 md:py-1.5 md:text-[11px] ${
               share.visible ? "bg-[#384877] text-white" : "border border-stone-200 text-stone-500"
             }`}
           >
@@ -571,15 +558,12 @@ export function ParentingArchivePanel({ buddy, profile, tint }) {
             {publishing ? "同步中…" : share.visible ? "协同可见" : "仅自己可见"}
           </button>
         </div>
-        <p className="mt-2 rounded-xl bg-[#FAF9F7] px-3 py-2 text-[10px] leading-relaxed text-stone-400">
-          开启后，本搭子协同空间里的家长可以在「成长」页查看照片与记录，并点赞、留言；可随时关闭。
-        </p>
         {share.visible && share.task_id && (
           <a
             href={`/buddyspace?buddy=${encodeURIComponent(buddy.id)}&tab=${encodeURIComponent("协同")}&collab=${encodeURIComponent(share.task_id)}`}
             className="mt-2 inline-flex items-center gap-1 text-[11px] text-[#384877] hover:underline"
           >
-            <Users className="h-3 w-3" /> 去协同空间看看
+            <Users className="h-3 w-3" /> 去协同空间
           </a>
         )}
       </PanelCard>
@@ -595,7 +579,7 @@ export function ParentingArchivePanel({ buddy, profile, tint }) {
           <input
             value={form.title}
             onChange={(event) => setForm((cur) => ({ ...cur, title: event.target.value }))}
-            placeholder="今天的小标题，如「第一次自己走路」"
+            placeholder="小标题，如「第一次走路」"
             maxLength={40}
             className="rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-[#384877]"
           />
@@ -603,10 +587,10 @@ export function ParentingArchivePanel({ buddy, profile, tint }) {
         <textarea
           value={form.text}
           onChange={(event) => setForm((cur) => ({ ...cur, text: event.target.value }))}
-          placeholder="发生了什么？孩子说了什么、做了什么？"
-          rows={3}
+          placeholder="发生了什么？"
+          rows={2}
           maxLength={1000}
-          className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[13px] outline-none focus:border-[#384877]"
+          className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[13px] outline-none focus:border-[#384877] sm:text-sm"
         />
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <input
@@ -620,68 +604,67 @@ export function ParentingArchivePanel({ buddy, profile, tint }) {
             type="button"
             onClick={() => fileRef.current?.click()}
             disabled={uploading}
-            className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 px-3 py-1.5 text-[11px] text-stone-500 hover:border-stone-300 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 px-2.5 py-1.5 text-[11px] text-stone-500 hover:border-stone-300 disabled:opacity-50"
           >
             {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
-            {uploading ? "上传中…" : photo ? "换一张照片" : "上传照片"}
+            {uploading ? "上传中…" : photo ? "换一张" : "照片"}
           </button>
           {photo && (
             <span className="inline-flex items-center gap-1.5 text-[10px] text-stone-400">
               <img src={photo.url} alt="" className="h-8 w-8 rounded-lg object-cover" />
-              已选照片
             </span>
           )}
           <button
             type="button"
             onClick={addEntry}
             disabled={saving || uploading}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#384877] px-4 py-2 text-[12px] font-medium text-white disabled:opacity-50"
+            className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#384877] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
           >
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            {saving ? "正在记录…" : "存进成长档案"}
+            {saving ? "保存中…" : "保存"}
           </button>
         </div>
       </PanelCard>
 
       {sorted.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white/60 p-6 text-center text-[12px] text-stone-400">
-          还没有成长记录。第一次翻身、第一句话、第一张涂鸦，都值得留下来。
+        <div className="rounded-2xl border border-dashed border-stone-300 bg-white/60 p-5 text-center text-[12px] text-stone-400">
+          还没有成长记录
         </div>
       ) : (
-        <div className="relative space-y-3 pl-4">
-          <div className="absolute bottom-2 left-1 top-2 w-px bg-stone-200" />
+        <div className="relative space-y-3 pl-3 md:pl-4">
+          <div className="absolute bottom-2 left-[5px] top-2 w-px bg-stone-200 md:left-1" />
           {sorted.map((entry) => (
             <div key={entry.id} className="relative">
-              <span className="absolute -left-4 top-4 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#384877]" />
+              <span className="absolute -left-3 top-3.5 h-2 w-2 rounded-full border-2 border-white bg-[#384877] md:-left-4 md:top-4 md:h-2.5 md:w-2.5" />
               <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white">
                 {entry.photo_url && (
-                  <img src={entry.photo_url} alt={entry.title || "成长照片"} className="max-h-72 w-full object-cover" />
+                  <img src={entry.photo_url} alt={entry.title || "成长照片"} className="max-h-56 w-full object-cover md:max-h-72" />
                 )}
-                <div className="p-3.5">
+                <div className="p-3 md:p-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-[10px] text-stone-400">
                         <CalendarDays className="h-3 w-3" /> {entry.date}
                       </div>
-                      {entry.title && <h4 className="mt-0.5 text-[14px] font-semibold text-stone-900">{entry.title}</h4>}
-                      {entry.text && <p className="mt-1 whitespace-pre-wrap text-[12px] leading-5 text-stone-600">{entry.text}</p>}
+                      {entry.title && <h4 className="mt-0.5 text-[13px] font-semibold text-stone-900 md:text-[14px]">{entry.title}</h4>}
+                      {entry.text && <p className="mt-1 whitespace-pre-wrap text-[11px] leading-5 text-stone-600 md:text-[12px]">{entry.text}</p>}
                     </div>
                     <button
                       type="button"
                       onClick={() => removeEntry(entry.id)}
-                      aria-label="删除这条成长记录"
+                      aria-label="删除"
                       className="shrink-0 rounded-full p-1 text-stone-300 hover:bg-rose-50 hover:text-rose-500"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                   {entry.ai_reply && (
-                    <div className="mt-2.5 rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2">
+                    <div className="mt-2 rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-2.5 py-1.5 md:px-3 md:py-2">
                       <div className="flex items-center gap-1 text-[9px] text-[#6d7fa5]">
-                        <Sparkles className="h-3 w-3" /> {buddy.name}看见
+                        <Sparkles className="h-3 w-3" /> {buddy.name}
                       </div>
-                      <p className="mt-0.5 text-[12px] leading-5 text-[#384877]">{entry.ai_reply}</p>
-                      {entry.ai_highlight && <p className="mt-0.5 text-[10px] text-[#6d7fa5]">被看见的细节 · {entry.ai_highlight}</p>}
+                      <p className="mt-0.5 text-[11px] leading-5 text-[#384877] md:text-[12px]">{entry.ai_reply}</p>
+                      {entry.ai_highlight && <p className="mt-0.5 text-[10px] text-[#6d7fa5]">{entry.ai_highlight}</p>}
                     </div>
                   )}
                 </div>
@@ -736,52 +719,52 @@ export function ParentingSharedArchive({ taskId, tint }) {
   };
 
   if (isLoading) {
-    return <div className="flex h-full items-center justify-center text-xs text-stone-400"><Loader2 className="mr-2 h-4 w-4 animate-spin" />正在打开成长档案…</div>;
+    return <div className="flex h-full items-center justify-center text-xs text-stone-400"><Loader2 className="mr-2 h-4 w-4 animate-spin" /></div>;
   }
   if (!data?.visible) {
     return (
       <div className="flex h-full items-center justify-center px-6 text-center">
-        <p className="text-[12px] leading-6 text-stone-400">家长还没有开放成长档案。开放后，这里的照片、记录和回应都可以一起看见。</p>
+        <p className="text-[12px] leading-6 text-stone-400">成长档案未开放</p>
       </div>
     );
   }
 
   const child = data.child || {};
   return (
-    <div className="h-full space-y-3 overflow-y-auto px-4 py-3.5">
-      <div className="rounded-2xl bg-[#F7F4EC] px-3.5 py-3">
+    <div className="h-full space-y-2.5 overflow-y-auto px-3 py-3 md:space-y-3 md:px-4 md:py-3.5">
+      <div className="rounded-2xl bg-[#F7F4EC] px-3 py-2.5 md:px-3.5 md:py-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-[10px] tracking-widest text-stone-400">成长档案 · 来自 {data.owner_name || "家长"}</div>
-            <h3 className="mt-0.5 text-[15px] font-semibold text-stone-900">{child.name || "孩子"}{ageLabel(child.birth_date) ? ` · ${ageLabel(child.birth_date)}` : ""}</h3>
+            <div className="text-[10px] tracking-widest text-stone-400">{data.owner_name || "家长"} 的成长档案</div>
+            <h3 className="mt-0.5 text-[14px] font-semibold text-stone-900 md:text-[15px]">{child.name || "孩子"}{ageLabel(child.birth_date) ? ` · ${ageLabel(child.birth_date)}` : ""}</h3>
           </div>
-          <Baby className="h-6 w-6 text-stone-300" />
+          <Baby className="h-5 w-5 text-stone-300 md:h-6 md:w-6" />
         </div>
       </div>
       {(data.entries || []).length === 0 && (
-        <p className="rounded-2xl border border-dashed border-stone-200 p-6 text-center text-xs text-stone-400">还没有成长记录。</p>
+        <p className="rounded-2xl border border-dashed border-stone-200 p-5 text-center text-xs text-stone-400">还没有成长记录</p>
       )}
       {(data.entries || []).map((entry) => (
         <div key={entry.id} className="overflow-hidden rounded-2xl border border-stone-100 bg-white">
           {entry.photo_url && (
-            <img src={entry.photo_url} alt={entry.title || "成长照片"} className="max-h-64 w-full object-cover" />
+            <img src={entry.photo_url} alt={entry.title || "成长照片"} className="max-h-52 w-full object-cover md:max-h-64" />
           )}
-          <div className="p-3.5">
+          <div className="p-3 md:p-3.5">
             <div className="flex items-center gap-1.5 text-[10px] text-stone-400">
               <CalendarDays className="h-3 w-3" /> {entry.date}
             </div>
-            {entry.title && <h4 className="mt-0.5 text-[13.5px] font-semibold text-stone-900">{entry.title}</h4>}
-            {entry.text && <p className="mt-1 whitespace-pre-wrap text-[12px] leading-5 text-stone-600">{entry.text}</p>}
+            {entry.title && <h4 className="mt-0.5 text-[13px] font-semibold text-stone-900 md:text-[14px]">{entry.title}</h4>}
+            {entry.text && <p className="mt-1 whitespace-pre-wrap text-[11px] leading-5 text-stone-600 md:text-[12px]">{entry.text}</p>}
             {entry.ai_reply && (
-              <div className="mt-2 rounded-xl bg-[#f6f8fd] px-2.5 py-2 text-[11px] leading-5 text-[#384877]">
+              <div className="mt-1.5 rounded-xl bg-[#f6f8fd] px-2.5 py-1.5 text-[11px] leading-5 text-[#384877]">
                 <Sparkles className="mr-1 inline h-3 w-3" />{entry.ai_reply}
               </div>
             )}
-            <div className="mt-2.5 flex items-center gap-2">
+            <div className="mt-2 flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => toggleLike(entry)}
-                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
                   entry.liked_by_me ? "border-rose-200 bg-rose-50 text-rose-600" : "border-stone-200 text-stone-500"
                 }`}
               >
@@ -789,11 +772,11 @@ export function ParentingSharedArchive({ taskId, tint }) {
                 {entry.like_count || 0}
               </button>
               {entry.likes?.length > 0 && (
-                <span className="truncate text-[9px] text-stone-400">{entry.likes.slice(0, 4).join("、")} 觉得很暖</span>
+                <span className="truncate text-[9px] text-stone-400">{entry.likes.slice(0, 3).join("、")}</span>
               )}
             </div>
             {(entry.comments || []).length > 0 && (
-              <div className="mt-2 space-y-1 border-t border-stone-100 pt-2">
+              <div className="mt-1.5 space-y-0.5 border-t border-stone-100 pt-1.5">
                 {entry.comments.map((comment) => (
                   <p key={comment.id} className="text-[11px] leading-5 text-stone-500">
                     <span className="font-medium text-stone-600">{comment.name}</span>：{comment.text}
@@ -811,15 +794,15 @@ export function ParentingSharedArchive({ taskId, tint }) {
                     sendComment(entry);
                   }
                 }}
-                placeholder="留一句鼓励…"
+                placeholder="留言…"
                 maxLength={300}
-                className="h-8 min-w-0 flex-1 rounded-full border border-stone-200 px-3 text-[16px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-stone-400 sm:text-[11px]"
+                className="h-8 min-w-0 flex-1 rounded-full border border-stone-200 px-3 text-[11px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-stone-400"
               />
               <button
                 type="button"
                 onClick={() => sendComment(entry)}
                 disabled={!String(drafts[entry.id] || "").trim() || sending[entry.id]}
-                aria-label="发送留言"
+                aria-label="发送"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-40"
                 style={{ backgroundColor: tint?.[2] || "#384877" }}
               >

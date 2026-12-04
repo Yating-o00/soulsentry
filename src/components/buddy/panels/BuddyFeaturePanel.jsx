@@ -786,7 +786,7 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
               <button
                 type="button"
                 onClick={() => send()}
-                disabled={!input.trim() || busy || voiceActive || voiceWorking}
+                disabled={!input.trim() || busy || voiceActive}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white disabled:opacity-40"
                 style={{ background: accent }}
                 aria-label={`发送给${module.label}`}

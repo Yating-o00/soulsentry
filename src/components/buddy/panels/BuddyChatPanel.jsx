@@ -114,11 +114,11 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     voiceUsedRef.current = true;
     const raw = String(transcript || "").trim();
     if (!raw) return;
+    // 先把原始转写填进输入框，用户不用等校准就能发送；
+    // 校准完成后只在输入框仍是这句原文时替换，避免覆盖用户已发送/已修改的内容。
+    appendVoiceText(raw);
     // 中文聊天不做额外校准；外语口语练习才把转写交给 AI 修同音字和断句。
-    if (String(voiceLanguage).startsWith("zh")) {
-      appendVoiceText(raw);
-      return;
-    }
+    if (String(voiceLanguage).startsWith("zh")) return;
     voiceQueueRef.current = voiceQueueRef.current.then(async () => {
       setVoiceCalibrating(true);
       try {
@@ -128,10 +128,16 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           language: voiceLanguage,
           context: `${buddy.name || "搭子"} 语音对话`,
         });
-        appendVoiceText(calibration?.text || raw);
+        if (calibration?.text) {
+          setInput((prev) => {
+            if (prev.trim() === raw) return calibration.text;
+            if (prev.endsWith(raw)) return `${prev.slice(0, -raw.length)}${calibration.text}`;
+            return prev;
+          });
+        }
         if (calibration?.changed) setVoiceNote(calibration);
       } catch (_error) {
-        appendVoiceText(raw);
+        // 校准失败保留原始转写，不影响继续发送
       } finally {
         setVoiceCalibrating(false);
       }
@@ -1154,7 +1160,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           {voiceRecorder.recording
             ? "正在录音，说完停顿一下会自动识别…"
             : voiceCalibrating
-              ? "正在校准语音，只修正识别误差…"
+              ? "已填入识别文字，正在校准，可直接发送…"
               : voiceRecorder.transcribing
                 ? "正在识别语音，马上填入输入框…"
                 : `正在听：${voicePreview}`}
@@ -1244,7 +1250,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             placeholder={voiceRecorder.recording
               ? "正在录音，说完停顿一下会自动识别…"
               : voiceCalibrating
-                ? "正在校准语音…"
+                ? "已填入识别文字，正在校准，可直接发送…"
                 : voiceRecorder.transcribing
                   ? "正在识别语音…"
                   : isListening
@@ -1255,7 +1261,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         </div>
         <button
           type="submit"
-          disabled={(!input.trim() && attachments.length === 0) || sending || uploading || voiceActive || voiceWorking}
+          disabled={(!input.trim() && attachments.length === 0) || sending || uploading || voiceActive}
           className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-sm font-medium text-white transition-transform active:scale-95 disabled:opacity-50"
           style={{ background: tint[2] }}
         >

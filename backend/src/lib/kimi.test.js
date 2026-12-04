@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { invokeKimiWebSearch } from "./kimi.js";
+import { callKimiChat, invokeKimiWebSearch } from "./kimi.js";
 
 function setup(t) {
   const names = ["KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_FALLBACK_API_KEY", "MOONSHOT_FALLBACK_API_KEY", "DEEPSEEK_API_KEY"];
@@ -112,4 +112,56 @@ test("联网检索优先使用调用方指定的快速模型", async (t) => {
 
   assert.equal(requestedModel, "kimi-test-fast");
   assert.equal(search.answer, "检索结果");
+});
+
+test("Kimi 空响应时抬升 token 预算并熔断到 DeepSeek", async (t) => {
+  const names = ["KIMI_API_KEY", "MOONSHOT_API_KEY", "DEEPSEEK_API_KEY", "KIMI_BASE_URL", "DEEPSEEK_BASE_URL"];
+  const old = names.map((name) => [name, process.env[name]]);
+  t.after(() => old.forEach(([name, value]) => (value === undefined ? delete process.env[name] : (process.env[name] = value))));
+  names.forEach((name) => delete process.env[name]);
+  process.env.KIMI_API_KEY = "test-kimi-key";
+  process.env.KIMI_BASE_URL = "https://kimi.test/v1";
+  process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+  process.env.DEEPSEEK_BASE_URL = "https://deepseek.test/v1";
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "warn", () => {});
+
+  const calls = { kimi: 0, deepseek: 0, kimiMaxTokens: [] };
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const body = JSON.parse(options.body || "{}");
+    if (String(url).includes("kimi.test")) {
+      calls.kimi += 1;
+      calls.kimiMaxTokens.push(body.max_tokens);
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: "" }, finish_reason: "length" }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    calls.deepseek += 1;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "{\"reply\":\"ok\"}" }, finish_reason: "stop" }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+
+  const first = await callKimiChat({
+    messages: [{ role: "user", content: "你好" }],
+    responseJsonSchema: true,
+    maxTokens: 700,
+    fetchTimeout: 5000,
+    models: ["kimi-k3", "kimi-k2.7-code-highspeed", "kimi-k2.6"],
+  });
+  assert.equal(first.endpoint, "deepseek");
+  assert.match(first.content, /ok/);
+  assert.equal(calls.kimi, 2, "连续两次 Kimi 空响应后应熔断，不再试第三个模型");
+  assert.ok(calls.kimiMaxTokens.every((value) => value >= 4096), "Kimi 请求的 max_tokens 应抬到 4096");
+
+  const second = await callKimiChat({
+    messages: [{ role: "user", content: "再来一次" }],
+    responseJsonSchema: true,
+    maxTokens: 700,
+    fetchTimeout: 5000,
+    models: ["kimi-k3", "kimi-k2.7-code-highspeed", "kimi-k2.6"],
+  });
+  assert.equal(second.endpoint, "deepseek");
+  assert.equal(calls.kimi, 2, "熔断期间不应再请求 Kimi");
+  assert.equal(calls.deepseek, 2);
 });

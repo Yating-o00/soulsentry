@@ -114,6 +114,39 @@ test("联网检索优先使用调用方指定的快速模型", async (t) => {
   assert.equal(search.answer, "检索结果");
 });
 
+test("preferDeepSeek 的延迟敏感任务直接走 DeepSeek", async (t) => {
+  const names = ["KIMI_API_KEY", "DEEPSEEK_API_KEY", "KIMI_BASE_URL", "DEEPSEEK_BASE_URL"];
+  const old = names.map((name) => [name, process.env[name]]);
+  t.after(() => old.forEach(([name, value]) => (value === undefined ? delete process.env[name] : (process.env[name] = value))));
+  names.forEach((name) => delete process.env[name]);
+  process.env.KIMI_API_KEY = "test-kimi-key";
+  process.env.KIMI_BASE_URL = "https://kimi.test/v1";
+  process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+  process.env.DEEPSEEK_BASE_URL = "https://deepseek.test/v1";
+  t.mock.method(console, "log", () => {});
+
+  let kimiCalls = 0;
+  let deepseekCalls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("kimi.test")) kimiCalls += 1;
+    else deepseekCalls += 1;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "{\"ok\":true}" }, finish_reason: "stop" }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+
+  const result = await callKimiChat({
+    messages: [{ role: "user", content: "校准这句话" }],
+    responseJsonSchema: true,
+    maxTokens: 700,
+    preferDeepSeek: true,
+    models: ["kimi-k3"],
+  });
+  assert.equal(result.endpoint, "deepseek");
+  assert.equal(kimiCalls, 0);
+  assert.equal(deepseekCalls, 1);
+});
+
 test("Kimi 空响应时抬升 token 预算并熔断到 DeepSeek", async (t) => {
   const names = ["KIMI_API_KEY", "MOONSHOT_API_KEY", "DEEPSEEK_API_KEY", "KIMI_BASE_URL", "DEEPSEEK_BASE_URL"];
   const old = names.map((name) => [name, process.env[name]]);

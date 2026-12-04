@@ -196,7 +196,8 @@ async function callKimiChatInContext({
   endpointFetchTimeouts = null,
   signal,
   singleAttempt = false,
-  allowDeepSeekFallback = true
+  allowDeepSeekFallback = true,
+  preferDeepSeek = false
 }) {
   activateAiContext();
   let endpoints = getEndpointConfigs(allowDeepSeekFallback);
@@ -220,6 +221,15 @@ async function callKimiChatInContext({
   if (textFallbackAvailable && isKimiCoolingDown()) {
     console.log(`[callKimiChat] Kimi 冷却中，直接使用 DeepSeek（剩余 ${Math.ceil((kimiTextCooldownUntil - Date.now()) / 1000)}s）`);
     endpoints = endpoints.filter((endpoint) => endpoint.label === "deepseek");
+  }
+
+  // 语音校准等延迟敏感的小任务可以直接走 DeepSeek，省掉 Kimi 推理模型的等待。
+  if (preferDeepSeek && canSkipKimiForFallback(hasImage, tools)) {
+    const deepseekOnly = endpoints.filter((endpoint) => endpoint.label === "deepseek");
+    if (deepseekOnly.length > 0) {
+      console.log("[callKimiChat] preferDeepSeek=true，直接使用 DeepSeek");
+      endpoints = deepseekOnly;
+    }
   }
 
   const candidateModels = Array.isArray(models) && models.length > 0
@@ -415,7 +425,8 @@ export async function invokeKimiText({
   signal,
   singleAttempt,
   withUsage = false,
-  allowDeepSeekFallback = true
+  allowDeepSeekFallback = true,
+  preferDeepSeek = false
 }) {
   const messages = [];
   if (systemPrompt) {
@@ -434,7 +445,8 @@ export async function invokeKimiText({
     endpointFetchTimeouts,
     signal,
     singleAttempt,
-    allowDeepSeekFallback
+    allowDeepSeekFallback,
+    preferDeepSeek
   });
 
   const usage = result.raw?.usage || null;

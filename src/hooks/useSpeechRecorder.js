@@ -147,7 +147,8 @@ export function useSpeechRecorder({ onText, maxSeconds = 45 } = {}) {
           silenceMs = 0;
         } else if (heardSpeech) {
           silenceMs += chunkMs;
-          if (!autoStopRequested && voicedMs >= 400 && silenceMs >= 1800) {
+          // 说完后约 1 秒静音就结束识别：比原来的 1.8 秒更快，也留出自然停顿。
+          if (!autoStopRequested && voicedMs >= 300 && silenceMs >= 1000) {
             autoStopRequested = true;
             stopRef.current?.();
           }

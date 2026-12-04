@@ -82,29 +82,34 @@ export function latestGrowth(records) {
   return null;
 }
 
-/** 生成用于迷你折线图的数据；不足两个点返回 null。 */
+/** 生成用于迷你折线图的数据；一个点也会返回，让家长录入后立刻看到。 */
 export function buildGrowthSeries(records, key) {
   const points = normalizeGrowthRecords(records)
     .filter((record) => Number(record[key]) > 0)
     .map((record) => ({ date: record.date, value: Number(record[key]) }));
-  if (points.length < 2) return null;
+  if (points.length === 0) return null;
   const values = points.map((point) => point.value);
   const min = Math.min(...values);
   const max = Math.max(...values);
+  if (points.length === 1) {
+    const single = { ...points[0], x: 150, y: 48 };
+    return { points: [single], path: "", min, max, latest: single, first: single, single: true };
+  }
   const pad = Math.max(0.5, (max - min) * 0.15);
   const low = min - pad;
   const high = max + pad;
   const span = high - low || 1;
   const width = 300;
-  const height = 96;
-  const step = points.length > 1 ? width / (points.length - 1) : 0;
+  // 与 MiniChart 的 viewBox 0 0 300 80 保持一致，避免曲线被裁掉。
+  const height = 80;
+  const step = width / (points.length - 1);
   const plotted = points.map((point, index) => ({
     ...point,
     x: Math.round(index * step * 10) / 10,
     y: Math.round((height - ((point.value - low) / span) * height) * 10) / 10,
   }));
   const path = plotted.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
-  return { points: plotted, path, min, max, latest: plotted[plotted.length - 1], first: plotted[0] };
+  return { points: plotted, path, min, max, latest: plotted[plotted.length - 1], first: plotted[0], single: false };
 }
 
 export function startOfWeekKey(date = new Date()) {

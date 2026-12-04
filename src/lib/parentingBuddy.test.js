@@ -28,3 +28,10 @@ test("身高体重记录会清洗、排序并生成趋势线", () => {
   assert.equal(series.latest.value, 16.2);
   assert.match(series.path, /^M/);
 });
+
+test("只记录一次也能看到成长曲线上的点", () => {
+  const series = buildGrowthSeries([{ date: "2026-12-04", height_cm: 101.2 }], "height_cm");
+  assert.equal(series.single, true);
+  assert.equal(series.latest.value, 101.2);
+  assert.equal(series.points.length, 1);
+});

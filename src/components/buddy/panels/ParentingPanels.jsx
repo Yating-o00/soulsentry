@@ -17,9 +17,76 @@ import {
 } from "./shared";
 
 const WEEK_DAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const QUICK_REQUESTS = [
+  "一周营养早餐",
+  "一周食谱",
+  "孩子发烧怎么应急处理",
+  "身高体重怎么平衡",
+  "需要补充什么营养",
+];
 
 function parentingOf(state) {
   return state?.parenting && typeof state.parenting === "object" ? state.parenting : {};
+}
+
+// 新方案按用户需求返回 meal_plan / emergency / sections；旧数据仍按固定一周食谱渲染。
+function normalizeAdvice(plan) {
+  if (!plan || typeof plan !== "object") return null;
+  const hasNewShape = Boolean(plan.title || plan.kind || plan.sections || plan.meal_plan || plan.emergency);
+  const hasNewContent = Boolean(
+    (Array.isArray(plan.sections) && plan.sections.length > 0)
+    || (Array.isArray(plan.meal_plan) && plan.meal_plan.length > 0)
+    || plan.emergency
+    || plan.title,
+  );
+  if (hasNewShape && hasNewContent) {
+    return {
+      title: plan.title || "养育方案",
+      kind: plan.kind || (plan.emergency ? "emergency" : Array.isArray(plan.meal_plan) && plan.meal_plan.length ? "meal_plan" : "other"),
+      summary: plan.summary || "",
+      meal_scope: plan.meal_scope || "",
+      meal_plan: Array.isArray(plan.meal_plan) ? plan.meal_plan : [],
+      sections: Array.isArray(plan.sections) ? plan.sections : [],
+      emergency: plan.emergency && typeof plan.emergency === "object" ? plan.emergency : null,
+      disclaimer: plan.disclaimer || "",
+      references: Array.isArray(plan.references) ? plan.references : [],
+    };
+  }
+  const sections = [];
+  if (plan.growth?.status) {
+    sections.push({
+      title: "生长趋势",
+      content: plan.growth.status,
+      items: [...(plan.growth.highlights || []), ...(plan.growth.watch || [])],
+    });
+  }
+  if (Array.isArray(plan.nutrition) && plan.nutrition.length > 0) sections.push({ title: "营养与饮食", items: plan.nutrition });
+  if (Array.isArray(plan.exercise) && plan.exercise.length > 0) sections.push({ title: "运动与活动", items: plan.exercise });
+  if (Array.isArray(plan.other) && plan.other.length > 0) sections.push({ title: "其他方向", items: plan.other });
+  const mealPlan = (Array.isArray(plan.weekly_recipes) ? plan.weekly_recipes : []).map((day) => ({
+    day: day.day,
+    meal: [
+      day.breakfast ? `早餐：${day.breakfast}` : "",
+      day.lunch ? `午餐：${day.lunch}` : "",
+      day.dinner ? `晚餐：${day.dinner}` : "",
+      day.snack ? `加餐：${day.snack}` : "",
+    ].filter(Boolean).join("；"),
+    note: day.note || "",
+  }));
+  const scenarios = Array.isArray(plan.first_aid) ? plan.first_aid : [];
+  return {
+    title: "本周食谱与健康指导",
+    kind: scenarios.length > 0 ? "emergency" : mealPlan.length > 0 ? "meal_plan" : "other",
+    summary: plan.summary || "",
+    meal_scope: mealPlan.length > 0 ? "一周食谱" : "",
+    meal_plan: mealPlan,
+    sections,
+    emergency: scenarios.length > 0
+      ? { red_flags: [], immediate_steps: [], do_not: [], call_120: [], scenarios }
+      : null,
+    disclaimer: "",
+    references: Array.isArray(plan.references) ? plan.references : [],
+  };
 }
 
 function MiniChart({ series, label, unit, tint }) {
@@ -37,25 +104,39 @@ function MiniChart({ series, label, unit, tint }) {
         <span className="text-[10px] tracking-widest text-stone-400">{label}</span>
         <span className="text-[11px] text-stone-500">
           <strong className="text-stone-800">{series.latest.value}</strong> {unit}
-          <span className={`ml-1 ${delta >= 0 ? "text-emerald-600" : "text-rose-500"}`}>
-            {delta >= 0 ? "+" : ""}{delta}
-          </span>
+          {series.single ? (
+            <span className="ml-1 text-stone-400">首次记录</span>
+          ) : (
+            <span className={`ml-1 ${delta >= 0 ? "text-emerald-600" : "text-rose-500"}`}>
+              {delta >= 0 ? "+" : ""}{delta}
+            </span>
+          )}
         </span>
       </div>
       <svg viewBox="0 0 300 80" className="mt-1 h-16 w-full" role="img" aria-label={`${label}趋势`}>
-        <path
-          d={`${series.path} L300,80 L0,80 Z`}
-          fill={`${tint?.[1] || "#5b6c9e"}18`}
-          stroke="none"
-        />
-        <path d={series.path} fill="none" stroke={tint?.[2] || "#384877"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        {series.points.map((point) => (
-          <circle key={`${point.date}-${point.x}`} cx={point.x} cy={point.y} r="2.4" fill={tint?.[2] || "#384877"} />
-        ))}
+        {series.single ? (
+          <>
+            <line x1="0" y1="48" x2="300" y2="48" stroke={`${tint?.[1] || "#5b6c9e"}25`} strokeDasharray="4 4" />
+            <circle cx="150" cy="48" r="5" fill={tint?.[2] || "#384877"} />
+            <circle cx="150" cy="48" r="10" fill={`${tint?.[2] || "#384877"}18`} />
+          </>
+        ) : (
+          <>
+            <path
+              d={`${series.path} L300,80 L0,80 Z`}
+              fill={`${tint?.[1] || "#5b6c9e"}18`}
+              stroke="none"
+            />
+            <path d={series.path} fill="none" stroke={tint?.[2] || "#384877"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            {series.points.map((point) => (
+              <circle key={`${point.date}-${point.x}`} cx={point.x} cy={point.y} r="2.4" fill={tint?.[2] || "#384877"} />
+            ))}
+          </>
+        )}
       </svg>
       <div className="flex justify-between text-[9px] text-stone-400">
         <span>{series.first.date.slice(5)}</span>
-        <span>{series.latest.date.slice(5)}</span>
+        <span>{series.single ? "再记录一次即可连线" : series.latest.date.slice(5)}</span>
       </div>
     </div>
   );
@@ -156,28 +237,25 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
 
   const generatePlan = async () => {
     if (!child.birth_date) {
-      toast.info("先补上孩子的出生日期，才能按年龄安排食谱");
-      setEditingChild(true);
-      return;
-    }
-    if (records.length === 0) {
-      toast.info("先记录一次身高体重，才能按生长趋势给建议");
-      return;
+      // 不阻塞应急类问题：没有生日也给通用建议，只提醒补充后会更精准。
+      toast.info("补充出生日期后，建议会更贴合孩子的年龄");
     }
     if (generating) return;
     setGenerating(true);
     try {
+      const request = note.trim() || "根据最近生长趋势给出一周营养食谱和健康建议";
       const data = await call({
         mode: "parenting_growth",
         payload: {
           child: { name: child.name || "", birth_date: child.birth_date, gender: child.gender || "" },
           records: records.slice(-20),
-          note: note.trim() || undefined,
+          request,
         },
       });
       updateParenting({
         weekly: {
           ...data,
+          request,
           week_start: (() => {
             const d = new Date();
             const day = (d.getDay() + 6) % 7;
@@ -188,7 +266,7 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
         },
       });
       setNote("");
-      toast.success("本周食谱与健康指导已生成");
+      toast.success("方案已生成");
     } catch (error) {
       toast.error(error?.message || "这次没生成成功，请再试一次");
     } finally {
@@ -196,7 +274,7 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
     }
   };
 
-  const recipes = Array.isArray(weekly?.weekly_recipes) ? weekly.weekly_recipes : [];
+  const advice = useMemo(() => normalizeAdvice(weekly), [weekly]);
 
   return (
     <div className="space-y-3 md:space-y-4">
@@ -306,119 +384,197 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
             最近 {latest.date} · {latest.height_cm ? `身高 ${latest.height_cm} cm` : ""} {latest.weight_kg ? `体重 ${latest.weight_kg} kg` : ""}
           </p>
         )}
+        {records.length > 0 && (
+          <div className="mt-2">
+            <div className="text-[9px] tracking-widest text-stone-400">最近记录</div>
+            <div className="mt-1 flex gap-1.5 overflow-x-auto pb-0.5">
+              {[...records].reverse().slice(0, 8).map((record) => (
+                <div key={record.id || record.date} className="shrink-0 rounded-lg bg-[#FAF9F7] px-2 py-1 text-[10px] text-stone-500">
+                  <span className="text-stone-400">{record.date.slice(5)}</span>
+                  {record.height_cm ? ` · ${record.height_cm}cm` : ""}
+                  {record.weight_kg ? ` · ${record.weight_kg}kg` : ""}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </PanelCard>
 
       <PanelCard>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[11px] tracking-widest text-stone-400 md:text-xs">
-            <ChefHat className="h-3.5 w-3.5" /> 本周食谱与健康
+            <ChefHat className="h-3.5 w-3.5" /> 按需养育方案
           </div>
           <TintButton tint={tint} onClick={generatePlan} disabled={generating} className="!min-h-[32px] !px-3 text-[11px]">
             {generating ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
-            {generating ? "生成中…" : isWeeklyPlanStale(weekly) ? "更新" : "重新生成"}
+            {generating ? "生成中…" : advice ? "重新生成" : "生成方案"}
           </TintButton>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {QUICK_REQUESTS.map((text) => (
+            <button
+              key={text}
+              type="button"
+              onClick={() => setNote(text)}
+              className={`rounded-full border px-2.5 py-1 text-[10px] transition-colors ${
+                note === text
+                  ? "border-[#384877] bg-[#384877] text-white"
+                  : "border-stone-200 text-stone-500 hover:border-stone-300"
+              }`}
+            >
+              {text}
+            </button>
+          ))}
         </div>
         <textarea
           value={note}
           onChange={(event) => setNote(event.target.value)}
-          placeholder="这周想特别照顾什么？如挑食、过敏、便秘…"
+          placeholder="例如：给我一份孩子一周的营养早餐；孩子发烧 38.5℃ 应该怎么处理…"
           rows={2}
-          maxLength={300}
+          maxLength={800}
           className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[13px] outline-none focus:border-[#384877] sm:text-sm"
         />
+        <p className="mt-1 text-[9px] leading-relaxed text-stone-400">
+          搭子会按你的问题给对应内容：要餐食就给一周餐食安排，问发烧/过敏/噎住就给应急处理与就医信号，并附权威来源。
+        </p>
 
-        {!weekly ? (
+        {!advice ? (
           <div className="mt-2 rounded-2xl border border-dashed border-stone-200 px-4 py-5 text-center">
             <ChefHat className="mx-auto h-5 w-5 text-stone-300" />
-            <p className="mt-1.5 text-[12px] text-stone-500">记录身高体重后生成本周方案</p>
+            <p className="mt-1.5 text-[12px] text-stone-500">写下你现在想解决的问题，搭子按需给方案</p>
           </div>
         ) : (
-          <div className="mt-2 space-y-2.5">
-            {weekly.summary && (
+          <div className="mt-2.5 space-y-2.5">
+            {advice.title && <div className="text-[14px] font-semibold leading-snug text-stone-900">{advice.title}</div>}
+            {advice.summary && (
               <div className="rounded-xl bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-600">
-                {weekly.summary}
+                {advice.summary}
               </div>
             )}
-            {weekly.growth?.status && (
-              <div className="rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2 text-[12px] leading-relaxed text-[#4d6180]">
-                {weekly.growth.status}
-              </div>
-            )}
-            <div className="grid gap-2 sm:grid-cols-2">
-              {(weekly.growth?.highlights || []).map((item) => (
-                <p key={item} className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-[11px] leading-5 text-emerald-700">{item}</p>
-              ))}
-              {(weekly.growth?.watch || []).map((item) => (
-                <p key={item} className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-5 text-amber-700">{item}</p>
-              ))}
-            </div>
 
-            {recipes.length > 0 && (
+            {advice.meal_plan.length > 0 && (
               <div>
-                <div className="text-[10px] tracking-widest text-stone-400">一周食谱</div>
+                <div className="text-[10px] tracking-widest text-stone-400">
+                  {advice.meal_scope || "餐食安排"}
+                </div>
                 <div className="mt-1 grid gap-2 sm:grid-cols-2">
-                  {recipes.map((day, index) => (
+                  {advice.meal_plan.map((day, index) => (
                     <div key={`${day.day}-${index}`} className="rounded-xl border border-stone-100 bg-white p-2.5 md:p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[12px] font-semibold text-stone-800">{day.day || WEEK_DAYS[index] || `第 ${index + 1} 天`}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] font-semibold text-stone-800">
+                          {day.day || WEEK_DAYS[index] || `第 ${index + 1} 天`}
+                        </span>
                         {day.note && <span className="max-w-[60%] truncate text-[9px] text-stone-400">{day.note}</span>}
                       </div>
-                      <div className="mt-1 space-y-0.5 text-[11px] leading-5 text-stone-600">
-                        {day.breakfast && <p><span className="text-stone-400">早</span> {day.breakfast}</p>}
-                        {day.lunch && <p><span className="text-stone-400">午</span> {day.lunch}</p>}
-                        {day.dinner && <p><span className="text-stone-400">晚</span> {day.dinner}</p>}
-                        {day.snack && <p><span className="text-stone-400">加</span> {day.snack}</p>}
-                      </div>
+                      <p className="mt-1 whitespace-pre-wrap text-[11px] leading-5 text-stone-600">{day.meal}</p>
+                      {Array.isArray(day.items) && day.items.length > 0 && (
+                        <ul className="mt-1 space-y-0.5">
+                          {day.items.map((item) => (
+                            <li key={item} className="text-[10px] leading-4 text-stone-500">· {item}</li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            {[["饮食", weekly.nutrition], ["运动", weekly.exercise], ["其他", weekly.other]].map(([label, items]) => (
-              Array.isArray(items) && items.length > 0 ? (
-                <div key={label}>
-                  <div className="text-[10px] tracking-widest text-stone-400">{label}</div>
+            {advice.sections.map((section) => (
+              <div key={section.title} className="rounded-xl border border-stone-100 bg-white p-2.5 md:p-3">
+                <div className="text-[12px] font-semibold leading-snug text-stone-800">{section.title}</div>
+                {section.content && (
+                  <p className="mt-1 whitespace-pre-wrap text-[11px] leading-5 text-stone-600">{section.content}</p>
+                )}
+                {Array.isArray(section.items) && section.items.length > 0 && (
                   <ul className="mt-1 space-y-0.5">
-                    {items.map((item) => (
-                      <li key={item} className="flex items-start gap-1.5 text-[12px] leading-5 text-stone-600">
+                    {section.items.map((item) => (
+                      <li key={item} className="flex items-start gap-1.5 text-[11px] leading-5 text-stone-600">
                         <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint?.[1] || "#5b6c9e" }} />
                         {item}
                       </li>
                     ))}
                   </ul>
-                </div>
-              ) : null
+                )}
+              </div>
             ))}
 
-            {Array.isArray(weekly.first_aid) && weekly.first_aid.length > 0 && (
+            {advice.emergency && (
               <div className="rounded-xl border border-rose-100 bg-rose-50/60 p-2.5 md:p-3">
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-rose-700">
-                  <AlertTriangle className="h-3.5 w-3.5" /> 急救要点
+                  <AlertTriangle className="h-3.5 w-3.5" /> 应急处理
                 </div>
-                <div className="mt-1.5 space-y-1.5">
-                  {weekly.first_aid.map((item) => (
-                    <details key={item.scenario} className="rounded-lg bg-white px-2.5 py-2">
-                      <summary className="cursor-pointer text-[12px] font-medium text-stone-700">
-                        {item.scenario}
-                        {item.call_emergency && <span className="ml-1.5 rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] text-rose-600">120</span>}
-                      </summary>
-                      <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[11px] leading-5 text-stone-600">
-                        {item.steps.map((step, stepIndex) => <li key={`${step}-${stepIndex}`}>{step}</li>)}
-                      </ol>
-                    </details>
-                  ))}
-                </div>
+                {Array.isArray(advice.emergency.red_flags) && advice.emergency.red_flags.length > 0 && (
+                  <div className="mt-2 rounded-lg bg-white p-2.5">
+                    <div className="text-[10px] font-medium text-rose-700">出现这些情况立即就医 / 拨打 120</div>
+                    <ul className="mt-1 space-y-0.5">
+                      {advice.emergency.red_flags.map((item) => (
+                        <li key={item} className="text-[11px] leading-5 text-rose-700">· {item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {Array.isArray(advice.emergency.immediate_steps) && advice.emergency.immediate_steps.length > 0 && (
+                  <div className="mt-2 rounded-lg bg-white p-2.5">
+                    <div className="text-[10px] font-medium text-stone-600">现在可以按顺序做</div>
+                    <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[11px] leading-5 text-stone-600">
+                      {advice.emergency.immediate_steps.map((item, stepIndex) => (
+                        <li key={`${item}-${stepIndex}`}>{item}</li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
+                {Array.isArray(advice.emergency.do_not) && advice.emergency.do_not.length > 0 && (
+                  <div className="mt-2 rounded-lg bg-white p-2.5">
+                    <div className="text-[10px] font-medium text-amber-700">不要这样做</div>
+                    <ul className="mt-1 space-y-0.5">
+                      {advice.emergency.do_not.map((item) => (
+                        <li key={item} className="text-[11px] leading-5 text-amber-700">· {item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {Array.isArray(advice.emergency.call_120) && advice.emergency.call_120.length > 0 && (
+                  <div className="mt-2 rounded-lg bg-white p-2.5">
+                    <div className="text-[10px] font-medium text-rose-700">何时必须叫急救</div>
+                    <ul className="mt-1 space-y-0.5">
+                      {advice.emergency.call_120.map((item) => (
+                        <li key={item} className="text-[11px] leading-5 text-rose-700">· {item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {Array.isArray(advice.emergency.scenarios) && advice.emergency.scenarios.length > 0 && (
+                  <div className="mt-2 space-y-1.5">
+                    {advice.emergency.scenarios.map((item) => (
+                      <details key={item.scenario} className="rounded-lg bg-white px-2.5 py-2">
+                        <summary className="cursor-pointer text-[12px] font-medium text-stone-700">
+                          {item.scenario}
+                          {item.call_emergency && <span className="ml-1.5 rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] text-rose-600">120</span>}
+                        </summary>
+                        <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[11px] leading-5 text-stone-600">
+                          {(item.steps || []).map((step, stepIndex) => <li key={`${step}-${stepIndex}`}>{step}</li>)}
+                        </ol>
+                      </details>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
-            <ReferenceList references={weekly.references || []} />
+            <ReferenceList references={advice.references} />
+            {(advice.disclaimer || advice.kind === "emergency") && (
+              <p className="text-[9px] leading-relaxed text-stone-400">
+                {advice.disclaimer || "以上为家庭护理参考，不替代医生；出现呼吸困难、抽搐、意识不清、持续高热等情况请立即拨打 120。"}
+              </p>
+            )}
           </div>
         )}
       </PanelCard>
     </div>
   );
 }
+
 
 export function ParentingArchivePanel({ buddy, profile, tint }) {
   const { state, patch } = useBuddyState(buddy.id);

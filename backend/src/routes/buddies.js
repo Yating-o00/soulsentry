@@ -2170,6 +2170,8 @@ buddiesRouter.post("/:id/voice/calibrate", async (req, res) => {
       models: FAST_TEXT_MODELS,
       maxTokens: 700,
       fetchTimeout: 15000,
+      // 语音校准是延迟敏感的小任务：优先 DeepSeek 快速返回，Kimi 不可用时也不受影响。
+      preferDeepSeek: true,
     });
     return res.json({
       calibration: sanitizeVoiceCalibration(result, transcript, language),
@@ -3222,18 +3224,26 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
         .slice(-20)
         .map((record) => `${String(record?.date || "").slice(0, 10)}：身高 ${Number(record?.height_cm) || "?"} cm，体重 ${Number(record?.weight_kg) || "?"} kg${record?.note ? `，${String(record.note).slice(0, 40)}` : ""}`)
         .join("\n");
-      const note = String(payload.note || "").slice(0, 300);
+      const request = String(payload.request || payload.note || "根据最近生长趋势给出一周营养食谱和健康建议").slice(0, 800);
       const attachmentText = String(payload.attachment_text || "").trim().slice(0, 4000);
       return {
         systemPrompt: `${base}${expertise}你是循证育儿与儿童生长发育顾问，熟悉 WHO 儿童生长标准、中国居民膳食指南、国家卫健委儿童健康管理规范与儿科急救。你不做医学诊断、不替代儿科医生；涉及持续偏离、发育迟缓、急症时明确建议就医或拨打 120。建议要具体到食材、做法、活动量和观察指标，拒绝空泛。`,
         prompt: `今天是 ${beijingToday()}。孩子信息：${childLine || "（未填写）"}。
 最近身高体重记录（按时间正序）：
 ${records || "（还没有记录）"}
-${attachmentText ? `家长上传的成长记录/截图识别内容：\n${attachmentText}\n` : ""}${note ? `家长补充：${note}\n` : ""}
-请基于记录趋势（不要只看单点）给出本周养育方案，只输出 JSON：
-{"summary":"整体判断（150字内，温和、具体，不做诊断）","growth":{"status":"身高体重趋势与需要关注的点（120字内）","highlights":["值得肯定的进展1"],"watch":["需要留意的1-3项，明确何时该就医"]},"weekly_recipes":[{"day":"周一","breakfast":"早餐（含食材和简单做法）","lunch":"午餐","dinner":"晚餐","snack":"加餐","note":"适龄提醒（如质地/过敏/分量）"}],"nutrition":["营养补充与饮食重点1-4条"],"exercise":["适龄运动/活动建议1-4条"],"other":["睡眠、口腔、视力、情绪等其他方向1-4条"],"first_aid":[{"scenario":"高热惊厥 / 噎住窒息 / 跌落 / 过敏 / 烫伤等","steps":["按顺序的可执行步骤"],"call_emergency":true}],"references":[{"title":"来源名称","url":"来源链接"}]}
-要求：weekly_recipes 必须给满 7 天且符合孩子月龄与咀嚼能力；first_aid 给 3-4 个常见突发情况，步骤清晰，明确「出现什么情况立即拨打 120」；references 只能从下列权威来源中选择，url 必须与给定完全一致，不得编造其他链接：
-${parentingSourcesPrompt()}`,
+${attachmentText ? `家长上传的成长记录/截图识别内容：\n${attachmentText}\n` : ""}
+家长这次的需求：${request}
+
+请直接回答家长这个需求，不要固定套模板：
+1. 如果需求是「一周早餐 / 一周食谱 / 一周营养餐」等：kind="meal_plan"，meal_scope 写清范围（如「一周营养早餐」），meal_plan 只给这项餐食的 7 天具体安排（含食材、分量、简单做法、适龄提醒），不要再塞午餐/晚餐；sections 可给 2-4 条营养或备餐提示。
+2. 如果需求是发烧、咳嗽、腹泻、过敏、噎住、跌落、烫伤等应急问题：kind="emergency"，emergency 中给出 red_flags（出现哪些情况立即就医/拨打 120）、immediate_steps（按顺序的家庭处理）、do_not（不要做什么）、call_120（何时必须叫急救）；sections 可补充观察与护理；不要用食谱凑数。
+3. 如果需求是身高体重平衡、营养补充、运动、睡眠、口腔、情绪等：kind="growth"|"nutrition"|"other"，用 sections 直接回答，每条有标题和可执行内容；只有明确要食谱时才给 meal_plan。
+4. 如果需求不明确：给一份精炼的本周营养与健康建议（sections），可以附带一周食谱。
+5. 医学/急救内容必须基于权威来源，明确「不替代医生」；references 只能从下列来源中选择，url 必须与给定完全一致，不得编造其他链接：
+${parentingSourcesPrompt()}
+
+只输出 JSON：
+{"title":"针对本次需求的结果标题（30字内）","kind":"meal_plan|emergency|growth|nutrition|other","summary":"一句话说明（120字内）","meal_scope":"如：一周营养早餐；没有则空字符串","meal_plan":[{"day":"周一","meal":"具体餐食（含食材/分量/做法）","note":"适龄提醒"}],"sections":[{"title":"小节标题","content":"可选段落","items":["可执行要点1"]}],"emergency":{"red_flags":["出现即就医/拨打120的表现"],"immediate_steps":["按顺序的家庭处理"],"do_not":["不要做什么"],"call_120":["何时必须叫急救"]},"disclaimer":"不替代医生等提醒","references":[{"title":"来源名称","url":"来源链接"}]}`,
       };
     }
     case "parenting_archive": {

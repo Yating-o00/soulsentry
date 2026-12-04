@@ -46,3 +46,40 @@ test("成长档案回应只保留温暖、具体的字段", () => {
   assert.equal(reply.highlight, "自己搭到第三层");
   assert.equal(reply.extra, undefined);
 });
+
+test("按需方案支持一周早餐与发烧应急两种结构", () => {
+  const meal = sanitizeParentingGuidance({
+    title: "一周营养早餐",
+    kind: "meal_plan",
+    summary: "7 天早餐安排",
+    meal_scope: "一周营养早餐",
+    meal_plan: [
+      { day: "周一", meal: "鸡蛋羹 + 小米粥", note: "少盐" },
+      { day: "周二", meal: "全麦面包 + 牛奶" },
+    ],
+    sections: [{ title: "备餐提示", items: ["前一晚泡好小米"] }],
+    references: [{ url: "https://www.who.int/tools/child-growth-standards" }],
+  });
+  assert.equal(meal.kind, "meal_plan");
+  assert.equal(meal.meal_scope, "一周营养早餐");
+  assert.equal(meal.meal_plan.length, 2);
+  assert.equal(meal.sections[0].title, "备餐提示");
+
+  const emergency = sanitizeParentingGuidance({
+    title: "孩子发烧应急处理",
+    kind: "emergency",
+    summary: "先量体温，观察精神状态",
+    emergency: {
+      red_flags: ["3 个月以下婴儿发热", "意识不清或抽搐"],
+      immediate_steps: ["减少衣物", "少量多次补水"],
+      do_not: ["不要捂汗", "不要自行叠加退烧药"],
+      call_120: ["呼吸困难", "持续抽搐"],
+    },
+    disclaimer: "不替代医生，紧急情况请拨打 120。",
+    references: [{ url: "https://www.who.int/tools/child-growth-standards" }],
+  });
+  assert.equal(emergency.kind, "emergency");
+  assert.deepEqual(emergency.emergency.red_flags.slice(0, 2), ["3 个月以下婴儿发热", "意识不清或抽搐"]);
+  assert.equal(emergency.emergency.immediate_steps.length, 2);
+  assert.match(emergency.disclaimer, /120/);
+});

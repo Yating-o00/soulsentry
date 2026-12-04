@@ -92,8 +92,57 @@ export function sanitizeParentingGuidance(raw) {
       call_emergency: item?.call_emergency === true,
     }))
     .filter((item) => item.scenario && item.steps.length > 0);
+
+  // 按需方案：用户问早餐就给早餐，问发烧就给应急处理，不再固定套一周全餐模板。
+  const mealPlan = (Array.isArray(data.meal_plan) ? data.meal_plan : [])
+    .slice(0, 7)
+    .map((item, index) => {
+      const items = cleanList(item?.items, 6, 80);
+      return {
+        day: cleanText(item?.day, 8) || `第 ${index + 1} 天`,
+        meal: cleanText(item?.meal, 240) || items.join("；"),
+        note: cleanText(item?.note, 120),
+        items,
+      };
+    })
+    .filter((item) => item.meal || item.items.length > 0);
+  const sections = (Array.isArray(data.sections) ? data.sections : [])
+    .slice(0, 8)
+    .map((item) => ({
+      title: cleanText(item?.title, 40),
+      content: cleanText(item?.content, 800),
+      items: cleanList(item?.items, 8, 160),
+    }))
+    .filter((item) => item.title && (item.content || item.items.length > 0));
+  const emergencyRaw = data.emergency && typeof data.emergency === "object" ? data.emergency : {};
+  const emergency = {
+    red_flags: cleanList(emergencyRaw.red_flags, 8, 160),
+    immediate_steps: cleanList(emergencyRaw.immediate_steps, 10, 160),
+    do_not: cleanList(emergencyRaw.do_not, 6, 160),
+    call_120: cleanList(emergencyRaw.call_120, 6, 160),
+    scenarios: firstAid,
+  };
+  const hasEmergency = emergency.red_flags.length > 0
+    || emergency.immediate_steps.length > 0
+    || emergency.do_not.length > 0
+    || emergency.call_120.length > 0
+    || firstAid.length > 0;
+  const kind = ["meal_plan", "emergency", "growth", "nutrition", "other"].includes(data.kind)
+    ? data.kind
+    : mealPlan.length > 0
+      ? "meal_plan"
+      : hasEmergency
+        ? "emergency"
+        : "other";
   return {
+    title: cleanText(data.title, 60),
+    kind,
     summary: cleanText(data.summary, 400),
+    meal_scope: cleanText(data.meal_scope, 30),
+    meal_plan: mealPlan,
+    sections,
+    emergency: hasEmergency ? emergency : null,
+    disclaimer: cleanText(data.disclaimer, 300),
     growth: {
       status: cleanText(growth.status, 200),
       highlights: cleanList(growth.highlights, 5, 140),

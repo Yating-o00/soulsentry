@@ -95,6 +95,7 @@ export function rankMaterialChunks(materials = [], query = "", { limit = 6, feat
       const featureBonus = featureId && String(material.buddyId || "").endsWith(`::feature::${featureId}`) ? 8 : 0;
       const relevance = titleHit + bodyHit + featureBonus;
       candidates.push({
+        materialId: material.id || "",
         name,
         text: chunk,
         index,
@@ -175,7 +176,7 @@ export async function loadBuddyKnowledge({
     },
     orderBy: { createdAt: "desc" },
     take: MAX_MATERIALS,
-    select: { name: true, text: true, buddyId: true, fileType: true, createdAt: true },
+    select: { id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true },
   });
   // 论文工作稿是用户在左侧编辑的草稿，不应当成「参考资料」混进对话上下文。
   const usableRows = rows.filter((row) => !isPaperDraftRow(row));
@@ -189,5 +190,57 @@ export async function loadBuddyKnowledge({
     text: formatChunks(chunks, maxChars),
     sources,
     total: usableRows.length,
+  };
+}
+
+/**
+ * 用户明确要「全文 / 原文」时，找出最匹配的一份已上传资料。
+ * 只返回资料的定位信息，不把几十万字塞进对话状态；前端按 material_id 读取全文。
+ */
+export async function findBuddyFullTextSource({
+  userId,
+  buddyId,
+  featureId = null,
+  query = "",
+} = {}) {
+  if (!userId || !buddyId) return null;
+  const rows = await prisma.buddyMaterial.findMany({
+    where: {
+      userId,
+      OR: [
+        { buddyId },
+        { buddyId: { startsWith: `${buddyId}::feature::` } },
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+    take: MAX_MATERIALS,
+    select: { id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true },
+  });
+  const materials = rows
+    .filter((row) => !isPaperDraftRow(row) && normalizeText(row.text).length >= 100)
+    .map((row) => ({ ...row, ownerBuddyId: buddyId }));
+  if (materials.length === 0) return null;
+
+  const { chunks } = rankMaterialChunks(materials, query, { limit: 8, featureId });
+  // rankMaterialChunks 在完全没命中时会按时间给最新资料；这里保留 relevance 供调用方判断。
+  const best = [...chunks].sort((a, b) => b.relevance - a.relevance || b.createdAt - a.createdAt)[0]
+    || chunks[0]
+    || null;
+  if (!best) return null;
+  const row = materials.find((material) => material.id && material.id === best.materialId)
+    || materials.find((material) => normalizeText(material.name).slice(0, 120) === best.name)
+    || materials[0];
+  const text = String(row?.text || "");
+  if (!row?.id || !text.trim()) return null;
+  const name = normalizeText(row.name).slice(0, 120) || "已上传资料";
+  // 用户点名了这份资料（如「把《XX 报告》原文发我」）时，优先于网页来源。
+  const plainName = name.replace(/\.[a-z0-9]{1,8}$/i, "").trim();
+  const mentioned = plainName.length >= 4 && String(query || "").includes(plainName);
+  return {
+    material_id: row.id,
+    name,
+    chars: text.length,
+    relevance: Number(best.relevance) || 0,
+    mentioned,
   };
 }

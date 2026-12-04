@@ -22,6 +22,7 @@ import {
 } from "@/lib/voiceLanguages";
 import { calibrateVoiceTranscript } from "@/lib/voiceCalibration";
 import { BuddyMsg, useBuddyAgent, useBuddyState, todayKey } from "./shared";
+import FullTextBlock from "./FullTextBlock";
 import { PERSONAS, DEFAULT_PERSONA } from "@/lib/buddies";
 import {
   activeInjuries,
@@ -481,6 +482,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ...(data?.handoff ? { handoff: data.handoff } : {}),
           ...(taskSuggestion ? { task: taskSuggestion } : {}),
           ...(ledger ? { ledger } : {}),
+          ...(data?.full_text_ref ? { full_text_ref: data.full_text_ref } : {}),
         };
         await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
         // 用户刚用语音说话：AI 回复自动朗读，形成真正的语音往返。
@@ -888,6 +890,11 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             ) : (
               <div key={i}>
                 <BuddyMsg tint={tint}>{m.content}</BuddyMsg>
+                {m.full_text_ref && (
+                  <div className="ml-10 mt-2">
+                    <FullTextBlock source={m.full_text_ref} buddyId={buddy.id} tint={tint} />
+                  </div>
+                )}
                 {m.media?.type === "piano" && (
                   <div className="ml-10 mt-2">
                     <PianoPerformance media={m.media} tint={tint} />

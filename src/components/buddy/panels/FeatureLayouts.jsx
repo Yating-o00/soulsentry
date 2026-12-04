@@ -116,7 +116,7 @@ function caseSections(card) {
  * - 来源站点禁止 iframe 时，可以点「读取原文全文」由服务端抽取正文，直接在应用里核对；
  * - 信息不全时给出一次点击就能补全的入口，不让用户自己再检索。
  */
-function CaseDetailDialog({ card, accent, buddyId, featureId, artifact, onFollowup, onPreview, onClose }) {
+function CaseDetailDialog({ card, accent, buddyId, featureId, artifact, onFollowup, onPreview, onClose, autoFullText = false }) {
   const [fullText, setFullText] = useState("");
   const [sourceTitle, setSourceTitle] = useState("");
   const [loading, setLoading] = useState(false);
@@ -160,6 +160,14 @@ function CaseDetailDialog({ card, accent, buddyId, featureId, artifact, onFollow
       setLoading(false);
     }
   };
+
+  // 用户这次明确要了全文：打开「全部信息」时直接把原文全文读出来，不用再点一次。
+  const autoLoadedRef = useRef(false);
+  useEffect(() => {
+    if (!autoFullText || autoLoadedRef.current || !canFetchFullText) return;
+    autoLoadedRef.current = true;
+    loadFullText();
+  }, [autoFullText, canFetchFullText]);
 
   const copyAll = async () => {
     const text = [
@@ -518,6 +526,7 @@ export function LawLayout({ artifact, tint, onFollowup, onPreview, buddyId, feat
           artifact={artifact}
           onFollowup={onFollowup}
           onPreview={onPreview}
+          autoFullText={artifact?.full_text_ref?.type === "source" && artifact?.full_text_ref?.url === detailCard?.source_url}
           onClose={() => setDetailCard(null)}
         />
       )}

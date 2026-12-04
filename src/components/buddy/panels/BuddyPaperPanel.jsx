@@ -1,7 +1,7 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertCircle, BookOpen, CheckCircle2, ChevronRight, ExternalLink, FileText, HelpCircle,
+  AlertCircle, BookOpen, Check, CheckCircle2, ChevronRight, Copy, ExternalLink, FileText, HelpCircle,
   Loader2, PenLine, RefreshCw, Save, Search, Sparkles, Upload, Wand2, X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import { useBuddyAgent, useBuddyState } from "./shared";
+import FullTextBlock from "./FullTextBlock";
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const MAX_DRAFT_CHARS = 200000;
@@ -168,10 +169,38 @@ function sameRef(a, b) {
   return !a.title || !b.title || String(a.title).toLowerCase() === String(b.title).toLowerCase();
 }
 
-function RefCard({ ref, accent, compact = false }) {
+function RefCard({ ref, accent, compact = false, buddyId, featureId }) {
+  const [fullText, setFullText] = useState("");
+  const [fullTextOpen, setFullTextOpen] = useState(false);
+  const [fullTextLoading, setFullTextLoading] = useState(false);
+  const [fullTextError, setFullTextError] = useState("");
+  const [copied, setCopied] = useState(false);
   // 旧分析/检索结果可能混入空引用；单张卡片失败不应让整页白屏。
   if (!ref || typeof ref !== "object") return null;
   const quote = String(ref.quote || "").trim();
+
+  // 文献检索结果里的「原文」不能停在摘要：按来源链接读取正文全文。
+  const loadFullText = async () => {
+    if (!ref.url || !buddyId || !featureId || fullTextLoading) return;
+    if (fullText) {
+      setFullTextOpen((value) => !value);
+      return;
+    }
+    setFullTextLoading(true);
+    setFullTextError("");
+    try {
+      const data = await httpRequest(
+        `/api/buddies/${buddyId}/features/${featureId}/source-text?url=${encodeURIComponent(ref.url)}`
+      );
+      setFullText(String(data?.source?.text || ""));
+      setFullTextOpen(true);
+    } catch (error) {
+      setFullTextError(error?.data?.message || error?.message || "读取原文失败，可打开原文链接核对");
+    } finally {
+      setFullTextLoading(false);
+    }
+  };
+
   return (
     <article className={cn("rounded-xl border border-stone-100 bg-white", compact ? "p-2" : "p-2.5")}>
       <div className="flex items-start justify-between gap-2">
@@ -197,7 +226,7 @@ function RefCard({ ref, accent, compact = false }) {
         </blockquote>
       ) : (
         <p className="mt-1 text-[9px] leading-relaxed text-stone-400">
-          未获取到原文完整句，可打开原文链接核对。
+          未获取到原文完整句，可点「读取全文」或打开原文链接核对。
         </p>
       )}
 
@@ -209,19 +238,62 @@ function RefCard({ ref, accent, compact = false }) {
       )}
 
       {ref.url ? (
-        <a
-          href={ref.url}
-          target="_blank"
-          rel="noreferrer"
-          title={ref.url}
-          className="mt-1.5 inline-flex max-w-full items-center gap-1 text-[9px] font-medium hover:underline"
-          style={{ color: accent }}
-        >
-          <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-          <span className="truncate">原文链接 · {domainOf(ref.url) || ref.url}</span>
-        </a>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <a
+            href={ref.url}
+            target="_blank"
+            rel="noreferrer"
+            title={ref.url}
+            className="inline-flex max-w-full items-center gap-1 text-[9px] font-medium hover:underline"
+            style={{ color: accent }}
+          >
+            <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+            <span className="truncate">原文链接 · {domainOf(ref.url) || ref.url}</span>
+          </a>
+          {buddyId && featureId && (
+            <button
+              type="button"
+              onClick={loadFullText}
+              disabled={fullTextLoading}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-stone-200 px-1.5 py-0.5 text-[8px] text-stone-500 hover:border-stone-300 disabled:opacity-50"
+            >
+              {fullTextLoading ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <FileText className="h-2.5 w-2.5" />}
+              {fullTextLoading ? "读取中…" : fullText ? (fullTextOpen ? "收起全文" : "展开全文") : "读取全文"}
+            </button>
+          )}
+        </div>
       ) : (
         <p className="mt-1.5 text-[8px] text-stone-400">原文链接：未检索到，建议按标题检索原文核对。</p>
+      )}
+
+      {fullTextError && (
+        <p className="mt-1.5 rounded-lg bg-rose-50 px-2 py-1 text-[8px] leading-relaxed text-rose-600">{fullTextError}</p>
+      )}
+      {fullText && fullTextOpen && (
+        <div className="mt-1.5 overflow-hidden rounded-lg border border-stone-200 bg-white">
+          <div className="flex items-center justify-between gap-2 border-b border-stone-100 bg-[#FAF9F7] px-2 py-1">
+            <span className="text-[8px] font-medium text-stone-500">原文全文 · 约 {fullText.length} 字</span>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(fullText);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1600);
+                } catch { /* 忽略复制失败 */ }
+              }}
+              className="inline-flex items-center gap-0.5 text-[8px] text-stone-400 hover:text-stone-600"
+            >
+              {copied ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+              {copied ? "已复制" : "复制全文"}
+            </button>
+          </div>
+          <div className="max-h-56 overflow-y-auto px-2 py-1.5">
+            <p className="whitespace-pre-wrap text-[10px] leading-relaxed text-stone-700">
+              {fullText.length > 80000 ? `${fullText.slice(0, 80000)}\n\n（全文共 ${fullText.length} 字，已展示前 80000 字；可点「复制全文」取得完整内容。）` : fullText}
+            </p>
+          </div>
+        </div>
       )}
     </article>
   );
@@ -251,6 +323,7 @@ function pruneAnalysis(result, paragraphs) {
     sentence_texts: sentenceTexts,
     next_section: result?.next_section || null,
     continuation: result?.continuation || "",
+    full_text_ref: result?.full_text_ref || null,
   };
 }
 
@@ -319,6 +392,8 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   const autoTriedRef = useRef(new Set());
   const selectionTimerRef = useRef(null);
   const selectionSeqRef = useRef(0);
+  // 只在切换论文/首次载入时用服务端文本初始化编辑器，自动保存回写不能重置光标。
+  const initializedPaperRef = useRef("");
 
   const persisted = state?.paper_panels?.[module.id] || {};
   const [paperId, setPaperId] = useState(persisted.paper_id || null);
@@ -370,6 +445,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   // 原文和工作稿都就绪后，才刷新左侧文档，避免先显示原文又被草稿覆盖。
   useEffect(() => {
     if (!paperId) {
+      initializedPaperRef.current = "";
       setSourceText("");
       setWorkingText("");
       setEditorText("");
@@ -387,8 +463,13 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     setHasDraft(Boolean(draftText));
     const next = draftText || source;
     setWorkingText(next);
-    setEditorText(next);
-    setSaveState(draftText ? "saved" : "idle");
+    // 自动保存会把文本写回查询缓存；只有切换论文/首次载入时才覆盖编辑器，
+    // 否则用户正在打字时光标会被拉回开头（看起来像跳到页眉）。
+    if (initializedPaperRef.current !== paperId) {
+      initializedPaperRef.current = paperId;
+      setEditorText(next);
+      setSaveState(draftText ? "saved" : "idle");
+    }
   }, [paperId, textData, draftData, draftError]);
 
   useEffect(() => {
@@ -432,18 +513,29 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
   );
 
   // 整篇展开：文本框高度跟随内容，不再出现论文内部的小滚动条。
+  // 不能每次输入都先把高度设成 auto——长论文会让页面瞬间变矮，
+  // 浏览器把滚动位置拉回顶部（用户看到的就是「光标跳到页眉」）。
   useEffect(() => {
     if (!editMode) return;
-    const resize = () => {
+    const grow = () => {
       const element = editorRef.current;
       if (!element) return;
-      element.style.height = "auto";
-      element.style.height = `${Math.max(560, element.scrollHeight)}px`;
+      const next = Math.max(560, element.scrollHeight);
+      if (next > element.offsetHeight) element.style.height = `${next}px`;
     };
-    resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    grow();
+    window.addEventListener("resize", grow);
+    return () => window.removeEventListener("resize", grow);
   }, [deferredEditorText, editMode]);
+
+  // 切换论文时允许重新收缩到实际内容高度；只在这一刻做一次折叠。
+  useEffect(() => {
+    if (!editMode) return;
+    const element = editorRef.current;
+    if (!element) return;
+    element.style.height = "560px";
+    element.style.height = `${Math.max(560, element.scrollHeight)}px`;
+  }, [paperId, editMode]);
 
   const effectiveAnalysis = useMemo(
     () => reindexAnalysis(analysis, paragraphs),
@@ -654,6 +746,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
       reply: result.reply || prev?.reply || "",
       title: result.title || prev?.title || "",
       literature: dedupeRefs([...(prev?.literature || []), ...result.literature]),
+      ...(result.full_text_ref ? { full_text_ref: result.full_text_ref } : {}),
     }));
     toast.success(`新增 ${result.literature.length} 条文献`);
   };
@@ -1437,6 +1530,9 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
 
                 <div className="mt-2.5">
                   <SectionTitle icon={BookOpen}>可引文献检索</SectionTitle>
+                  <p className="mb-1.5 text-[8px] leading-relaxed text-stone-400">
+                    已上传论文全文 {sourceText.replace(/\s/g, "").length} 字，左侧可直接查看；文献卡片里的「读取全文」会抓取来源正文，不再只看摘要。
+                  </p>
                   {activeLoading ? (
                     <p className="flex items-center gap-1 rounded-xl border border-dashed border-stone-200 px-2.5 py-2 text-[10px] leading-relaxed text-stone-400">
                       <Loader2 className="h-3 w-3 animate-spin" /> 正在检索相关内容对应的文献…
@@ -1444,7 +1540,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                   ) : activeRefs.length > 0 ? (
                     <div className="space-y-1.5">
                       {activeRefs.filter(Boolean).slice(0, 4).map((ref, index) => (
-                        <RefCard key={`${ref.url || ref.title}-${index}`} ref={ref} accent={accent} compact />
+                        <RefCard key={`${ref.url || ref.title}-${index}`} ref={ref} accent={accent} compact buddyId={buddy.id} featureId={module.id} />
                       ))}
                     </div>
                   ) : (
@@ -1607,6 +1703,16 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
 
               {rightTab === "refs" && (
                 <div className="max-h-[min(560px,58dvh)] overflow-y-auto px-2.5 py-2.5">
+                  {analysis?.full_text_ref && (
+                    <div className="mb-2">
+                      <FullTextBlock
+                        source={analysis.full_text_ref}
+                        buddyId={buddy.id}
+                        featureId={module.id}
+                        tint={tint}
+                      />
+                    </div>
+                  )}
                   {allLiterature.length === 0 ? (
                     <div className="rounded-xl bg-[#FAF9F7] px-3 py-4 text-center">
                       <p className="text-[10px] leading-relaxed text-stone-500">
@@ -1619,7 +1725,7 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
                         const keys = flagKeysForLiterature(ref);
                         return (
                           <div key={`${ref.title || ref.url}-${index}`}>
-                            <RefCard ref={ref} accent={accent} />
+                            <RefCard ref={ref} accent={accent} buddyId={buddy.id} featureId={module.id} />
                             {keys.length > 0 && (
                               <div className="mt-1 flex flex-wrap gap-1 pl-1">
                                 {keys.slice(0, 3).map((key) => {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Check, Clock3, ExternalLink, Globe2, Lightbulb, Sparkles, Volume2 } from "lucide-react";
 import { inferLayout, isTraceableSourceUrl, LAYOUTS } from "@/lib/buddyLayouts";
 import { ComparisonLayout, LawLayout, PaperLayout, StudyLayout, TimelineLayout } from "./FeatureLayouts";
+import FullTextBlock from "./FullTextBlock";
 
 const domainOf = (url) => {
   try {
@@ -185,6 +186,15 @@ export default function FeatureArtifact({ artifact, tint, featureMode = "guide",
       </div>
 
       <div className="space-y-3.5 p-3.5">
+        {artifact?.full_text_ref && (
+          <FullTextBlock
+            source={artifact.full_text_ref}
+            buddyId={buddyId}
+            featureId={featureId}
+            tint={tint}
+          />
+        )}
+
         {languageMode && phrases.length > 0 && (
           <div>
             <div className="mb-1.5 text-[10px] tracking-widest text-stone-400">双语表达</div>

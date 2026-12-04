@@ -11,6 +11,7 @@ import {
   sanitizeFeatureArtifact,
   sanitizeFeatureUpdate,
   sanitizeVoiceCalibration,
+  wantsFullText,
 } from "./buddies.js";
 
 test("智能功能结果保留案例详情、来源、可点击按钮和步骤完成状态", () => {
@@ -293,6 +294,26 @@ test("论文搭子即使没显式声明打卡，也会创建每日学习打卡�
   assert.equal(looksLikePaperBuddy(normal), false);
   assert.equal(normal.category, "personal");
   assert.equal(normal.extra.repeat_rule, undefined);
+});
+
+test("用户明确要全文时才放宽详情长度，平时仍保持紧凑", () => {
+  assert.equal(wantsFullText("请给我这个案例的全文信息"), true);
+  assert.equal(wantsFullText("查看案例原文"), true);
+  assert.equal(wantsFullText("我要全部内容，不要摘要"), true);
+  assert.equal(wantsFullText("帮我查一下劳动合同的案例"), false);
+
+  const detail = "裁".repeat(2200);
+  const value = "法".repeat(1000);
+  const raw = {
+    title: "全文",
+    cards: [{ title: "案例", detail, sections: [{ label: "裁判理由", value }] }],
+  };
+  const compact = sanitizeFeatureArtifact(raw);
+  assert.equal(compact.cards[0].detail.length, 900);
+  assert.equal(compact.cards[0].sections[0].value.length, 500);
+  const full = sanitizeFeatureArtifact(raw, { fullText: true });
+  assert.ok(full.cards[0].detail.length >= 2000);
+  assert.ok(full.cards[0].sections[0].value.length >= 900);
 });
 
 test("分享搭子只复用真正的协同约定，不复用认领时的项目约定", () => {

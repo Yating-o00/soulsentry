@@ -19,7 +19,7 @@ import {
   sanitizeHandoffSuggestion,
 } from "../services/buddyHandoff.js";
 import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision.js";
-import { loadBuddyKnowledge } from "../services/buddyKnowledge.js";
+import { findBuddyFullTextSource, loadBuddyKnowledge } from "../services/buddyKnowledge.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
@@ -688,7 +688,7 @@ async function findOrCreateBuddyCollabTask(userId, buddyId, buddy) {
       title: `${buddy.name}的协同约定`,
       description: "和伙伴一起推进，子约定与沉淀由搭子维护",
       category: "collab",
-      status: "pending",
+      status: "TODO",
       priority: "medium",
       metadata: {
         collab: {
@@ -1621,7 +1621,7 @@ export function sanitizePaperResult(raw) {
   };
 }
 
-export function sanitizeFeatureArtifact(raw) {
+export function sanitizeFeatureArtifact(raw, { fullText = false } = {}) {
   if (!raw || typeof raw !== "object") return null;
   const cards = (Array.isArray(raw.cards) ? raw.cards : [])
     .slice(0, 4)
@@ -1638,14 +1638,15 @@ export function sanitizeFeatureArtifact(raw) {
           .map((tag) => cleanFeatureText(tag, 16))
           .filter(Boolean)
           .slice(0, 5),
-        body: cleanFeatureText(card?.body, 260),
-        detail: cleanFeatureMultiline(card?.detail, 900),
+        body: cleanFeatureText(card?.body, fullText ? 500 : 260),
+        // 用户要全文时放宽到 2500 字，并另附可读取的原文全文；平时仍保持紧凑。
+        detail: cleanFeatureMultiline(card?.detail, fullText ? 2500 : 900),
         // 案例/法条的结构化详情：前端「查看全部信息」按字段逐条展示，不用在长文本里找案号。
         sections: (Array.isArray(card?.sections) ? card.sections : [])
           .slice(0, 10)
           .map((section) => ({
             label: cleanFeatureText(section?.label, 20),
-            value: cleanFeatureMultiline(section?.value, 500),
+            value: cleanFeatureMultiline(section?.value, fullText ? 1200 : 500),
           }))
           .filter((section) => section.label && section.value),
         source: cleanFeatureText(card?.source, 80),
@@ -2329,6 +2330,44 @@ buddiesRouter.get("/:id/features/:featureId/materials/:materialId/text", async (
   });
 });
 
+// GET /api/buddies/:id/materials/:materialId/text —— 读取本搭子任意已上传资料的全文。
+// 搭子资料和功能资料都覆盖，用户要求「看原文」时不再只给摘要或片段。
+buddiesRouter.get("/:id/materials/:materialId/text", async (req, res) => {
+  const buddyId = req.params.id;
+  const { profile } = await getActiveProfile(req.user.id, buddyId);
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+  }
+  const row = await prisma.buddyMaterial.findFirst({
+    where: {
+      id: req.params.materialId,
+      userId: req.user.id,
+      OR: [
+        { buddyId },
+        { buddyId: { startsWith: `${buddyId}::feature::` } },
+      ],
+    },
+    select: { id: true, name: true, fileUrl: true, fileType: true, text: true },
+  });
+  if (!row) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "资料不存在" });
+  }
+  const extracted = String(row.text || "").trim();
+  if (!extracted) {
+    return res.status(400).json({ error: "EMPTY_CONTENT", message: "这份资料没有可用的提取文本" });
+  }
+  return res.json({
+    material: {
+      id: row.id,
+      name: row.name,
+      file_url: row.fileUrl,
+      file_type: row.fileType,
+      text: extracted,
+      chars: extracted.length,
+    },
+  });
+});
+
 /* ---------- 论文修改：左侧工作稿 ----------
  * 用户会在原文上直接改、续写；工作稿存成同一张 BuddyMaterial 的隐藏行（fileType 标记），
  * 不新增表结构，也不会混进「参考资料」列表和搭子的资料检索。
@@ -2436,7 +2475,8 @@ buddiesRouter.get("/:id/features/:featureId/source-text", async (req, res) => {
     return res.status(400).json({ error: "INVALID_URL", message: "这个来源链接不能直接读取" });
   }
   try {
-    const page = await fetchReadablePage(url, { maxChars: 30000 });
+    // 用户要「原文全文」时不能只给开头：长判决书/长条文保留到 12 万字，前端可滚动阅读。
+    const page = await fetchReadablePage(url, { maxChars: 120000 });
     if (!page?.text) {
       return res.status(422).json({ error: "EMPTY_CONTENT", message: "这个页面没有可读取的正文，可能要求登录或由脚本动态加载" });
     }
@@ -2764,6 +2804,43 @@ const agentSchema = z.object({
 
 const LEGAL_CONTEXT_RE = /(法条|法律|法规|条例|司法解释|判例|案例|裁判|诉讼|合同|劳动|侵权|刑法|民法|行政法|知识产权|合规|律师|legal|law|statute|case law)/i;
 
+// 用户明确要全文时，不能只回摘要：后端会附上可读的原文定位，前端直接展开全文。
+const FULL_TEXT_INTENT_RE = /(全文|原文|完整版|完整内容|全部内容|全部原文|整篇|逐字|一字不落|全文信息|完整信息|全部信息|不要摘要|别摘要|不要概括|别概括)/;
+export function wantsFullText(text) {
+  return FULL_TEXT_INTENT_RE.test(String(text || ""));
+}
+
+/**
+ * 找到这次要展示的「全文」：优先用户上传过的资料，其次才是来源网页。
+ * 只返回定位信息（material_id / url），不把几十万字写进智能功能的对话状态。
+ */
+async function resolveFullTextRef({ userId, buddyId, featureId = null, query = "", artifact = null, references = [], preferMaterial = false }) {
+  let material = null;
+  try {
+    material = await findBuddyFullTextSource({ userId, buddyId, featureId, query });
+  } catch (error) {
+    console.warn("[buddies/full-text] 读取上传资料失败:", error?.message || error);
+  }
+  const cardSource = (Array.isArray(artifact?.cards) ? artifact.cards : [])
+    .find((card) => card?.source_url && isTraceableReferenceUrl(card.source_url));
+  const referenceSource = [...(Array.isArray(references) ? references : []), ...(Array.isArray(artifact?.references) ? artifact.references : [])]
+    .find((ref) => ref?.url && isTraceableReferenceUrl(ref.url));
+  const source = cardSource
+    ? { type: "source", url: cardSource.source_url, title: cardSource.title || cardSource.source || "原文全文" }
+    : referenceSource
+      ? { type: "source", url: referenceSource.url, title: referenceSource.title || "原文全文" }
+      : null;
+  // 用户点名了某份上传资料，或这次没有网页来源时，给上传原文；否则给来源详情页全文。
+  if (material && (preferMaterial || material.mentioned || !source)) {
+    return { type: "material", material_id: material.material_id, name: material.name, chars: material.chars };
+  }
+  if (source) return source;
+  if (material) {
+    return { type: "material", material_id: material.material_id, name: material.name, chars: material.chars };
+  }
+  return null;
+}
+
 function isLegalFeatureContext(customBuddy, feature) {
   return LEGAL_CONTEXT_RE.test([
     customBuddy?.name,
@@ -3074,6 +3151,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
         { name: buddyName, expertise: buddyMeta.expertise, slogan: buddyMeta.slogan },
         feature
       );
+      const fullTextRequest = wantsFullText(message);
       return {
         systemPrompt: `${base}你现在在执行用户自定义的功能「${feature.label || "智能功能"}」。这个功能的设定：${feature.instructions || "根据用户需求给出具体、可执行的结果。"}${feature.hint ? `入口说明：${feature.hint}。` : ""}请严格围绕功能设定和用户需求回答。有参考资料时优先依据资料；资料没有覆盖的部分，可以给一般性的专业参考，但要明确说明依据边界，不要编造用户数据、事实、案例、法条或医疗/安全结论。结果必须让用户能直接照着做：先给结论，再给具体步骤和关键提醒。回答用简体中文，内容要有设计感，适合用卡片、图文和步骤清单呈现。用户要求「展开」「详情」「第几个」时，围绕指定对象给更深的一版，而不是重复上一版。用户点击推荐问题或操作按钮时，要把它当作一个完整的新问题，直接在本次回答里给出最终结果，不要让用户再点一次或再检索一次。${legalMode ? "这是法律资料检索场景：用户提出一个案例或争议后，要主动对接对应法条和同类案例；每条法条必须标注效力状态（现行有效/已修订/已废止/待核实），能核实时写明生效或修订日期；不能核实就标「待核实」并提醒以官方发布为准。每个案例必须标注案号、法院、裁判日期（能检索到时）、裁判要旨和来源链接。来源链接必须是能直接打开该案例/条文全文的详情页，不能是首页、栏目页、搜索结果页或数据库入口页；找不到详情页就留空并说明。不要编造案号、条文或裁判结论；检索不到就说明检索边界。" : ""}`,
         prompt: `用户需求：${message || "（用户没有填写具体需求）"}\n${history ? `此前在这个功能里的对话：\n${history}\n` : ""}${artifactContext ? `当前/此前结果（用户这次点击或追问时，以【当前结果】为直接对象；要接着回答，不要整段重复）：\n${artifactContext}\n` : ""}${context ? `用户当前上下文：${context}\n` : ""}\n请输出严格 JSON，不要输出 Markdown 代码块：
@@ -3085,7 +3163,7 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
     "layout": "默认 list（每一项整行横条展示）；只有菜单/选项/训练计划才用 cards",
     "badges": ["标签1（8字内）", "标签2"],
     "cards": [
-      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "kind": "法条|案例|同类案例|解读|菜品|方案项", "status": "仅法条需要：现行有效/已修订/已废止/待核实", "tags": ["标签（8字内，0-2个）"], "body": "结论和关键信息（120字内）", "detail": "可直接阅读的完整内容（≤320字，法条/案例可到380字；案例写案号/法院/裁判日期/裁判要旨/关键事实/争议焦点/裁判理由/判决依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "sections": [{"label": "案例/法条的结构化字段名，如 案号/法院/裁判日期/案由/基本案情/争议焦点/裁判理由/裁判结果/适用法条/条文原文", "value": "该字段的完整内容（≤180字，逐条写全；检索不到就写「未检索到」，不要编造）"}], "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "该条目对应的原文详情页链接（能直接打开全文）；只能从系统提供的来源里选；禁止首页/栏目页/搜索结果页/数据库入口页，没有就 null"}
+      {"title": "案例/法条/菜品/方案项（18字内）", "subtitle": "类型、法院或适合场景（36字内）", "kind": "法条|案例|同类案例|解读|菜品|方案项", "status": "仅法条需要：现行有效/已修订/已废止/待核实", "tags": ["标签（8字内，0-2个）"], "body": "结论和关键信息（120字内）", "detail": "可直接阅读的完整内容（${fullTextRequest ? "用户这次明确要全文：完整保留检索到的原文，不要压缩成摘要，≤2500字" : "≤320字，法条/案例可到380字"}；案例写案号/法院/裁判日期/裁判要旨/关键事实/争议焦点/裁判理由/判决依据，法条写条文主旨/适用条件/例外；其他领域写深入说明）", "sections": [{"label": "案例/法条的结构化字段名，如 案号/法院/裁判日期/案由/基本案情/争议焦点/裁判理由/裁判结果/适用法条/条文原文", "value": "该字段的完整内容（${fullTextRequest ? "用户要全文时完整保留，≤1200字" : "≤180字"}，逐条写全；检索不到就写「未检索到」，不要编造）"}], "source": "来源名称（如法院官网/法规库/品牌官网，没有就空字符串）", "source_url": "该条目对应的原文详情页链接（能直接打开全文）；只能从系统提供的来源里选；禁止首页/栏目页/搜索结果页/数据库入口页，没有就 null"}
     ],
     "steps": [
       {"title": "操作/分析步骤名（16字内）", "detail": "具体怎么做（100字内）", "minutes": 5, "done": false, "action": {"label": "右端操作按钮文字（≤8字，如「核验来源」「生成对照」「查看原文」）", "type": "verify|open_source|ask 三选一", "prompt": "点击后发给功能的指令（≤80字），type=ask/verify 时必填", "url": "type=open_source 时填具体原文详情页链接，只能来自系统检索来源"}}
@@ -3111,7 +3189,8 @@ function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, buddyMet
    - source_url 必须是该条目对应的原文详情页；禁止首页、栏目页、搜索结果页或数据库入口页。不同卡片不要复用同一个泛链接；每个链接必须对应该卡片的具体案例/条文。没有详情页就留 null，并在 tips 里说明「未检索到可直接打开的原文详情页」。
    - 法条效力无法从检索结果确认时写 status=待核实，并提示用户以国家法律法规数据库或官方发布为准。
    - actions 优先给「查同类案例」「核对法条时效」等可点击按钮；step action 优先给「核验来源」「生成对照」「查看原文」等一步就能执行的操作。
-8. 输出必须是一份完整闭合的 JSON；宁可少写一条补充信息，也不要在 detail/action 中途被截断。`,
+8. 输出必须是一份完整闭合的 JSON；宁可少写一条补充信息，也不要在 detail/action 中途被截断。${fullTextRequest ? `
+9. 用户这次明确要求「全文 / 原文 / 完整内容」：不要只给摘要。检索来源或上传资料里有原文时，把案号、基本案情、争议焦点、裁判理由、裁判结果、适用法条或条文原文完整写进 detail 和 sections，篇幅服从内容完整，不要为了紧凑删掉原文；系统还会在结果上方附上可阅读的完整原文。` : ""}`,
       };
     }
     case "paper": {
@@ -3626,6 +3705,11 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper", "parenting_growth", "parenting_archive"].includes(parsed.data.mode);
   const isParentingGrowth = parsed.data.mode === "parenting_growth";
   const isParentingArchive = parsed.data.mode === "parenting_archive";
+  // 用户要全文时，结果不再被「摘要式」长度限制卡住，并附上可读取的原文。
+  // 论文正文里经常出现「原文」二字，只有检索框里明确要全文才算，避免误触发。
+  const fullTextIntent = parsed.data.mode === "paper"
+    ? wantsFullText(payload.query || "")
+    : wantsFullText(lastUserText);
 
   // 资料库检索、联网检索、实时上下文互不依赖：并行启动，避免三段等待串行叠加。
   const knowledgePromise = customBuddy
@@ -3898,6 +3982,18 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       } catch (error) {
         console.warn("[buddies/agent] 论文文献元数据补全失败，保留 AI 结果:", error?.message || error);
       }
+      // 论文里明确要「上传的原文全文」时，附上资料定位，右侧直接展开，不再只看摘要。
+      if (fullTextIntent) {
+        const fullTextRef = await resolveFullTextRef({
+          userId: req.user.id,
+          buddyId,
+          featureId: feature.id,
+          query: String(payload.query || payload.sentence || "").slice(0, 600),
+          references: result.literature,
+          preferMaterial: true,
+        });
+        if (fullTextRef) result.full_text_ref = fullTextRef;
+      }
       const enrichedReferences = referenceImagesPromise
         ? await referenceImagesPromise.catch(() => webReferences)
         : webReferences;
@@ -3915,9 +4011,21 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       // 允许复用上一版已经核验过的详情页链接（前端点击推荐问题时带上来），但不能放宽到泛链接。
       const focusReferences = Array.isArray(payload.focus_references) ? payload.focus_references.slice(0, 10) : [];
       const artifact = ensureTraceableFeatureSources(
-        sanitizeFeatureArtifact(data?.artifact),
+        sanitizeFeatureArtifact(data?.artifact, { fullText: fullTextIntent }),
         [...webReferences, ...focusReferences]
       );
+      // 用户要「全文/原文」时附上可读取的原文定位：优先已上传资料，其次来源详情页。
+      if (artifact && fullTextIntent) {
+        const fullTextRef = await resolveFullTextRef({
+          userId: req.user.id,
+          buddyId,
+          featureId: feature.id,
+          query: lastUserText,
+          artifact,
+          references: [...webReferences, ...focusReferences],
+        });
+        if (fullTextRef) artifact.full_text_ref = fullTextRef;
+      }
       const reply = String(data?.reply || data?.text || artifact?.subtitle || "").trim().slice(0, 4000);
       // 头图抓取和模型生成并行；生成结束时通常已经完成，没完成也不会再多等。
       const enrichedReferences = referenceImagesPromise
@@ -3937,11 +4045,33 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     }
     // 模型提出的接力建议过白名单：目标必须是用户已认领的搭子，条目不能为空。
     if (parsed.data.mode === "chat" && data && typeof data === "object") {
+      // 聊天里明确要全文时，也把已上传原文接住；前端按 material_id 展开完整内容。
+      let fullTextRef = null;
+      if (fullTextIntent && customBuddy) {
+        try {
+          const material = await findBuddyFullTextSource({
+            userId: req.user.id,
+            buddyId,
+            query: lastUserText,
+          });
+          if (material) {
+            fullTextRef = {
+              type: "material",
+              material_id: material.material_id,
+              name: material.name,
+              chars: material.chars,
+            };
+          }
+        } catch (error) {
+          console.warn("[buddies/full-text] 聊天读取上传资料失败:", error?.message || error);
+        }
+      }
       return res.json({
         data: {
           ...data,
           handoff: sanitizeHandoffSuggestion(data.handoff, handoffTargets),
           ledger: ledgerDraft || null,
+          full_text_ref: fullTextRef,
         },
       });
     }

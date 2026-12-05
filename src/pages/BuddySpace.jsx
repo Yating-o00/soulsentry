@@ -451,7 +451,7 @@ export default function BuddySpace() {
           </div>
         )}
         {activeModule?.type === "parenting_growth" && (
-          <ParentingGrowthPanel buddy={buddy} profile={profile} tint={tint} />
+          <ParentingGrowthPanel buddy={buddy} profile={profile} mine={mine} tint={tint} />
         )}
         {activeModule?.type === "parenting_archive" && (
           <ParentingArchivePanel buddy={buddy} profile={profile} tint={tint} />
@@ -508,7 +508,7 @@ export default function BuddySpace() {
           </PanelErrorBoundary>
         )}
         {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode !== "paper" && (
-          <BuddyFeaturePanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />
+          <BuddyFeaturePanel key={activeModule.id} module={activeModule} buddy={buddy} mine={mine} tint={tint} />
         )}
         {activeModule?.type === "upcoming" && (
           <UpcomingSection buddy={buddy} tab={activeModule.label} tint={tint} />

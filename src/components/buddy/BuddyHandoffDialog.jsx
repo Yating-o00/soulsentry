@@ -24,6 +24,7 @@ export default function BuddyHandoffDialog({ open, onClose, fromBuddy, mine, sou
   const [items, setItems] = useState([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [autoPlanning, setAutoPlanning] = useState(false);
 
   // 每次打开或切换目标：重新按目标搭子的领域提取条目（读书抽书名，其他按重点行）。
   useEffect(() => {
@@ -64,18 +65,56 @@ export default function BuddyHandoffDialog({ open, onClose, fromBuddy, mine, sou
         },
       });
       queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
-      toast.success(
-        res?.applied?.reading_books > 0
-          ? `已交给${target.name}，${res.applied.reading_books} 本排进了想读`
-          : `已交给${target.name}`,
-        {
-          action: {
-            label: "去看看",
-            onClick: () => navigate(`${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(target.id)}`),
-          },
-        }
-      );
       onSent?.(res, target);
+
+      const kitchenTarget = /(厨房|厨|饮食|菜谱|菜单|做饭|烹饪|meal|kitchen|recipe|chef)/i.test(
+        `${target.name} ${target.hint || ""}`
+      );
+      const goTarget = {
+        action: {
+          label: "去看看",
+          onClick: () => navigate(`${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(target.id)}`),
+        },
+      };
+      if (!kitchenTarget) {
+        toast.success(
+          res?.applied?.reading_books > 0
+            ? `已交给${target.name}，${res.applied.reading_books} 本排进了想读`
+            : `已交给${target.name}`,
+          goTarget
+        );
+      } else {
+        // 交给厨房不是结束：立刻让厨房搭子把内容排成可执行餐食；失败时仍保留接力卡一键生成。
+        setAutoPlanning(true);
+        toast.info(`${target.name}正在把交接内容排成一周可执行餐食…`);
+        try {
+          const planRes = await httpRequest(`/api/buddies/${target.id}/agent`, {
+            method: "POST",
+            body: { mode: "handoff", payload: { handoff: res.handoff } },
+          });
+          const plan = planRes?.data;
+          if (plan?.sections?.length) {
+            const targetState = mine?.buddies?.[target.id]?.state || {};
+            const inbox = Array.isArray(targetState.inbox) ? targetState.inbox : [];
+            const nextInbox = [
+              { ...res.handoff, status: "processed", result: plan, processed_at: new Date().toISOString() },
+              ...inbox.filter((item) => item?.id !== res.handoff.id),
+            ].slice(0, 20);
+            await httpRequest(`/api/buddies/${target.id}/state`, {
+              method: "POST",
+              body: { patch: { inbox: nextInbox } },
+            });
+            queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+            toast.success(`${target.name}已生成 ${plan.sections.length} 天可执行安排`, goTarget);
+          } else {
+            toast.info(`已交给${target.name}，去它的聊天里点「生成可执行方案」`, goTarget);
+          }
+        } catch (error) {
+          toast.info(`已交给${target.name}，去它的聊天里点「生成可执行方案」`, goTarget);
+        } finally {
+          setAutoPlanning(false);
+        }
+      }
       onClose?.();
     } catch (error) {
       toast.error(error?.data?.message || error?.message || "交接失败，再试一次");
@@ -226,9 +265,15 @@ export default function BuddyHandoffDialog({ open, onClose, fromBuddy, mine, sou
                 className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#384877] text-sm font-medium text-white disabled:opacity-50"
               >
                 {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRightLeft className="h-4 w-4" />}
-                {sending ? "正在交接…" : `交给${target?.name || "搭子"}`}
+                {sending ? (autoPlanning ? "厨房正在排餐食…" : "正在交接…") : `交给${target?.name || "搭子"}`}
               </button>
             </div>
+            {autoPlanning && (
+              <p className="flex items-center gap-1.5 rounded-xl bg-[#f6f8fd] px-3 py-2 text-[10px] leading-relaxed text-[#4d6180]">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {target?.name || "厨房搭子"}正在按交接内容排一周可执行餐食，完成后会自动保存到它的接力卡。
+              </p>
+            )}
           </div>
         )}
       </DialogContent>

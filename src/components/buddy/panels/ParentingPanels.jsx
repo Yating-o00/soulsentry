@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import { listHandoffTargets } from "@/lib/buddyHandoff";
+import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import {
   ageLabel, buildGrowthSeries, formatGender, isWeeklyPlanStale, latestGrowth, normalizeGrowthRecords,
 } from "@/lib/parentingBuddy";
@@ -165,7 +167,7 @@ function ReferenceList({ references = [] }) {
   );
 }
 
-export function ParentingGrowthPanel({ buddy, profile, tint }) {
+export function ParentingGrowthPanel({ buddy, profile, mine, tint }) {
   const { state, patch } = useBuddyState(buddy.id);
   const { call } = useBuddyAgent(buddy.id);
   const parenting = parentingOf(state);
@@ -181,6 +183,12 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
   const [editingChild, setEditingChild] = useState(!child.birth_date);
   const [generating, setGenerating] = useState(false);
   const [note, setNote] = useState("");
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const handoffTargets = useMemo(() => listHandoffTargets(mine, buddy.id), [mine, buddy.id]);
+  const kitchenTarget = useMemo(
+    () => handoffTargets.find((target) => /(厨房|厨|饮食|菜谱|菜单|做饭|烹饪|meal|kitchen|recipe|chef)/i.test(`${target.name} ${target.hint}`)) || null,
+    [handoffTargets]
+  );
 
   // 搭子数据异步到达时同步表单，避免已保存的孩子信息显示成空白。
   useEffect(() => {
@@ -275,6 +283,24 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
   };
 
   const advice = useMemo(() => normalizeAdvice(weekly), [weekly]);
+  const handoffText = useMemo(() => {
+    if (!advice) return "";
+    const childLine = [
+      child.name ? `孩子：${child.name}` : "孩子",
+      ageLabel(child.birth_date) ? ageLabel(child.birth_date) : "",
+      formatGender(child.gender) || "",
+    ].filter(Boolean).join("，");
+    const meals = (advice.meal_plan || []).map((day) => `${day.day}：${day.meal}${day.note ? `（${day.note}）` : ""}`);
+    const sections = (advice.sections || []).map((section) => `${section.title}：${section.content || ""}${(section.items || []).length > 0 ? `\n${section.items.join("；")}` : ""}`);
+    return [
+      childLine,
+      advice.title,
+      advice.summary,
+      meals.length > 0 ? `一周餐食安排：\n${meals.join("\n")}` : "",
+      ...sections,
+      (advice.references || []).length > 0 ? `权威来源：${advice.references.map((ref) => ref.title).join("、")}` : "",
+    ].filter(Boolean).join("\n\n").slice(0, 8000);
+  }, [advice, child.name, child.birth_date, child.gender]);
 
   return (
     <div className="space-y-3 md:space-y-4">
@@ -568,9 +594,28 @@ export function ParentingGrowthPanel({ buddy, profile, tint }) {
                 {advice.disclaimer || "以上为家庭护理参考，不替代医生；出现呼吸困难、抽搐、意识不清、持续高热等情况请立即拨打 120。"}
               </p>
             )}
+            {handoffTargets.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setHandoffOpen(true)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2 text-[10px] font-medium text-[#384877] hover:border-[#9fb2d9]"
+              >
+                <Send className="h-3 w-3" />
+                {kitchenTarget ? `交给${kitchenTarget.name}排成一周餐食` : "交给别的搭子继续安排"}
+              </button>
+            )}
           </div>
         )}
       </PanelCard>
+
+      <BuddyHandoffDialog
+        open={handoffOpen}
+        onClose={() => setHandoffOpen(false)}
+        fromBuddy={buddy}
+        mine={mine}
+        sourceText={handoffText}
+        initialTargetId={kitchenTarget?.id || ""}
+      />
     </div>
   );
 }

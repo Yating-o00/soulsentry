@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { FileText, Globe2, Loader2, Mic, MicOff, Send, Sparkles, Trash2, Upload, Volume2 } from "lucide-react";
+import { ArrowRightLeft, FileText, Globe2, Loader2, Mic, MicOff, Send, Sparkles, Trash2, Upload, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
+import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import FeatureArtifact from "./FeatureArtifact";
 import { useBuddyAgent, useBuddyState } from "./shared";
+import { listHandoffTargets } from "@/lib/buddyHandoff";
 import { detectVoiceLanguage, serverAsrSupports, voiceLanguageLabel } from "@/lib/voiceLanguages";
 import { isTraceableSourceUrl } from "@/lib/buddyLayouts";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
@@ -20,6 +22,18 @@ const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.h
 const uid = () =>
   globalThis.crypto?.randomUUID?.() ||
   `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+function artifactHandoffText(artifact, content = "") {
+  if (!artifact || typeof artifact !== "object") return String(content || "").slice(0, 8000);
+  const pieces = [artifact.title, artifact.subtitle, content];
+  for (const card of Array.isArray(artifact.cards) ? artifact.cards : []) {
+    if (card?.title) pieces.push(`${card.title}：${card.detail || card.body || ""}`);
+  }
+  for (const step of Array.isArray(artifact.steps) ? artifact.steps : []) {
+    if (step?.title) pieces.push(`${step.title}：${step.detail || ""}`);
+  }
+  return pieces.filter(Boolean).join("\n\n").slice(0, 8000);
+}
 
 const COMPLETION_RE = /(完成了|做完了|搞定了|弄好了|勾上了|打勾了|已做完|已完成|都做完|全部完成)/;
 
@@ -112,7 +126,7 @@ function describeArtifactForContext(item, label) {
  * 功能说明来自用户（或 AI 帮忙生成），执行时带上该功能专属的参考资料。
  * 对话记录落在这个搭子的领域状态里，不与其他搭子混在一起。
  */
-export default function BuddyFeaturePanel({ module, buddy, tint }) {
+export default function BuddyFeaturePanel({ module, buddy, mine, tint }) {
   const queryClient = useQueryClient();
   const { call, calling } = useBuddyAgent(buddy.id);
   const { state, patchAsync } = useBuddyState(buddy.id);
@@ -124,6 +138,13 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
   const [voiceCalibrating, setVoiceCalibrating] = useState(false);
   const [voiceNote, setVoiceNote] = useState(null);
   const [voiceFallback, setVoiceFallback] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [handoffText, setHandoffText] = useState("");
+  const handoffTargets = React.useMemo(() => listHandoffTargets(mine, buddy.id), [mine, buddy.id]);
+  const kitchenTarget = React.useMemo(
+    () => handoffTargets.find((target) => /(厨房|厨|饮食|菜谱|菜单|做饭|烹饪|meal|kitchen|recipe|chef)/i.test(`${target.name} ${target.hint}`)) || null,
+    [handoffTargets]
+  );
   const fileRef = useRef(null);
   const scrollRef = useRef(null);
   const recognitionRef = useRef(null);
@@ -663,16 +684,33 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
                       )}
                     </div>
                     {message.artifact && (
-                      <FeatureArtifact
-                        artifact={message.artifact}
-                        tint={tint}
-                        featureMode={module.mode}
-                        onFollowup={(prompt, sourceArtifact) => send(prompt, sourceArtifact)}
-                        onSpeak={speak}
-                        onStepToggle={(stepIndex, done) => updateArtifactStep(index, stepIndex, done)}
-                        buddyId={buddy.id}
-                        featureId={module.id}
-                      />
+                      <>
+                        <FeatureArtifact
+                          artifact={message.artifact}
+                          tint={tint}
+                          featureMode={module.mode}
+                          onFollowup={(prompt, sourceArtifact) => send(prompt, sourceArtifact)}
+                          onSpeak={speak}
+                          onStepToggle={(stepIndex, done) => updateArtifactStep(index, stepIndex, done)}
+                          buddyId={buddy.id}
+                          featureId={module.id}
+                        />
+                        {handoffTargets.length > 0 && (
+                          <div className="mt-1.5 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHandoffText(artifactHandoffText(message.artifact, message.content));
+                                setHandoffOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[9px] text-stone-500 hover:border-stone-300 hover:text-stone-700"
+                            >
+                              <ArrowRightLeft className="h-3 w-3" />
+                              {kitchenTarget ? `交给${kitchenTarget.name}排成餐食` : "交给别的搭子继续执行"}
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -797,6 +835,15 @@ export default function BuddyFeaturePanel({ module, buddy, tint }) {
           </div>
         </div>
       </section>
+
+      <BuddyHandoffDialog
+        open={handoffOpen}
+        onClose={() => setHandoffOpen(false)}
+        fromBuddy={buddy}
+        mine={mine}
+        sourceText={handoffText}
+        initialTargetId={kitchenTarget?.id || ""}
+      />
     </div>
   );
 }

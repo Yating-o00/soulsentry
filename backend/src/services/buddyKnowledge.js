@@ -4,7 +4,7 @@
 // 不引入向量库：中文按 2-4 字片段、英文按词做轻量词法匹配，足够在单用户资料量级下工作。
 
 import { prisma } from "../lib/prisma.js";
-import { isPaperDraftRow } from "./paperDrafts.js";
+import { isHiddenMaterialRow } from "./materialScopes.js";
 
 const CHUNK_SIZE = 900;
 const CHUNK_OVERLAP = 120;
@@ -179,7 +179,7 @@ export async function loadBuddyKnowledge({
     select: { id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true },
   });
   // 论文工作稿是用户在左侧编辑的草稿，不应当成「参考资料」混进对话上下文。
-  const usableRows = rows.filter((row) => !isPaperDraftRow(row));
+  const usableRows = rows.filter((row) => !isHiddenMaterialRow(row));
   if (usableRows.length === 0) return { text: "", sources: [], total: 0 };
   const materials = usableRows.map((row) => ({
     ...row,
@@ -217,7 +217,7 @@ export async function findBuddyFullTextSource({
     select: { id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true },
   });
   const materials = rows
-    .filter((row) => !isPaperDraftRow(row) && normalizeText(row.text).length >= 100)
+    .filter((row) => !isHiddenMaterialRow(row) && normalizeText(row.text).length >= 100)
     .map((row) => ({ ...row, ownerBuddyId: buddyId }));
   if (materials.length === 0) return null;
 

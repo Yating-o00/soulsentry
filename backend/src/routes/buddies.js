@@ -21,6 +21,7 @@ import {
 } from "../services/buddyHandoff.js";
 import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision.js";
 import { findBuddyFullTextSource, loadBuddyKnowledge } from "../services/buddyKnowledge.js";
+import { appendReadingChatArchive, loadReadingChatArchive } from "../services/buddyChatArchive.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
@@ -2375,6 +2376,53 @@ buddiesRouter.get("/:id/materials/:materialId/text", async (req, res) => {
       chars: extracted.length,
     },
   });
+});
+
+/* ---------- 读书搭子：在读对话完整存档 ---------- */
+
+const readingChatArchiveSchema = z.object({
+  book: z.string().trim().max(120).optional().default(""),
+  messages: z.array(z.object({
+    role: z.enum(["user", "buddy"]),
+    content: z.string().trim().min(1).max(3000),
+    at: z.string().max(40).optional(),
+    book: z.string().max(120).optional(),
+  })).min(1).max(60),
+});
+
+// POST /api/buddies/:id/chat-archive —— 把在读对话追加到隐藏存档（按书分组、自动去重）
+buddiesRouter.post("/:id/chat-archive", async (req, res) => {
+  const buddyId = req.params.id;
+  const parsed = readingChatArchiveSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", details: parsed.error.flatten() });
+  }
+  const { profile } = await getActiveProfile(req.user.id, buddyId);
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+  }
+  const result = await appendReadingChatArchive({
+    userId: req.user.id,
+    buddyId,
+    book: parsed.data.book || "未命名",
+    messages: parsed.data.messages,
+  });
+  return res.json({ ok: true, ...result });
+});
+
+// GET /api/buddies/:id/chat-archive?book=... —— 取回一本书的全部对话，按时间正序
+buddiesRouter.get("/:id/chat-archive", async (req, res) => {
+  const buddyId = req.params.id;
+  const { profile } = await getActiveProfile(req.user.id, buddyId);
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+  }
+  const result = await loadReadingChatArchive({
+    userId: req.user.id,
+    buddyId,
+    book: String(req.query.book || "未命名").slice(0, 120),
+  });
+  return res.json(result);
 });
 
 /* ---------- 论文修改：左侧工作稿 ----------

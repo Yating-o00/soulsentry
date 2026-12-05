@@ -70,7 +70,7 @@ function voiceLanguageForBuddy(buddy) {
  * 自由提问由搭子的人格 + 领域专业知识 + 领域档案 + 实时上下文回答。
  * 对话历史持久化在搭子板块状态里（本搭子可见，跨搭子隔离）。
  */
-export default function BuddyChatPanel({ buddy, profile, tint, projectTask, artifacts = null, onAfterSend = null, onBeforeSend = null }) {
+export default function BuddyChatPanel({ buddy, profile, tint, projectTask, artifacts = null, onAfterSend = null, onBeforeSend = null, onChatStored = null }) {
   const { call } = useBuddyAgent(buddy.id);
   const { state, patch, patchAsync } = useBuddyState(buddy.id);
   const queryClient = useQueryClient();
@@ -423,6 +423,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     };
     const base = [...chat, userMsg].slice(-40);
     await patchAsync({ chat: base }).catch(() => {});
+    onChatStored?.({ messages: [userMsg] });
     // 本地能力优先：例如音乐搭子的「给我《欢乐颂》的弹奏动画」直接返回可播放动画，
     // 不再绕一圈让模型解释自己不会弹琴。
     if (onBeforeSend) {
@@ -487,6 +488,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ...(data?.full_text_ref ? { full_text_ref: data.full_text_ref } : {}),
         };
         await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
+        onChatStored?.({ messages: [replyMsg] });
         // 用户刚用语音说话：AI 回复自动朗读，形成真正的语音往返。
         if (usedVoice) speak(replyText, speakLanguage, { silent: true });
         // 对话里随手报的数据（跑量 / 读书 / 学习 / 早起…）直接落进搭子的日常记录

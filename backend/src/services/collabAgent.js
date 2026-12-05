@@ -7,7 +7,7 @@ import { runAiTaskContext } from "../lib/aiContext.js";
 import { prisma } from "../lib/prisma.js";
 import { callKimiChat, invokeKimiWebSearch, parseModelJson } from "../lib/kimi.js";
 import { readAttachmentText } from "./readAttachment.js";
-import { isPaperDraftRow } from "./paperDrafts.js";
+import { isHiddenMaterialRow } from "./materialScopes.js";
 import { assertAICredits, chargeAICredits } from "./aiCredits.js";
 import { AI_CALL_COSTS } from "../config/aiCosts.js";
 import { collectSubtasks, logCollabChange, nestSubtasks } from "./collabSpace.js";
@@ -1668,7 +1668,7 @@ async function loadOwnerCustomBuddyContext(userId, buddyId) {
         select: { name: true, text: true, fileType: true },
       });
       materialContext = materials
-        .filter((item) => !isPaperDraftRow(item))
+        .filter((item) => !isHiddenMaterialRow(item))
         .map((item) => `【${item.name}】\n${item.text}`)
         .join("\n\n")
         .slice(0, 6000);

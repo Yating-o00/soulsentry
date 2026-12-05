@@ -1,8 +1,9 @@
-import React, { useRef, useState } from "react";
-import { BookOpenCheck, Clock3, Loader2, Plus, Sparkles, StickyNote, X } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { BookOpenCheck, Clock3, History, Loader2, Plus, Sparkles, StickyNote, X } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
+import { httpRequest } from "@/api/httpClient";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
@@ -12,7 +13,7 @@ const parseGoal = (mins) => parseInt(String(mins || "20"), 10) || 20;
 function ReadingArtifact({
   book, done, goal, pct, tint, dailyQuestion, lastTalk, talking,
   checkinDone, checkinPending, onLogMinutes, onSaveNote, onExpand,
-  knowledge, expanding, onDismissKnowledge,
+  knowledge, expanding, onDismissKnowledge, archiveCount, archiveLoading, onOpenArchive,
 }) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
@@ -113,6 +114,16 @@ function ReadingArtifact({
         </button>
       </div>
 
+      <button
+        type="button"
+        onClick={onOpenArchive}
+        disabled={archiveLoading}
+        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-[10px] text-stone-500 transition-colors hover:border-stone-300 hover:text-stone-700 disabled:opacity-50"
+      >
+        {archiveLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <History className="h-3 w-3" />}
+        {archiveLoading ? "正在读取存档…" : `完整对话存档 · ${archiveCount || 0} 条`}
+      </button>
+
       {knowledge && (
         <div className="mt-2 rounded-xl border border-stone-200 bg-[#FAF9F7] p-2.5">
           <div className="flex items-start justify-between gap-2">
@@ -185,6 +196,14 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
     const last = [...notes].reverse().find((note) => note?.reply);
     return last ? { text: last.text || "", book: last.book || "", reply: last.reply, question: last.question || "" } : null;
   });
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveMessages, setArchiveMessages] = useState([]);
+  const [archiveCount, setArchiveCount] = useState(0);
+  const [archiveLoading, setArchiveLoading] = useState(false);
+  const archiveQueueRef = useRef([]);
+  const archiveTimerRef = useRef(null);
+  const archiveFlushRef = useRef(null);
+  const retroArchivedRef = useRef(false);
   const talkingRef = useRef(false);
 
   const book = state.current_book || profile?.answers?.book || "人类简史";
@@ -195,6 +214,92 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   // 换书后不要继续显示上一本书的回应
   const lastTalkForBook = lastTalk && (!lastTalk.book || lastTalk.book === book) ? lastTalk : null;
   const dailyQuestion = lastTalkForBook?.question || state.daily_question || `读完今天这段——《${book}》里哪个观点最戳你？`;
+
+  const flushArchive = useCallback(async () => {
+    const queued = archiveQueueRef.current.splice(0);
+    if (queued.length === 0) return;
+    try {
+      const result = await httpRequest("/api/buddies/reading/chat-archive", {
+        method: "POST",
+        body: { book, messages: queued },
+      });
+      setArchiveCount(Number(result?.total) || 0);
+      if (Number(result?.added) > 0) {
+        setArchiveMessages((current) => {
+          const keyOf = (message) => `${message.at}|${message.role}|${String(message.content || "").slice(0, 160)}`;
+          const seen = new Set(current.map(keyOf));
+          const added = queued.filter((message) => !seen.has(keyOf(message)));
+          if (added.length === 0) return current;
+          return [...current, ...added].sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
+        });
+      }
+    } catch (error) {
+      // 网络失败时把消息放回队列，下一条对话会一起重试，避免丢存档。
+      archiveQueueRef.current.unshift(...queued);
+      console.warn("[reading] 对话存档同步失败:", error?.message || error);
+    }
+  }, [book]);
+
+  const queueArchive = useCallback((payload) => {
+    const messages = Array.isArray(payload?.messages) ? payload.messages : [];
+    if (messages.length === 0) return;
+    archiveQueueRef.current.push(...messages.map((message) => {
+      const attachmentText = (Array.isArray(message.attachments) ? message.attachments : [])
+        .map((attachment) => `[附件] ${attachment.name || attachment.file_name || ""}${attachment.url ? ` ${attachment.url}` : ""}`.trim())
+        .filter(Boolean)
+        .join("\n");
+      return {
+        role: message.role === "user" ? "user" : "buddy",
+        content: [message.content, attachmentText].filter(Boolean).join("\n").slice(0, 3000),
+        at: message.at || new Date().toISOString(),
+      };
+    }));
+    if (archiveTimerRef.current) clearTimeout(archiveTimerRef.current);
+    archiveTimerRef.current = setTimeout(() => {
+      archiveTimerRef.current = null;
+      flushArchive();
+    }, 600);
+  }, [flushArchive]);
+
+  // 历史聊天可能只在状态里保留了最近 40 条；首次进入时补存一次，服务端会去重。
+  useEffect(() => {
+    if (retroArchivedRef.current) return;
+    const chat = Array.isArray(state.chat) ? state.chat : [];
+    if (chat.length === 0) return;
+    retroArchivedRef.current = true;
+    queueArchive({ messages: chat });
+  }, [state.chat, queueArchive]);
+
+  // 读取当前这本书的完整存档；新对话写入后只更新计数和本地列表。
+  const loadArchive = useCallback(async () => {
+    setArchiveLoading(true);
+    try {
+      const data = await httpRequest(`/api/buddies/reading/chat-archive?book=${encodeURIComponent(book)}`);
+      setArchiveMessages(Array.isArray(data?.messages) ? data.messages : []);
+      setArchiveCount(Number(data?.total) || 0);
+    } catch (_error) {
+      // 存档接口失败不应影响聊天本身
+    } finally {
+      setArchiveLoading(false);
+    }
+  }, [book]);
+
+  useEffect(() => {
+    loadArchive();
+  }, [loadArchive]);
+
+  const openArchive = useCallback(() => {
+    setArchiveOpen(true);
+    loadArchive();
+  }, [loadArchive]);
+
+  useEffect(() => { archiveFlushRef.current = flushArchive; }, [flushArchive]);
+
+  useEffect(() => () => {
+    if (archiveTimerRef.current) clearTimeout(archiveTimerRef.current);
+    // 离开页面时把最后 600ms 内还没发出的消息补存，避免丢对话。
+    archiveFlushRef.current?.();
+  }, []);
 
   const talk = async (text) => {
     if (!text || talkingRef.current) return;
@@ -215,6 +320,15 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
           { text, book, day: today, reply, question },
         ].slice(-200),
       });
+      if (reply) {
+        queueArchive({
+          messages: [{
+            role: "buddy",
+            content: `讲书回应：${reply}${question ? `\n下一问：${question}` : ""}`,
+            at: new Date().toISOString(),
+          }],
+        });
+      }
       // 讲出来的内容同步收进心签（讲书共读）
       base44.entities.Note.create({
         title: `讲书 · 《${book}》`,
@@ -323,35 +437,99 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   };
 
   return (
-    <BuddyChatPanel
-      buddy={buddy}
-      profile={profile}
-      tint={tint}
-      projectTask={projectTask}
-      artifacts={() => (
-        <ReadingArtifact
-          book={book}
-          done={done}
-          goal={goal}
-          pct={pct}
-          tint={tint}
-          dailyQuestion={dailyQuestion}
-          lastTalk={lastTalkForBook}
-          talking={talking}
-          checkinDone={Boolean(checkinData?.done_today)}
-          checkinPending={createCheckin.isPending}
-          onLogMinutes={logMinutes}
-          onSaveNote={saveQuickNote}
-          onExpand={expandKnowledge}
-          knowledge={knowledge?.book === book ? knowledge : null}
-          expanding={expanding}
-          onDismissKnowledge={() => setKnowledge(null)}
-        />
+    <>
+      <BuddyChatPanel
+        buddy={buddy}
+        profile={profile}
+        tint={tint}
+        projectTask={projectTask}
+        artifacts={() => (
+          <ReadingArtifact
+            book={book}
+            done={done}
+            goal={goal}
+            pct={pct}
+            tint={tint}
+            dailyQuestion={dailyQuestion}
+            lastTalk={lastTalkForBook}
+            talking={talking}
+            checkinDone={Boolean(checkinData?.done_today)}
+            checkinPending={createCheckin.isPending}
+            onLogMinutes={logMinutes}
+            onSaveNote={saveQuickNote}
+            onExpand={expandKnowledge}
+            knowledge={knowledge?.book === book ? knowledge : null}
+            expanding={expanding}
+            onDismissKnowledge={() => setKnowledge(null)}
+            archiveCount={archiveCount}
+            archiveLoading={archiveLoading}
+            onOpenArchive={openArchive}
+          />
+        )}
+        onAfterSend={({ text }) => {
+          if (shouldTalkFromChat(text)) talk(text);
+        }}
+        onChatStored={queueArchive}
+      />
+
+      {archiveOpen && (
+        <div
+          className="fixed inset-0 z-[96] flex items-end justify-center bg-stone-900/50 p-0 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setArchiveOpen(false)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl sm:rounded-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-stone-200 px-4 py-3">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-stone-900">
+                  <History className="h-4 w-4" style={{ color: tint[2] }} /> 完整对话存档
+                </h3>
+                <p className="mt-0.5 text-[10px] text-stone-400">《{book}》· 已保存 {archiveCount} 条对话</p>
+              </div>
+              <button type="button" onClick={() => setArchiveOpen(false)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-stone-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+              {archiveLoading && archiveMessages.length === 0 ? (
+                <p className="flex items-center gap-1.5 py-6 text-[11px] text-stone-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在读取这本书的全部对话…
+                </p>
+              ) : archiveMessages.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-stone-200 px-4 py-8 text-center">
+                  <History className="mx-auto h-5 w-5 text-stone-300" />
+                  <p className="mt-2 text-[11px] text-stone-500">还没有存档对话。你在「在读」里说的每一句话都会自动存到这里。</p>
+                </div>
+              ) : (
+                archiveMessages.map((message, index) => (
+                  <div key={`${message.at}-${index}`} className={message.role === "user" ? "ml-8" : "mr-8"}>
+                    <div className={`text-[8px] text-stone-400 ${message.role === "user" ? "text-right" : ""}`}>
+                      {message.role === "user" ? "我" : "搭子"} · {String(message.at || "").replace("T", " ").slice(5, 16)}
+                    </div>
+                    <div
+                      className={`mt-0.5 whitespace-pre-wrap rounded-2xl px-3 py-2 text-[11px] leading-relaxed ${
+                        message.role === "user"
+                          ? "rounded-tr-md bg-[#384877] text-white"
+                          : "rounded-tl-md border border-stone-200 bg-[#FAF9F7] text-stone-700"
+                      }`}
+                    >
+                      {message.content}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="border-t border-stone-200 px-4 py-2 text-[9px] leading-relaxed text-stone-400">
+              在读对话会自动保存，切换书目后仍按书分开归档；这里展示的是完整历史，不受聊天窗口最近 40 条限制。
+            </div>
+          </div>
+        </div>
       )}
-      onAfterSend={({ text }) => {
-        if (shouldTalkFromChat(text)) talk(text);
-      }}
-    />
+    </>
   );
 }
 

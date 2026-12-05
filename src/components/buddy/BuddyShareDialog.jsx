@@ -16,6 +16,7 @@ import { Copy, Link as LinkIcon, Loader2, Share2, Check } from "lucide-react";
 import QRCodeImage from "@/components/ui/QRCode";
 import { httpRequest } from "@/api/httpClient";
 import { createPageUrl } from "@/utils";
+import { inviteCodeFromShareResponse } from "@/lib/buddyInvite";
 import { toast } from "sonner";
 
 function copyText(text) {
@@ -56,8 +57,9 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
 
   const fullUrl = useMemo(() => {
     if (isBuiltin) return builtinUrl;
-    if (!invite?.code) return "";
-    return `${window.location.origin}/invite/${invite.code}`;
+    const code = inviteCodeFromShareResponse(invite);
+    if (!code) return "";
+    return `${window.location.origin}/invite/${code}`;
   }, [isBuiltin, builtinUrl, invite]);
   const shareReady = Boolean(fullUrl);
 

@@ -6,6 +6,16 @@ const INVITE_CODE_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const CLAIM_PATH_RE = /\/buddy-?claim\/?(?:[?#]|$)/i;
 const BUDDY_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** 分享接口可能返回 { invite: { code } }、{ code } 或 { url: "/invite/..." }，统一取出邀请码。 */
+export function inviteCodeFromShareResponse(response) {
+  if (!response || typeof response !== "object") return "";
+  const invite = response.invite && typeof response.invite === "object" ? response.invite : response;
+  const direct = String(invite?.code || "").trim();
+  if (INVITE_CODE_RE.test(direct)) return direct;
+  const fromUrl = parseBuddyInviteCode(response.url || invite?.url || "");
+  return fromUrl || "";
+}
+
 export function parseBuddyInviteCode(value) {
   const text = String(value || "").trim();
   if (!text) return null;

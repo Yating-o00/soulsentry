@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseBuddyInviteCode, parseBuddyShareTarget } from "./buddyInvite.js";
+import { inviteCodeFromShareResponse, parseBuddyInviteCode, parseBuddyShareTarget } from "./buddyInvite.js";
+
+test("分享接口无论返回嵌套 invite、扁平 code 还是 url，都能取出邀请码", () => {
+  assert.equal(
+    inviteCodeFromShareResponse({ invite: { code: "AbCd1234xyz" }, url: "/invite/AbCd1234xyz" }),
+    "AbCd1234xyz"
+  );
+  assert.equal(inviteCodeFromShareResponse({ code: "AbCd1234xyz" }), "AbCd1234xyz");
+  assert.equal(inviteCodeFromShareResponse({ url: "/invite/AbCd1234xyz" }), "AbCd1234xyz");
+  assert.equal(inviteCodeFromShareResponse({ invite: {} }), "");
+  assert.equal(inviteCodeFromShareResponse(null), "");
+});
 
 test("从搭子邀请链接、站内路径和纯邀请码里取出邀请码", () => {
   assert.equal(

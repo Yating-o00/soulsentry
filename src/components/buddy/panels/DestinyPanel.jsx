@@ -3,7 +3,7 @@
 // 解读必须带出处，并明确「传统文化参考、不构成现实决策」。
 import React, { useEffect, useRef, useState } from "react";
 import {
-  BookOpen, CalendarCheck, Compass, History, Loader2, MapPin, Search, Send, ShieldCheck, Sparkles, User,
+  BookOpen, Compass, History, Loader2, MapPin, Search, Send, Sparkles, User,
 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
@@ -17,13 +17,7 @@ import BaziProfilePanel from "./BaziProfilePanel";
 import LiuyaoPanel from "./LiuyaoPanel";
 import DestinyExplainSheet from "./DestinyExplainSheet";
 
-const TABS = [
-  { key: "chart", label: "命盘", icon: Compass },
-  { key: "ask", label: "问事", icon: Sparkles },
-  { key: "auspicious", label: "择日", icon: CalendarCheck },
-  { key: "knowledge", label: "知识库", icon: BookOpen },
-  { key: "history", label: "记录", icon: History },
-];
+
 
 const PALACE_ORDER = ["命宫", "兄弟", "夫妻", "子女", "财帛", "疾厄", "迁移", "仆役", "官禄", "田宅", "福德", "父母"];
 const QUICK_KNOWLEDGE = ["命宫和身宫的区别", "四化里的化忌怎么理解", "十神是什么", "奇门八门怎么看", "流年和大限的关系"];
@@ -533,40 +527,6 @@ export default function DestinyPanel({ buddy, tint, view }) {
 
   return (
     <div className="space-y-3">
-      <PanelCard>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-full" style={{ backgroundColor: `${tint?.[1] || "#5b6c9e"}18`, color: accent }}>
-              <Compass className="h-4 w-4" />
-            </span>
-            <div>
-              <h3 className="text-[14px] font-semibold text-stone-900">命理搭子</h3>
-              <p className="text-[10px] text-stone-400">命盘 / 协同 / 问事 / 择日 / 知识库 / 记录 · 传统文化参考，不构成现实决策</p>
-            </div>
-          </div>
-          <Badge tone="amber"><ShieldCheck className="h-2.5 w-2.5" /> 不预测生死 · 不替代医疗/法律/投资</Badge>
-        </div>
-        {!view && (
-          <div className="mt-2.5 flex gap-1 overflow-x-auto rounded-2xl border border-stone-200 bg-white p-1">
-            {TABS.map((item) => {
-              const Icon = item.icon;
-              const active = tab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setTab(item.key)}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-[10px] font-medium transition-colors ${active ? "text-white" : "text-stone-500 hover:bg-stone-50"}`}
-                  style={active ? { backgroundColor: accent } : undefined}
-                >
-                  <Icon className="h-3 w-3" /> {item.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </PanelCard>
-
       {activeTab === "chart" && (
         <>
           <PanelCard>

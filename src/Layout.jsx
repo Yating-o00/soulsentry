@@ -10,7 +10,7 @@ import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { useQuery } from "@tanstack/react-query";
 import { getCachedUser } from "@/lib/userCache";
-import { useAuth } from "@/lib/AuthContext";
+import { isPublicSharePage, useAuth } from "@/lib/AuthContext";
 import {
   Sidebar,
   SidebarContent,
@@ -375,7 +375,9 @@ function LayoutContent({ children }) {
   const isBareMobilePage =
     currentPath === "/collabspace" ||
     currentPath.startsWith("/share/") ||
-    currentPath.startsWith("/invite/");
+    currentPath.startsWith("/invite/") ||
+    currentPath.startsWith("/buddy-preview/");
+  const isPublicPage = isPublicSharePage();
   // 搭子空间在手机端使用自己的场景化底部标签（今日/解题/协同…），不再叠加全局底部导航
   const hideGlobalMobileNav = currentPath === "/buddyspace";
   
@@ -475,11 +477,13 @@ function LayoutContent({ children }) {
       .bg-blue-100 { background-color: rgba(var(--primary-main), 0.1) !important; }
       `}</style>
         
-        <AppSidebar
-          setSearchOpen={setSearchOpen}
-          setFeedbackOpen={setFeedbackOpen}
-          onNavigate={scrollContentToTop}
-        />
+        {!isPublicPage && (
+          <AppSidebar
+            setSearchOpen={setSearchOpen}
+            setFeedbackOpen={setFeedbackOpen}
+            onNavigate={scrollContentToTop}
+          />
+        )}
 
         <React.Suspense fallback={null}>
           <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />

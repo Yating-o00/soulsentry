@@ -291,11 +291,15 @@ export default function BuddyStore() {
         onClose={() => setScannerOpen(false)}
         onScan={(target) => {
           setScannerOpen(false);
+          if (target.type === "preview") {
+            navigate(`/buddy-preview/${encodeURIComponent(target.buddyId)}`);
+            return;
+          }
           if (target.type === "claim") {
             navigate(`${createPageUrl("BuddyClaim")}?buddy=${encodeURIComponent(target.buddyId)}`);
             return;
           }
-          navigate(`/invite/${encodeURIComponent(target.code)}`);
+          navigate(`/invite/${encodeURIComponent(target.code)}${target.preview ? "/preview" : ""}`);
         }}
       />
 

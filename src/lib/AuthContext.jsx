@@ -11,7 +11,7 @@ const isStandalonePricingPreview = () => {
 export const isPublicSharePage = () => {
   if (typeof window === "undefined") return false;
   const path = window.location.pathname;
-  return path.startsWith("/share/") || path.startsWith("/Share/") || path.startsWith("/invite/") || path.startsWith("/Invite/");
+  return path.startsWith("/share/") || path.startsWith("/Share/") || path.startsWith("/invite/") || path.startsWith("/Invite/") || path.startsWith("/buddy-preview/") || path.startsWith("/Buddy-preview/");
 };
 const isLoginPage = () => {
   if (typeof window === "undefined") return false;

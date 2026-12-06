@@ -49,6 +49,18 @@ export async function loadCustomBuddySharePreview(task, { inviterId = "" } = {})
   // 只有搭子所有者发起的邀请才承诺共享；普通成员发出的邀请不越权传播。
   if (inviterId && inviterId !== loaded.source.ownerId) return null;
   const { source, buddy, ownerName } = loaded;
+  const sanitized = sanitizeCustomBuddy(buddy, {
+    description: buddy.description || buddy.forWhom || "",
+  });
+  // 公开预览只返回搭子本身的展示配置：不包含创建者的聊天、档案、资料或状态。
+  const preview = {
+    ...sanitized,
+    id: `preview_${source.buddyId}`,
+    custom: true,
+    preview: true,
+    shared_from: undefined,
+  };
+  delete preview.shared_from;
   return {
     buddy_id: source.buddyId,
     name: String(buddy.name || source.buddyName).slice(0, 20),
@@ -60,6 +72,7 @@ export async function loadCustomBuddySharePreview(task, { inviterId = "" } = {})
       .slice(0, 3),
     home_title: String(buddy.home?.title || "").slice(0, 30),
     owner_name: ownerName,
+    preview,
   };
 }
 

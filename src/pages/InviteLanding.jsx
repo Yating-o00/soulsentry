@@ -141,10 +141,17 @@ export default function InviteLanding() {
     window.location.href = createPageUrl("BuddyStore");
   };
 
-  // 接受分享后直接进入这颗定制搭子的认领流，少跳一步，朋友马上就能用上。
+  // 接受邀请后先进入搭子空间的公开预览：可以浏览内容，认领时再登录/注册。
+  const openBuddyPreview = (accepted = false) => {
+    const params = new URLSearchParams();
+    if (accepted) params.set("accept", "1");
+    window.location.href = `/invite/${encodeURIComponent(code)}/preview${params.toString() ? `?${params.toString()}` : ""}`;
+  };
+
+  // 已经拿到共享副本时，也可以从预览页直接进入认领对话。
   const openSharedClaim = () => {
     if (!sharedResult?.buddy_id) return;
-    window.location.href = `${createPageUrl("BuddyClaim")}?buddy=${encodeURIComponent(sharedResult.buddy_id)}`;
+    window.location.href = `${createPageUrl("BuddyClaim")}?buddy=${encodeURIComponent(sharedResult.buddy_id)}&from=invite`;
   };
 
   const respond = async (action) => {
@@ -182,11 +189,13 @@ export default function InviteLanding() {
         },
       }));
       if (action === "accept") {
-        // 有共享搭子结果时先留在邀请页，让用户看到「已放进 Store」，再决定去协同还是去认领。
+        // 有共享搭子时，接受后直接进入搭子空间预览；认领动作在预览页完成。
         if (shared) {
           if (shared.status === "limit") {
             toast.warning("你的搭子 Store 已有 20 颗，整理后可让邀请人重新分享");
+            return;
           }
+          openBuddyPreview(true);
           return;
         }
         const taskId = res?.task_id || data?.task_id || data?.pact?.task_id;
@@ -247,7 +256,7 @@ export default function InviteLanding() {
           <ArrowLeft className="h-4 w-4" />
         </a>
         <span className="flex h-7 w-7 items-center justify-center rounded-lg text-sm font-bold text-white" style={{ backgroundColor: "#384877" }}>心</span>
-        <span className="text-sm font-semibold" style={{ color: "#35312f" }}>协同邀请</span>
+        <span className="text-sm font-semibold" style={{ color: "#35312f" }}>{data.shared_buddy ? "搭子邀请" : "协同邀请"}</span>
         {responded && (
           <span className="ml-auto rounded-full px-2.5 py-1 text-[10px] font-medium" style={{ backgroundColor: invite.status === "accepted" ? "#e5f1ec" : "#ecebe5", color: invite.status === "accepted" ? "#315c43" : "#77736c" }}>
             {STATUS_LABELS[invite.status]}
@@ -416,14 +425,24 @@ export default function InviteLanding() {
                 </p>
               )}
               <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {data.shared_buddy && (
+                  <button
+                    type="button"
+                    onClick={() => openBuddyPreview(true)}
+                    className="rounded-full px-4 py-2 text-[12px] font-medium text-white"
+                    style={{ backgroundColor: "#384877" }}
+                  >
+                    进入搭子空间
+                  </button>
+                )}
                 {sharedResult && ["shared", "already_shared"].includes(sharedResult.status) && (
                   <button
                     type="button"
                     onClick={openSharedClaim}
-                    className="rounded-full px-4 py-2 text-[12px] font-medium text-white"
-                    style={{ backgroundColor: "#384877" }}
+                    className="rounded-full border px-4 py-2 text-[12px] font-medium"
+                    style={{ borderColor: "#c9d5ef", color: "#384877" }}
                   >
-                    去认领「{sharedResult.name}」
+                    直接认领
                   </button>
                 )}
                 <button
@@ -458,8 +477,13 @@ export default function InviteLanding() {
                   type="button"
                   disabled={responding}
                   onClick={() => {
-                    // 未登录：先去登录/注册，回跳后自动接受并进入协同页
+                    // 搭子分享：未登录也先进入公开预览，浏览后再登录认领；
+                    // 协同邀请：保持原有登录回跳后自动接受并进入协同页。
                     if (!loggedIn) {
+                      if (data.shared_buddy) {
+                        openBuddyPreview(true);
+                        return;
+                      }
                       rememberAutoIntent();
                       window.location.href = loginRedirect("accept");
                       return;
@@ -472,6 +496,16 @@ export default function InviteLanding() {
                   {responding ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                   接受邀请
                 </button>
+                {data.shared_buddy && (
+                  <button
+                    type="button"
+                    onClick={() => openBuddyPreview(false)}
+                    className="flex items-center justify-center gap-1.5 rounded-full border py-2.5 text-[13px] font-medium"
+                    style={{ borderColor: "#c9d5ef", color: "#384877" }}
+                  >
+                    先进入搭子空间看看
+                  </button>
+                )}
                 {!suggestOpen ? (
                   <button
                     type="button"

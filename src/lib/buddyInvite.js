@@ -1,6 +1,6 @@
 // 搭子分享二维码可能编码完整链接、站内路径或纯邀请码。
-// - 自定义搭子的共享副本：/invite/:code，扫码后回到当前站点走既有接受流程
-// - 内置搭子的分享：/buddyclaim?buddy=:id，扫码后直接进入当前站点的认领流程
+// - 自定义搭子的共享副本：/invite/:code，扫码后回到当前站点走接受/预览流程
+// - 内置搭子的分享：/buddy-preview/:id，先看搭子空间，再登录认领
 // 这样朋友在别的域名/环境生成的二维码也能扫。
 const INVITE_CODE_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const CLAIM_PATH_RE = /\/buddy-?claim\/?(?:[?#]|$)/i;
@@ -26,12 +26,19 @@ export function parseBuddyInviteCode(value) {
 
 /**
  * 解析朋友分享的搭子二维码/链接，返回扫码后该去的地方：
- * - { type: "invite", code }：协同邀请页，接受后获得共享副本
- * - { type: "claim", buddyId }：认领页，直接认领同款搭子
+ * - { type: "invite", code, preview? }：搭子/协同邀请页；preview=true 直接进公开搭子空间
+ * - { type: "preview", buddyId }：内置搭子的公开空间预览，登录后再认领
+ * - { type: "claim", buddyId }：旧版认领链接，直接进入认领对话
  */
 export function parseBuddyShareTarget(value) {
   const text = String(value || "").trim();
   if (!text) return null;
+
+  // 新的公开预览链接：/invite/:code/preview 或 /buddy-preview/:id
+  const invitePreview = text.match(/\/invite\/([A-Za-z0-9_-]{6,64})\/preview(?:\/)?(?:[?#]|$)/);
+  if (invitePreview) return { type: "invite", code: invitePreview[1], preview: true };
+  const buddyPreview = text.match(/\/buddy-preview\/([A-Za-z0-9_-]{1,64})(?:\/)?(?:[?#]|$)/);
+  if (buddyPreview) return { type: "preview", buddyId: buddyPreview[1] };
 
   const inviteCode = parseBuddyInviteCode(text);
   if (inviteCode) return { type: "invite", code: inviteCode };

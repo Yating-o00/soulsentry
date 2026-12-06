@@ -116,7 +116,11 @@ export default function BuddyClaim() {
     if (claiming) return;
     setClaiming(true);
 
-    const target = `${createPageUrl("BuddySpace")}?buddy=${buddy.id}&tab=协同&autoCollab=1`;
+    const fromFlow = new URLSearchParams(location.search).get("from");
+    const landOnHome = fromFlow === "preview" || fromFlow === "invite";
+    const target = landOnHome
+      ? `${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(buddy.id)}`
+      : `${createPageUrl("BuddySpace")}?buddy=${buddy.id}&tab=协同&autoCollab=1`;
     // 先跳转再后台完成认领：避免后端/网络波动时用户卡在原页面看到 Failed to fetch
     navigate(target, { replace: true });
 

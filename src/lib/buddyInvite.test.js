@@ -56,6 +56,17 @@ test("二维码内容能区分协同邀请和搭子认领页", () => {
   );
 });
 
+test("新的搭子空间预览链接会被识别为预览，而不是直接认领", () => {
+  assert.deepEqual(
+    parseBuddyShareTarget("https://www.xinzhan-soulsentry.cn/buddy-preview/study"),
+    { type: "preview", buddyId: "study" }
+  );
+  assert.deepEqual(
+    parseBuddyShareTarget("https://www.xinzhan-soulsentry.cn/invite/AbCd1234xyz/preview?accept=1"),
+    { type: "invite", code: "AbCd1234xyz", preview: true }
+  );
+});
+
 test("无关二维码不会被当成搭子分享", () => {
   assert.equal(parseBuddyShareTarget("https://example.com/"), null);
   assert.equal(parseBuddyShareTarget("https://example.com/buddyclaim"), null);

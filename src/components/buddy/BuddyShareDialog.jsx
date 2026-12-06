@@ -50,9 +50,7 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
   const isBuiltin = Boolean(buddy) && !buddy.custom;
   const builtinUrl = useMemo(() => {
     if (!isBuiltin || !buddy?.id) return "";
-    const url = new URL(createPageUrl("BuddyClaim"), window.location.origin);
-    url.searchParams.set("buddy", buddy.id);
-    return url.toString();
+    return new URL(`/buddy-preview/${encodeURIComponent(buddy.id)}`, window.location.origin).toString();
   }, [isBuiltin, buddy?.id]);
 
   const fullUrl = useMemo(() => {
@@ -113,7 +111,7 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
             {isBuiltin
-              ? "把链接或二维码发给朋友，对方打开后即可认领同款搭子。"
+              ? "把链接或二维码发给朋友，对方可以先浏览搭子空间，再登录认领同款搭子。"
               : "对方接受邀请后，会获得这颗搭子的共享副本，并可与你一起使用协同空间。"}
           </DialogDescription>
         </DialogHeader>
@@ -141,7 +139,7 @@ export default function BuddyShareDialog({ buddy, open, onClose }) {
           <div className="space-y-4">
             <div className="rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2.5 text-[12px] leading-5 text-[#4d6180]">
               {isBuiltin
-                ? `链接发给朋友后，对方打开即可认领「${buddy?.name}」，和你用同款搭子。`
+                ? `链接发给朋友后，对方可以先浏览「${buddy?.name}」的搭子空间，认领时再登录。`
                 : `链接发给朋友后，对方打开即可预览并接受；接受后「${buddy?.name}」会出现在 TA 的搭子 Store 里。`}
             </div>
 

@@ -8,6 +8,7 @@ import assistantPlanet from "@/assets/assistant-planet.png";
 import AssistantWidget from "@/components/assistant/AssistantWidget";
 import BuddyCompanions from "@/components/buddy/BuddyCompanions";
 import BuddyStoreStrip from "@/components/buddy/BuddyStoreStrip";
+import DestinyToday from "@/components/today/DestinyToday";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
 import { PERSONAS, DEFAULT_PERSONA } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
@@ -208,6 +209,9 @@ export default function Dashboard() {
             <BuddyStoreStrip />
           </div>
         </div>
+
+        {/* 今日页的甲子日历 / 每日一签 / 钦天对话：确定性黄历数据 + 可直接落成约定/心签 */}
+        <DestinyToday />
       </div>
     </div>
   );

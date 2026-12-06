@@ -5,6 +5,7 @@
 
 import { isParentingBuddy } from "./parentingBuddy.js";
 import { isFamilyDoctorBuddy } from "./familyDoctor.js";
+import { isDestinyBuddy } from "./destinyBuddy.js";
 
 export const MAX_BUDDY_MODULES = 8;
 
@@ -37,7 +38,7 @@ const BUILTIN_RENDER = {
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny"]);
 
 const PRO_TEMPLATES = {
   travel: [
@@ -259,6 +260,7 @@ const TYPE_LABELS = {
   parenting_growth: "成长曲线",
   parenting_archive: "成长档案",
   family_doctor: "家庭医生",
+  destiny: "命理排盘",
   upcoming: "预告",
 };
 
@@ -521,6 +523,63 @@ function padFamilyDoctorModule(buddy, modules, profile) {
   }).slice(0, MAX_BUDDY_MODULES);
 }
 
+const DESTINY_MODULE_DEF = {
+  id: "destiny",
+  label: "命理排盘",
+  type: "destiny",
+  icon: "compass",
+  hint: "紫微、八字、奇门排盘、按需解读与命理知识库",
+};
+const DESTINY_RE = /命理|八字|紫微|斗数|排盘|奇门|流年|运势|占卜|术数|玄学/;
+
+/** 命理搭子固定带一个「命理排盘」入口：排盘 / 问事 / 知识库 / 记录。 */
+function padDestinyModule(buddy, modules, profile) {
+  const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
+  const archived = archivedEntries.some((item) => {
+    if (!item || typeof item !== "object") return false;
+    return item.type === "destiny" || DESTINY_RE.test(String(item.label || ""));
+  });
+  const detected = isDestinyBuddy(buddy);
+  const hasType = modules.some((module) => module.type === "destiny");
+  const hasLabel = modules.some((module) => DESTINY_RE.test(String(module.label || "")));
+  if (!detected && !hasType && !hasLabel) return modules;
+
+  let upgraded = false;
+  const out = [];
+  for (const module of modules) {
+    if (!module?.id) continue;
+    let next = module;
+    if (!hasType && !upgraded && (detected || hasLabel) && ["checklist", "notes", "tracker", "upcoming"].includes(module.type) && DESTINY_RE.test(String(module.label || ""))) {
+      next = {
+        ...module,
+        type: "destiny",
+        label: "命理排盘",
+        icon: "compass",
+        hint: DESTINY_MODULE_DEF.hint,
+      };
+      upgraded = true;
+    }
+    if (next.type === "destiny") {
+      next = { ...next, builtin: false, locked: true, label: "命理排盘", icon: "compass", hint: next.hint || DESTINY_MODULE_DEF.hint };
+    }
+    out.push(next);
+  }
+
+  if (!out.some((module) => module.type === "destiny") && !archived) {
+    const module = { ...DESTINY_MODULE_DEF, builtin: false, locked: true };
+    const collabIndex = out.findIndex((item) => item.type === "collab" || item.id === "协同");
+    if (collabIndex >= 0) out.splice(collabIndex + 1, 0, module);
+    else out.splice(Math.min(1, out.length), 0, module);
+  }
+
+  const seen = new Set();
+  return out.filter((module) => {
+    if (!module?.id || seen.has(module.id)) return false;
+    seen.add(module.id);
+    return true;
+  }).slice(0, MAX_BUDDY_MODULES);
+}
+
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
   const defaults = getDefaultModules(buddy);
@@ -534,7 +593,7 @@ export function resolveBuddyModules(buddy, profile) {
       .map(safeCustomModule)
       .filter(Boolean)
       .slice(0, Math.max(0, MAX_BUDDY_MODULES - defaults.length));
-    if (capabilityModules.length === 0) return padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile);
+    if (capabilityModules.length === 0) return padDestinyModule(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile), profile);
     const result = [];
     let inserted = false;
     for (const item of defaults) {
@@ -551,7 +610,7 @@ export function resolveBuddyModules(buddy, profile) {
       seen.add(item.id);
       return true;
     });
-    return padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile);
+    return padDestinyModule(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile), profile);
   }
 
   const byId = new Map(defaults.map((item) => [item.id, item]));
@@ -583,7 +642,7 @@ export function resolveBuddyModules(buddy, profile) {
     result.push(item);
     if (result.length >= MAX_BUDDY_MODULES) break;
   }
-  return padFamilyDoctorModule(buddy, padParentingModules(buddy, result.length > 0 ? result : defaults, profile), profile);
+  return padDestinyModule(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, result.length > 0 ? result : defaults, profile), profile), profile);
 }
 
 // 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，

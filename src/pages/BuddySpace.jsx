@@ -26,6 +26,7 @@ import { StudyChatPanel } from "@/components/buddy/panels/StudyPanels";
 import { ReadingChatPanel, ShelfPanel, ReadingNotesPanel } from "@/components/buddy/panels/ReadingPanels";
 import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/panels/ParentingPanels";
 import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
+import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import { MorningChatPanel, HabitChainPanel } from "@/components/buddy/panels/MorningPanels";
 import {
   RunningChatPanel,
@@ -458,6 +459,9 @@ export default function BuddySpace() {
         )}
         {activeModule?.type === "family_doctor" && (
           <FamilyDoctorPanel buddy={buddy} mine={mine} tint={tint} />
+        )}
+        {activeModule?.type === "destiny" && (
+          <DestinyPanel buddy={buddy} tint={tint} />
         )}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}

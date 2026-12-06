@@ -66,9 +66,37 @@ test("已有的健康档案清单会升级成家庭医生入口", () => {
   assert.equal(modules.filter((module) => module.type === "family_doctor").length, 1);
 });
 
-test("普通搭子不会被塞入家庭医生入口", () => {
+const destinyBuddy = {
+  custom: true,
+  name: "命理搭子",
+  slogan: "紫微八字奇门，陪你把问题看明白",
+  abilities: ["紫微排盘", "八字十神", "奇门问事"],
+  sections: ["今天", "协同", "资料", "画像"],
+  modules: [],
+};
+
+test("命理搭子固定带一个命理排盘入口", () => {
+  const modules = resolveBuddyModules(destinyBuddy, null);
+  const destiny = modules.filter((module) => module.type === "destiny");
+  assert.equal(destiny.length, 1);
+  assert.equal(destiny[0].locked, true);
+  assert.equal(destiny[0].label, "命理排盘");
+});
+
+test("已有命盘/排盘板块会升级成统一命理入口", () => {
+  const buddy = {
+    ...destinyBuddy,
+    modules: [{ id: "cap_destiny", label: "排盘", type: "checklist", icon: "list-checks" }],
+  };
+  const modules = resolveBuddyModules(buddy, null);
+  assert.equal(modules.find((module) => module.id === "cap_destiny")?.type, "destiny");
+  assert.equal(modules.filter((module) => module.type === "destiny").length, 1);
+});
+
+test("普通搭子不会被塞入家庭医生或命理入口", () => {
   const modules = resolveBuddyModules({ custom: true, name: "摄影搭子", slogan: "每周拍一个主题", sections: ["今天", "协同"] }, null);
   assert.equal(modules.some((module) => module.type === "family_doctor"), false);
+  assert.equal(modules.some((module) => module.type === "destiny"), false);
 });
 
 test("已有家庭医生/体检报告板块时也会升级成统一入口", () => {

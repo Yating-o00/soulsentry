@@ -22,6 +22,9 @@ import {
 import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision.js";
 import { findBuddyFullTextSource, loadBuddyKnowledge } from "../services/buddyKnowledge.js";
 import { appendReadingChatArchive, loadReadingChatArchive } from "../services/buddyChatArchive.js";
+import { buildDestinyChart, buildQimenOnly } from "../services/destinyChart.js";
+import { runDestinyContext, runDestinyInterpret, runDestinyKnowledge } from "../services/destinyAgents.js";
+import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
@@ -1250,7 +1253,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -2425,6 +2428,138 @@ buddiesRouter.get("/:id/chat-archive", async (req, res) => {
   return res.json(result);
 });
 
+/* ---------- 命理搭子：确定性排盘 → 情境 Agent → 解读 Agent → 知识库 ---------- */
+
+const destinyBirthSchema = z.object({
+  name: z.string().trim().max(20).optional().default(""),
+  gender: z.enum(["male", "female"]),
+  calendar: z.enum(["solar", "lunar"]).optional().default("solar"),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  time: z.string().regex(/^\d{1,2}:\d{2}$/).optional().default("12:00"),
+});
+const destinyTimeSchema = z.string().regex(/^\d{1,2}:\d{2}$/).optional();
+const destinyDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
+const destinyChartSchema = z.object({
+  birth: destinyBirthSchema,
+  target_date: destinyDateSchema,
+  target_time: destinyTimeSchema,
+});
+const destinyQuestionSchema = z.object({
+  question: z.string().trim().min(2).max(800),
+  birth: destinyBirthSchema.optional(),
+  chart: z.record(z.any()).optional().nullable(),
+  context: z.record(z.any()).optional().nullable(),
+  target_date: destinyDateSchema,
+  target_time: destinyTimeSchema,
+});
+const destinyKnowledgeSchema = z.object({
+  query: z.string().trim().min(1).max(200),
+});
+
+function destinyTargetMoment(payload = {}) {
+  const now = new Date(Date.now() + 8 * 3600000);
+  return {
+    targetDate: payload.target_date || now.toISOString().slice(0, 10),
+    targetTime: payload.target_time || now.toISOString().slice(11, 16),
+  };
+}
+
+async function activeDestinyProfile(req, res) {
+  const { profile } = await getActiveProfile(req.user.id, req.params.id);
+  if (!profile) {
+    res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+    return false;
+  }
+  return true;
+}
+
+async function resolveDestinyChart(payload) {
+  const { targetDate, targetTime } = destinyTargetMoment(payload);
+  if (payload.chart && typeof payload.chart === "object") return payload.chart;
+  if (payload.birth) {
+    return buildDestinyChart({ birth: payload.birth, targetDate, targetTime });
+  }
+  return { qimen: buildQimenOnly(targetDate, targetTime) };
+}
+
+// POST /api/buddies/:id/destiny/chart —— 确定性排盘（紫微 + 八字 + 运限 + 奇门时盘）
+buddiesRouter.post("/:id/destiny/chart", async (req, res) => {
+  if (!(await activeDestinyProfile(req, res))) return;
+  const parsed = destinyChartSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "出生信息格式不正确", details: parsed.error.flatten() });
+  }
+  try {
+    const { targetDate, targetTime } = destinyTargetMoment(parsed.data);
+    const chart = buildDestinyChart({
+      birth: parsed.data.birth,
+      targetDate,
+      targetTime,
+    });
+    return res.json({ chart });
+  } catch (error) {
+    console.error("[destiny/chart] 排盘失败:", error?.message || error);
+    return res.status(400).json({ error: "CHART_FAILED", message: error?.message || "排盘失败，请检查出生日期和时间" });
+  }
+});
+
+// POST /api/buddies/:id/destiny/context —— 情境 Agent：判断这次该调用哪些命理维度
+buddiesRouter.post("/:id/destiny/context", aiRequestContext, async (req, res) => {
+  if (!(await activeDestinyProfile(req, res))) return;
+  const parsed = destinyQuestionSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "问题格式不正确", details: parsed.error.flatten() });
+  }
+  try {
+    const chart = await resolveDestinyChart(parsed.data);
+    const context = await runDestinyContext({ question: parsed.data.question, chart });
+    return res.json({ context, target: destinyTargetMoment(parsed.data) });
+  } catch (error) {
+    console.error("[destiny/context] 失败:", error?.message || error);
+    return res.status(500).json({ error: "CONTEXT_FAILED", message: "情境分析暂时没完成，请稍后重试" });
+  }
+});
+
+// POST /api/buddies/:id/destiny/interpret —— 解读 Agent：盘面 + RAG → 通俗、有出处的解读
+buddiesRouter.post("/:id/destiny/interpret", aiRequestContext, async (req, res) => {
+  if (!(await activeDestinyProfile(req, res))) return;
+  const parsed = destinyQuestionSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "问题格式不正确", details: parsed.error.flatten() });
+  }
+  try {
+    const chart = await resolveDestinyChart(parsed.data);
+    const context = parsed.data.context && typeof parsed.data.context === "object"
+      ? parsed.data.context
+      : await runDestinyContext({ question: parsed.data.question, chart });
+    const { reading, entries } = await runDestinyInterpret({
+      question: parsed.data.question,
+      chart,
+      context,
+    });
+    return res.json({ reading, context, knowledge: entries });
+  } catch (error) {
+    console.error("[destiny/interpret] 失败:", error?.message || error);
+    return res.status(500).json({ error: "INTERPRET_FAILED", message: "解读暂时没完成，请稍后重试" });
+  }
+});
+
+// POST /api/buddies/:id/destiny/knowledge —— 知识库 Agent：概念解释 + 出处
+buddiesRouter.post("/:id/destiny/knowledge", aiRequestContext, async (req, res) => {
+  if (!(await activeDestinyProfile(req, res))) return;
+  const parsed = destinyKnowledgeSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "请输入要了解的概念" });
+  }
+  try {
+    const result = await runDestinyKnowledge({ query: parsed.data.query });
+    return res.json(result);
+  } catch (error) {
+    console.error("[destiny/knowledge] 失败:", error?.message || error);
+    return res.status(500).json({ error: "KNOWLEDGE_FAILED", message: "知识库暂时没返回，请稍后重试" });
+  }
+});
+
 /* ---------- 论文修改：左侧工作稿 ----------
  * 用户会在原文上直接改、续写；工作稿存成同一张 BuddyMaterial 的隐藏行（fileType 标记），
  * 不新增表结构，也不会混进「参考资料」列表和搭子的资料检索。
@@ -3531,8 +3666,11 @@ ${parentingSourcesPrompt()}
       const familyDoctorRule = looksLikeFamilyDoctorBuddy({ name: buddyName, ...buddyMeta })
         ? "这是家庭医生场景：不做诊断、不开处方、不替代线下就医；遇到胸痛、呼吸困难、意识不清、抽搐、大出血等危险信号必须直接建议拨打 120/去急诊；用药只讲说明书和权威机构内容，绝不建议自行加减或停用处方药；需要完整健康档案、护理方案、用药指导或报告解读时，提醒用户打开「家庭医生」面板，那里会按成员档案结构化保存并持续监测。"
         : "";
+      const destinyRule = looksLikeDestinyBuddy({ name: buddyName, ...buddyMeta })
+        ? "这是命理场景：把紫微、八字、奇门、六爻与黄历当作传统文化模型，不用来预测生死、疾病、法律或投资收益，不做确定性承诺，不用恐吓式语言；回答时区分盘面结构、传统解释和现实建议，尽量给出来源；需要正式排盘、流年/流日、奇门方位、六爻金钱卦、吉日测算或有出处的完整解读时，提醒用户打开「命理排盘」面板的对应入口（今日黄历与每日一签在今日页），那里会调用确定性引擎并按需生成解读。"
+        : "";
       return {
-        systemPrompt: `${base}${expertise}${familyDoctorRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
+        systemPrompt: `${base}${expertise}${familyDoctorRule}${destinyRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
         prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进展，肯定用户已经做过的一件具体事情，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }

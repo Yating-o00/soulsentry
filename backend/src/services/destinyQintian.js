@@ -286,6 +286,7 @@ ${facts}
       systemPrompt: "你是「钦天对话」助手，熟悉黄历、四柱八字与传统文化边界。你只根据服务端提供的确定性数据回答问题，把术语翻译成日常语言，并给出可执行的小建议；不编造经文、盘面或事件，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
+      withUsage: true,
       models: FAST_TEXT_MODELS,
       maxTokens: 4500,
       fetchTimeout: 40000,

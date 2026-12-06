@@ -166,6 +166,7 @@ ${summarizeLiuyaoForPrompt(cast)}
       systemPrompt: "你是六爻解卦师，熟悉《周易》卦爻辞、世应、六亲与六神。你的职责是把卦象针对用户问的具体事情做详细、通俗、可行动的解读：先说人话，再引经文，再拆变量、时机、风险和行动。你不编造经文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
+      withUsage: true,
       models: FAST_TEXT_MODELS,
       maxTokens: 6500,
       fetchTimeout: 50000,

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inviteCodeFromShareResponse, parseBuddyInviteCode, parseBuddyShareTarget } from "./buddyInvite.js";
+import { claimedBuddyIdForShare, inviteCodeFromShareResponse, parseBuddyInviteCode, parseBuddyShareTarget } from "./buddyInvite.js";
 
 test("分享接口无论返回嵌套 invite、扁平 code 还是 url，都能取出邀请码", () => {
   assert.equal(
@@ -72,4 +72,40 @@ test("无关二维码不会被当成搭子分享", () => {
   assert.equal(parseBuddyShareTarget("https://example.com/buddyclaim"), null);
   assert.equal(parseBuddyShareTarget(""), null);
   assert.equal(parseBuddyShareTarget(null), null);
+});
+
+
+test("已认领判断：内置搭子、源搭子所有者和共享副本都能识别", () => {
+  assert.equal(claimedBuddyIdForShare({
+    mode: "builtin",
+    buddyId: "study",
+    mine: { buddies: { study: { status: "active" } } },
+  }), "study");
+  assert.equal(claimedBuddyIdForShare({
+    mode: "builtin",
+    buddyId: "study",
+    mine: { buddies: { study: { status: "claimed" } } },
+  }), "");
+  const inviteData = { shared_buddy: { buddy_id: "custom_owner" } };
+  assert.equal(claimedBuddyIdForShare({
+    mode: "invite",
+    mine: { buddies: { custom_owner: { status: "active" } } },
+    inviteData,
+  }), "custom_owner");
+  assert.equal(claimedBuddyIdForShare({
+    mode: "invite",
+    mine: {
+      buddies: { custom_copy: { status: "active" } },
+      custom_buddies: { custom_copy: { shared_from: { buddy_id: "custom_owner" } } },
+    },
+    inviteData,
+  }), "custom_copy");
+  assert.equal(claimedBuddyIdForShare({
+    mode: "invite",
+    mine: {
+      buddies: { custom_copy: { status: "claimed" } },
+      custom_buddies: { custom_copy: { shared_from: { buddy_id: "custom_owner" } } },
+    },
+    inviteData,
+  }), "");
 });

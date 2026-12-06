@@ -7,11 +7,9 @@ import {
   ArrowLeft,
   CheckCircle2,
   Circle,
-  Clock3,
   Flag,
   Loader2,
   MessageCircle,
-  Sparkles,
   UserMinus,
   Users,
 } from "lucide-react";
@@ -237,7 +235,6 @@ export default function InviteLanding() {
   const {
     invite,
     pact,
-    summary,
     consensus,
     progressing,
     next_node,
@@ -308,24 +305,8 @@ export default function InviteLanding() {
                 ))}
               </div>
             )}
-            <p className="mt-3 border-t pt-2.5 text-[11px] leading-5" style={{ borderColor: "#dbe3f2", color: "#6d7fa5" }}>
-              接受邀请后，{data.shared_buddy.owner_name || "邀请人"} 会把「{data.shared_buddy.name}」的共享版放进你的搭子 Store，可自由认领和使用；不会共享对方的聊天、个人数据和专属资料。
-            </p>
           </section>
         )}
-
-        {/* AI 邀请概况 */}
-        <section className="rounded-2xl border p-5" style={{ borderColor: "#dcdad3", backgroundColor: "#fdfcf9" }}>
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full text-white" style={{ backgroundColor: "#384877" }}>
-              <Sparkles className="h-3.5 w-3.5" />
-            </span>
-            <h2 className="text-sm font-semibold" style={{ color: "#302c2a" }}>邀请概况</h2>
-          </div>
-          {summary && (
-            <p className="mt-3 text-[13px] leading-6 whitespace-pre-wrap" style={{ color: "#57534d" }}>{summary}</p>
-          )}
-        </section>
 
         {/* 当前进展：子约定 + 下一节点 */}
         <section className="rounded-2xl border p-5" style={{ borderColor: "#dcdad3", backgroundColor: "#fdfcf9" }}>
@@ -411,13 +392,6 @@ export default function InviteLanding() {
               </p>
               {accountLabel && (
                 <p className="mt-1 text-[10px]" style={{ color: "#8a867e" }}>当前账号：{accountLabel}</p>
-              )}
-              {sharedResult && ["shared", "already_shared"].includes(sharedResult.status) && (
-                <div className="mx-auto mt-3 max-w-sm rounded-xl border px-3 py-2.5" style={{ borderColor: "#c9d5ef", backgroundColor: "#f6f8fd" }}>
-                  <p className="text-[12px] leading-5" style={{ color: "#384877" }}>
-                    「{sharedResult.name}」的共享版已放进你的搭子 Store，可直接认领和使用。
-                  </p>
-                </div>
               )}
               {sharedResult?.status === "limit" && (
                 <p className="mx-auto mt-3 max-w-sm rounded-xl px-3 py-2 text-[11px] leading-5" style={{ backgroundColor: "#fbf7ee", color: "#8a6f48" }}>
@@ -552,18 +526,10 @@ export default function InviteLanding() {
                   <UserMinus className="h-4 w-4" /> 暂不参与
                 </button>
               </div>
-              {!loggedIn && (
-                <p className="mt-3 flex items-center justify-center gap-1 text-[10px]" style={{ color: "#8a867e" }}>
-                  <Clock3 className="h-3 w-3" /> 可先查看协同内容，参与操作时再登录
-                </p>
-              )}
             </>
           )}
         </section>
 
-        <p className="pt-2 text-center font-mono text-[9px] uppercase tracking-[0.14em]" style={{ color: "#8a867e" }}>
-          心栈 · 从容记录每一声心动
-        </p>
       </main>
     </div>
   );

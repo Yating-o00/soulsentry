@@ -106,14 +106,20 @@ export default function BuddySpace() {
     );
   }, [allTasks, profile, buddyId]);
 
-  // 本搭子名下的所有顶层项目/协同小组（主项目 + 子项目 + 协同小组）
+  // 本搭子名下的所有顶层项目/协同小组（主项目 + 子项目 + 协同小组）。
+  // 共享副本还要把分享人的源搭子协同一起带进来，这样被分享者认领后
+  // 能直接在「协同」里看到分享人并继续沟通。
+  const sourceBuddyId = buddy?.shared_from?.buddy_id || "";
+  const sourceTaskId = buddy?.shared_from?.task_id || "";
   const buddyTasks = useMemo(() => {
     const list = allTasks
       .filter(
         (t) =>
           !t.deleted_at &&
           !t.parent_task_id &&
-          t.metadata?._extraFields?.buddy_id === buddyId
+          (t.metadata?._extraFields?.buddy_id === buddyId
+            || (sourceBuddyId && t.metadata?._extraFields?.buddy_id === sourceBuddyId)
+            || (sourceTaskId && t.id === sourceTaskId))
       )
       .sort((a, b) => {
         if (a.id === projectTask?.id) return -1;
@@ -122,7 +128,7 @@ export default function BuddySpace() {
       });
     if (projectTask && !list.some((t) => t.id === projectTask.id)) list.unshift(projectTask);
     return list;
-  }, [allTasks, buddyId, projectTask]);
+  }, [allTasks, buddyId, projectTask, sourceBuddyId, sourceTaskId]);
 
   // 支持从全屏协同退回来时直接落在「协同」页（?tab=协同）
   const [tab, setTab] = useState(() => new URLSearchParams(location.search).get("tab") || null);
@@ -145,11 +151,12 @@ export default function BuddySpace() {
   const [shareOpen, setShareOpen] = useState(false);
 
   // 用户收起当前板块或保存布局后，回到首页，避免停在一个已经不存在的标签上。
+  // tab 既可能是模块 id，也可能是旧链接里的中文标签（协同/命盘…）。
   const moduleSignature = modules.map((module) => module.id).join("|");
   useEffect(() => {
     if (!tab || !moduleSignature) return;
-    if (!moduleSignature.split("|").includes(tab)) setTab(null);
-  }, [moduleSignature, tab]);
+    if (!modules.some((module) => module.id === tab || module.label === tab)) setTab(null);
+  }, [moduleSignature, tab, modules]);
 
   if (!buddy && isLoading) {
     return (
@@ -242,8 +249,9 @@ export default function BuddySpace() {
     );
   }
 
-  const activeTab = tab && modules.some((module) => module.id === tab) ? tab : modules[0]?.id;
-  const activeModule = modules.find((module) => module.id === activeTab) || modules[0];
+  // 兼容旧链接里的 tab=协同/命盘 等中文标签，也接受模块 id。
+  const activeModule = (tab && modules.find((module) => module.id === tab || module.label === tab)) || modules[0];
+  const activeTab = activeModule?.id;
 
   const graduate = async () => {
     if (graduating) return;
@@ -930,11 +938,16 @@ function CollabSection({
   const [enabling, setEnabling] = useState(false);
   const [createdCollabId, setCreatedCollabId] = useState(null);
   const [createdOpened, setCreatedOpened] = useState(false);
+  const sharedSourceBuddyId = buddy?.shared_from?.buddy_id || "";
+  const sharedSourceTaskId = buddy?.shared_from?.task_id || "";
   const isMine = (t) =>
     t?.metadata?.collab &&
     !t.deleted_at &&
     !t.parent_task_id &&
-    (t.id === projectTask?.id || t.metadata?._extraFields?.buddy_id === buddy.id);
+    (t.id === projectTask?.id
+      || t.id === sharedSourceTaskId
+      || t.metadata?._extraFields?.buddy_id === buddy.id
+      || (sharedSourceBuddyId && t.metadata?._extraFields?.buddy_id === sharedSourceBuddyId));
   const myCollabs = allTasks
     .filter(isMine)
     .sort((a, b) => new Date(b.created_date || 0) - new Date(a.created_date || 0));
@@ -1046,7 +1059,7 @@ function CollabSection({
           </button>
         </div>
         <BuddyCollabPanel key={activeCollab.id} taskId={activeCollab.id} buddy={buddy} tint={tint} profile={profile} />
-        {activeTask && activeTask.id !== projectTask?.id && !activeTask.shared_role && (
+        {activeTask && activeTask.id !== projectTask?.id && activeTask.id !== sharedSourceTaskId && !activeTask.shared_role && (
           <div className="flex justify-end">
             <button
               type="button"

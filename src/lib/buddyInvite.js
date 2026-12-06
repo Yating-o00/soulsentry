@@ -58,3 +58,24 @@ export function parseBuddyShareTarget(value) {
 
   return null;
 }
+
+
+/**
+ * 分享链接打开后，判断当前登录用户是否已经认领过这颗搭子。
+ * 返回已认领的 buddy id；没有则返回空串。
+ */
+export function claimedBuddyIdForShare({ mode, buddyId, mine, inviteData } = {}) {
+  if (!mine) return "";
+  if (mode === "builtin") {
+    return mine.buddies?.[buddyId]?.status === "active" ? buddyId : "";
+  }
+  const sourceBuddyId = inviteData?.shared_buddy?.buddy_id;
+  if (!sourceBuddyId) return "";
+  if (mine.buddies?.[sourceBuddyId]?.status === "active") return sourceBuddyId;
+  const sharedEntry = Object.entries(mine.custom_buddies || {}).find(
+    ([, item]) => item?.shared_from?.buddy_id === sourceBuddyId
+  );
+  if (!sharedEntry) return "";
+  const sharedId = sharedEntry[1]?.id || sharedEntry[0];
+  return mine.buddies?.[sharedId]?.status === "active" ? sharedId : "";
+}

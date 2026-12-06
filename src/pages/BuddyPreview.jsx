@@ -10,6 +10,7 @@ import {
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { BUDDY_TINTS, getBuddy } from "@/lib/buddies";
+import { claimedBuddyIdForShare } from "@/lib/buddyInvite";
 import { resolveBuddyModules } from "@/lib/buddyModules";
 import Orb from "@/components/buddy/Orb";
 
@@ -23,22 +24,7 @@ function lockMessage() {
   toast.info("认领搭子请先注册 / 登录");
 }
 
-const MODULE_PREVIEW_HINTS = {
-  solve: "拍照上传题目，搭子会分层提示思路，直到你自己做出来。",
-  weekly: "每周汇总学习进度、卡点和下周重点，不用自己回忆。",
-  checklist: "把证件、装备、待办逐项核对，出发前不再翻包。",
-  inspiration: "把目的地灵感、好吃好玩的地方先收进来，排行程时直接取用。",
-  shelf: "正在读和想读的书会收在这里，一本一本往前推。",
-  reading_notes: "摘抄、想法和讲书回应会沉淀成读书笔记。",
-  running_log: "每次跑步的距离、配速和身体感受。",
-  running_body: "睡眠、疼痛和恢复情况，帮你看见身体信号。",
-  running_gear: "跑鞋里程和装备记录，及时换鞋不硬撑。",
-  habit_chain: "每天完成一个小动作，把打卡连成习惯链。",
-  custom_materials: "搭子会用到的参考资料和专属资料，认领后保存在你的空间里。",
-  family_doctor: "家庭健康档案、轻护理、轻问诊、用药管理与报告解读。",
-  parenting_growth: "记录身高体重，按趋势生成食谱、健康指导与急救要点。",
-  parenting_archive: "用照片和时间线记录成长，可分享给协同家长。",
-};
+
 
 function Card({ children, className = "" }) {
   return (
@@ -163,7 +149,6 @@ function CollabPreview({ buddy, inviteData }) {
           </span>
           <div>
             <h2 className="text-sm font-semibold" style={{ color: INK }}>协同空间</h2>
-            <p className="text-[10px]" style={{ color: MUTED }}>和朋友一起推进约定，进展会沉淀在这里</p>
           </div>
         </div>
         {pact ? (
@@ -173,11 +158,7 @@ function CollabPreview({ buddy, inviteData }) {
             {pact.goal && <p className="mt-0.5 text-[11px] leading-5" style={{ color: "#57534d" }}>{pact.goal}</p>}
             <div className="mt-1 text-[10px]" style={{ color: "#6d7fa5" }}>{pact.member_count} 人参与</div>
           </div>
-        ) : (
-          <p className="mt-3 text-[12px] leading-5" style={{ color: MUTED }}>
-            认领后，你可以和搭子一起创建协同约定、邀请朋友，并把每次进展沉淀下来。
-          </p>
-        )}
+        ) : null}
       </Card>
 
       {pacts.length > 0 && (
@@ -233,7 +214,6 @@ function GenericModulePreview({ module, buddy }) {
   const items = Array.isArray(module.items) && module.items.length > 0 ? module.items : [];
   const extras = module.type === "checklist" && Array.isArray(buddy.extras?.checklist) ? buddy.extras.checklist : [];
   const list = items.length > 0 ? items : extras;
-  const hint = module.hint || module.instructions || MODULE_PREVIEW_HINTS[module.type] || "";
   return (
     <div className="space-y-3">
       <Card>
@@ -241,14 +221,8 @@ function GenericModulePreview({ module, buddy }) {
           <span className="flex h-7 w-7 items-center justify-center rounded-full text-white" style={{ backgroundColor: "#384877" }}>
             <Sparkles className="h-3.5 w-3.5" />
           </span>
-          <div>
-            <h2 className="text-sm font-semibold" style={{ color: INK }}>{module.label}</h2>
-            <p className="text-[10px]" style={{ color: MUTED }}>认领后，这里会保存属于你的记录</p>
-          </div>
+          <h2 className="text-sm font-semibold" style={{ color: INK }}>{module.label}</h2>
         </div>
-        <p className="mt-3 text-[12px] leading-6" style={{ color: "#57534d" }}>
-          {hint || `${module.label}会跟着你的真实使用慢慢长出来，不会预先填满。`}
-        </p>
         {list.length > 0 && (
           <div className="mt-3 space-y-1.5">
             {list.slice(0, 8).map((item) => (
@@ -259,22 +233,13 @@ function GenericModulePreview({ module, buddy }) {
             ))}
           </div>
         )}
-        <div className="mt-3 flex items-center gap-1.5 rounded-xl px-3 py-2 text-[10px]" style={{ backgroundColor: "#f4f2ec", color: MUTED }}>
-          <LockKeyhole className="h-3 w-3" /> 访客只能浏览，认领后才可编辑
-        </div>
       </Card>
     </div>
   );
 }
 
 function DestinyPreview({ module }) {
-  const views = {
-    chart: "命盘：出生信息建档、简化四柱、紫微/八字/奇门排盘、流年与合盘。",
-    ask: "问事：把具体问题交给情境/解读 Agent，或摇六爻金钱卦，得到详细、通俗、有出处的解读。",
-    auspicious: "择日：搬家、结婚、开业等事项的吉日测算，可把候选日直接建成约定。",
-    knowledge: "知识库：紫微、八字、奇门、六爻的概念与经典出处。",
-    history: "记录：回看问事、排盘与解读记录。",
-  };
+  const views = ["命盘", "问事", "择日", "知识库", "记录"];
   return (
     <div className="space-y-3">
       <Card>
@@ -282,23 +247,12 @@ function DestinyPreview({ module }) {
           <span className="flex h-7 w-7 items-center justify-center rounded-full text-white" style={{ backgroundColor: "#384877" }}>
             <Sparkles className="h-3.5 w-3.5" />
           </span>
-          <div>
-            <h2 className="text-sm font-semibold" style={{ color: INK }}>{module.label || "命理排盘"}</h2>
-            <p className="text-[10px]" style={{ color: MUTED }}>传统文化参考 · 不预测具体事件</p>
-          </div>
+          <h2 className="text-sm font-semibold" style={{ color: INK }}>{module.label || "命理排盘"}</h2>
         </div>
-        <p className="mt-3 text-[12px] leading-6" style={{ color: "#57534d" }}>
-          {views[module.view] || module.hint || "命盘、问事、择日、知识库与记录会在这里展开。"}
-        </p>
-        <div className="mt-3 grid grid-cols-2 gap-1.5">
-          {Object.entries(views).map(([key, text]) => (
-            <div key={key} className="rounded-xl px-2.5 py-2 text-[10px] leading-4" style={{ backgroundColor: key === module.view ? "#eef2ff" : "#f4f2ec", color: key === module.view ? "#384877" : MUTED }}>
-              {text}
-            </div>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {views.map((label) => (
+            <span key={label} className="rounded-full px-2.5 py-1 text-[10px]" style={{ backgroundColor: "#f4f2ec", color: MUTED }}>{label}</span>
           ))}
-        </div>
-        <div className="mt-3 flex items-center gap-1.5 rounded-xl px-3 py-2 text-[10px]" style={{ backgroundColor: "#f4f2ec", color: MUTED }}>
-          <LockKeyhole className="h-3 w-3" /> 认领后可以开始排盘、问事和保存记录
         </div>
       </Card>
     </div>
@@ -323,11 +277,13 @@ export default function BuddyPreview({ mode = "builtin" }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [loggedIn, setLoggedIn] = useState(false);
-  const [accountLabel, setAccountLabel] = useState("");
+  const [mine, setMine] = useState(null);
+  const [mineReady, setMineReady] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [activeId, setActiveId] = useState("");
   const autoClaimRef = useRef(false);
   const claimRef = useRef(null);
+  const claimedRedirectRef = useRef(false);
 
   const buddy = useMemo(() => {
     if (mode === "builtin") return getBuddy(buddyId);
@@ -386,10 +342,38 @@ export default function BuddyPreview({ mode = "builtin" }) {
         const data = await response.json().catch(() => null);
         const user = data?.user || data;
         setLoggedIn(true);
-        setAccountLabel(user?.display_name || user?.email || user?.phone || "");
       })
       .catch(() => setLoggedIn(false));
   }, []);
+
+  useEffect(() => {
+    if (!loggedIn) {
+      setMine(null);
+      setMineReady(true);
+      return;
+    }
+    let alive = true;
+    setMineReady(false);
+    httpRequest("/api/buddies/mine")
+      .then((data) => { if (alive) setMine(data); })
+      .catch(() => { if (alive) setMine(null); })
+      .finally(() => { if (alive) setMineReady(true); });
+    return () => { alive = false; };
+  }, [loggedIn]);
+
+  const claimedBuddyId = useMemo(
+    () => (loggedIn ? claimedBuddyIdForShare({ mode, buddyId, mine, inviteData }) : ""),
+    [loggedIn, mine, mode, buddyId, inviteData]
+  );
+
+  useEffect(() => {
+    if (!claimedBuddyId || claimedRedirectRef.current) return;
+    claimedRedirectRef.current = true;
+    const timer = window.setTimeout(() => {
+      window.location.href = `/buddyspace?buddy=${encodeURIComponent(claimedBuddyId)}`;
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [claimedBuddyId]);
 
   useEffect(() => {
     if (activeId && modules.some((module) => module.id === activeId)) return;
@@ -450,17 +434,38 @@ export default function BuddyPreview({ mode = "builtin" }) {
   claimRef.current = goClaim;
 
   useEffect(() => {
-    if (autoClaimRef.current || !loggedIn || loading || !buddy) return;
+    if (autoClaimRef.current || !loggedIn || loading || !buddy || !mineReady || claimedBuddyId) return;
     if (new URLSearchParams(location.search).get("claim") !== "1") return;
     autoClaimRef.current = true;
     claimRef.current?.();
-  }, [loggedIn, loading, buddy, location.search]);
+  }, [loggedIn, loading, buddy, mineReady, claimedBuddyId, location.search]);
 
   if (loading) {
     return (
       <div className="flex min-h-dvh items-center justify-center" style={{ backgroundColor: BG }}>
         <Loader2 className="mr-2 h-5 w-5 animate-spin" style={{ color: MUTED }} />
         <span className="text-sm" style={{ color: MUTED }}>正在打开搭子空间预览…</span>
+      </div>
+    );
+  }
+
+  // 已经认领过：先明确告诉用户，再自动进入搭子主页。
+  if (claimedBuddyId) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center" style={{ backgroundColor: BG }}>
+        <span className="flex h-14 w-14 items-center justify-center rounded-full" style={{ backgroundColor: "#e5f1ec", color: "#315c43" }}>
+          <CheckCircle2 className="h-7 w-7" />
+        </span>
+        <div>
+          <h1 className="text-lg font-semibold" style={{ color: INK }}>你已认领过「{buddy?.name || "这颗搭子"}」</h1>
+        </div>
+        <a
+          href={`/buddyspace?buddy=${encodeURIComponent(claimedBuddyId)}`}
+          className="rounded-full px-4 py-2 text-[12px] font-medium text-white"
+          style={{ backgroundColor: "#384877" }}
+        >
+          进入搭子空间
+        </a>
       </div>
     );
   }
@@ -492,7 +497,6 @@ export default function BuddyPreview({ mode = "builtin" }) {
         <Orb size={28} tint={tint} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold" style={{ color: INK }}>{buddy.name}</div>
-          <div className="truncate text-[10px]" style={{ color: MUTED }}>{mode === "invite" ? "搭子空间 · 共享预览" : "搭子空间 · 预览"}</div>
         </div>
         <span className="shrink-0 rounded-full px-2 py-1 text-[10px]" style={{ backgroundColor: "#eef2ff", color: "#384877" }}>
           {acceptedIntent ? "已选择接受" : "可浏览"}
@@ -520,10 +524,6 @@ export default function BuddyPreview({ mode = "builtin" }) {
               ))}
             </div>
           )}
-          <div className="mt-3 flex items-start gap-1.5 rounded-xl px-3 py-2 text-[10px] leading-5" style={{ backgroundColor: "#fbf7ee", color: "#8a6f48" }}>
-            <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0" />
-            <span>你可以自由浏览预览；认领后才会保存你的对话、档案和记录，不会看到分享者的私人数据。</span>
-          </div>
         </Card>
 
         {moduleList.length > 1 && (
@@ -547,23 +547,12 @@ export default function BuddyPreview({ mode = "builtin" }) {
 
         <ModuleContent module={activeModule} buddy={buddy} inviteData={inviteData} />
 
-        <p className="px-2 text-center text-[9px] tracking-[0.14em]" style={{ color: "#8a867e" }}>心栈 · 从容记录每一声心动</p>
       </main>
 
       <div className="fixed inset-x-0 bottom-0 z-20 border-t px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]" style={{ borderColor: BORDER, backgroundColor: "#f7f6f2" }}>
         <div className="mx-auto flex max-w-2xl items-center gap-3">
           <div className="min-w-0 flex-1">
-            {loggedIn ? (
-              <>
-                <div className="text-[11px] font-medium" style={{ color: INK }}>准备好把「{buddy.name}」带回家了吗？</div>
-                <div className="truncate text-[9px]" style={{ color: MUTED }}>{accountLabel ? `当前账号：${accountLabel}` : "认领后会先聊几句，再进入你的搭子空间"}</div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center gap-1 text-[11px] font-medium" style={{ color: INK }}><LockKeyhole className="h-3 w-3" /> 认领搭子请先注册 / 登录</div>
-                <div className="text-[9px]" style={{ color: MUTED }}>可以继续浏览，登录后会回到认领对话</div>
-              </>
-            )}
+            <div className="text-[11px] font-medium" style={{ color: INK }}>认领搭子</div>
           </div>
           {loggedIn ? (
             <button

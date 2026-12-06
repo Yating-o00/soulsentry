@@ -24,7 +24,6 @@ export default function BuddyClaim() {
 
   // 认领前先按搭子类型给出默认人格；用户可在计划卡上改，认领时一起写入
   const [persona, setPersona] = useState(() => buddy?.defaultPersona || DEFAULT_PERSONA);
-  const activePersona = PERSONAS.find((p) => p.key === persona) || PERSONAS[0];
   const personaInitRef = useRef(false);
   useEffect(() => {
     if (!buddy || personaInitRef.current) return;
@@ -118,9 +117,13 @@ export default function BuddyClaim() {
 
     const fromFlow = new URLSearchParams(location.search).get("from");
     const landOnHome = fromFlow === "preview" || fromFlow === "invite";
-    const target = landOnHome
-      ? `${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(buddy.id)}`
-      : `${createPageUrl("BuddySpace")}?buddy=${buddy.id}&tab=协同&autoCollab=1`;
+    const sharedTaskId = buddy.shared_from?.task_id || "";
+    // 共享副本认领完成后，直接打开分享人的协同约定，双方在同一讨论区沟通。
+    const target = sharedTaskId
+      ? `${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(buddy.id)}&tab=协同&collab=${encodeURIComponent(sharedTaskId)}&autoCollab=1`
+      : landOnHome
+        ? `${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(buddy.id)}`
+        : `${createPageUrl("BuddySpace")}?buddy=${buddy.id}&tab=协同&autoCollab=1`;
     // 先跳转再后台完成认领：避免后端/网络波动时用户卡在原页面看到 Failed to fetch
     navigate(target, { replace: true });
 
@@ -162,7 +165,6 @@ export default function BuddyClaim() {
           </button>
           <div>
             <div className="text-base font-semibold text-stone-900">认领{buddy.name}</div>
-            <div className="text-xs text-stone-400">1 分钟，让 ta 了解你</div>
           </div>
         </div>
         <Orb size={40} tint={tint} />
@@ -275,9 +277,6 @@ export default function BuddyClaim() {
                   );
                 })}
               </div>
-              <p className="mt-1.5 text-[10px] leading-relaxed opacity-60">
-                {activePersona.desc}；进入空间后还可以随时调整
-              </p>
             </div>
             <button
               onClick={claim}

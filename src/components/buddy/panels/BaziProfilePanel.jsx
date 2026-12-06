@@ -5,38 +5,49 @@ import { CalendarDays, HeartHandshake, Loader2, ScrollText, UserRound } from "lu
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { normalizeBirthForm, saveBirthProfile } from "@/lib/destinyBuddy";
+import { explainBaziPillar, explainElement } from "@/lib/destinyGlossary";
 import { PanelCard, TintButton } from "./shared";
 import { Badge, BirthFields, SectionTitle } from "./destinyUi";
 
 const PILLAR_LABELS = { year: "年柱", month: "月柱", day: "日柱", hour: "时柱" };
 const ELEMENT_COLORS = { 木: "#5f8f6d", 火: "#c56a4a", 土: "#b08a4f", 金: "#8a8f9c", 水: "#4f6f9e" };
 
-function Pillars({ bazi }) {
+function Pillars({ bazi, onExplain }) {
   return (
     <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
       {Object.entries(bazi.pillars || {}).map(([key, pillar]) => (
-        <div key={key} className="rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2">
-          <div className="text-[8px] text-stone-400">{PILLAR_LABELS[key]}</div>
+        <button
+          type="button"
+          key={key}
+          onClick={() => onExplain?.(explainBaziPillar(key, pillar))}
+          className="rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2 text-left transition-colors hover:border-[#c9d5ef]"
+        >
+          <div className="text-[8px] text-stone-400">{PILLAR_LABELS[key]} · 点击解释</div>
           <div className="mt-0.5 text-[16px] font-semibold text-stone-800">{pillar.gan_zhi}</div>
           <div className="mt-0.5 text-[9px] text-stone-500">{pillar.shi_shen || "—"}</div>
           <div className="text-[8px] leading-4 text-stone-400">藏干 {pillar.hidden_stems?.join("、") || "—"}</div>
-        </div>
+        </button>
       ))}
     </div>
   );
 }
 
-function FiveElements({ items }) {
+function FiveElements({ items, onExplain }) {
   return (
     <div className="space-y-1.5">
       {items.map((item) => (
-        <div key={item.element} className="flex items-center gap-2">
+        <button
+          type="button"
+          key={item.element}
+          onClick={() => onExplain?.(explainElement(item))}
+          className="flex w-full items-center gap-2 rounded-lg px-0.5 py-0.5 text-left transition-colors hover:bg-stone-50"
+        >
           <span className="w-3 text-[10px] font-medium text-stone-600">{item.element}</span>
           <div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-100">
             <div className="h-full rounded-full" style={{ width: `${Math.max(3, item.pct)}%`, backgroundColor: ELEMENT_COLORS[item.element] || "#8a8f9c" }} />
           </div>
           <span className="w-14 text-right text-[8px] text-stone-400">{item.pct}% · {item.role}</span>
-        </div>
+        </button>
       ))}
     </div>
   );
@@ -110,7 +121,7 @@ function Compatibility({ compatibility }) {
   );
 }
 
-export default function BaziProfilePanel({ birth, tint }) {
+export default function BaziProfilePanel({ birth, tint, onExplain }) {
   const [bazi, setBazi] = useState(null);
   const [baziLoading, setBaziLoading] = useState(false);
   const [annual, setAnnual] = useState(null);
@@ -212,14 +223,14 @@ export default function BaziProfilePanel({ birth, tint }) {
 
       {bazi && (
         <div className="mt-3 space-y-2">
-          <Pillars bazi={bazi} />
+          <Pillars bazi={bazi} onExplain={onExplain} />
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
               <div className="flex items-center justify-between">
                 <span className="text-[9px] tracking-widest text-stone-400">五行强弱</span>
                 <Badge>日主 {bazi.day_master}{bazi.day_master_element} · {bazi.day_master_strength.label}</Badge>
               </div>
-              <div className="mt-1.5"><FiveElements items={bazi.five_elements} /></div>
+              <div className="mt-1.5"><FiveElements items={bazi.five_elements} onExplain={onExplain} /></div>
             </div>
             <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
               <div className="text-[9px] tracking-widest text-stone-400">日主性格</div>

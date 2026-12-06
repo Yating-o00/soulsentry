@@ -10,10 +10,12 @@ import { httpRequest } from "@/api/httpClient";
 import {
   destinyNowTime, destinyTodayKey, DESTINY_DIMENSION_LABELS, formatScope, loadBirthProfile, normalizeBirthForm, saveBirthProfile,
 } from "@/lib/destinyBuddy";
+import { explainBaziPillar, explainPalace, explainQimenPalace, explainScope, explainStar } from "@/lib/destinyGlossary";
 import { PanelCard, TintButton, useBuddyState } from "./shared";
 import AuspiciousPanel from "./AuspiciousPanel";
 import BaziProfilePanel from "./BaziProfilePanel";
 import LiuyaoPanel from "./LiuyaoPanel";
+import DestinyExplainSheet from "./DestinyExplainSheet";
 
 const TABS = [
   { key: "chart", label: "命盘", icon: Compass },
@@ -60,25 +62,29 @@ function SectionTitle({ icon: Icon, children, extra }) {
   );
 }
 
-function ScopeBadge({ label, scope }) {
+function ScopeBadge({ label, scope, onExplain }) {
   if (!scope) return null;
   return (
-    <div className="rounded-xl border border-stone-100 bg-white px-2.5 py-1.5">
+    <button
+      type="button"
+      onClick={() => onExplain(explainScope(label, scope))}
+      className="rounded-xl border border-stone-100 bg-white px-2.5 py-1.5 text-left transition-colors hover:border-[#c9d5ef]"
+    >
       <div className="text-[8px] text-stone-400">{label}</div>
       <div className="mt-0.5 text-[11px] font-semibold text-stone-800">{formatScope(scope) || "—"}</div>
       <div className="text-[8px] text-stone-400">{(scope.mutagen || []).join(" · ") || "四化待看"}</div>
-    </div>
+    </button>
   );
 }
 
-function PalaceCard({ palace, tint, expanded, onToggle }) {
+function PalaceCard({ palace, tint, onExplain }) {
   const major = palace.major_stars || [];
   const minor = palace.minor_stars || [];
   return (
     <button
       type="button"
-      onClick={onToggle}
-      className="rounded-xl border border-stone-100 bg-white p-2 text-left transition-colors hover:border-stone-200"
+      onClick={() => onExplain(explainPalace(palace))}
+      className="rounded-xl border border-stone-100 bg-white p-2 text-left transition-colors hover:border-[#c9d5ef]"
     >
       <div className="flex items-center justify-between gap-1">
         <span className="text-[11px] font-semibold text-stone-800">{palace.name}</span>
@@ -93,24 +99,20 @@ function PalaceCard({ palace, tint, expanded, onToggle }) {
       </div>
       {minor.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
-          {minor.slice(0, expanded ? 8 : 3).map((star) => (
+          {minor.slice(0, 3).map((star) => (
             <span key={star.name} className="text-[8px] text-stone-400">{star.name}</span>
           ))}
+          {minor.length > 3 && <span className="text-[8px] text-stone-300">+{minor.length - 3}</span>}
         </div>
       )}
-      {expanded && (
-        <div className="mt-1 border-t border-stone-100 pt-1 text-[8px] leading-relaxed text-stone-400">
-          {palace.is_body_palace ? "身宫 · " : ""}
-          {palace.is_original_palace ? "来因宫 · " : ""}
-          大限 {palace.decadal?.range?.join("-") || "—"}
-          {(palace.adjective_stars || []).length > 0 ? ` · ${palace.adjective_stars.slice(0, 5).join("、")}` : ""}
-        </div>
-      )}
+      <div className="mt-1 flex items-center justify-between text-[8px] text-stone-300">
+        <span>{palace.is_body_palace ? "身宫" : palace.is_original_palace ? "来因宫" : ""}</span>
+        <span>点击看解释</span>
+      </div>
     </button>
   );
 }
-
-function QimenGrid({ qimen, tint }) {
+function QimenGrid({ qimen, tint, onExplain }) {
   const palaces = qimen?.palaces || [];
   if (palaces.length < 9) {
     return <p className="rounded-xl border border-dashed border-stone-200 px-3 py-2 text-[10px] text-stone-400">这次没有排到奇门时盘：{qimen?.error || "换一个问事时刻试试"}</p>;
@@ -121,9 +123,11 @@ function QimenGrid({ qimen, tint }) {
         const favorable = ["開門", "休門", "生門"].includes(palace.door);
         const caution = ["死門", "驚門", "傷門"].includes(palace.door);
         return (
-          <div
+          <button
+            type="button"
             key={`${palace.index}-${palace.direction}`}
-            className={`rounded-lg border px-1.5 py-1 ${favorable ? "border-emerald-200 bg-emerald-50/60" : caution ? "border-rose-100 bg-rose-50/40" : "border-stone-100 bg-white"}`}
+            onClick={() => onExplain(explainQimenPalace(palace))}
+            className={`rounded-lg border px-1.5 py-1 text-left ${favorable ? "border-emerald-200 bg-emerald-50/60" : caution ? "border-rose-100 bg-rose-50/40" : "border-stone-100 bg-white"}`}
           >
             <div className="flex items-baseline justify-between">
               <span className="text-[8px] text-stone-400">{palace.direction}</span>
@@ -132,15 +136,14 @@ function QimenGrid({ qimen, tint }) {
             <div className="text-[10px] font-medium text-stone-700">{palace.door || "—"}</div>
             <div className="text-[8px] leading-4 text-stone-500">{palace.star} · {palace.god}</div>
             <div className="text-[8px] text-stone-400">{palace.heaven_stem}/{palace.earth_stem}</div>
-          </div>
+          </button>
         );
       })}
     </div>
   );
 }
 
-function DestinationChart({ chart, tint }) {
-  const [expandedPalace, setExpandedPalace] = useState(null);
+function DestinationChart({ chart, tint, onExplain }) {
   if (!chart) return null;
   const ziwei = chart.ziwei || {};
   const bazi = chart.bazi || {};
@@ -161,31 +164,57 @@ function DestinationChart({ chart, tint }) {
             <div className="text-[9px] text-stone-400">农历 {ziwei.lunar_date} · {ziwei.chinese_date}</div>
           </div>
           <div className="flex flex-wrap gap-1">
-            <Badge tone="indigo">命主 {ziwei.soul || "—"}</Badge>
-            <Badge>身主 {ziwei.body || "—"}</Badge>
-            <Badge>{ziwei.five_elements_class || "—"}</Badge>
-            <Badge>命宫 {ziwei.soul_palace_branch || "—"}</Badge>
-            <Badge>身宫 {ziwei.body_palace_branch || "—"}</Badge>
+            <button type="button" onClick={() => onExplain(explainStar({ name: ziwei.soul }, "命主"))} className="inline-flex items-center gap-1 rounded-full border border-[#c9d5ef] bg-[#f6f8fd] px-2 py-0.5 text-[9px] font-medium text-[#384877]">命主 {ziwei.soul || "—"}</button>
+            <button type="button" onClick={() => onExplain(explainStar({ name: ziwei.body }, "身主"))} className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[9px] font-medium text-stone-500">身主 {ziwei.body || "—"}</button>
+            <button
+              type="button"
+              onClick={() => onExplain({
+                title: ziwei.five_elements_class || "五行局",
+                badge: "紫微",
+                sections: [{ title: "五行局是什么", content: "五行局是紫微斗数排大限时用到的结构，用来把命盘分成不同节奏。它本身不是好坏判断，要结合命宫、主星和四化一起看。" }],
+                disclaimer: chart.disclaimer,
+              })}
+              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[9px] font-medium text-stone-500"
+            >
+              {ziwei.five_elements_class || "—"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onExplain(explainPalace((ziwei.palaces || []).find((palace) => palace.name === "命宫")))}
+              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[9px] font-medium text-stone-500"
+            >
+              命宫 {ziwei.soul_palace_branch || "—"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onExplain(explainPalace((ziwei.palaces || []).find((palace) => palace.is_body_palace)))}
+              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[9px] font-medium text-stone-500"
+            >
+              身宫 {ziwei.body_palace_branch || "—"}
+            </button>
           </div>
         </div>
         <div className="mt-2 grid gap-1.5 sm:grid-cols-3">
-          <ScopeBadge label="大限" scope={horoscope.decadal} />
-          <ScopeBadge label={`流年 ${chart.target_date || ""}`} scope={horoscope.yearly} />
-          <ScopeBadge label="流日" scope={horoscope.daily} />
+          <ScopeBadge label="大限" scope={horoscope.decadal} onExplain={onExplain} />
+          <ScopeBadge label={`流年 ${chart.target_date || ""}`} scope={horoscope.yearly} onExplain={onExplain} />
+          <ScopeBadge label="流日" scope={horoscope.daily} onExplain={onExplain} />
         </div>
       </PanelCard>
 
+      <p className="rounded-xl border border-[#dbe4f3] bg-[#f7f9fd] px-3 py-2 text-[9px] leading-relaxed text-[#4d6180]">
+        想看某个词是什么意思？点击十二宫、四柱、运限或奇门格，会打开对应解释；空宫会借对宫参考，不直接下结论。
+      </p>
+
       <PanelCard>
         <SectionTitle icon={Compass}>十二宫</SectionTitle>
-        <p className="mt-0.5 text-[8px] leading-relaxed text-stone-400">点宫位展开身宫、大限与杂曜；空宫会借对宫参考，不直接下结论。</p>
+        <p className="mt-0.5 text-[8px] leading-relaxed text-stone-400">点任意宫位查看宫位含义、主星、辅星与四化的通俗解释。</p>
         <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
           {palaces.map((palace) => (
             <PalaceCard
               key={`${palace.index}-${palace.name}`}
               palace={palace}
               tint={tint}
-              expanded={expandedPalace === palace.index}
-              onToggle={() => setExpandedPalace(expandedPalace === palace.index ? null : palace.index)}
+              onExplain={onExplain}
             />
           ))}
         </div>
@@ -195,13 +224,24 @@ function DestinationChart({ chart, tint }) {
         <SectionTitle icon={BookOpen}>八字 · 四柱与十神</SectionTitle>
         <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
           {Object.entries(bazi.pillars || {}).map(([key, pillar]) => (
-            <div key={key} className="rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2">
-              <div className="text-[8px] text-stone-400">{key === "year" ? "年柱" : key === "month" ? "月柱" : key === "day" ? "日柱" : "时柱"}</div>
+            <button
+              type="button"
+              key={key}
+              onClick={() => onExplain(explainBaziPillar(key, {
+                gan_zhi: pillar.gan_zhi,
+                shi_shen: pillar.shi_shen_gan,
+                hidden_stems: pillar.hide_gan,
+                na_yin: pillar.na_yin,
+                di_shi: pillar.di_shi,
+              }))}
+              className="rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2 text-left transition-colors hover:border-[#c9d5ef]"
+            >
+              <div className="text-[8px] text-stone-400">{key === "year" ? "年柱" : key === "month" ? "月柱" : key === "day" ? "日柱" : "时柱"} · 点击解释</div>
               <div className="mt-0.5 text-[15px] font-semibold text-stone-800">{pillar.gan_zhi}</div>
               <div className="mt-0.5 text-[9px] text-stone-500">{pillar.shi_shen_gan || "—"}</div>
               <div className="text-[8px] leading-4 text-stone-400">藏干 {pillar.hide_gan?.join("、") || "—"}</div>
               <div className="text-[8px] leading-4 text-stone-400">{pillar.na_yin} · {pillar.di_shi}</div>
-            </div>
+            </button>
           ))}
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -230,7 +270,7 @@ function DestinationChart({ chart, tint }) {
           值符 {qimen.zhi_fu || "—"} 落 {qimen.zhi_fu_palace || "—"}；值使 {qimen.zhi_shi || "—"} 落 {qimen.zhi_shi_palace || "—"}；绿色为开/休/生门方位。
         </p>
         <div className="mt-2">
-          <QimenGrid qimen={qimen} tint={tint} />
+          <QimenGrid qimen={qimen} tint={tint} onExplain={onExplain} />
         </div>
       </PanelCard>
 
@@ -335,6 +375,7 @@ export default function DestinyPanel({ buddy, tint, view }) {
   const [chartError, setChartError] = useState("");
   const [question, setQuestion] = useState("");
   const [askMode, setAskMode] = useState("question");
+  const [explain, setExplain] = useState(null);
   const [context, setContext] = useState(null);
   const [reading, setReading] = useState(null);
   const [entries, setEntries] = useState([]);
@@ -549,8 +590,8 @@ export default function DestinyPanel({ buddy, tint, view }) {
             </div>
             {chartError && <p className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-[10px] text-rose-600">{chartError}</p>}
           </PanelCard>
-          <BaziProfilePanel birth={birth} tint={tint} />
-          <DestinationChart chart={chart} tint={tint} />
+          <BaziProfilePanel birth={birth} tint={tint} onExplain={setExplain} />
+          <DestinationChart chart={chart} tint={tint} onExplain={setExplain} />
         </>
       )}
 
@@ -617,7 +658,7 @@ export default function DestinyPanel({ buddy, tint, view }) {
               {chart && activeTab === "ask" && (
                 <details className="rounded-xl border border-stone-200 bg-white px-3 py-2">
                   <summary className="cursor-pointer text-[10px] text-stone-500">查看这次使用的盘面</summary>
-                  <div className="mt-2"><DestinationChart chart={chart} tint={tint} /></div>
+                  <div className="mt-2"><DestinationChart chart={chart} tint={tint} onExplain={setExplain} /></div>
                 </details>
               )}
             </>
@@ -695,6 +736,7 @@ export default function DestinyPanel({ buddy, tint, view }) {
           )}
         </PanelCard>
       )}
+      <DestinyExplainSheet explain={explain} onClose={() => setExplain(null)} />
     </div>
   );
 }

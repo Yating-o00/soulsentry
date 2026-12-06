@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { destinyTodayKey, loadBirthProfile, normalizeBirthForm } from "@/lib/destinyBuddy";
 import { PanelCard, TintButton } from "./shared";
+import { DestinyDailyTools } from "@/components/today/DestinyToday";
 import { Badge, BirthFields, Field, ScoreBar, SectionTitle } from "./destinyUi";
 
 const EVENTS = ["搬家", "结婚", "开业", "出行", "签约", "装修", "安床", "求医", "其他"];
@@ -150,6 +151,12 @@ export default function AuspiciousPanel({ tint }) {
           <p className="mt-2 rounded-xl bg-stone-50 px-3 py-2 text-[9px] leading-relaxed text-stone-400">{result.disclaimer}</p>
         </PanelCard>
       )}
+
+      <div className="pt-2">
+        <SectionTitle icon={CalendarDays}>今日参考 · 甲子日历 / 每日一签 / 钦天对话</SectionTitle>
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">择日之前，先看看今天的黄历、抽一支今日签，或直接问钦天。所有内容都可以在命理搭子里继续追问。</p>
+      </div>
+      <DestinyDailyTools embedded />
     </div>
   );
 }

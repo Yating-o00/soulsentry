@@ -472,7 +472,7 @@ function QintianCard() {
   );
 }
 
-export default function DestinyToday() {
+export function DestinyDailyTools({ embedded = false }) {
   const [date, setDate] = useState(destinyTodayKey);
   const [almanac, setAlmanac] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -489,6 +489,22 @@ export default function DestinyToday() {
     return () => { alive = false; };
   }, [date]);
 
+  const tools = (
+    <div className="grid gap-3 lg:grid-cols-[1.35fr_1fr]">
+      <div className="min-w-0">
+        <AlmanacCard date={date} setDate={setDate} almanac={almanac} loading={loading} error={error} />
+      </div>
+      <div className="min-w-0">
+        <LotCard />
+      </div>
+      <div className="min-w-0 lg:col-span-2">
+        <QintianCard />
+      </div>
+    </div>
+  );
+
+  if (embedded) return tools;
+
   return (
     <section className="mt-6">
       <div className="mb-2 flex flex-wrap items-end justify-between gap-2 px-1">
@@ -498,17 +514,11 @@ export default function DestinyToday() {
         </div>
         <span className="flex items-center gap-1 text-[8px] text-stone-400"><ShieldCheck className="h-3 w-3" /> 不预测生死 · 不替代医疗/法律/投资</span>
       </div>
-      <div className="grid gap-3 lg:grid-cols-[1.35fr_1fr]">
-        <div className="min-w-0">
-          <AlmanacCard date={date} setDate={setDate} almanac={almanac} loading={loading} error={error} />
-        </div>
-        <div className="min-w-0">
-          <LotCard />
-        </div>
-        <div className="min-w-0 lg:col-span-2">
-          <QintianCard />
-        </div>
-      </div>
+      {tools}
     </section>
   );
+}
+
+export default function DestinyToday() {
+  return <DestinyDailyTools />;
 }

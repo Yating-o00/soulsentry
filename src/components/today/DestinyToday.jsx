@@ -2,7 +2,7 @@
 // 数据来自 /api/destiny 的确定性黄历与四柱服务；建议可以直接落成约定或心签。
 import React, { useEffect, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, CalendarDays, Coins, Compass, Loader2, Sparkles, ScrollText, ShieldCheck,
+  ArrowLeft, ArrowRight, CalendarDays, Compass, Loader2, Sparkles, ScrollText, ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
@@ -435,11 +435,11 @@ function QintianCard() {
             {result.used_ai === false && <MiniBadge>本地回答</MiniBadge>}
           </div>
           <div className="text-[12px] font-semibold text-stone-800">{result.title}</div>
-          <p className="whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">{result.answer}</p>
+          <p className="whitespace-pre-wrap text-[11px] leading-6 text-stone-600">{result.answer}</p>
           {(result.sections || []).map((section, index) => (
             <div key={`${section.title}-${index}`} className="rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2">
               <div className="text-[9px] font-medium text-stone-700">{section.title}</div>
-              {section.content && <p className="mt-0.5 whitespace-pre-wrap text-[9px] leading-relaxed text-stone-500">{section.content}</p>}
+              {section.content && <p className="mt-1 whitespace-pre-wrap text-[10px] leading-5 text-stone-600">{section.content}</p>}
               {section.items?.length > 0 && <ul className="mt-0.5 space-y-0.5">{section.items.map((item, itemIndex) => <li key={itemIndex} className="text-[9px] leading-relaxed text-stone-500">· {item}</li>)}</ul>}
             </div>
           ))}
@@ -499,21 +499,14 @@ export default function DestinyToday() {
         <span className="flex items-center gap-1 text-[8px] text-stone-400"><ShieldCheck className="h-3 w-3" /> 不预测生死 · 不替代医疗/法律/投资</span>
       </div>
       <div className="grid gap-3 lg:grid-cols-[1.35fr_1fr]">
-        <div className="min-w-0 space-y-3">
+        <div className="min-w-0">
           <AlmanacCard date={date} setDate={setDate} almanac={almanac} loading={loading} error={error} />
-          <QintianCard />
         </div>
-        <div className="min-w-0 space-y-3">
+        <div className="min-w-0">
           <LotCard />
-          <Card>
-            <div className="flex items-center gap-1.5 text-[10px] tracking-widest text-stone-400"><Coins className="h-3 w-3" /> 怎么用这一页</div>
-            <ul className="mt-1.5 space-y-1 text-[9px] leading-relaxed text-stone-500">
-              <li>· 甲子日历看今天适合做什么、哪个时辰更顺；分数是规则合成，不是结果承诺。</li>
-              <li>· 每日一签只抽一次，解完可以存成心签，明天再抽。</li>
-              <li>· 钦天对话的每条建议都能直接建约定或存心签，不用再抄一遍。</li>
-              <li>· 想认真排四柱、看流年或合盘，去命理搭子的「命盘」建档。</li>
-            </ul>
-          </Card>
+        </div>
+        <div className="min-w-0 lg:col-span-2">
+          <QintianCard />
         </div>
       </div>
     </section>

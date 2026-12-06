@@ -297,15 +297,15 @@ function ReadingView({ reading, entries }) {
           <Badge tone={tone}>可信度 {reading.confidence === "high" ? "较高" : reading.confidence === "low" ? "有限" : "中等"}</Badge>
         </div>
         <div className="mt-1 text-[13px] font-semibold text-stone-900">{reading.title}</div>
-        {reading.summary && <p className="mt-1 text-[11px] leading-relaxed text-stone-600">{reading.summary}</p>}
+        {reading.summary && <p className="mt-1 text-[12px] leading-6 text-stone-700">{reading.summary}</p>}
       </div>
       {(reading.sections || []).map((section, index) => (
         <div key={`${section.title}-${index}`} className="rounded-xl border border-stone-100 bg-white px-3 py-2">
           <div className="text-[10px] font-semibold text-stone-800">{section.title}</div>
-          {section.content && <p className="mt-0.5 whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">{section.content}</p>}
+          {section.content && <p className="mt-1 whitespace-pre-wrap text-[11px] leading-6 text-stone-600">{section.content}</p>}
           {section.items?.length > 0 && (
             <ul className="mt-0.5 space-y-0.5">
-              {section.items.map((item, itemIndex) => <li key={itemIndex} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}
+              {section.items.map((item, itemIndex) => <li key={itemIndex} className="text-[11px] leading-6 text-stone-600">· {item}</li>)}
             </ul>
           )}
         </div>
@@ -314,7 +314,7 @@ function ReadingView({ reading, entries }) {
         <div className="rounded-xl border border-[#dbe4f3] bg-[#f7f9fd] px-3 py-2">
           <div className="text-[9px] tracking-widest text-[#4d6180]">可以怎么做</div>
           <ul className="mt-0.5 space-y-0.5">
-            {reading.actions.map((item, index) => <li key={index} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}
+            {reading.actions.map((item, index) => <li key={index} className="text-[11px] leading-6 text-stone-600">· {item}</li>)}
           </ul>
         </div>
       )}
@@ -323,7 +323,7 @@ function ReadingView({ reading, entries }) {
   );
 }
 
-export default function DestinyPanel({ buddy, tint }) {
+export default function DestinyPanel({ buddy, tint, view }) {
   const { state, patch } = useBuddyState(buddy.id);
   const savedDestiny = state?.destiny && typeof state.destiny === "object" ? state.destiny : {};
   const [tab, setTab] = useState("chart");
@@ -358,6 +358,7 @@ export default function DestinyPanel({ buddy, tint }) {
   }, [savedDestiny.history]);
 
   const accent = tint?.[2] || "#384877";
+  const activeTab = view || tab;
 
   const buildChart = async () => {
     if (chartLoading) return null;
@@ -499,31 +500,33 @@ export default function DestinyPanel({ buddy, tint }) {
             </span>
             <div>
               <h3 className="text-[14px] font-semibold text-stone-900">命理搭子</h3>
-              <p className="text-[10px] text-stone-400">排盘 / 情境 / 解读 / 知识库 · 传统文化参考，不构成现实决策</p>
+              <p className="text-[10px] text-stone-400">命盘 / 协同 / 问事 / 择日 / 知识库 / 记录 · 传统文化参考，不构成现实决策</p>
             </div>
           </div>
           <Badge tone="amber"><ShieldCheck className="h-2.5 w-2.5" /> 不预测生死 · 不替代医疗/法律/投资</Badge>
         </div>
-        <div className="mt-2.5 flex gap-1 overflow-x-auto rounded-2xl border border-stone-200 bg-white p-1">
-          {TABS.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setTab(item.key)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-[10px] font-medium transition-colors ${active ? "text-white" : "text-stone-500 hover:bg-stone-50"}`}
-                style={active ? { backgroundColor: accent } : undefined}
-              >
-                <Icon className="h-3 w-3" /> {item.label}
-              </button>
-            );
-          })}
-        </div>
+        {!view && (
+          <div className="mt-2.5 flex gap-1 overflow-x-auto rounded-2xl border border-stone-200 bg-white p-1">
+            {TABS.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-[10px] font-medium transition-colors ${active ? "text-white" : "text-stone-500 hover:bg-stone-50"}`}
+                  style={active ? { backgroundColor: accent } : undefined}
+                >
+                  <Icon className="h-3 w-3" /> {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </PanelCard>
 
-      {tab === "chart" && (
+      {activeTab === "chart" && (
         <>
           <PanelCard>
             <SectionTitle icon={User}>出生信息</SectionTitle>
@@ -551,7 +554,7 @@ export default function DestinyPanel({ buddy, tint }) {
         </>
       )}
 
-      {tab === "ask" && (
+      {activeTab === "ask" && (
         <>
           <PanelCard>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -573,7 +576,7 @@ export default function DestinyPanel({ buddy, tint }) {
             {askMode === "question" ? (
               <>
                 <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">
-                  先由情境 Agent 判断这次该看哪些维度，再由解读 Agent 结合盘面和知识库给出有出处的通俗解释。没有出生信息时，以问事时刻的奇门盘为主。
+                  先由情境 Agent 判断这次该看哪些维度，再由解读 Agent 结合盘面和知识库给出详细、通俗、有出处的解释：会尽量围绕这件事展开现状、关键变量、推进/等待的差别、时间窗口和具体行动。没有出生信息时，以问事时刻的奇门盘为主。
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {["今年事业怎么走", "这段关系要不要继续", "最近财务上要注意什么", "这件事现在推进还是再等", "最近总是焦虑怎么调整"].map((item) => (
@@ -611,7 +614,7 @@ export default function DestinyPanel({ buddy, tint }) {
             <>
               <ContextView context={context} />
               <ReadingView reading={reading} entries={entries} />
-              {chart && tab === "ask" && (
+              {chart && activeTab === "ask" && (
                 <details className="rounded-xl border border-stone-200 bg-white px-3 py-2">
                   <summary className="cursor-pointer text-[10px] text-stone-500">查看这次使用的盘面</summary>
                   <div className="mt-2"><DestinationChart chart={chart} tint={tint} /></div>
@@ -622,9 +625,9 @@ export default function DestinyPanel({ buddy, tint }) {
         </>
       )}
 
-      {tab === "auspicious" && <AuspiciousPanel tint={tint} />}
+      {activeTab === "auspicious" && <AuspiciousPanel tint={tint} />}
 
-      {tab === "knowledge" && (
+      {activeTab === "knowledge" && (
         <>
           <PanelCard>
             <SectionTitle icon={BookOpen}>命理知识库</SectionTitle>
@@ -665,7 +668,7 @@ export default function DestinyPanel({ buddy, tint }) {
         </>
       )}
 
-      {tab === "history" && (
+      {activeTab === "history" && (
         <PanelCard>
           <SectionTitle icon={History} extra={<span className="text-[9px] text-stone-400">{history.length} 条</span>}>最近问事记录</SectionTitle>
           {history.length === 0 ? (

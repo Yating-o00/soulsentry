@@ -303,6 +303,7 @@ export function getDefaultModules(buddy) {
 
 /** 内置板块 + 该搭子的专业模块目录（不含已经添加的模块，由界面筛选） */
 export function moduleCatalogFor(buddy) {
+  if (isDestinyBuddy(buddy)) return destinyModules();
   const defaults = getDefaultModules(buddy);
   const key = buddy?.custom ? "custom" : buddy?.id;
   const existingIds = new Set(defaults.map((item) => item.id));
@@ -523,65 +524,72 @@ function padFamilyDoctorModule(buddy, modules, profile) {
   }).slice(0, MAX_BUDDY_MODULES);
 }
 
-const DESTINY_MODULE_DEF = {
-  id: "destiny",
-  label: "命理排盘",
-  type: "destiny",
-  icon: "compass",
-  hint: "紫微、八字、奇门排盘、按需解读与命理知识库",
-};
-const DESTINY_RE = /命理|八字|紫微|斗数|排盘|奇门|流年|运势|占卜|术数|玄学/;
+const DESTINY_MODULES = [
+  {
+    id: "destiny_chart",
+    label: "命盘",
+    type: "destiny",
+    view: "chart",
+    icon: "compass",
+    hint: "出生信息建档、简化四柱、紫微/八字/奇门排盘、流年与合盘",
+  },
+  {
+    id: "collab",
+    label: "协同",
+    type: "collab",
+    icon: "users",
+    hint: "和搭子、朋友一起推进约定，资料与进展同步",
+    builtin: true,
+  },
+  {
+    id: "destiny_ask",
+    label: "问事",
+    type: "destiny",
+    view: "ask",
+    icon: "sparkles",
+    hint: "把具体问题交给情境/解读 Agent，或摇一支六爻金钱卦",
+  },
+  {
+    id: "destiny_auspicious",
+    label: "择日",
+    type: "destiny",
+    view: "auspicious",
+    icon: "calendar-check",
+    hint: "搬家、结婚、开业等事项的吉日测算",
+  },
+  {
+    id: "destiny_knowledge",
+    label: "知识库",
+    type: "destiny",
+    view: "knowledge",
+    icon: "book-open",
+    hint: "紫微、八字、奇门、六爻的概念与出处",
+  },
+  {
+    id: "destiny_history",
+    label: "记录",
+    type: "destiny",
+    view: "history",
+    icon: "history",
+    hint: "回看问事、排盘与解读记录",
+  },
+];
 
-/** 命理搭子固定带一个「命理排盘」入口：排盘 / 问事 / 知识库 / 记录。 */
-function padDestinyModule(buddy, modules, profile) {
-  const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
-  const archived = archivedEntries.some((item) => {
-    if (!item || typeof item !== "object") return false;
-    return item.type === "destiny" || DESTINY_RE.test(String(item.label || ""));
-  });
-  const detected = isDestinyBuddy(buddy);
-  const hasType = modules.some((module) => module.type === "destiny");
-  const hasLabel = modules.some((module) => DESTINY_RE.test(String(module.label || "")));
-  if (!detected && !hasType && !hasLabel) return modules;
+/** 命理搭子的功能项固定为：命盘、协同、问事、择日、知识库、记录。 */
+export function destinyModules() {
+  return DESTINY_MODULES.map((module) => ({ ...module, locked: true, builtin: module.type === "collab" }));
+}
 
-  let upgraded = false;
-  const out = [];
-  for (const module of modules) {
-    if (!module?.id) continue;
-    let next = module;
-    if (!hasType && !upgraded && (detected || hasLabel) && ["checklist", "notes", "tracker", "upcoming"].includes(module.type) && DESTINY_RE.test(String(module.label || ""))) {
-      next = {
-        ...module,
-        type: "destiny",
-        label: "命理排盘",
-        icon: "compass",
-        hint: DESTINY_MODULE_DEF.hint,
-      };
-      upgraded = true;
-    }
-    if (next.type === "destiny") {
-      next = { ...next, builtin: false, locked: true, label: "命理排盘", icon: "compass", hint: next.hint || DESTINY_MODULE_DEF.hint };
-    }
-    out.push(next);
-  }
-
-  if (!out.some((module) => module.type === "destiny") && !archived) {
-    const module = { ...DESTINY_MODULE_DEF, builtin: false, locked: true };
-    const collabIndex = out.findIndex((item) => item.type === "collab" || item.id === "协同");
-    if (collabIndex >= 0) out.splice(collabIndex + 1, 0, module);
-    else out.splice(Math.min(1, out.length), 0, module);
-  }
-
-  const seen = new Set();
-  return out.filter((module) => {
-    if (!module?.id || seen.has(module.id)) return false;
-    seen.add(module.id);
-    return true;
-  }).slice(0, MAX_BUDDY_MODULES);
+/** 命理搭子固定带六个功能项；旧的自定义「排盘」模块也统一升级。 */
+function padDestinyModule(buddy, modules) {
+  if (isDestinyBuddy(buddy) || modules.some((module) => module.type === "destiny")) return destinyModules();
+  return modules;
 }
 
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
+  // 命理搭子整体替换为固定功能项，不再混入「今天/资料/画像」等通用模块。
+  if (isDestinyBuddy(buddy)) return destinyModules();
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;

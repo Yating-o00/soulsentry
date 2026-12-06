@@ -230,7 +230,7 @@ export async function runQintian({ intent, question, birth, partnerBirth, event,
 ${facts}
 
 请输出严格 JSON：
-{"title":"回答标题（30字内）","answer":"180-400 字的对话式回答，先回应问题，再给传统结构解释，最后落到现实行动","sections":[{"title":"依据","content":"引用上面的确定性数据（250字内）","items":[]}],"suggestions":[{"id":"唯一短id","type":"task|note","title":"可直接创建的约定/心签标题（40字内）","description":"为什么要做、怎么做（120字内）","content":"type=note 时的正文","due_date":"YYYY-MM-DDTHH:mm:ss+08:00 或 null"}]}
+{"title":"回答标题（40字内）","answer":"300-600 字的对话式详细回答：先复述你理解的问题，再回应问题，再给传统结构解释，最后落到现实行动；如果是问事，要具体到这件事的变量、时机和可验证动作","sections":[{"title":"先回答你","content":"直接回应问题（250-500字）","items":[]},{"title":"依据","content":"引用上面的确定性数据，术语用括号解释（250-500字）","items":[]},{"title":"关键变量与行动","content":"这件事的可控变量、需要观察的信号、今天/本周能做的动作（250-500字）","items":["具体行动"]}],"suggestions":[{"id":"唯一短id","type":"task|note","title":"可直接创建的约定/心签标题（40字内）","description":"为什么要做、怎么做（120字内）","content":"type=note 时的正文","due_date":"YYYY-MM-DDTHH:mm:ss+08:00 或 null"}]}
 要求：
 1. 只使用给定数据，不编造具体事件、收入、疾病、婚姻结果或日期；
 2. 语言温和、克制、通俗，不用恐吓式表达；
@@ -242,8 +242,8 @@ ${facts}
       prompt,
       responseJsonSchema: true,
       models: FAST_TEXT_MODELS,
-      maxTokens: 3000,
-      fetchTimeout: 30000,
+      maxTokens: 4500,
+      fetchTimeout: 40000,
       preferDeepSeek: true,
     });
     return { intent: normalizedIntent, intent_label: intentLabel, ...sanitizeAnswer(result.data, fallback, normalizedIntent), disclaimer: DISCLAIMER, used_ai: true };

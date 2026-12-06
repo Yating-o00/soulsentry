@@ -245,15 +245,15 @@ export default function LiuyaoPanel({ tint }) {
               <Badge>可信度 {reading.confidence === "high" ? "较高" : reading.confidence === "low" ? "有限" : "中等"}</Badge>
             </div>
             <div className="mt-1 text-[13px] font-semibold text-stone-900">{reading.title}</div>
-            <p className="mt-1 text-[11px] leading-relaxed text-stone-600">{reading.summary}</p>
+            <p className="mt-1 text-[12px] leading-6 text-stone-700">{reading.summary}</p>
           </PanelCard>
           {(reading.sections || []).map((section, index) => (
             <div key={`${section.title}-${index}`} className="rounded-xl border border-stone-100 bg-white px-3 py-2">
               <div className="text-[10px] font-semibold text-stone-800">{section.title}</div>
-              {section.content && <p className="mt-0.5 whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">{section.content}</p>}
+              {section.content && <p className="mt-1 whitespace-pre-wrap text-[11px] leading-6 text-stone-600">{section.content}</p>}
               {section.items?.length > 0 && (
                 <ul className="mt-0.5 space-y-0.5">
-                  {section.items.map((item, itemIndex) => <li key={itemIndex} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}
+                  {section.items.map((item, itemIndex) => <li key={itemIndex} className="text-[11px] leading-6 text-stone-600">· {item}</li>)}
                 </ul>
               )}
             </div>
@@ -265,8 +265,8 @@ export default function LiuyaoPanel({ tint }) {
                 {reading.line_readings.map((line) => (
                   <div key={line.position} className="rounded-lg bg-[#FAF9F7] px-2 py-1.5">
                     <div className="text-[9px] font-medium text-stone-700">{line.position_name} · {line.text}</div>
-                    <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500">{line.plain}</p>
-                    {line.advice && <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500">可以怎么做：{line.advice}</p>}
+                    <p className="mt-1 text-[11px] leading-6 text-stone-600">{line.plain}</p>
+                    {line.advice && <p className="mt-1 text-[10px] leading-5 text-stone-500">可以怎么做：{line.advice}</p>}
                   </div>
                 ))}
               </div>
@@ -276,7 +276,7 @@ export default function LiuyaoPanel({ tint }) {
             <div className="rounded-xl border border-[#dbe4f3] bg-[#f7f9fd] px-3 py-2">
               <div className="text-[9px] tracking-widest text-[#4d6180]">行动建议</div>
               <ul className="mt-0.5 space-y-0.5">
-                {reading.actions.map((item, index) => <li key={index} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}
+                {reading.actions.map((item, index) => <li key={index} className="text-[11px] leading-6 text-stone-600">· {item}</li>)}
               </ul>
             </div>
           )}

@@ -2,7 +2,7 @@ import React from "react";
 import {
   ArrowDown, ArrowUp, Baby, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
   Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, ClipboardList, CloudSun,
-  Compass, Dumbbell, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, LayoutGrid, Library, Lightbulb,
+  Compass, Dumbbell, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, LayoutGrid, Library, Lightbulb,
   ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Ruler, Sparkles, StickyNote, Sun,
   Target, Trophy, UserCircle, Users, Utensils, Wallet,
 } from "lucide-react";
@@ -52,6 +52,7 @@ const MODULE_ICONS = {
   ruler: Ruler,
   baby: Baby,
   compass: Compass,
+  history: History,
 };
 
 const TYPE_ICONS = {

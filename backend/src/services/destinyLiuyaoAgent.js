@@ -35,7 +35,13 @@ function fallbackReading(cast) {
   const original = cast.original;
   const tone = toneOf(original.text);
   const moving = cast.moving_lines || [];
+  const focus = String(cast.question || "").trim().slice(0, 160) || "你这次问的事";
   const sections = [
+    {
+      title: "先回答你这件事",
+      content: `你问的是「${focus}」。这次得到${original.name}${cast.changed ? `，动爻后走向${cast.changed.name}` : "（静卦）"}。卦象能提供的是观察结构和节奏的角度，不能替你确认具体结果或对方的真实想法。先抓住一个重点：${tone[0]} 世爻在第${original.shi_line}爻、应爻在第${original.ying_line}爻，可以先看“自己”和“对方/环境”哪一边更主动。`,
+      items: [],
+    },
     {
       title: "卦象总览",
       content: `本卦是${original.symbol || ""}${original.name}（${original.palace || ""}${original.element || ""}，${original.palace_info || ""}）。卦辞说：「${original.text}」大象是「${original.image || "—"}」。${cast.changed ? `动爻变化后走向${cast.changed.name}，变卦卦辞是「${cast.changed.text}」。` : "本次没有动爻，是静卦，重点看本卦卦辞与整体结构。"}`,
@@ -50,13 +56,31 @@ function fallbackReading(cast) {
         ? "静卦没有动爻，传统上以卦辞和整体卦象为主，说明这件事暂时不宜频繁变招，先把当前结构看清。"
         : moving.map((line) => `${line.position_name}（${line.value_label}）：${line.text}${line.image ? ` 小象：${line.image}` : ""}`).join("\n"),
     },
+    {
+      title: "关键变量与风险",
+      content: "把卦象当作整理变量的工具，而不是结果判决。先分清：哪些条件你能控制，哪些只能等待反馈，哪些必须向对方或专业人士核实。",
+      items: [
+        "你真正想要的结果和底线是什么",
+        "对方/环境最近给出的实际反馈是什么",
+        "如果这件事失败，最坏结果你是否能承受",
+      ],
+    },
+    {
+      title: "需要现实核实的信息",
+      content: "卦象不能替代合同、财务数据、对方明确表态、医生或律师意见。以下信息要回到现实确认，再谈行动。",
+      items: [
+        "与这件事直接相关的数字、条款或时间节点",
+        "对方或合作方的真实意愿与可执行承诺",
+        "涉及健康、法律、投资或人身安全时，先咨询对应专业人士",
+      ],
+    },
   ];
   const actions = moving.length === 0
     ? ["把问题收窄成一件本周可以验证的小事", "先按现有节奏推进，不急着同时改多个方向", "记录一周后的真实反馈，再决定是否调整"]
     : moving.map((line) => `${line.position_name}提示：${line.text.replace(/^[^：]+：/, "").slice(0, 40)}……先把这一爻对应的现实动作做出来，再谈下一步`);
   return {
-    title: `六爻 · ${original.name}${cast.changed ? `之${cast.changed.name}` : ""}`,
-    summary: `这次得到${original.name}${cast.changed ? `，动爻后走向${cast.changed.name}` : "（静卦）"}。${tone[0]}`,
+    title: `六爻 · ${original.name}${cast.changed ? `之${cast.changed.name}` : ""}｜关于「${focus.slice(0, 18)}」`,
+    summary: `你问的是「${focus}」。这次得到${original.name}${cast.changed ? `，动爻后走向${cast.changed.name}` : "（静卦）"}。${tone[0]} 先把它当作整理问题与节奏的参考，具体结果仍要回到现实反馈。`,
     confidence: "medium",
     sections,
     line_readings: moving.map((line) => ({
@@ -85,27 +109,27 @@ function sanitizeReading(raw, cast) {
         position,
         position_name: line.position_name,
         text: line.text,
-        plain: cleanMultiline(item?.plain, 600),
-        advice: cleanText(item?.advice, 220),
+        plain: cleanMultiline(item?.plain, 1000),
+        advice: cleanText(item?.advice, 300),
       };
     })
     .filter(Boolean);
   const sections = (Array.isArray(data.sections) ? data.sections : [])
-    .slice(0, 6)
+    .slice(0, 8)
     .map((section) => ({
-      title: cleanText(section?.title, 30),
-      content: cleanMultiline(section?.content, 1400),
-      items: cleanList(section?.items, 6, 180),
+      title: cleanText(section?.title, 40),
+      content: cleanMultiline(section?.content, 2000),
+      items: cleanList(section?.items, 8, 220),
     }))
     .filter((section) => section.title && (section.content || section.items.length > 0));
   return {
-    title: cleanText(data.title, 50) || `六爻 · ${cast.original.name}${cast.changed ? `之${cast.changed.name}` : ""}`,
-    summary: cleanMultiline(data.summary, 500) || `这次得到${cast.original.name}${cast.changed ? `之${cast.changed.name}` : ""}，先把卦辞与现实处境放在一起看。`,
+    title: cleanText(data.title, 60) || `六爻 · ${cast.original.name}${cast.changed ? `之${cast.changed.name}` : ""}`,
+    summary: cleanMultiline(data.summary, 900) || `这次得到${cast.original.name}${cast.changed ? `之${cast.changed.name}` : ""}，先把卦辞与现实处境放在一起看。`,
     confidence: ["low", "medium", "high"].includes(data.confidence) ? data.confidence : "medium",
     sections: sections.length > 0 ? sections : fallbackReading(cast).sections,
     line_readings: lineReadings,
-    actions: cleanList(data.actions, 6, 180),
-    timing: cleanText(data.timing, 300),
+    actions: cleanList(data.actions, 10, 240),
+    timing: cleanText(data.timing, 500),
     disclaimer: DISCLAIMER,
     sources: cast.sources,
     fallback: false,
@@ -119,22 +143,32 @@ export async function runLiuyaoInterpret({ cast, question } = {}) {
 六爻盘面（经文由服务端提供，引用时必须原样使用）：
 ${summarizeLiuyaoForPrompt(cast)}
 
-请输出严格 JSON：
-{"title":"解读标题（30字内）","summary":"一句话总体判断（160字内，用倾向性语言，不下绝对结论）","confidence":"low|medium|high","sections":[{"title":"卦象总览","content":"本卦/变卦/世应/六亲的结构说明（300字内）"},{"title":"全盘解读","content":"结合用户问题，把卦象翻译成现实语言（400字内）"},{"title":"动爻解读","content":"逐条解释动爻；静卦说明以卦辞为主（500字内）"}],"line_readings":[{"position":1-6,"plain":"这一爻的白话解释（200字内）","advice":"这一爻对应的具体行动（80字内）"}],"actions":["3-5 条今天/本周能做的行动"],"timing":"应期与观察窗口的传统说明，不要编造具体日期"}
+请输出严格 JSON 的详细问事解读。用户最关心的是“针对这件事，卦到底在说什么、我接下来怎么做”，不要只做术语科普：
+{"title":"解读标题（40字内）","summary":"250-400 字总体回答：先复述你理解的问题，再给卦象的主要倾向、最关键的风险/机会；用倾向性语言，不下绝对结论","confidence":"low|medium|high","sections":[
+{"title":"先回答你这件事","content":"直接回应具体问题：这件事当前的结构、你处在什么位置、最值得注意的一点（300-600字）","items":[]},
+{"title":"卦象总览","content":"本卦/变卦、世应、六亲、六神、六冲六合的结构说明；术语第一次出现时用括号解释（300-500字）","items":[]},
+{"title":"全盘解读","content":"把卦象翻译成这件事的现实语言：阻力来自哪里、助力在哪里、双方/环境的关系如何（400-700字）","items":[]},
+{"title":"动爻解读","content":"逐条解释实际动爻；静卦说明以卦辞为主。每条都要落到这件事的具体含义（400-800字）","items":[]},
+{"title":"关键变量与风险","content":"拆出 3-5 个决定这件事走向的变量，说明哪些可控、哪些只能观察（250-450字）","items":["变量一","变量二"]},
+{"title":"时间窗口与观察信号","content":"传统应期只作观察窗口，不编造具体日期；写清什么信号出现可以推进、什么信号出现要收手（250-400字）","items":[]},
+{"title":"今天、本周、本月可以做什么","content":"把行动落到具体场景，区分今天/本周/本月（300-500字）","items":["具体行动"]},
+{"title":"需要现实核实的信息","content":"哪些事实不能从卦象得出，必须去问、去查、去验证（150-300字）","items":[]}
+],"line_readings":[{"position":1-6,"plain":"这一爻针对用户问题的白话解释（300-600字）","advice":"这一爻对应的具体行动（120字内）"}],"actions":["5-8 条现实可执行动作"],"timing":"应期与观察窗口的传统说明，不要编造具体日期"}
 要求：
 1. 只能使用给出的卦辞、爻辞、小象，不得编造或改写经文；
-2. 区分“卦象结构”“传统解释”“现实建议”，不要把象征说成事实；
-3. 不预测生死、疾病诊断、投资收益、法律结果或婚姻成败；
-4. 动爻只解释实际动的那几爻；静卦不要硬造动爻；
-5. 语言通俗、温和、可执行，避免恐吓和宿命论。`;
+2. 每个术语第一次出现时用括号翻译成日常语言；先讲人话，再讲卦理；
+3. 区分“卦象结构”“传统解释”“现实建议”，不要把象征说成事实；
+4. 不预测生死、疾病诊断、投资收益、法律结果或婚姻成败；
+5. 动爻只解释实际动的那几爻；静卦不要硬造动爻；
+6. 详细但不重复：优先写用户问的这件事的场景、变量、时间窗口和可验证动作，语言温和、可执行，避免恐吓和宿命论。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是六爻解卦师，熟悉《周易》卦爻辞、世应、六亲与六神。你的职责是把卦象翻译成普通人能理解、能行动的语言，同时明确传统文化边界。你不编造经文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
+      systemPrompt: "你是六爻解卦师，熟悉《周易》卦爻辞、世应、六亲与六神。你的职责是把卦象针对用户问的具体事情做详细、通俗、可行动的解读：先说人话，再引经文，再拆变量、时机、风险和行动。你不编造经文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       models: FAST_TEXT_MODELS,
-      maxTokens: 4500,
-      fetchTimeout: 35000,
+      maxTokens: 6500,
+      fetchTimeout: 50000,
       preferDeepSeek: true,
     });
     return sanitizeReading(result.data, cast);

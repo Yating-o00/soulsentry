@@ -137,11 +137,11 @@ export function sanitizeDestinyReading(raw, entries = []) {
   const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const allowedSources = new Map((Array.isArray(entries) ? entries : []).map((entry) => [`${entry.source}::${entry.chapter}`, entry]));
   const sections = (Array.isArray(data.sections) ? data.sections : [])
-    .slice(0, 7)
+    .slice(0, 10)
     .map((section) => ({
-      title: cleanText(section?.title, 30),
-      content: cleanMultiline(section?.content, 1400),
-      items: cleanList(section?.items, 6, 180),
+      title: cleanText(section?.title, 40),
+      content: cleanMultiline(section?.content, 2200),
+      items: cleanList(section?.items, 8, 220),
     }))
     .filter((section) => section.title && (section.content || section.items.length > 0));
   const sources = [];
@@ -155,11 +155,11 @@ export function sanitizeDestinyReading(raw, entries = []) {
   if (sources.length === 0) sources.push(...entries.slice(0, 3).map(sourceFromEntry));
   const confidence = ["low", "medium", "high"].includes(data.confidence) ? data.confidence : "medium";
   return {
-    title: cleanText(data.title, 50) || "命盘解读",
-    summary: cleanText(data.summary, 500),
+    title: cleanText(data.title, 60) || "命盘解读",
+    summary: cleanMultiline(data.summary, 900),
     confidence,
     sections,
-    actions: cleanList(data.actions, 6, 180),
+    actions: cleanList(data.actions, 10, 240),
     sources,
     disclaimer: cleanText(data.disclaimer, 400) || DISCLAIMER,
   };
@@ -177,34 +177,93 @@ ${summarizeChartForPrompt(chart)}
 知识库（只能引用这里的内容，引用时写出来源与篇目；不要编造原文）：
 ${destinyKnowledgePrompt(entries)}
 
-请用通俗中文输出只含 JSON 的解读：
-{"title":"解读标题（30字内）","summary":"一句话结论（160字内，使用倾向性表述，不做绝对断言）","confidence":"low|medium|high","sections":[{"title":"盘面依据","content":"引用具体宫位/星曜/干支/奇门结构（300字内）","items":[]},{"title":"通俗解释","content":"把术语翻译成日常语言（300字内）","items":[]},{"title":"可以怎么做","content":"可选说明","items":["可验证的小行动"]}],"actions":["接下来可以尝试的一步"],"sources":[{"source":"知识库里的书名","chapter":"篇目","quote":"仅在有可靠原文时填写"}],"disclaimer":"不构成确定性判断"}
-要求：
-1. 先区分“盘面结构”“传统解释”“现实建议”三层，不要把象征系统说成事实；
-2. 每个重要判断尽量对应一条知识库出处；找不到出处就降低 confidence；
-3. 不用恐吓式语言，不预测生死、疾病诊断、投资收益或法律结果；
-4. 如果盘中信息不足，明确说“这张盘只能看到……，不能据此判断……”。`;
+请用通俗中文输出只含 JSON 的详细解读。用户特别需要“针对他问的这件事”的详细分析，不要只讲泛泛的命理性格：
+{"title":"解读标题（40字内）","summary":"先给一段 250-400 字的总体回答：你怎么理解他的问题、盘面给出的主要倾向、最重要的提醒；用倾向性表述，不做绝对断言","confidence":"low|medium|high","sections":[
+{"title":"先回答你这件事","content":"直接回应用户的具体问题，先说人话，再点出盘面依据（300-600字）","items":[]},
+{"title":"盘面依据：为什么这样看","content":"引用具体宫位、星曜、四化、干支、十神、奇门结构；每个术语第一次出现时用括号解释（300-600字）","items":[]},
+{"title":"这件事的关键变量","content":"把影响这件事的因素拆成 3-5 个，说明哪个是你能控制的、哪个只能观察（300-500字）","items":["变量一","变量二"]},
+{"title":"如果现在推进","content":"针对用户问的事，给出推进时的具体表现、风险和注意点（250-450字）","items":[]},
+{"title":"如果先等一等 / 换一种做法","content":"给出另一种节奏或替代方案，并说明盘面依据（250-450字）","items":[]},
+{"title":"未来 1-3 个月可观察的信号","content":"哪些现实信号出现，说明可以加速；哪些信号出现，说明要收手（250-400字）","items":["可观察信号"]},
+{"title":"今天、本周、本月可以做什么","content":"把建议落到具体动作，区分今天/本周/本月（250-500字）","items":["具体行动"]},
+{"title":"需要现实核实的信息","content":"哪些事实不能从盘面得出，必须去问、去查、去验证（150-300字）","items":[]}
+],"actions":["3-8 条现实可执行动作"],"sources":[{"source":"知识库里的书名","chapter":"篇目","quote":"仅在有可靠原文时填写"}],"disclaimer":"不构成确定性判断"}
+写作要求：
+1. 这是一次“针对具体问题的详细问事解读”，至少 6 个 section，其中至少 2 个必须直接围绕用户问的这件事；如果问题涉及选择、时机、关系或事业，按上面的推进/等待/互动结构展开；如果问题不适合 A/B，就换成“有利条件/风险点/观察窗口”等同样具体的结构。
+2. 先讲人话，再讲术语；术语第一次出现时用括号翻译成日常语言，例如“化忌（可以理解为注意力和压力的落点）”。不要连续堆术语。
+3. 每个判断尽量对应知识库出处；找不到出处就降低 confidence，不要编造经典原文。
+4. 区分“盘面结构”“传统解释”“现实建议”三层，不要把象征系统说成事实；不预测生死、疾病诊断、投资收益、法律结果或婚姻成败。
+5. 详细不等于重复：每一段都要有新的信息，优先写“这件事”的具体场景、风险、时间窗口和可验证动作。
+6. 如果盘中信息不足，明确说“这张盘只能看到……，不能据此判断……”，并告诉用户还需要补充什么。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: `你是命理搭子的解读 Agent。你熟悉紫微斗数、八字与奇门遁甲的传统术语，也清楚它们的适用边界。你的任务是把结构化盘面翻译成普通人能理解、能验证、能行动的语言；必须区分盘面事实、传统解释和现实建议，不能编造经典原文，不能做确定性预言，不能替代医疗、法律、投资或安全决策。回答用简体中文，语气温和、克制、有出处。`,
+      systemPrompt: `你是命理搭子的解读 Agent。你熟悉紫微斗数、八字、奇门遁甲与六爻的传统术语，也清楚它们的适用边界。你的任务是把结构化盘面翻译成普通人能理解、能验证、能行动的语言；尤其擅长针对用户问的具体事情做详细推演：先说人话，再给盘面依据，再拆变量、时机、风险和行动。必须区分盘面事实、传统解释和现实建议，不能编造经典原文，不能做确定性预言，不能替代医疗、法律、投资或安全决策。回答用简体中文，语气温和、克制、有出处，详细但不重复。`,
       prompt,
       responseJsonSchema: true,
       models: FAST_TEXT_MODELS,
-      maxTokens: 5000,
-      fetchTimeout: 40000,
+      maxTokens: 7000,
+      fetchTimeout: 55000,
     });
     return { reading: sanitizeDestinyReading(result.data, entries), entries };
   } catch (error) {
     console.warn("[destiny/interpret] 解读降级:", error?.message || error);
+    const focus = cleanText(question, 160) || "你这次问的事";
+    const chartSummary = summarizeChartForPrompt(chart).slice(0, 1400);
+    const dimensions = (context?.dimensions || []).map((item) => DIMENSION_OPTIONS.includes(item) ? item : "").filter(Boolean);
+    const focusPalaces = context?.focus_palaces || [];
     const reading = sanitizeDestinyReading({
-      title: "这次先给你盘面与知识库线索",
-      summary: "解读模型暂时没有返回完整结果，我先把这次命盘的关键结构和对应的知识库条目接住；可以稍后重试生成完整解读。",
+      title: `关于「${focus.slice(0, 20)}」的盘面线索`,
+      summary: `你问的是「${focus}」。这次解读模型没有返回完整结果，我先按盘面结构把能确认的部分接住：${context?.main_concern ? `核心关切是「${context.main_concern}」。` : ""}${chartSummary.slice(0, 260)}。这些是传统结构提供的观察角度，不是对结果的承诺；你可以先按下面的变量和行动做一次现实验证，再回来重试完整解读。`,
       confidence: "low",
       sections: [
-        { title: "盘面摘要", content: summarizeChartForPrompt(chart).slice(0, 900) },
-        { title: "知识库参考", content: entries.map((entry) => `${entry.title}（${entry.source}·${entry.chapter}）：${entry.meaning}`).join("\n").slice(0, 1600) },
+        {
+          title: "先回答你这件事",
+          content: `你问的是「${focus}」。从这张盘里能确认的是结构倾向和需要留意的变量，不能确认的是具体结果、对方真实想法或某一天一定会发生什么。${dimensions.length ? `这次重点看的是${dimensions.join("、")}；` : ""}${focusPalaces.length ? `对应到宫位，先看${focusPalaces.join("、")}。` : ""}建议把问题拆成“我现在能控制什么 / 我需要等什么信号 / 我需要向谁核实什么”三栏，再决定下一步。`,
+          items: [],
+        },
+        {
+          title: "盘面依据：为什么这样看",
+          content: chartSummary,
+          items: [],
+        },
+        {
+          title: "这件事的关键变量",
+          content: "传统盘面适合用来整理变量，不适合替代事实调查。下面三类信息值得分开记录：一是你自己的真实诉求和底线；二是对方或环境的实际反馈；三是时间窗口内可验证的小结果。盘面只提示哪一类变量更值得注意，不替你下结论。",
+          items: [
+            focusPalaces[0] ? `重点宫位「${focusPalaces[0]}」对应的现实领域，先写下 3 条已知事实` : "把已知事实与猜测分开写，各列 3 条",
+            "找出一个本周就能验证的小结果，而不是等一个宏大答案",
+            "把最坏情况写出来，确认自己能否承受，再决定推进速度",
+          ],
+        },
+        {
+          title: "可以怎么做",
+          content: "先做一个低成本、可回退的动作；如果现实反馈支持，再逐步加码。不要因为盘面出现某个吉象就跳过尽调，也不要因为某个凶象就放弃本来该做的事。",
+          items: [
+            "今天：把问题收窄成一句可验证的话",
+            "本周：找一个局外人复述你的判断，听他指出一个盲点",
+            "本月：根据真实反馈复盘一次，再决定是否调整方向",
+          ],
+        },
+        {
+          title: "需要现实核实的信息",
+          content: "盘面无法替代合同、财务数据、对方明确表态、医生或律师意见。以下信息必须回到现实核实，再谈命理层面的参考。",
+          items: [
+            "与这件事直接相关的数字、条款或时间节点",
+            "对方或合作方的真实意愿与可执行承诺",
+            "如果涉及健康、法律、投资或人身安全，先咨询对应专业人士",
+          ],
+        },
+        ...(entries.length > 0 ? [{
+          title: "知识库参考",
+          content: entries.map((entry) => `${entry.title}（${entry.source}·${entry.chapter}）：${entry.meaning}`).join("\n").slice(0, 1800),
+          items: [],
+        }] : []),
       ],
-      actions: ["先把问题收窄成一件可验证的小事，再重试解读", "把现实条件和盘面分开记录，避免用标签替代判断"],
+      actions: [
+        "先把问题收窄成一件本周可以验证的小事",
+        "把现实条件和盘面分开记录，避免用标签替代判断",
+        "重要决定至少留一晚，并找一个局外人复述你的判断",
+      ],
     }, entries);
     return { reading, entries };
   }

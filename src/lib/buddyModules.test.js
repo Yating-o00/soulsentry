@@ -75,22 +75,23 @@ const destinyBuddy = {
   modules: [],
 };
 
-test("命理搭子固定带一个命理排盘入口", () => {
+test("命理搭子整体替换为命盘、协同、问事、择日、知识库、记录", () => {
   const modules = resolveBuddyModules(destinyBuddy, null);
-  const destiny = modules.filter((module) => module.type === "destiny");
-  assert.equal(destiny.length, 1);
-  assert.equal(destiny[0].locked, true);
-  assert.equal(destiny[0].label, "命理排盘");
+  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "择日", "知识库", "记录"]);
+  assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["chart", "ask", "auspicious", "knowledge", "history"]);
+  assert.equal(modules.find((module) => module.label === "协同")?.type, "collab");
+  assert.ok(modules.every((module) => module.locked));
 });
 
-test("已有命盘/排盘板块会升级成统一命理入口", () => {
+test("已有排盘模块和保存布局都不会再打乱命理固定功能项", () => {
   const buddy = {
     ...destinyBuddy,
     modules: [{ id: "cap_destiny", label: "排盘", type: "checklist", icon: "list-checks" }],
   };
-  const modules = resolveBuddyModules(buddy, null);
-  assert.equal(modules.find((module) => module.id === "cap_destiny")?.type, "destiny");
-  assert.equal(modules.filter((module) => module.type === "destiny").length, 1);
+  const modules = resolveBuddyModules(buddy, {
+    layout: { modules: [{ id: "今天" }, { id: "资料" }, { id: "画像" }] },
+  });
+  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "择日", "知识库", "记录"]);
 });
 
 test("普通搭子不会被塞入家庭医生或命理入口", () => {

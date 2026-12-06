@@ -532,6 +532,12 @@ function LayoutContent({ children }) {
   const location = useLocation();
   const isStandalonePricingPage = [createPageUrl("Pricing"), "/Pricing"].includes(location.pathname);
 
+  // 公开邀请/分享页是独立落地页：不加载侧边栏、通知、定位、设备心跳等应用壳，
+  // 避免访客打开邀请时触发 demo 自动登录和多组受保护请求。
+  if (isPublicSharePage()) {
+    return <TranslationProvider>{children}</TranslationProvider>;
+  }
+
       return (
         <TranslationProvider>
       {isStandalonePricingPage ? (

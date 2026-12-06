@@ -85,20 +85,65 @@ function noteSuggestion(title, content, key) {
 function buildFallback({ intent, question, data }) {
   if (intent === "ask") {
     const { almanac, bazi } = data;
+    const focus = cleanText(question, 120) || "你问的这件事";
+    const best = almanac.scores.slice().sort((a, b) => b.score - a.score)[0];
+    const strongest = bazi ? bazi.five_elements.slice().sort((a, b) => b.pct - a.pct)[0] : null;
+    const weakest = bazi ? bazi.five_elements.slice().sort((a, b) => a.pct - b.pct)[0] : null;
     const sections = [
-      { title: "今日黄历", content: almanacDigest(almanac), items: almanac.scores.map((item) => `${item.label} ${item.score}：${item.note}`) },
+      {
+        title: "先回答你这件事",
+        content: `你问的是「${focus}」。今天${almanac.date}是${almanac.gan_zhi.year}年${almanac.gan_zhi.month}月${almanac.gan_zhi.day}日，${almanac.weekday}，值神${almanac.tian_shen}（${almanac.tian_shen_type}），${best.label}评分 ${best.score}（${best.note}）。${bazi ? `你的日主是${bazi.day_master}${bazi.day_master_element}，整体${bazi.day_master_strength.label}；五行里${strongest.element}最旺（${strongest.pct}%）、${weakest.element}相对少（${weakest.pct}%）。` : "你还没有填写出生信息，这次先以今日黄历和问事时刻为参照。"}把这两层放在一起看：今天更适合先把事情收窄、把条件谈清，而不是被对方的节奏推着立刻表态。`,
+        items: [],
+      },
+      {
+        title: "今日黄历",
+        content: almanacDigest(almanac),
+        items: almanac.scores.map((item) => `${item.label} ${item.score}：${item.note}`),
+      },
     ];
     if (bazi) {
-      sections.push({ title: "你的结构", content: baziDigest(bazi), items: [bazi.day_master_personality, ...bazi.day_master_strength.notes] });
+      sections.push({
+        title: "你的结构",
+        content: baziDigest(bazi),
+        items: [bazi.day_master_personality, ...bazi.day_master_strength.notes],
+      });
     }
-    const best = almanac.scores.slice().sort((a, b) => b.score - a.score)[0];
+    sections.push(
+      {
+        title: "这件事的关键变量",
+        content: "传统模型能帮你整理变量，但不能替你确认事实。先分清哪些是你能控制的、哪些必须等对方明确、哪些需要写进书面条件。",
+        items: [
+          "你真正想要的合作结果和不能退让的底线",
+          "对方催促背后的真实原因：时间压力、竞争，还是信息不对称",
+          "条款里最容易在事后产生争议的部分：付款、交付、退出、责任",
+        ],
+      },
+      {
+        title: "可以怎么做",
+        content: `今天先不急着给最终答复，把「愿意谈」和「已经答应」分开。可以用一个低成本动作换取信息：要求对方把关键条款写清，或约一次只谈条件的短会。${bazi ? `按你的${bazi.day_master}${bazi.day_master_element}结构，重要决定前先借助伙伴、流程和书面记录，比凭一时气势拍板更稳。` : "重要决定至少留一晚，并找一个局外人帮你复述一遍。"}`,
+        items: [
+          "今天：列出三条必须写进合同的条件",
+          "本周：让对方用书面方式确认时间、付款和退出机制",
+          "本月：根据真实反馈复盘一次，再决定是否加深合作",
+        ],
+      },
+      {
+        title: "需要现实核实的信息",
+        content: "黄历和八字不能替代合同、财务数据和对方的明确表态。以下信息必须回到现实确认。",
+        items: [
+          "合作方的资质、履约记录和付款能力",
+          "条款中的违约责任、知识产权和保密范围",
+          "如果涉及投资、法律或人身安全，先咨询对应专业人士",
+        ],
+      },
+    );
     return {
-      title: "先把今天能做的事收拢",
-      answer: `${almanac.summary}。${bazi ? `你的日主是${bazi.day_master}${bazi.day_master_element}，${bazi.day_master_strength.label}，更适合先稳住节奏再推进。` : "你还没有填写出生信息，这次先以今日黄历为参照。"}关于「${cleanText(question, 80) || "你问的这件事"}」，传统模型能提供的是观察角度，不是结果承诺：先把问题拆成一件今天能验证的小事，再根据反馈调整。`,
+      title: `关于「${focus.slice(0, 22)}」：先把条件谈清`,
+      answer: `你问的是「${focus}」。今天的黄历结构是${almanac.gan_zhi.day}日、值神${almanac.tian_shen}（${almanac.tian_shen_type}），${best.label}评分 ${best.score}，${best.note}；${almanac.yi.length ? `宜${almanac.yi.slice(0, 4).join("、")}` : "宜项不突出"}。${bazi ? `你的日主是${bazi.day_master}${bazi.day_master_element}，${bazi.day_master_strength.label}，五行中${strongest.element}偏旺、${weakest.element}偏少。` : ""}把这些放在一起，更像是在提醒你：现在不是被催促推着立刻表态的时候，而是先把条件、边界和退出机制谈清的时候。传统模型给的是观察角度，不是结果承诺；真正决定这件事的，仍是条款、对方履约能力和你能承受的最坏结果。先做一个低成本、可回退的动作，再根据现实反馈决定要不要加码。`,
       sections,
       suggestions: [
-        taskSuggestion(`把「${cleanText(question, 24) || "今天的问题"}」写成一件可验证的小事`, `今天是${almanac.date}，${best.label}评分${best.score}。先做最小的一步，晚上回看真实反馈。`, `${almanac.date}T21:00:00+08:00`, "ask-task"),
-        noteSuggestion("钦天问事记录", `${almanacDigest(almanac)}\n\n问题：${question || "—"}\n\n结论：先做一件可验证的小事，再根据反馈调整。`, "ask-note"),
+        taskSuggestion(`把「${focus.slice(0, 24)}」写成三个必须确认的条件`, `今天是${almanac.date}，${best.label}评分${best.score}。先写清付款、交付和退出机制，再决定是否推进。`, `${almanac.date}T21:00:00+08:00`, "ask-task"),
+        noteSuggestion("钦天问事记录", `${almanacDigest(almanac)}\n\n问题：${focus}\n\n结论：先把条件、边界和退出机制谈清，再根据现实反馈决定是否推进。`, "ask-note"),
       ],
       basis: [almanacDigest(almanac), ...(bazi ? [baziDigest(bazi)] : [])],
     };
@@ -246,7 +291,9 @@ ${facts}
       fetchTimeout: 40000,
       preferDeepSeek: true,
     });
-    return { intent: normalizedIntent, intent_label: intentLabel, ...sanitizeAnswer(result.data, fallback, normalizedIntent), disclaimer: DISCLAIMER, used_ai: true };
+    const aiData = result.data && typeof result.data === "object" && !Array.isArray(result.data) ? result.data : {};
+    const aiHasAnswer = Boolean(cleanMultiline(aiData.answer, 1));
+    return { intent: normalizedIntent, intent_label: intentLabel, ...sanitizeAnswer(aiData, fallback, normalizedIntent), disclaimer: DISCLAIMER, used_ai: aiHasAnswer };
   } catch (error) {
     console.warn("[destiny/qintian] 回答降级:", error?.message || error);
     return { intent: normalizedIntent, intent_label: intentLabel, ...fallback, disclaimer: DISCLAIMER, used_ai: false };

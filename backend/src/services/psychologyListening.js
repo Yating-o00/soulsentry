@@ -7,6 +7,63 @@ const CRISIS_RE = /(自杀|轻生|不想活|活不下去|结束生命|伤害自�
 const WATCH_RE = /(撑不住|绝望|没有意义|活着好累|不想醒来|崩溃|消失就好了)/;
 const EMOTIONS = ["焦虑", "难过", "愤怒", "委屈", "孤独", "疲惫", "复杂", "说不清"];
 
+// 四个陪伴阶段：先照见，再理解，练习接纳，最后走向提升；危机情况单独优先。
+export const PSYCHOLOGY_STAGES = {
+  see: {
+    key: "see",
+    label: "照见自我",
+    focus: "先让情绪有名字，不急着分析和解决。",
+    guidance: ["把刚刚发生的事写成一句话", "标出此刻最强的感受和身体位置", "先做一个让身体慢下来的动作"],
+  },
+  understand: {
+    key: "understand",
+    label: "理解模式",
+    focus: "把事实、猜测和需要分开，看看这件事反复触发了什么。",
+    guidance: ["分别写下事实、猜测和感受", "找出最在意、最没有被满足的需要", "回忆类似情境里自己通常怎么应对"],
+  },
+  accept: {
+    key: "accept",
+    label: "接纳自我",
+    focus: "先停止对自己的攻击，允许此刻的自己和情绪存在。",
+    guidance: ["把“我真没用”改写成“我现在很难受”", "像安慰朋友一样对自己说一句话", "允许今天只做到一小步"],
+  },
+  grow: {
+    key: "grow",
+    label: "提升自我",
+    focus: "把已经看见的东西，落成一个今天能执行的小动作。",
+    guidance: ["选一个最小、最不费力的行动", "提前想好遇到阻力时怎么回应", "完成后记录一次新的经验"],
+  },
+  safety: {
+    key: "safety",
+    label: "安全优先",
+    focus: "此刻最重要的不是分析，而是让你安全地度过这一段时间。",
+    guidance: ["联系一个现实中可以陪你的人", "离开可能伤害自己的地点或物品", "拨打 12356；有立即风险时拨打 120 / 110"],
+  },
+};
+
+const ACCEPT_STAGE_RE = /(都是我|怪我|我没用|我真没用|讨厌自己|恨自己|羞耻|自责|不够好|失败者|看不起自己|都是我的错)/;
+const SEE_STAGE_RE = /(崩溃|受不了|快疯了|想哭|气死|害怕|慌|失眠|睡不着|刚刚|今天发生|现在很|特别难受|好累|撑不住)/;
+const GROW_STAGE_RE = /(怎么办|如何|要不要|想改变|想提升|下一步|怎么拒绝|怎么沟通|我想试试|能做什么|想变得)/;
+
+export function detectPsychologyStage(text = "") {
+  const content = String(text || "");
+  if (ACCEPT_STAGE_RE.test(content)) return "accept";
+  if (SEE_STAGE_RE.test(content)) return "see";
+  if (GROW_STAGE_RE.test(content)) return "grow";
+  return "understand";
+}
+
+function stageFields(key) {
+  const stage = PSYCHOLOGY_STAGES[key] || PSYCHOLOGY_STAGES.understand;
+  return {
+    stage: stage.key,
+    stage_label: stage.label,
+    stage_focus: stage.focus,
+    stage_guidance: [...stage.guidance],
+    stage_reason: `你此刻更接近「${stage.label}」阶段，先按这个阶段的节奏来。`,
+  };
+}
+
 function cleanText(value, max = 300) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
@@ -40,6 +97,7 @@ export function crisisResponse() {
       "把可能伤害自己的物品放远，去有人的公共空间，先保证这一小时的安全。",
     ],
     safety: "high",
+    ...stageFields("safety"),
     disclaimer: CRISIS_DISCLAIMER,
   };
 }
@@ -58,6 +116,7 @@ function fallbackListening({ text, emotion }) {
   };
   return {
     risk: "none",
+    ...stageFields(detectPsychologyStage(text)),
     title: "先陪你把这一刻看清楚",
     reflection: reflections[selected],
     validation: "你愿意说出来，本身就是在照顾自己。你不需要先想明白，才有资格被听见。",
@@ -76,8 +135,13 @@ function fallbackListening({ text, emotion }) {
 
 function sanitizeListening(raw, fallback) {
   const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const stage = ["see", "understand", "accept", "grow"].includes(data.stage)
+    ? stageFields(data.stage)
+    : stageFields(fallback.stage);
   return {
     risk: ["none", "watch", "high"].includes(data.risk) ? data.risk : fallback.risk,
+    ...stage,
+    stage_reason: cleanText(data.stage_reason, 120) || stage.stage_reason,
     title: cleanText(data.title, 40) || fallback.title,
     reflection: cleanMultiline(data.reflection, 1000) || fallback.reflection,
     validation: cleanMultiline(data.validation, 600) || fallback.validation,
@@ -104,7 +168,13 @@ ${content}
 主观强度：${Math.max(1, Math.min(5, Number(intensity) || 3))}/5
 
 请用简体中文输出严格 JSON：
-{"title":"回应标题（24字内）","reflection":"先复述你听到的核心感受与处境，让用户感到被理解（200-400字，不急着给建议）","validation":"一句温和的确认，承认这份感受有它的来处（80字内）","strength":"正向反馈：具体指出用户已经做过的努力、资源或力量（80字内）","needs":["可能没有被满足的 3 个需要"],"questions":["3 个开放式问题，帮助用户继续探索，不要盘问"],"actions":["2-4 个今天能做的小动作，不要空泛"],"safety":"none|watch"}
+{"stage":"see|understand|accept|grow","stage_reason":"为什么判断用户在这个阶段（50字内）","title":"回应标题（24字内）","reflection":"先复述你听到的核心感受与处境，让用户感到被理解（200-400字，不急着给建议）","validation":"一句温和的确认，承认这份感受有它的来处（80字内）","strength":"正向反馈：具体指出用户已经做过的努力、资源或力量（80字内）","needs":["可能没有被满足的 3 个需要"],"questions":["3 个开放式问题，帮助用户继续探索，不要盘问"],"actions":["2-4 个今天能做的小动作，不要空泛"],"safety":"none|watch"}
+阶段判断与回应方式：
+- see（照见此刻）：情绪很满、事情刚发生、暂时难以思考。先稳定和命名感受，少分析。
+- understand（看见模式）：能叙述事情，但困惑、反复想。帮用户分清事实、猜测与需要。
+- accept（练习接纳）：出现自责、羞耻、“我不够好”等自我攻击。先停止评判，再谈改变。
+- grow（走向提升）：用户已经看见问题，想要改变、练习边界或沟通。给一个最小可执行动作。
+reflection、questions、actions 必须匹配你判断的阶段，不要四个阶段用同一套话术。
 要求：
 1. 先共情、再提问；必须包含一段具体的正向反馈，让用户看见自己的资源和力量，但不要空泛夸奖。除非用户明确要建议，不要长篇指导。
 2. 不做诊断、不贴人格标签、不承诺治疗效果，不替代专业帮助。

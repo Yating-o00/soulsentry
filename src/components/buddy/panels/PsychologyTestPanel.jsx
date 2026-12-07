@@ -1,6 +1,6 @@
 // 心理测试：原创自评问卷，结果用于自我观察，不作为临床诊断。
 import React, { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ClipboardList, Loader2, RotateCcw, Sparkles } from "lucide-react";
+import { CheckCircle2, ClipboardList, Globe2, Loader2, RotateCcw, Sparkles, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard, TintButton, useBuddyState } from "./shared";
@@ -72,6 +72,11 @@ export default function PsychologyTestPanel({ buddy, tint }) {
   const [result, setResult] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [starting, setStarting] = useState("");
+  const [aiTopic, setAiTopic] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [aiNotice, setAiNotice] = useState("");
+  const [aiSources, setAiSources] = useState([]);
+  const [aiCrisis, setAiCrisis] = useState(null);
 
   useEffect(() => {
     let alive = true;
@@ -90,6 +95,9 @@ export default function PsychologyTestPanel({ buddy, tint }) {
     if (starting) return;
     setStarting(test.id);
     setResult(null);
+    setAiNotice("");
+    setAiSources([]);
+    setAiCrisis(null);
     try {
       const data = await httpRequest(`/api/psychology/tests/${encodeURIComponent(test.id)}`);
       setActiveTest(data.test);
@@ -98,6 +106,40 @@ export default function PsychologyTestPanel({ buddy, tint }) {
       toast.error(error?.data?.message || error?.message || "这张测试暂时打不开");
     } finally {
       setStarting("");
+    }
+  };
+
+  const generate = async (override) => {
+    const topic = String(override || aiTopic || "").trim();
+    if (!topic) {
+      toast.info("先说说你想测什么");
+      return;
+    }
+    if (generating) return;
+    setGenerating(true);
+    setResult(null);
+    setAiCrisis(null);
+    try {
+      const data = await httpRequest("/api/psychology/tests/generate", {
+        method: "POST",
+        body: { topic },
+      });
+      const sources = Array.isArray(data.references) ? data.references : [];
+      setActiveTest({ ...data.test, sources });
+      setAnswers({});
+      setAiSources(sources);
+      setAiNotice(data.notice || "");
+      if (data.test?.generated) toast.success("联网定制测试已生成");
+      else toast.info(data.notice || "先为你推荐一套相近的测试");
+    } catch (error) {
+      if (error?.data?.crisis) {
+        setAiCrisis(error.data.crisis);
+        toast.error("先照顾此刻的安全");
+      } else {
+        toast.error(error?.data?.message || error?.message || "这次没有出成题，请稍后再试");
+      }
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -117,10 +159,17 @@ export default function PsychologyTestPanel({ buddy, tint }) {
     }
     setSubmitting(true);
     try {
-      const data = await httpRequest(`/api/psychology/tests/${encodeURIComponent(activeTest.id)}/score`, {
-        method: "POST",
-        body: { answers },
-      });
+      const generated = Boolean(activeTest.generated);
+      const { sources, web_used: webUsed, ...testPayload } = activeTest;
+      const data = await httpRequest(
+        generated
+          ? "/api/psychology/tests/generated/score"
+          : `/api/psychology/tests/${encodeURIComponent(activeTest.id)}/score`,
+        {
+          method: "POST",
+          body: generated ? { test: testPayload, answers } : { answers },
+        },
+      );
       setResult(data.result);
       patch({ psychology: { test_results: { [activeTest.id]: data.result } } });
       toast.success("测试结果已保存到这颗搭子");
@@ -157,7 +206,12 @@ export default function PsychologyTestPanel({ buddy, tint }) {
       <div className="space-y-3">
         <PanelCard>
           <SectionTitle icon={ClipboardList} extra={<Badge>{answeredCount}/{activeTest.questions.length}</Badge>}>{activeTest.title}</SectionTitle>
-          <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">{activeTest.tagline} · {activeTest.minutes} 分钟</p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1">
+            <span className="text-[9px] leading-relaxed text-stone-400">{activeTest.tagline} · {activeTest.minutes} 分钟</span>
+            {activeTest.generated && <Badge tone="indigo">联网定制</Badge>}
+            {activeTest.fallback && <Badge tone="amber">相近推荐</Badge>}
+          </div>
+          {aiNotice && <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[9px] leading-5 text-amber-700">{aiNotice}</p>}
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-stone-100">
             <div className="h-full rounded-full" style={{ width: `${(answeredCount / Math.max(1, activeTest.questions.length)) * 100}%`, backgroundColor: tint?.[2] || "#5a4868" }} />
           </div>
@@ -190,9 +244,20 @@ export default function PsychologyTestPanel({ buddy, tint }) {
               {submitting ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <CheckCircle2 className="mr-1 h-3 w-3" />}
               {submitting ? "计分中…" : "看结果"}
             </TintButton>
-            <button type="button" onClick={() => { setActiveTest(null); setAnswers({}); }} className="rounded-full border border-stone-200 px-3 py-1.5 text-[10px] text-stone-500">返回测试列表</button>
+            <button type="button" onClick={() => { setActiveTest(null); setAnswers({}); setAiSources([]); setAiNotice(""); }} className="rounded-full border border-stone-200 px-3 py-1.5 text-[10px] text-stone-500">返回测试列表</button>
           </div>
           <p className="mt-2 text-[8px] leading-relaxed text-stone-400">{activeTest.disclaimer}</p>
+          {aiSources.length > 0 && (
+            <div className="mt-2 rounded-xl border border-stone-100 bg-white px-2.5 py-2">
+              <div className="flex items-center gap-1 text-[8px] tracking-widest text-stone-400"><Globe2 className="h-3 w-3" /> 联网灵感来源</div>
+              <div className="mt-1 space-y-0.5">
+                {aiSources.map((source) => (
+                  <a key={source.url} href={source.url} target="_blank" rel="noreferrer" className="block truncate text-[9px] text-[#6b5a77] underline decoration-[#d8cde0] underline-offset-2">{source.title}</a>
+                ))}
+              </div>
+              <p className="mt-1 text-[8px] leading-4 text-stone-400">来源只作为选题灵感，不是诊断依据。</p>
+            </div>
+          )}
         </PanelCard>
         {result && (
           <>
@@ -222,6 +287,35 @@ export default function PsychologyTestPanel({ buddy, tint }) {
           ))}
           <button type="button" onClick={startRandom} disabled={visibleTests.length === 0} className="ml-auto rounded-full border border-[#cbbfd6] px-2.5 py-1 text-[9px] text-[#6b5a77] disabled:opacity-40">
             随机来一套
+          </button>
+        </div>
+      </PanelCard>
+
+      <PanelCard>
+        <SectionTitle icon={Wand2} extra={<Badge tone="indigo">联网生成 · 原创</Badge>}>测一个你现在的问题</SectionTitle>
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">说说你最近的工作或生活困扰，联网找视角后为你现出一套趣味自评。通常需要 20-40 秒，结果只用于自我观察。</p>
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {["工作内耗", "亲密关系", "社交电量", "拖延与自律", "自我价值"].map((item) => (
+            <button key={item} type="button" onClick={() => { setAiTopic(item); generate(item); }} disabled={generating} className="rounded-full border border-stone-200 px-2 py-0.5 text-[8px] text-stone-500 disabled:opacity-40">{item}</button>
+          ))}
+        </div>
+        {aiCrisis && (
+          <div className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5">
+            <div className="text-[10px] font-semibold text-rose-700">{aiCrisis.title || "先确保你此刻的安全"}</div>
+            <p className="mt-1 text-[10px] leading-5 text-stone-700">{aiCrisis.reflection}</p>
+            <ul className="mt-1 space-y-0.5">{(aiCrisis.actions || []).map((item, index) => <li key={index} className="text-[9px] leading-4 text-rose-700">· {item}</li>)}</ul>
+          </div>
+        )}
+        <div className="mt-2 flex gap-2">
+          <input
+            value={aiTopic}
+            onChange={(event) => setAiTopic(event.target.value.slice(0, 120))}
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); generate(); } }}
+            placeholder="例如：最近一想到上班就耗竭，想看看自己卡在哪"
+            className="min-w-0 flex-1 rounded-xl border border-stone-200 px-2.5 py-2 text-[10px] outline-none focus:border-[#7b6488]"
+          />
+          <button type="button" onClick={() => generate()} disabled={generating} className="shrink-0 rounded-xl bg-[#5a4868] px-3 text-[10px] font-medium text-white disabled:opacity-50">
+            {generating ? "联网出题中…" : "生成测试"}
           </button>
         </div>
       </PanelCard>

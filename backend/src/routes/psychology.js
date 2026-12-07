@@ -10,6 +10,12 @@ import {
   scorePsychologyTest,
 } from "../services/psychologyTests.js";
 import { listPsychologyReading, recommendPsychologyReading } from "../services/psychologyReading.js";
+import { answerPsychologyReading } from "../services/psychologyReadingAnswer.js";
+import {
+  generatePsychologyTest,
+  normalizeGeneratedPsychologyTest,
+  scoreGeneratedPsychologyTest,
+} from "../services/psychologyTestGenerator.js";
 import {
   crisisResponse,
   detectPsychologyRisk,
@@ -35,6 +41,10 @@ const listeningSchema = z.object({
   emotion: z.string().trim().max(20).optional().default(""),
   intensity: z.number().int().min(1).max(5).optional().default(3),
 });
+const generatedTestScoreSchema = z.object({
+  test: z.record(z.any()),
+  answers: z.record(z.number().int().min(1).max(5)),
+});
 const practiceSchema = z.object({
   case_text: z.string().trim().min(1).max(1200),
   response: z.string().trim().min(1).max(1200),
@@ -49,6 +59,39 @@ const wallReplySchema = z.object({
 
 psychologyRouter.get("/tests", async (_req, res) => {
   return res.json({ tests: listPsychologyTests() });
+});
+
+psychologyRouter.post("/tests/generate", aiRequestContext, async (req, res) => {
+  const parsed = z.object({ topic: z.string().trim().min(2).max(120) }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "先说说你想测什么" });
+  if (detectPsychologyRisk(parsed.data.topic) === "high") {
+    return res.status(400).json({
+      error: "CRISIS_SUPPORT",
+      message: "先照顾此刻的安全，心理测试不适合现在做。",
+      crisis: crisisResponse(),
+    });
+  }
+  if (await rejectIfRisky(res, parsed.data.topic, req.user.id)) return;
+  try {
+    const data = await generatePsychologyTest(parsed.data);
+    return res.json(data);
+  } catch (error) {
+    console.error("[psychology/tests/generate] 失败:", error?.message || error);
+    return res.status(500).json({ error: "GENERATE_FAILED", message: "这次没有出成题，请稍后再试" });
+  }
+});
+
+psychologyRouter.post("/tests/generated/score", async (req, res) => {
+  const parsed = generatedTestScoreSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "答案格式不正确", details: parsed.error.flatten() });
+  }
+  try {
+    const test = normalizeGeneratedPsychologyTest(parsed.data.test, parsed.data.test?.topic || "");
+    return res.json({ result: scoreGeneratedPsychologyTest(test, parsed.data.answers) });
+  } catch (error) {
+    return res.status(400).json({ error: "SCORE_FAILED", message: error?.message || "测试没有完成" });
+  }
 });
 
 psychologyRouter.get("/tests/:id", async (req, res) => {
@@ -79,6 +122,20 @@ psychologyRouter.get("/reading", async (req, res) => {
   return res.json({
     entries: listPsychologyReading({ category: parsed.data.category, type: parsed.data.type, query: parsed.data.q }),
   });
+});
+
+psychologyRouter.post("/reading/ask", aiRequestContext, async (req, res) => {
+  const parsed = z.object({ question: z.string().trim().min(1).max(300) }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "先写下你想问的问题" });
+  // 高危机表达直接进入安全支持，避免被普通内容审核拦截后只返回一句错误。
+  if (detectPsychologyRisk(parsed.data.question) !== "high"
+    && await rejectIfRisky(res, parsed.data.question, req.user.id)) return;
+  try {
+    return res.json({ answer: await answerPsychologyReading(parsed.data) });
+  } catch (error) {
+    console.error("[psychology/reading/ask] 失败:", error?.message || error);
+    return res.status(500).json({ error: "READING_ANSWER_FAILED", message: "回答暂时没有准备好，请稍后再试" });
+  }
 });
 
 psychologyRouter.post("/reading/recommend", async (req, res) => {

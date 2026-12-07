@@ -341,9 +341,10 @@ export function getPsychologyTest(id) {
   };
 }
 
-export function scorePsychologyTest(id, rawAnswers = {}) {
-  const test = getPsychologyTest(id);
-  if (!test) throw new Error("测试不存在");
+export function scoreTestDefinition(test, rawAnswers = {}) {
+  if (!test || !Array.isArray(test.dimensions) || !Array.isArray(test.questions)) {
+    throw new Error("测试内容不完整");
+  }
   const answers = rawAnswers && typeof rawAnswers === "object" ? rawAnswers : {};
   const buckets = new Map(test.dimensions.map((item) => [item.key, []]));
   for (const question of test.questions) {
@@ -368,7 +369,7 @@ export function scorePsychologyTest(id, rawAnswers = {}) {
       band,
       band_label: bandLabel(band),
       interpretation,
-      suggestions: item.suggestions,
+      suggestions: Array.isArray(item.suggestions) ? item.suggestions : [],
       negative: Boolean(item.negative),
     };
   });
@@ -376,7 +377,7 @@ export function scorePsychologyTest(id, rawAnswers = {}) {
   const strongest = sorted[0];
   const lowest = sorted[sorted.length - 1];
   const overall = Math.round(dimensions.reduce((sum, item) => sum + item.score, 0) / Math.max(1, dimensions.length));
-  const summary = `这份结果里，你的「${strongest.label}」相对突出（${strongest.score} 分），「${lowest.label}」相对较低（${lowest.score} 分）。${strongest.interpretation} ${lowest.interpretation}`;
+  const summary = `这份结果里，你的「${strongest.label}」相对突出（${strongest.score} 分），「${lowest.label}」相对较低（${lowest.score} 分）。${strongest.interpretation}${strongest.interpretation === lowest.interpretation ? "" : ` ${lowest.interpretation}`}`;
   return {
     test_id: test.id,
     title: test.title,
@@ -386,8 +387,18 @@ export function scorePsychologyTest(id, rawAnswers = {}) {
     dimensions,
     suggestions: [...new Set(dimensions.flatMap((item) => item.suggestions))].slice(0, 6),
     completed_at: new Date().toISOString(),
-    disclaimer: DISCLAIMER,
+    disclaimer: test.disclaimer || DISCLAIMER,
   };
 }
 
-export { TESTS as PSYCHOLOGY_TESTS, DISCLAIMER as PSYCHOLOGY_TEST_DISCLAIMER };
+export function scorePsychologyTest(id, rawAnswers = {}) {
+  const test = getPsychologyTest(id);
+  if (!test) throw new Error("测试不存在");
+  return scoreTestDefinition(test, rawAnswers);
+}
+
+export {
+  TESTS as PSYCHOLOGY_TESTS,
+  DISCLAIMER as PSYCHOLOGY_TEST_DISCLAIMER,
+  SCALE as PSYCHOLOGY_TEST_SCALE,
+};

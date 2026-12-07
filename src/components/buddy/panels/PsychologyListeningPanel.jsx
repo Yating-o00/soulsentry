@@ -43,6 +43,18 @@ function ListeningResponse({ response }) {
           <Badge tone="indigo">回应</Badge>
           {response.safety === "watch" && <Badge tone="rose">先照顾安全</Badge>}
         </div>
+        {response.stage_label && (
+          <div className="mt-1 rounded-lg border border-[#e6dcec] bg-[#faf7fc] px-2.5 py-2">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[8px] tracking-widest text-stone-400">当前阶段</span>
+              <Badge tone="indigo">{response.stage_label}</Badge>
+            </div>
+            {response.stage_focus && <p className="mt-0.5 text-[10px] leading-5 text-stone-600">{response.stage_focus}</p>}
+            {response.stage_guidance?.length > 0 && (
+              <ul className="mt-1 space-y-0.5">{response.stage_guidance.map((item, index) => <li key={index} className="text-[9px] leading-4 text-stone-500">· {item}</li>)}</ul>
+            )}
+          </div>
+        )}
         <div className="mt-1 text-[13px] font-semibold text-stone-900">{response.title}</div>
         <p className="mt-1 text-[11px] leading-6 text-stone-700">{response.reflection}</p>
         {response.validation && <p className="mt-1 text-[10px] leading-5 text-[#6b5a77]">{response.validation}</p>}
@@ -217,7 +229,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
   const saveListeningNote = async () => {
     if (!response) return;
     try {
-      const content = `${response.title}\n\n${response.reflection}\n\n${response.strength ? `你身上的力量：${response.strength}\n\n` : ""}${response.validation || ""}\n\n需要：${(response.needs || []).join("、")}\n\n${(response.actions || []).map((item) => `· ${item}`).join("\n")}`;
+      const content = `阶段：${response.stage_label || "陪伴"}\n${response.stage_focus || ""}\n\n${response.title}\n\n${response.reflection}\n\n${response.strength ? `你身上的力量：${response.strength}\n\n` : ""}${response.validation || ""}\n\n需要：${(response.needs || []).join("、")}\n\n${(response.actions || []).map((item) => `· ${item}`).join("\n")}`;
       await httpRequest("/api/notes", {
         method: "POST",
         body: {
@@ -314,6 +326,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
     <div className="space-y-3">
       <PanelCard>
         <SectionTitle icon={MessageCircle} extra={<Badge tone="amber">陪伴式倾听 · 不替代专业帮助</Badge>}>倾诉与回应</SectionTitle>
+        <p className="mt-1.5 text-[8px] leading-4 text-stone-400">每次回应会先判断你此刻更接近「照见、理解、接纳、提升」哪个阶段，再给对应的引导；危机表达会优先进入安全支持。</p>
         <div className="mt-2 flex gap-1 rounded-full bg-stone-100 p-1">
           {TABS.map((item) => {
             const Icon = item.icon;

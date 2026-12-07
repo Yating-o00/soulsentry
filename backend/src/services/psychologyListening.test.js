@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { crisisResponse, detectPsychologyRisk } from "./psychologyListening.js";
+import { crisisResponse, detectPsychologyRisk, detectPsychologyStage } from "./psychologyListening.js";
 import { anonymousAlias } from "./psychologyWall.js";
 
 test("危机表达会优先进入安全支持，而不是普通解读", () => {
@@ -18,4 +18,15 @@ test("匿名别名稳定且不包含用户标识", () => {
   assert.equal(alias, anonymousAlias("user-123"));
   assert.ok(alias.length >= 2);
   assert.ok(!alias.includes("user-123"));
+});
+
+test("倾诉会按照见、理解、接纳、提升分级，危机优先安全", () => {
+  assert.equal(detectPsychologyStage("刚刚被领导当众骂了，我现在特别难受"), "see");
+  assert.equal(detectPsychologyStage("我不知道这段关系到底怎么了，总是反复想"), "understand");
+  assert.equal(detectPsychologyStage("都是我的错，我真没用，讨厌这样的自己"), "accept");
+  assert.equal(detectPsychologyStage("我想改变，但不知道怎么拒绝别人"), "grow");
+  const crisis = crisisResponse();
+  assert.equal(crisis.stage, "safety");
+  assert.equal(crisis.stage_label, "安全优先");
+  assert.ok(crisis.stage_guidance.join(" ").includes("12356"));
 });

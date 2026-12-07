@@ -1,6 +1,6 @@
 // 心理阅读：专业书籍导读、原创慰藉卡片、匿名生活案例。
 import React, { useEffect, useState } from "react";
-import { BookOpen, Bookmark, Loader2, Search, Sparkles, X } from "lucide-react";
+import { BookOpen, Bookmark, Globe2, Loader2, MessageCircleQuestion, Search, Send, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
@@ -91,6 +91,9 @@ export default function PsychologyReadingPanel() {
   const [need, setNeed] = useState("");
   const [recommendation, setRecommendation] = useState(null);
   const [recommending, setRecommending] = useState(false);
+  const [question, setQuestion] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [answer, setAnswer] = useState(null);
 
   useEffect(() => {
     let alive = true;
@@ -105,6 +108,49 @@ export default function PsychologyReadingPanel() {
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [category, type, query]);
+
+  const ask = async (override) => {
+    const text = String(override || question || "").trim();
+    if (!text || asking) {
+      if (!text) toast.info("先写下你想问的问题");
+      return;
+    }
+    setAsking(true);
+    setAnswer(null);
+    try {
+      const data = await httpRequest("/api/psychology/reading/ask", {
+        method: "POST",
+        body: { question: text },
+      });
+      setAnswer(data.answer);
+      setQuestion(text);
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "回答暂时没有准备好");
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  const saveAnswerNote = async () => {
+    if (!answer) return;
+    try {
+      const content = `${answer.title}\n\n${answer.answer}\n\n${answer.reflection || ""}\n\n${(answer.steps || []).map((item) => `· ${item}`).join("\n")}\n\n${answer.affirmation || ""}\n\n${(answer.references || []).map((item) => `参考：${item.title} ${item.url}`).join("\n")}`;
+      await httpRequest("/api/notes", {
+        method: "POST",
+        body: {
+          title: `心理阅读 · ${answer.title}`.slice(0, 60),
+          content,
+          plain_text: content,
+          source_type: "psychology_reading_answer",
+          tags: ["心理阅读", "个性化问答"],
+          metadata: { _extraFields: { source: "psychology_reading_answer", web_used: Boolean(answer.web_used) } },
+        },
+      });
+      toast.success("已存为心签");
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "心签没有存成");
+    }
+  };
 
   const recommend = async (override) => {
     const text = String(override || need || "").trim();
@@ -192,6 +238,80 @@ export default function PsychologyReadingPanel() {
               ))}
             </div>
             <p className="text-[8px] leading-relaxed text-stone-400">{recommendation.disclaimer}</p>
+          </div>
+        )}
+      </PanelCard>
+
+      <PanelCard>
+        <SectionTitle icon={MessageCircleQuestion} extra={<Badge tone="emerald">联网检索 · 个性化</Badge>}>问我自己的问题</SectionTitle>
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">把最近卡住你的具体问题写下来，先联网找专业视角，再结合你的处境回答；通常需要 20-40 秒，不诊断，也不替你做决定。</p>
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {["我总在关系里讨好", "工作让我很内耗", "我总是睡不好", "我不知道自己想要什么"].map((item) => (
+            <button key={item} type="button" onClick={() => { setQuestion(item); ask(item); }} disabled={asking} className="rounded-full border border-stone-200 px-2 py-0.5 text-[8px] text-stone-500 disabled:opacity-40">{item}</button>
+          ))}
+        </div>
+        <textarea
+          value={question}
+          onChange={(event) => setQuestion(event.target.value.slice(0, 300))}
+          onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); ask(); } }}
+          rows={3}
+          maxLength={300}
+          placeholder="例如：每次伴侣不回消息，我就会反复想是不是自己做错了，怎么才能不这么难受？"
+          className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#7b6488]"
+        />
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <span className="text-[8px] text-stone-400">⌘ / Ctrl + Enter 发送</span>
+          <button type="button" onClick={() => ask()} disabled={asking} className="inline-flex items-center gap-1 rounded-full bg-[#5a4868] px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50">
+            {asking ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+            {asking ? "联网回答中…" : "给我个性化回答"}
+          </button>
+        </div>
+        {answer?.risk === "high" && (
+          <div className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5">
+            <div className="text-[10px] font-semibold text-rose-700">{answer.title || "先确保你此刻的安全"}</div>
+            <p className="mt-1 text-[10px] leading-5 text-stone-700">{answer.answer}</p>
+            <ul className="mt-1 space-y-0.5">{(answer.steps || []).map((item, index) => <li key={index} className="text-[9px] leading-4 text-rose-700">· {item}</li>)}</ul>
+            <p className="mt-1 text-[8px] text-rose-500">{answer.disclaimer}</p>
+          </div>
+        )}
+        {answer && answer.risk !== "high" && (
+          <div className="mt-2 space-y-2 rounded-xl border border-[#d8e6dc] bg-[#f7fbf8] px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-1">
+              <Badge tone="emerald">个性化回答</Badge>
+              {answer.web_used && <Badge>已联网</Badge>}
+            </div>
+            <div className="text-[12px] font-semibold text-stone-800">{answer.title}</div>
+            <p className="whitespace-pre-wrap text-[10px] leading-6 text-stone-600">{answer.answer}</p>
+            {answer.reflection && <p className="rounded-lg bg-white px-2.5 py-2 text-[10px] leading-5 text-[#6b5a77]">{answer.reflection}</p>}
+            {answer.steps?.length > 0 && (
+              <ul className="space-y-0.5">{answer.steps.map((item, index) => <li key={index} className="text-[9px] leading-4 text-stone-500">· {item}</li>)}</ul>
+            )}
+            {answer.affirmation && <p className="text-[9px] font-medium text-emerald-700">{answer.affirmation}</p>}
+            {answer.entries?.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[8px] tracking-widest text-stone-400">可以继续读</div>
+                {answer.entries.map((entry) => (
+                  <button key={entry.id} type="button" onClick={() => setActive(entry)} className="w-full rounded-lg bg-white px-2.5 py-1.5 text-left">
+                    <div className="flex items-center gap-1"><Badge tone="indigo">{entry.type_label}</Badge><span className="text-[10px] font-medium text-stone-700">{entry.title}</span></div>
+                    <p className="mt-0.5 line-clamp-2 text-[8px] leading-4 text-stone-400">{entry.summary}</p>
+                  </button>
+                ))}
+              </div>
+            )}
+            {answer.references?.length > 0 && (
+              <div className="rounded-lg bg-white px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[8px] tracking-widest text-stone-400"><Globe2 className="h-3 w-3" /> 联网来源</div>
+                <div className="mt-1 space-y-0.5">
+                  {answer.references.map((item) => (
+                    <a key={item.url} href={item.url} target="_blank" rel="noreferrer" className="block truncate text-[9px] text-[#6b5a77] underline decoration-[#d8cde0] underline-offset-2">{item.title}</a>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[8px] leading-4 text-stone-400">{answer.disclaimer}</p>
+              <button type="button" onClick={saveAnswerNote} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500"><Bookmark className="h-3 w-3" /> 存为心签</button>
+            </div>
           </div>
         )}
       </PanelCard>

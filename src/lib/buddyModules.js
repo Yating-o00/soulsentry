@@ -6,6 +6,7 @@
 import { isParentingBuddy } from "./parentingBuddy.js";
 import { isFamilyDoctorBuddy } from "./familyDoctor.js";
 import { isDestinyBuddy } from "./destinyBuddy.js";
+import { isPsychologyBuddy, psychologyModuleTemplates } from "./psychologyBuddy.js";
 
 export const MAX_BUDDY_MODULES = 8;
 
@@ -332,10 +333,14 @@ export function moduleCatalogFor(buddy) {
         .filter((def) => !existingIds.has(def.id) && !seenLabels.has(def.label))
         .map((def) => ({ ...def, builtin: false, locked: false }))
     : [];
+  const psychologyTemplates = isPsychologyBuddy(buddy)
+    ? psychologyModuleTemplates().filter((def) => !existingIds.has(def.id) && !seenLabels.has(def.label))
+    : [];
   return [
     ...defaults.map((item) => ({ ...item, hint: "" })),
     ...capabilityModules,
     ...parentingTemplates,
+    ...psychologyTemplates,
     ...templates,
   ];
 }
@@ -597,6 +602,18 @@ function padDestinyModule(buddy, modules) {
   return modules;
 }
 
+/** 自建心理/情绪搭子补上三件套；用户已经保存过专业布局时不强行改回。 */
+function padPsychologyModules(buddy, modules, profile) {
+  if (buddy?.id === "psychology" || !isPsychologyBuddy(buddy)) return modules;
+  const missing = psychologyModuleTemplates().filter((module) => !modules.some((item) => item.type === module.type || item.label === module.label));
+  if (missing.length === 0) return modules;
+  const out = [...modules];
+  const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
+  const insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
+  out.splice(insertAt, 0, ...missing);
+  return out.slice(0, MAX_BUDDY_MODULES);
+}
+
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
   const defaults = getDefaultModules(buddy);
@@ -625,7 +642,7 @@ export function resolveBuddyModules(buddy, profile) {
       .map(safeCustomModule)
       .filter(Boolean)
       .slice(0, Math.max(0, MAX_BUDDY_MODULES - defaults.length));
-    if (capabilityModules.length === 0) return padDestinyModule(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile), profile);
+    if (capabilityModules.length === 0) return padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile), profile), profile);
     const result = [];
     let inserted = false;
     for (const item of defaults) {
@@ -642,7 +659,7 @@ export function resolveBuddyModules(buddy, profile) {
       seen.add(item.id);
       return true;
     });
-    return padDestinyModule(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile), profile);
+    return padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile), profile), profile);
   }
 
   const byId = new Map(defaults.map((item) => [item.id, item]));
@@ -677,7 +694,7 @@ export function resolveBuddyModules(buddy, profile) {
     result.push(item);
     if (result.length >= MAX_BUDDY_MODULES) break;
   }
-  return padDestinyModule(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, result.length > 0 ? result : defaults, profile), profile), profile);
+  return padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, result.length > 0 ? result : defaults, profile), profile), profile), profile);
 }
 
 // 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，

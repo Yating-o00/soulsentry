@@ -139,3 +139,21 @@ test("心理搭子带心理测试、心理阅读与倾诉回应三个模块", ()
     ["psych_test", "psych_reading", "psych_listen"]
   );
 });
+
+
+test("自建心理搭子会自动补上心理测试、心理阅读与倾诉回应", () => {
+  const buddy = {
+    id: "custom_psych",
+    custom: true,
+    name: "心理搭子",
+    slogan: "陪我整理情绪",
+    abilities: ["心理测试", "倾诉与回应"],
+    sections: ["今天", "协同", "资料", "画像"],
+    modules: [],
+  };
+  const modules = resolveBuddyModules(buddy, null);
+  assert.deepEqual(
+    modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.label),
+    ["心理测试", "心理阅读", "倾诉与回应"]
+  );
+});

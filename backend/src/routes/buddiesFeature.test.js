@@ -8,6 +8,7 @@ import {
   inferFeatureMode,
   isReusableBuddyCollabTask,
   isTraceableReferenceUrl,
+  layoutModuleSchema,
   looksLikePaperBuddy,
   sanitizeFeatureArtifact,
   sanitizeFeatureUpdate,
@@ -393,4 +394,22 @@ test("分享搭子只复用真正的协同约定，不复用认领时的项目�
   assert.equal(isReusableBuddyCollabTask(projectTask, "custom_x"), false);
   assert.equal(isReusableBuddyCollabTask(collabTask, "custom_x"), true);
   assert.equal(isReusableBuddyCollabTask(otherBuddyCollab, "custom_x"), false);
+});
+
+test("心理搭子删除默认模块后保存自定义布局，不会因为专业模块类型被拒", () => {
+  const parsed = layoutModuleSchema.safeParse({
+    modules: [
+      { id: "today", label: "今天", type: "notes" },
+      { id: "collab", label: "协同", type: "checklist" },
+      { id: "psych-test", label: "心理测试", type: "psych_test" },
+      { id: "psych-reading", label: "心理阅读", type: "psych_reading" },
+      { id: "psych-listen", label: "倾诉与回应", type: "psych_listen" },
+    ],
+    archived: [
+      { id: "emotion-review", label: "情绪复盘清单", type: "checklist" },
+      { id: "emotion-tracker", label: "情绪数值追踪", type: "tracker" },
+    ],
+  });
+  assert.equal(parsed.success, true);
+  assert.deepEqual(parsed.data.modules.map((item) => item.type), ["notes", "checklist", "psych_test", "psych_reading", "psych_listen"]);
 });

@@ -65,6 +65,7 @@ export default function PsychologyTestPanel({ buddy, tint }) {
   const { state, patch } = useBuddyState(buddy.id);
   const savedResults = state?.psychology?.test_results && typeof state.psychology.test_results === "object" ? state.psychology.test_results : {};
   const [tests, setTests] = useState([]);
+  const [category, setCategory] = useState("全部");
   const [loading, setLoading] = useState(true);
   const [activeTest, setActiveTest] = useState(null);
   const [answers, setAnswers] = useState({});
@@ -82,6 +83,8 @@ export default function PsychologyTestPanel({ buddy, tint }) {
   }, []);
 
   const answeredCount = useMemo(() => Object.keys(answers).length, [answers]);
+  const categories = useMemo(() => ["全部", ...new Set(tests.map((test) => test.category))], [tests]);
+  const visibleTests = category === "全部" ? tests : tests.filter((test) => test.category === category);
 
   const start = async (test) => {
     if (starting) return;
@@ -96,6 +99,12 @@ export default function PsychologyTestPanel({ buddy, tint }) {
     } finally {
       setStarting("");
     }
+  };
+
+  const startRandom = () => {
+    if (visibleTests.length === 0) return;
+    const picked = visibleTests[Math.floor(Math.random() * visibleTests.length)];
+    start(picked);
   };
 
   const choose = (questionId, value) => setAnswers((current) => ({ ...current, [questionId]: value }));
@@ -199,13 +208,28 @@ export default function PsychologyTestPanel({ buddy, tint }) {
     <div className="space-y-3">
       <PanelCard>
         <SectionTitle icon={ClipboardList} extra={<Badge tone="amber">原创自评 · 不是临床量表</Badge>}>心理测试</SectionTitle>
-        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">从性格、情绪、工作、关系与自我觉察开始，先看见自己此刻的状态。结果只用于自我观察，不做诊断。</p>
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">每个类别都有多套题库，换一套就像抽一张卡。结果只用于自我观察，不做诊断。</p>
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {categories.map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => setCategory(item)}
+              className={`rounded-full border px-2.5 py-1 text-[9px] ${category === item ? "border-transparent bg-[#5a4868] text-white" : "border-stone-200 text-stone-500"}`}
+            >
+              {item}
+            </button>
+          ))}
+          <button type="button" onClick={startRandom} disabled={visibleTests.length === 0} className="ml-auto rounded-full border border-[#cbbfd6] px-2.5 py-1 text-[9px] text-[#6b5a77] disabled:opacity-40">
+            随机来一套
+          </button>
+        </div>
       </PanelCard>
       {loading ? (
         <div className="flex items-center gap-2 py-6 text-[10px] text-stone-400"><Loader2 className="h-3 w-3 animate-spin" /> 正在准备测试…</div>
       ) : (
         <div className="grid gap-2 sm:grid-cols-2">
-          {tests.map((test) => {
+          {visibleTests.map((test) => {
             const saved = savedResults[test.id];
             return (
               <button

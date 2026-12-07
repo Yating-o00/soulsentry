@@ -5,7 +5,10 @@ import { PSYCHOLOGY_TESTS, getPsychologyTest, listPsychologyTests, scorePsycholo
 test("心理测试覆盖性格、情感、工作、关系与自我觉察", () => {
   const categories = new Set(listPsychologyTests().map((item) => item.category));
   for (const category of ["性格", "情感", "工作", "自我觉察"]) assert.equal(categories.has(category), true);
-  assert.ok(PSYCHOLOGY_TESTS.length >= 5);
+  assert.ok(PSYCHOLOGY_TESTS.length >= 12);
+  for (const category of ["性格", "情感", "工作", "自我觉察"]) {
+    assert.ok(PSYCHOLOGY_TESTS.filter((item) => item.category === category).length >= 2, `${category} 至少有两套题库`);
+  }
 });
 
 test("完整作答会按维度计分，反向题会反向计分", () => {

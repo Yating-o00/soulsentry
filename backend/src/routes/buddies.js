@@ -1261,7 +1261,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -1276,7 +1276,7 @@ const layoutModuleShape = z.object({
   mode: z.enum(["guide", "language", "paper"]).optional(),
 });
 
-const layoutModuleSchema = z.object({
+export const layoutModuleSchema = z.object({
   modules: z.array(layoutModuleShape).min(1).max(8),
   archived: z.array(layoutModuleShape).max(12).optional().default([]),
 });

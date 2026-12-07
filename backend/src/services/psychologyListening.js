@@ -61,6 +61,7 @@ function fallbackListening({ text, emotion }) {
     title: "先陪你把这一刻看清楚",
     reflection: reflections[selected],
     validation: "你愿意说出来，本身就是在照顾自己。你不需要先想明白，才有资格被听见。",
+    strength: "你能把这件事说出来，说明你还在为自己寻找出口。这份愿意面对的力量，值得被看见。",
     needs: ["被理解", "一点安全空间", "把感受说具体"],
     questions: [
       "这件事里，最让你难受的那个瞬间是什么？",
@@ -80,6 +81,7 @@ function sanitizeListening(raw, fallback) {
     title: cleanText(data.title, 40) || fallback.title,
     reflection: cleanMultiline(data.reflection, 1000) || fallback.reflection,
     validation: cleanMultiline(data.validation, 600) || fallback.validation,
+    strength: cleanMultiline(data.strength, 500) || fallback.strength,
     needs: cleanList(data.needs, 5, 60).length > 0 ? cleanList(data.needs, 5, 60) : fallback.needs,
     questions: cleanList(data.questions, 5, 120).length > 0 ? cleanList(data.questions, 5, 120) : fallback.questions,
     actions: cleanList(data.actions, 5, 160).length > 0 ? cleanList(data.actions, 5, 160) : fallback.actions,
@@ -102,9 +104,9 @@ ${content}
 主观强度：${Math.max(1, Math.min(5, Number(intensity) || 3))}/5
 
 请用简体中文输出严格 JSON：
-{"title":"回应标题（24字内）","reflection":"先复述你听到的核心感受与处境，让用户感到被理解（200-400字，不急着给建议）","validation":"一句温和的确认，承认这份感受有它的来处（80字内）","needs":["可能没有被满足的 3 个需要"],"questions":["3 个开放式问题，帮助用户继续探索，不要盘问"],"actions":["2-4 个今天能做的小动作，不要空泛"],"safety":"none|watch"}
+{"title":"回应标题（24字内）","reflection":"先复述你听到的核心感受与处境，让用户感到被理解（200-400字，不急着给建议）","validation":"一句温和的确认，承认这份感受有它的来处（80字内）","strength":"正向反馈：具体指出用户已经做过的努力、资源或力量（80字内）","needs":["可能没有被满足的 3 个需要"],"questions":["3 个开放式问题，帮助用户继续探索，不要盘问"],"actions":["2-4 个今天能做的小动作，不要空泛"],"safety":"none|watch"}
 要求：
-1. 先共情、再提问；除非用户明确要建议，不要长篇指导。
+1. 先共情、再提问；必须包含一段具体的正向反馈，让用户看见自己的资源和力量，但不要空泛夸奖。除非用户明确要建议，不要长篇指导。
 2. 不做诊断、不贴人格标签、不承诺治疗效果，不替代专业帮助。
 3. 不评判、不比较、不强行积极；允许矛盾和说不清。
 4. 如果用户提到自伤、自杀或伤害他人，safety 必须是 watch，并明确建议联系身边人和专业帮助；严重风险应直接建议 120/110/12356。

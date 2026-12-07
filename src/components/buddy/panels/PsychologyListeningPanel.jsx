@@ -1,8 +1,9 @@
 // 倾诉与回应：私密倾诉、匿名心事墙、回应练习。
 import React, { useEffect, useState } from "react";
-import { Bookmark, HeartHandshake, Loader2, MessageCircle, RefreshCw, Send, ShieldCheck, Sparkles, Users } from "lucide-react";
+import { Bookmark, HeartHandshake, Loader2, MessageCircle, Mic, RefreshCw, Send, ShieldCheck, Sparkles, Users } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
 import { PanelCard, TintButton, useBuddyState } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 
@@ -45,6 +46,12 @@ function ListeningResponse({ response }) {
         <div className="mt-1 text-[13px] font-semibold text-stone-900">{response.title}</div>
         <p className="mt-1 text-[11px] leading-6 text-stone-700">{response.reflection}</p>
         {response.validation && <p className="mt-1 text-[10px] leading-5 text-[#6b5a77]">{response.validation}</p>}
+        {response.strength && (
+          <div className="mt-1 rounded-lg bg-[#eef7f1] px-2.5 py-1.5">
+            <div className="text-[8px] tracking-widest text-emerald-700">你身上的力量</div>
+            <p className="mt-0.5 text-[10px] leading-5 text-emerald-800">{response.strength}</p>
+          </div>
+        )}
       </PanelCard>
       {response.needs?.length > 0 && (
         <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
@@ -100,6 +107,7 @@ function WallPost({ post, onReply, replyDraft, setReplyDraft, replyOpen, setRepl
           <input
             value={replyDraft}
             onChange={(event) => setReplyDraft(event.target.value.slice(0, 300))}
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); if (!sending && replyDraft.trim()) onReply(post.id); } }}
             placeholder="写一句回应，不评判、不急着建议"
             className="min-w-0 flex-1 rounded-xl border border-stone-200 px-2.5 py-1.5 text-[10px] outline-none focus:border-[#7b6488]"
           />
@@ -122,6 +130,20 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
   const [listening, setListening] = useState(false);
   const [response, setResponse] = useState(null);
   const [error, setError] = useState("");
+  const [voiceTarget, setVoiceTarget] = useState("private");
+  const voice = useSpeechRecorder({
+    onText: (spoken) => {
+      const textValue = String(spoken || "").trim();
+      if (!textValue) return;
+      if (voiceTarget === "wall") setWallText((current) => `${current}${current ? " " : ""}${textValue}`.slice(0, 800));
+      else if (voiceTarget === "practice") setPracticeText((current) => `${current}${current ? " " : ""}${textValue}`.slice(0, 600));
+      else setText((current) => `${current}${current ? " " : ""}${textValue}`.slice(0, 1500));
+    },
+  });
+  const toggleVoice = (target) => {
+    setVoiceTarget(target);
+    voice.toggle();
+  };
   const [wallPosts, setWallPosts] = useState([]);
   const [wallLoading, setWallLoading] = useState(false);
   const [wallText, setWallText] = useState("");
@@ -195,7 +217,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
   const saveListeningNote = async () => {
     if (!response) return;
     try {
-      const content = `${response.title}\n\n${response.reflection}\n\n${response.validation || ""}\n\n需要：${(response.needs || []).join("、")}\n\n${(response.actions || []).map((item) => `· ${item}`).join("\n")}`;
+      const content = `${response.title}\n\n${response.reflection}\n\n${response.strength ? `你身上的力量：${response.strength}\n\n` : ""}${response.validation || ""}\n\n需要：${(response.needs || []).join("、")}\n\n${(response.actions || []).map((item) => `· ${item}`).join("\n")}`;
       await httpRequest("/api/notes", {
         method: "POST",
         body: {
@@ -324,13 +346,27 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
                 <button key={value} type="button" onClick={() => setIntensity(value)} className={`h-6 w-6 rounded-full border text-[9px] ${intensity === value ? "border-transparent bg-stone-800 text-white" : "border-stone-200 text-stone-500"}`}>{value}</button>
               ))}
             </div>
-            <textarea value={text} onChange={(event) => setText(event.target.value)} rows={5} maxLength={1500} placeholder="发生了什么，你此刻最难受/最在意的是什么？不用组织得很完整。" className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#7b6488]" />
+            <textarea
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); submitListening(); } }}
+              rows={5}
+              maxLength={1500}
+              placeholder="发生了什么，你此刻最难受/最在意的是什么？不用组织得很完整。回车直接发送。"
+              className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#7b6488]"
+            />
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="text-[8px] text-stone-400">私密内容，不会进入心事墙</span>
-              <TintButton tint={tint} onClick={submitListening} disabled={listening} className="!min-h-[34px] !px-3 text-[10px]">
-                {listening ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Send className="mr-1 h-3 w-3" />}
-                {listening ? "在听…" : "说给它听"}
-              </TintButton>
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={() => toggleVoice("private")} disabled={voice.transcribing} className={`inline-flex min-h-[34px] items-center gap-1 rounded-full border px-2.5 text-[9px] ${voice.recording ? "border-rose-300 bg-rose-50 text-rose-600" : "border-stone-200 text-stone-500"}`}>
+                  {voice.transcribing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mic className="h-3 w-3" />}
+                  {voice.transcribing ? "识别中" : voice.recording ? "停止" : "语音"}
+                </button>
+                <TintButton tint={tint} onClick={submitListening} disabled={listening} className="!min-h-[34px] !px-3 text-[10px]">
+                  {listening ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Send className="mr-1 h-3 w-3" />}
+                  {listening ? "在听…" : "说给它听"}
+                </TintButton>
+              </div>
             </div>
             {error && <p className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-[10px] text-rose-600">{error}</p>}
           </PanelCard>
@@ -367,10 +403,24 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
                 <button key={item} type="button" onClick={() => setWallEmotion(item)} className={`rounded-full border px-2 py-0.5 text-[8px] ${wallEmotion === item ? "border-transparent text-white" : "border-stone-200 text-stone-500"}`} style={wallEmotion === item ? { backgroundColor: accent } : undefined}>{item}</button>
               ))}
             </div>
-            <textarea value={wallText} onChange={(event) => setWallText(event.target.value)} rows={3} maxLength={800} placeholder="匿名写下此刻的心事，其他人可以回应你。" className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#7b6488]" />
+            <textarea
+              value={wallText}
+              onChange={(event) => setWallText(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); publishWall(); } }}
+              rows={3}
+              maxLength={800}
+              placeholder="匿名写下此刻的心事，其他人可以回应你。回车直接发布。"
+              className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#7b6488]"
+            />
             <div className="mt-1.5 flex items-center justify-between gap-2">
               <span className="text-[8px] text-stone-400">只显示匿名别名，不公开账号信息</span>
-              <button type="button" onClick={publishWall} disabled={wallPublishing} className="rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>{wallPublishing ? "发布中…" : "匿名发布"}</button>
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={() => toggleVoice("wall")} disabled={voice.transcribing} className={`inline-flex min-h-[30px] items-center gap-1 rounded-full border px-2 text-[8px] ${voice.recording ? "border-rose-300 bg-rose-50 text-rose-600" : "border-stone-200 text-stone-500"}`}>
+                  {voice.transcribing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mic className="h-3 w-3" />}
+                  {voice.transcribing ? "识别中" : voice.recording ? "停止" : "语音"}
+                </button>
+                <button type="button" onClick={publishWall} disabled={wallPublishing} className="rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>{wallPublishing ? "发布中…" : "匿名发布"}</button>
+              </div>
             </div>
           </PanelCard>
           {wallLoading ? (
@@ -413,8 +463,22 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
                 {activeCase.prompt && <p className="mt-1 text-[9px] text-[#6b5a77]">{activeCase.prompt}</p>}
               </div>
             )}
-            <textarea value={practiceText} onChange={(event) => setPracticeText(event.target.value)} rows={4} maxLength={600} placeholder="如果对方坐在你面前，你会怎么回应？先接住感受，再决定要不要给建议。" className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#7b6488]" />
-            <button type="button" onClick={submitPractice} disabled={practiceLoading || !activeCase} className="mt-2 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>{practiceLoading ? "正在看你的回应…" : "看看我的回应"}</button>
+            <textarea
+              value={practiceText}
+              onChange={(event) => setPracticeText(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); submitPractice(); } }}
+              rows={4}
+              maxLength={600}
+              placeholder="如果对方坐在你面前，你会怎么回应？回车直接提交。"
+              className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#7b6488]"
+            />
+            <div className="mt-2 flex items-center gap-1.5">
+              <button type="button" onClick={() => toggleVoice("practice")} disabled={voice.transcribing} className={`inline-flex min-h-[30px] items-center gap-1 rounded-full border px-2 text-[8px] ${voice.recording ? "border-rose-300 bg-rose-50 text-rose-600" : "border-stone-200 text-stone-500"}`}>
+                {voice.transcribing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mic className="h-3 w-3" />}
+                {voice.transcribing ? "识别中" : voice.recording ? "停止" : "语音"}
+              </button>
+              <button type="button" onClick={submitPractice} disabled={practiceLoading || !activeCase} className="rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>{practiceLoading ? "正在看你的回应…" : "看看我的回应"}</button>
+            </div>
           </PanelCard>
           {feedback && (
             <PanelCard>

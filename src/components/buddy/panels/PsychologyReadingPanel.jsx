@@ -1,6 +1,6 @@
 // 心理阅读：专业书籍导读、原创慰藉卡片、匿名生活案例。
 import React, { useEffect, useState } from "react";
-import { BookOpen, Bookmark, Loader2, Search, X } from "lucide-react";
+import { BookOpen, Bookmark, Loader2, Search, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
@@ -88,6 +88,9 @@ export default function PsychologyReadingPanel() {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [active, setActive] = useState(null);
+  const [need, setNeed] = useState("");
+  const [recommendation, setRecommendation] = useState(null);
+  const [recommending, setRecommending] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -102,6 +105,27 @@ export default function PsychologyReadingPanel() {
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [category, type, query]);
+
+  const recommend = async (override) => {
+    const text = String(override || need || "").trim();
+    if (!text || recommending) {
+      if (!text) toast.info("先说说你想解决什么");
+      return;
+    }
+    setRecommending(true);
+    try {
+      const data = await httpRequest("/api/psychology/reading/recommend", {
+        method: "POST",
+        body: { need: text },
+      });
+      setRecommendation(data.recommendation);
+      setNeed(text);
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "暂时没有找到合适的推荐");
+    } finally {
+      setRecommending(false);
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -135,6 +159,41 @@ export default function PsychologyReadingPanel() {
           <Search className="h-3.5 w-3.5 text-stone-300" />
           <input value={query} onChange={(event) => setQuery(event.target.value.slice(0, 60))} placeholder="搜书名、主题或关键词" className="min-w-0 flex-1 px-2 py-2 text-[11px] outline-none" />
         </div>
+      </PanelCard>
+
+      <PanelCard>
+        <SectionTitle icon={Sparkles}>按我的需求定制</SectionTitle>
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">说说你最近想解决什么，给你配一本书、一个案例和一段正向文案。</p>
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {["亲密关系怎么相处", "工作很内耗", "总是焦虑", "不敢拒绝别人", "想更了解自己"].map((item) => (
+            <button key={item} type="button" onClick={() => { setNeed(item); recommend(item); }} className="rounded-full border border-stone-200 px-2 py-0.5 text-[8px] text-stone-500">{item}</button>
+          ))}
+        </div>
+        <div className="mt-2 flex gap-2">
+          <input
+            value={need}
+            onChange={(event) => setNeed(event.target.value.slice(0, 120))}
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); recommend(); } }}
+            placeholder="例如：我想知道亲密关系怎么相处，总因为小事冷战"
+            className="min-w-0 flex-1 rounded-xl border border-stone-200 px-2.5 py-2 text-[10px] outline-none focus:border-[#7b6488]"
+          />
+          <button type="button" onClick={() => recommend()} disabled={recommending} className="shrink-0 rounded-xl bg-[#5a4868] px-3 text-[10px] font-medium text-white disabled:opacity-50">{recommending ? "匹配中…" : "给我方案"}</button>
+        </div>
+        {recommendation && (
+          <div className="mt-2 space-y-2 rounded-xl border border-[#e6dcec] bg-[#faf7fc] px-3 py-2.5">
+            <p className="text-[10px] leading-5 text-stone-600">{recommendation.summary}</p>
+            <ul className="space-y-0.5">{recommendation.plan.map((item, index) => <li key={index} className="text-[9px] leading-4 text-stone-500">· {item}</li>)}</ul>
+            <div className="space-y-1">
+              {recommendation.entries.map((entry) => (
+                <button key={entry.id} type="button" onClick={() => setActive(entry)} className="w-full rounded-lg bg-white px-2.5 py-1.5 text-left">
+                  <div className="flex items-center gap-1"><Badge tone="indigo">{entry.type_label}</Badge><span className="text-[10px] font-medium text-stone-700">{entry.title}</span></div>
+                  <p className="mt-0.5 text-[8px] leading-4 text-stone-400">{entry.reason}</p>
+                </button>
+              ))}
+            </div>
+            <p className="text-[8px] leading-relaxed text-stone-400">{recommendation.disclaimer}</p>
+          </div>
+        )}
       </PanelCard>
 
       {loading ? (

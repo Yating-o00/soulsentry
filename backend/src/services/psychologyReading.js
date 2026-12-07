@@ -47,7 +47,7 @@ const READING = [
     ],
     prompt: "哪一件事，你一直在为别人的期待而活？",
     minutes: 7,
-    tags: ["课题分离", "自由", "评价"],
+    tags: ["课题分离", "自由", "评价", "拒绝", "边界"],
   },
   {
     id: "book-relationships",
@@ -190,6 +190,18 @@ const READING = [
     tags: ["情绪", "需要", "觉察"],
   },
   {
+    id: "comfort-after-work",
+    type: "comfort",
+    category: "技能",
+    title: "下班后，你不需要马上恢复",
+    author: "心栈",
+    summary: "工作消耗的不只是时间，还有注意力和情绪。回家后先给自己一段不被要求的时间，比立刻安排下一件事更能恢复。",
+    key_points: ["疲惫时先减负，再谈效率", "恢复不是偷懒，是让明天的自己还有余地"],
+    prompt: "今晚可以少做哪一件“其实可以不做”的事？",
+    minutes: 1,
+    tags: ["工作", "耗竭", "边界", "恢复"],
+  },
+  {
     id: "comfort-slow",
     type: "comfort",
     category: "成长",
@@ -216,14 +228,14 @@ const READING = [
   {
     id: "case-criticism",
     type: "case",
-    category: "工作",
+    category: "技能",
     title: "被领导否定之后",
     author: "匿名案例（合成）",
     summary: "小 B 被领导当众指出方案问题，接下来两天都在反复回想那句话。他把“方案需要改”听成了“我不行”，工作效率明显下降。",
     key_points: ["把具体反馈和自我价值分开", "先处理羞耻感，再处理工作问题"],
     prompt: "如果 feedback 是一件事而不是对你整个人的判决，你会怎么拆解它？",
     minutes: 2,
-    tags: ["工作", "否定", "自我价值"],
+    tags: ["工作", "否定", "自我价值", "反馈"],
   },
   {
     id: "case-left-on-read",
@@ -262,6 +274,42 @@ const READING = [
     tags: ["冷战", "修复", "伴侣"],
   },
   {
+    id: "case-people-pleaser",
+    type: "case",
+    category: "自我觉察",
+    title: "总是先答应别人",
+    author: "匿名案例（合成）",
+    summary: "小 I 很少拒绝请求，哪怕自己已经很累。她以为这样能维持关系，却慢慢发现自己越来越不知道想要什么，也开始对别人生出怨气。",
+    key_points: ["一直答应，可能是在用付出来换安全感", "边界不是推开别人，而是让关系知道你的真实位置"],
+    prompt: "最近一次你其实不想答应、却还是说了“好”的事是什么？",
+    minutes: 2,
+    tags: ["讨好", "边界", "自我", "觉察"],
+  },
+  {
+    id: "case-habit-collapse",
+    type: "case",
+    category: "成长",
+    title: "立了 flag 又倒下",
+    author: "匿名案例（合成）",
+    summary: "小 H 给自己定了每天运动一小时的目标，坚持三天后加班中断，之后干脆全部放弃。她觉得自己“就是没有毅力”，却没看到目标本身太大。",
+    key_points: ["全有或全无，最容易让人放弃", "把目标缩小到最低可执行，才更可能持续"],
+    prompt: "如果把目标缩到小得不可能失败，它会是什么样？",
+    minutes: 2,
+    tags: ["习惯", "改变", "行动", "拖延"],
+  },
+  {
+    id: "case-anxiety-loop",
+    type: "case",
+    category: "自我觉察",
+    title: "睡前反复想同一件事",
+    author: "匿名案例（合成）",
+    summary: "小 G 每天躺下后开始回放白天的对话，越想越清醒。她试过强迫自己别想，结果反而更焦虑，第二天又因为没睡好而更难受。",
+    key_points: ["越想控制念头，念头越容易反弹", "把担心写下来，比在脑子里循环更容易停下来"],
+    prompt: "如果今晚只做一件事，你愿意把最反复的那个担心写成一句话吗？",
+    minutes: 2,
+    tags: ["焦虑", "内耗", "反刍", "睡眠"],
+  },
+  {
     id: "case-social-drain",
     type: "case",
     category: "自我觉察",
@@ -291,3 +339,88 @@ export function listPsychologyReading({ category = "", type = "", query = "" } =
 }
 
 export { READING as PSYCHOLOGY_READING, TYPE_LABELS as PSYCHOLOGY_READING_TYPES, CATEGORIES as PSYCHOLOGY_READING_CATEGORIES };
+
+
+const RECOMMEND_RULES = [
+  {
+    keys: ["亲密关系", "伴侣", "恋爱", "婚姻", "关系", "沟通", "冲突", "冷战", "分手", "复合"],
+    categories: ["情感", "社交"],
+    tags: ["依恋", "冲突", "修复", "沟通", "需要", "关系", "边界"],
+    summary: "亲密关系不是靠猜和忍维持的。先看清楚自己的需要和边界，再练习把需要说清楚、把冲突修回来。",
+  },
+  {
+    keys: ["工作", "领导", "同事", "职业", "倦怠", "加班", "辞职", "升职", "职场"],
+    categories: ["工作", "技能"],
+    tags: ["工作", "耗竭", "边界", "反馈", "节奏", "改变"],
+    summary: "工作困扰通常不只是“够不够努力”，还包括边界、成就感和恢复节奏。先找到一个能改变的小变量。",
+  },
+  {
+    keys: ["焦虑", "情绪", "难过", "压力", "内耗", "崩溃", "失眠", "委屈", "愤怒"],
+    categories: ["情感", "自我觉察"],
+    tags: ["情绪", "恢复", "内耗", "自我关怀", "焦虑", "需要"],
+    summary: "情绪不是需要被立刻消灭的问题。先让它有名字，再看见它背后的需要，最后只做一个能落地的小动作。",
+  },
+  {
+    keys: ["社交", "朋友", "孤独", "拒绝", "边界", "已读不回", "合群", "讨好"],
+    categories: ["社交", "情感"],
+    tags: ["社交", "边界", "拒绝", "孤独", "关系", "需要", "沟通", "冲突", "讨好"],
+    summary: "社交里的消耗，常常来自边界不清和过度负责。你可以既在意关系，也保留自己的位置。",
+  },
+  {
+    keys: ["成长", "改变", "迷茫", "自律", "拖延", "目标", "习惯"],
+    categories: ["成长", "技能"],
+    tags: ["改变", "行动", "节奏", "成长", "恢复"],
+    summary: "改变不靠一次性用力，而靠一个足够小的起点和可持续的反馈。先做一点点，让新经验反过来推你。",
+  },
+  {
+    keys: ["自我", "自信", "自卑", "价值", "内耗", "自我关怀", "完美主义", "了解自己", "认识自己", "自己", "探索"],
+    categories: ["自我觉察", "成长"],
+    tags: ["自我关怀", "自我价值", "羞耻", "内耗", "觉察", "成长", "改变"],
+    summary: "你对待自己的方式，会直接影响恢复力和行动力。先练习像对待朋友一样对待自己。",
+  },
+];
+
+function scoreEntry(entry, rule, need) {
+  let score = 0;
+  if (rule.categories.includes(entry.category)) score += 2;
+  const tagHits = rule.tags.filter((tag) => entry.tags.includes(tag)).length;
+  score += tagHits * 3;
+  if (entry.title.includes(need) || entry.summary.includes(need)) score += 4;
+  const keyHits = rule.keys.filter((key) => need.includes(key)).length;
+  score += keyHits * 2;
+  score += entry.type === "book" ? 1 : entry.type === "case" ? 1 : 0;
+  return score;
+}
+
+export function recommendPsychologyReading({ need = "" } = {}) {
+  const query = String(need || "").trim().slice(0, 200);
+  if (!query) throw new Error("先说说你想解决什么");
+  const rule = RECOMMEND_RULES.find((item) => item.keys.some((key) => query.includes(key)))
+    || { categories: ["成长", "自我觉察"], tags: ["觉察", "成长", "自我关怀", "关系", "改变"], keys: [], summary: "先按你现在的困扰，选几篇容易开始的内容；不需要一次读完。" };
+  const scored = READING
+    .map((entry) => ({ entry, score: scoreEntry(entry, rule, query) }))
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score);
+  const picked = [];
+  for (const type of ["book", "case", "comfort"]) {
+    const item = scored.find(({ entry }) => entry.type === type && !picked.some((pickedItem) => pickedItem.id === entry.id));
+    if (item) picked.push({ ...item.entry, type_label: TYPE_LABELS[item.entry.type] || "阅读", reason: `适合现在的你：${item.entry.category} · ${item.entry.tags.slice(0, 2).join("、")}` });
+  }
+  for (const item of scored) {
+    if (picked.length >= 6) break;
+    if (!picked.some((pickedItem) => pickedItem.id === item.entry.id)) {
+      picked.push({ ...item.entry, type_label: TYPE_LABELS[item.entry.type] || "阅读", reason: `和你的需求相关：${item.entry.tags.slice(0, 2).join("、") || item.entry.category}` });
+    }
+  }
+  return {
+    need: query,
+    summary: rule.summary,
+    entries: picked.slice(0, 6),
+    plan: [
+      "先读一篇案例，看看自己最像哪一个瞬间。",
+      "再选一本导读，只带走一个能马上用上的观点。",
+      "最后把一句正向文案存成心签，给自己一个可重复的提醒。",
+    ],
+    disclaimer: "推荐只基于你描述的需求和内容标签，不是心理诊断；如果困扰持续影响生活，请寻求专业帮助。",
+  };
+}

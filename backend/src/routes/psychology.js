@@ -9,7 +9,7 @@ import {
   listPsychologyTests,
   scorePsychologyTest,
 } from "../services/psychologyTests.js";
-import { listPsychologyReading } from "../services/psychologyReading.js";
+import { listPsychologyReading, recommendPsychologyReading } from "../services/psychologyReading.js";
 import {
   crisisResponse,
   detectPsychologyRisk,
@@ -79,6 +79,16 @@ psychologyRouter.get("/reading", async (req, res) => {
   return res.json({
     entries: listPsychologyReading({ category: parsed.data.category, type: parsed.data.type, query: parsed.data.q }),
   });
+});
+
+psychologyRouter.post("/reading/recommend", async (req, res) => {
+  const parsed = z.object({ need: z.string().trim().min(1).max(200) }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "先说说你想解决什么" });
+  try {
+    return res.json({ recommendation: recommendPsychologyReading(parsed.data) });
+  } catch (error) {
+    return res.status(400).json({ error: "RECOMMEND_FAILED", message: error?.message || "暂时没有找到合适的推荐" });
+  }
 });
 
 psychologyRouter.get("/reading/daily", async (req, res) => {

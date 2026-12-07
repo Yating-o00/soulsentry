@@ -80,10 +80,12 @@ test("命理搭子整体替换为命盘、协同、问事、择日、知识库�
   assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "择日", "知识库", "记录"]);
   assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["chart", "ask", "auspicious", "knowledge", "history"]);
   assert.equal(modules.find((module) => module.label === "协同")?.type, "collab");
-  assert.ok(modules.every((module) => module.locked));
+  const locked = modules.filter((module) => module.locked).map((module) => module.label);
+  assert.deepEqual(locked, ["命盘", "协同"]);
+  assert.deepEqual(modules.filter((module) => !module.locked).map((module) => module.label), ["问事", "择日", "知识库", "记录"]);
 });
 
-test("已有排盘模块和保存布局都不会再打乱命理固定功能项", () => {
+test("旧版命理布局无法识别时回到六项默认", () => {
   const buddy = {
     ...destinyBuddy,
     modules: [{ id: "cap_destiny", label: "排盘", type: "checklist", icon: "list-checks" }],
@@ -92,6 +94,21 @@ test("已有排盘模块和保存布局都不会再打乱命理固定功能项",
     layout: { modules: [{ id: "今天" }, { id: "资料" }, { id: "画像" }] },
   });
   assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "择日", "知识库", "记录"]);
+});
+
+test("命理搭子可以保存自己的页面模块顺序和增删", () => {
+  const modules = resolveBuddyModules(destinyBuddy, {
+    layout: {
+      modules: [
+        { id: "destiny_chart" },
+        { id: "collab" },
+        { id: "destiny_auspicious" },
+        { id: "my_notes", label: "事项", type: "notes", icon: "sticky-note", hint: "自己加的" },
+      ],
+    },
+  });
+  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "择日", "事项"]);
+  assert.ok(modules.every((module) => module.id !== "destiny_ask"));
 });
 
 test("普通搭子不会被塞入家庭医生或命理入口", () => {

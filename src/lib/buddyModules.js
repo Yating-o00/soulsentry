@@ -280,6 +280,7 @@ export function builtinModuleType(buddy, label, index) {
 
 /** 当前搭子的默认页面（来自 buddy.sections），首页 / 协同固定在前两栏 */
 export function getDefaultModules(buddy) {
+  if (isDestinyBuddy(buddy)) return destinyModules();
   const sections = Array.isArray(buddy?.sections) && buddy.sections.length > 0
     ? buddy.sections
     : ["今天"];
@@ -303,7 +304,6 @@ export function getDefaultModules(buddy) {
 
 /** 内置板块 + 该搭子的专业模块目录（不含已经添加的模块，由界面筛选） */
 export function moduleCatalogFor(buddy) {
-  if (isDestinyBuddy(buddy)) return destinyModules();
   const defaults = getDefaultModules(buddy);
   const key = buddy?.custom ? "custom" : buddy?.id;
   const existingIds = new Set(defaults.map((item) => item.id));
@@ -577,22 +577,39 @@ const DESTINY_MODULES = [
 
 /** 命理搭子的功能项固定为：命盘、协同、问事、择日、知识库、记录。 */
 export function destinyModules() {
-  return DESTINY_MODULES.map((module) => ({ ...module, locked: true, builtin: module.type === "collab" }));
+  // 命盘和协同固定在前两项，其余四项允许用户在「调整页面模块」里增删、排序。
+  return DESTINY_MODULES.map((module) => ({
+    ...module,
+    builtin: true,
+    locked: module.id === "destiny_chart" || module.type === "collab",
+  }));
 }
 
-/** 命理搭子固定带六个功能项；旧的自定义「排盘」模块也统一升级。 */
+/** 命理搭子以六项为默认；已保存的自定义布局由 resolveBuddyModules 正常读取。 */
 function padDestinyModule(buddy, modules) {
-  if (isDestinyBuddy(buddy) || modules.some((module) => module.type === "destiny")) return destinyModules();
   return modules;
 }
 
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
-  // 命理搭子整体替换为固定功能项，不再混入「今天/资料/画像」等通用模块。
-  if (isDestinyBuddy(buddy)) return destinyModules();
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;
+  // 早期命理搭子保存的是「今天/资料/画像」等旧布局，识别不了新功能项时回到六项默认。
+  if (isDestinyBuddy(buddy) && saved && saved.length > 0) {
+    const fixedIds = new Set(defaults.map((module) => module.id));
+    const isLegacyDestinyModule = (entry) => (
+      entry
+      && typeof entry === "object"
+      && (entry.id === "destiny" || entry.label === "命理排盘" || (entry.type === "destiny" && !entry.view))
+    );
+    const hasRecognized = saved.some((entry) => {
+      const id = typeof entry === "string" ? entry : entry?.id;
+      if (isLegacyDestinyModule(entry)) return false;
+      return fixedIds.has(id) || Boolean(safeCustomModule(entry));
+    });
+    if (!hasRecognized) return defaults;
+  }
   if (!saved || saved.length === 0) {
     // 还没自定义布局时，把设计阶段生成的能力模块接在「协同」后面：
     // 清单/追踪/笔记/查资料/生成方案等能力一认领就能用，而不是只写在介绍里。
@@ -631,6 +648,9 @@ export function resolveBuddyModules(buddy, profile) {
     if (builtin) {
       picked.push(builtin);
       seen.add(id);
+      continue;
+    }
+    if (entry && typeof entry === "object" && (entry.id === "destiny" || entry.label === "命理排盘" || (entry.type === "destiny" && !entry.view))) {
       continue;
     }
     const custom = safeCustomModule(entry);

@@ -47,7 +47,6 @@ import { useBuddyState } from "@/components/buddy/panels/shared";
 import { useListSubtasks } from "@/components/buddy/useListSubtasks";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
 import { resolveBuddyModules } from "@/lib/buddyModules";
-import { isDestinyBuddy } from "@/lib/destinyBuddy";
 
 /**
  * 搭子空间（二期）：配置驱动的空间脚手架——每颗搭子一套板块（buddy.sections），
@@ -79,7 +78,6 @@ export default function BuddySpace() {
   const persona = profile?.persona || buddy?.defaultPersona || mine?.persona || DEFAULT_PERSONA;
   // 页面模块由用户在该搭子下保存的布局决定；首页聊天和协同始终固定在前面。
   const modules = useMemo(() => resolveBuddyModules(buddy, profile), [buddy, profile]);
-  const fixedDestiny = isDestinyBuddy(buddy);
 
   const { data: allTasks = [], isLoading: tasksLoading, isFetching: tasksFetching } = useQuery({
     queryKey: ["tasks", "with-subs"],
@@ -386,16 +384,14 @@ export default function BuddySpace() {
             <Share2 className="w-5 h-5" />
           </button>
         )}
-        {!fixedDestiny && (
-          <button
-            onClick={() => setModulesOpen(true)}
-            aria-label="调整页面模块"
-            title="按需要调整页面模块"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877]"
-          >
-            <LayoutGrid className="w-5 h-5" />
-          </button>
-        )}
+        <button
+          onClick={() => setModulesOpen(true)}
+          aria-label="调整页面模块"
+          title="按需要调整页面模块"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877]"
+        >
+          <LayoutGrid className="w-5 h-5" />
+        </button>
         <button
           onClick={() => setGraduateOpen(true)}
           title="结束陪伴：毕业或先收起（内容会沉淀）"

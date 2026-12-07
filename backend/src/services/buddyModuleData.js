@@ -202,7 +202,7 @@ export async function loadBuddyModuleContext(userId, buddyId) {
     // 自定义搭子：把模块状态压成 key=value，避免 Agent 看不到用户自己维护的数据
     if (!BUDDY_NAMES[buddyId]) {
       const stateBits = Object.entries(state)
-        .filter(([key, value]) => value != null && !["captures", "inbox", "notes", "mins", "shelf_want", "shelf_done", "parenting", "family_doctor", "destiny"].includes(key))
+        .filter(([key, value]) => value != null && !["captures", "inbox", "notes", "mins", "shelf_want", "shelf_done", "parenting", "family_doctor", "destiny", "psychology"].includes(key))
         .slice(0, 6)
         .map(([key, value]) => `${key}=${cleanText(typeof value === "string" ? value : JSON.stringify(value), 80)}`);
       if (stateBits.length > 0) lines.push(`模块状态：${stateBits.join("；")}`);

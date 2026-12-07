@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveBuddyModules } from "./buddyModules.js";
+import { getBuddy } from "./buddies.js";
 
 const parentingBuddy = {
   custom: true,
@@ -125,4 +126,16 @@ test("已有家庭医生/体检报告板块时也会升级成统一入口", () =
     sections: ["今天", "协同", "体检报告"],
   }, null);
   assert.equal(modules.filter((module) => module.type === "family_doctor").length, 1);
+});
+
+
+test("心理搭子带心理测试、心理阅读与倾诉回应三个模块", () => {
+  const buddy = getBuddy("psychology");
+  assert.ok(buddy);
+  const modules = resolveBuddyModules(buddy, null);
+  assert.deepEqual(modules.map((module) => module.label), ["今天", "协同", "心理测试", "心理阅读", "倾诉与回应"]);
+  assert.deepEqual(
+    modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.type),
+    ["psych_test", "psych_reading", "psych_listen"]
+  );
 });

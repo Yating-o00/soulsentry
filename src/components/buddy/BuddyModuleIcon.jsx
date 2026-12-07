@@ -67,6 +67,9 @@ const TYPE_ICONS = {
   parenting_archive: Baby,
   family_doctor: HeartPulse,
   destiny: Compass,
+  psych_test: ClipboardList,
+  psych_reading: BookOpen,
+  psych_listen: MessagesSquare,
 };
 
 /** 统一渲染搭子模块图标，避免每个页面各维护一套映射。 */

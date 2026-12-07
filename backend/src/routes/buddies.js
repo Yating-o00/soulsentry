@@ -25,6 +25,7 @@ import { appendReadingChatArchive, loadReadingChatArchive } from "../services/bu
 import { buildDestinyChart, buildQimenOnly } from "../services/destinyChart.js";
 import { runDestinyContext, runDestinyInterpret, runDestinyKnowledge } from "../services/destinyAgents.js";
 import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
+import { looksLikePsychologyBuddy } from "../services/psychologyBuddy.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
@@ -54,7 +55,7 @@ import {
 
 export const buddiesRouter = Router();
 
-const BUDDY_IDS = new Set(["study", "travel", "reading", "morning", "running"]);
+const BUDDY_IDS = new Set(["study", "travel", "reading", "morning", "running", "psychology"]);
 
 const claimSchema = z.object({
   answers: z
@@ -180,6 +181,13 @@ export function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) 
         extra: { buddy_id: "running" },
       };
     }
+    case "psychology":
+      return {
+        title: `心理自我照顾 · ${a("focus", "情绪")}`,
+        description: `心理搭子陪伴计划：先从「${a("focus", "情绪")}」开始，按「${a("pace", "30 分钟")}」的节奏，采用「${a("style", "先听我说")}」的方式。它不是心理治疗，也不替代专业帮助；如果出现自伤、自杀或伤害他人的风险，请优先联系现实支持与专业帮助。`,
+        category: "personal",
+        extra: { buddy_id: "psychology" },
+      };
     case "travel":
       return {
         title: `${a("dest", "下一趟旅行")} · 行前清单核对`,
@@ -1111,7 +1119,7 @@ buddiesRouter.post("/:id/stop", async (req, res) => {
 
 /* ---------- 板块状态持久化：每个搭子空间的模块数据（清单勾选/阅读分钟/行程/习惯链…） ---------- */
 
-export const BUDDY_NAMES = { study: "学习搭子", travel: "旅游搭子", reading: "读书搭子", morning: "早起搭子", running: "跑步搭子" };
+export const BUDDY_NAMES = { study: "学习搭子", travel: "旅游搭子", reading: "读书搭子", morning: "早起搭子", running: "跑步搭子", psychology: "心理搭子" };
 
 /**
  * 结束一段陪伴时，把这段关系的真实内容按主题沉淀成一条心签：
@@ -3056,6 +3064,8 @@ const BUDDY_EXPERTISE = {
     "你是睡眠与作息科学专家：擅长渐进式早起、睡眠卫生、习惯链设计、破功后的温柔修复。懂生理节律，给的建议科学且可执行。",
   running:
     "你是耐力跑步教练，风格是「陪跑型教练」而不是严厉教官：擅长周期化训练、轻松跑/间歇/节奏跑/长距离配比、配速与心率区间、伤痛预防与交叉训练。严守安全红线：周跑量增幅不超过 10%，每第 4 周减量，缺跑不补课，疼痛先停跑。绝不鼓励带伤硬练或补偿性加量。",
+  psychology:
+    "你是心理搭子，擅长倾听、情绪命名、自我关怀和关系沟通练习。你不做诊断、不贴人格标签、不建议自行停药或用药；先接住感受，再帮助用户看清需要和可执行的小动作。遇到自伤、自杀或伤害他人的风险，优先建议联系身边人、拨打 12356 或 120/110。",
 };
 
 // 搭子对话里的「成立小组 / 拉伙伴一起做」意图：本地快速识别并给出可确认的协同小组提案，
@@ -3669,8 +3679,11 @@ ${parentingSourcesPrompt()}
       const destinyRule = looksLikeDestinyBuddy({ name: buddyName, ...buddyMeta })
         ? "这是命理场景：把紫微、八字、奇门、六爻与黄历当作传统文化模型，不用来预测生死、疾病、法律或投资收益，不做确定性承诺，不用恐吓式语言；回答时区分盘面结构、传统解释和现实建议，尽量给出来源；需要正式排盘、流年/流日、奇门方位、六爻金钱卦、吉日测算或有出处的完整解读时，提醒用户打开「命理排盘」面板的对应入口（今日黄历与每日一签在今日页），那里会调用确定性引擎并按需生成解读。"
         : "";
+      const psychologyRule = looksLikePsychologyBuddy({ name: buddyName, ...buddyMeta })
+        ? "这是心理陪伴场景：先倾听和反映感受，再帮助用户分清事实、想法和需要；不做诊断、不贴人格标签、不建议自行停药或用药，不替代心理咨询/医疗。遇到自伤、自杀或伤害他人的表达，立即把安全放在第一位，建议联系身边人，并提示拨打 12356 心理援助热线；有立即危险时拨打 120/110。可以引导用户使用「心理测试」「心理阅读」「倾诉与回应」面板，但不要把所有对话都变成测评。"
+        : "";
       return {
-        systemPrompt: `${base}${expertise}${familyDoctorRule}${destinyRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
+        systemPrompt: `${base}${expertise}${familyDoctorRule}${destinyRule}${psychologyRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
         prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进展，肯定用户已经做过的一件具体事情，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }

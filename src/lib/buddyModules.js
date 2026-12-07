@@ -28,6 +28,9 @@ const BUILTIN_ICONS = {
   身体: "heart-pulse",
   "装备与知识": "backpack",
   资料: "folder-open",
+  心理测试: "clipboard-list",
+  心理阅读: "book-open",
+  倾诉与回应: "messages-square",
 };
 
 const BUILTIN_RENDER = {
@@ -36,9 +39,10 @@ const BUILTIN_RENDER = {
   reading: { 书架: "shelf", 笔记: "reading_notes" },
   morning: { 习惯: "habit_chain" },
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
+  psychology: { 心理测试: "psych_test", 心理阅读: "psych_reading", 倾诉与回应: "psych_listen" },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen"]);
 
 const PRO_TEMPLATES = {
   travel: [
@@ -261,6 +265,9 @@ const TYPE_LABELS = {
   parenting_archive: "成长档案",
   family_doctor: "家庭医生",
   destiny: "命理排盘",
+  psych_test: "心理测试",
+  psych_reading: "心理阅读",
+  psych_listen: "倾诉与回应",
   upcoming: "预告",
 };
 

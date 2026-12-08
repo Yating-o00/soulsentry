@@ -1269,7 +1269,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "tutor_today", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),

@@ -36,6 +36,7 @@ const BUILTIN_ICONS = {
   心理测试: "clipboard-list",
   心理阅读: "book-open",
   阅读与照见: "book-open",
+  自我照见: "sparkles",
   倾诉与回应: "messages-square",
 };
 
@@ -45,11 +46,11 @@ const BUILTIN_RENDER = {
   reading: { 书架: "shelf", 笔记: "reading_notes" },
   morning: { 习惯: "habit_chain" },
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
-  psychology: { 今日: "psych_today", 心理测试: "psych_test", 心理阅读: "psych_reading", 阅读与照见: "psych_reading", 倾诉与回应: "psych_listen" },
+  psychology: { 今日: "psych_today", 心理测试: "psych_test", 自我照见: "psych_reflect", 倾诉与回应: "psych_listen" },
   tutor: { 今日: "tutor_today", 作业: "tutor_homework", 答疑: "tutor_qa", 互动: "tutor_growth", 积分: "tutor_points" },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "tutor_today", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]);
 
 const PRO_TEMPLATES = {
   travel: [
@@ -280,6 +281,7 @@ const TYPE_LABELS = {
   psych_today: "今日状态",
   psych_test: "心理测试",
   psych_reading: "阅读与照见",
+  psych_reflect: "自我照见",
   psych_listen: "倾诉与回应",
   upcoming: "预告",
 };
@@ -624,8 +626,10 @@ function padDestinyModule(buddy, modules) {
 
 /** 自建心理/情绪搭子补上三件套；用户已经保存过专业布局时不强行改回。 */
 function padPsychologyModules(buddy, modules, profile) {
-  const deduped = modules.filter((module, index, list) => module?.type !== "psych_today" || list.findIndex((item) => item?.type === "psych_today") === index);
-  if (buddy?.id === "psychology" || !isPsychologyBuddy(buddy)) return deduped;
+  const deduped = modules
+    .filter((module) => module?.type !== "psych_reading" && module?.label !== "心理阅读" && module?.label !== "阅读与照见")
+    .filter((module, index, list) => module?.type !== "psych_today" || list.findIndex((item) => item?.type === "psych_today") === index);
+  if (!isPsychologyBuddy(buddy)) return deduped;
   modules = deduped;
   const missing = psychologyModuleTemplates().filter((module) => !modules.some((item) => item.type === module.type || item.label === module.label));
   if (missing.length === 0) return modules;

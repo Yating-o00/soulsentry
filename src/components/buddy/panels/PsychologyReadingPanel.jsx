@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
-import PsychologySelfReflection from "./PsychologySelfReflection";
 
 const CATEGORIES = ["全部", "情感", "技能", "社交", "成长", "自我觉察"];
 const TYPES = [
@@ -82,8 +81,7 @@ function EntrySheet({ entry, onClose }) {
   );
 }
 
-export default function PsychologyReadingPanel({ buddy, tint }) {
-  const [mode, setMode] = useState("reading");
+export default function PsychologyReadingQa({ tint }) {
   const [category, setCategory] = useState("全部");
   const [type, setType] = useState("");
   const [query, setQuery] = useState("");
@@ -151,31 +149,10 @@ export default function PsychologyReadingPanel({ buddy, tint }) {
     }
   };
 
-  const modeTabs = (
-    <PanelCard>
-      <div className="flex gap-1 rounded-full bg-stone-100 p-0.5">
-        {[{ key: "reading", label: "阅读与问答" }, { key: "reflect", label: "自我照见" }].map((item) => (
-          <button key={item.key} type="button" onClick={() => setMode(item.key)} className={`flex-1 rounded-full px-2 py-1.5 text-[10px] font-medium ${mode === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}>{item.label}</button>
-        ))}
-      </div>
-      <p className="mt-1 text-[8px] leading-4 text-stone-400">{mode === "reading" ? "说出一个需求或具体问题，联网找视角并给出可读的书、案例和行动建议。" : "用五步把一次具体经历拆开，练习看见事实、接纳自己并更新认识。"}</p>
-    </PanelCard>
-  );
-
-  if (mode === "reflect") {
-    return (
-      <div className="space-y-3">
-        {modeTabs}
-        <PsychologySelfReflection buddy={buddy} tint={tint} />
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-3">
-      {modeTabs}
       <PanelCard>
-        <SectionTitle icon={BookOpen} extra={<Badge tone="amber">原创导读 · 不摘录原文</Badge>}>阅读与照见</SectionTitle>
+        <SectionTitle icon={BookOpen} extra={<Badge tone="amber">原创导读 · 不摘录原文</Badge>}>阅读与问答</SectionTitle>
         <div className="mt-2 flex flex-wrap gap-1">
           {CATEGORIES.map((item) => (
             <button

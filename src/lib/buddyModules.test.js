@@ -129,19 +129,19 @@ test("已有家庭医生/体检报告板块时也会升级成统一入口", () =
 });
 
 
-test("心理搭子带心理测试、心理阅读与倾诉回应三个模块", () => {
+test("心理搭子带心理测试、自我照见与倾诉回应模块", () => {
   const buddy = getBuddy("psychology");
   assert.ok(buddy);
   const modules = resolveBuddyModules(buddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "协同", "心理测试", "阅读与照见", "倾诉与回应"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "协同", "心理测试", "自我照见", "倾诉与回应"]);
   assert.deepEqual(
     modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.type),
-    ["psych_today", "psych_test", "psych_reading", "psych_listen"]
+    ["psych_today", "psych_test", "psych_reflect", "psych_listen"]
   );
 });
 
 
-test("自建心理搭子会自动补上心理测试、心理阅读与倾诉回应", () => {
+test("自建心理搭子会自动补上心理测试、自我照见与倾诉回应", () => {
   const buddy = {
     id: "custom_psych",
     custom: true,
@@ -154,14 +154,10 @@ test("自建心理搭子会自动补上心理测试、心理阅读与倾诉回�
   const modules = resolveBuddyModules(buddy, null);
   assert.deepEqual(
     modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.label),
-    ["今日", "心理测试", "阅读与照见", "倾诉与回应"]
+    ["今日", "心理测试", "自我照见", "倾诉与回应"]
   );
 });
 
-test("教陪搭子使用作业、答疑、互动与积分模块，不混入育儿成长模块", () => {
-  const buddy = getBuddy("tutor");
-  const modules = resolveBuddyModules(buddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "作业", "答疑", "互动", "积分", "协同"]);
-  assert.equal(modules.some((module) => module.type === "parenting_growth"), false);
-  assert.equal(modules.find((module) => module.label === "作业")?.type, "tutor_homework");
+test("教陪搭子暂不进入内置搭子货架", () => {
+  assert.equal(getBuddy("tutor"), null);
 });

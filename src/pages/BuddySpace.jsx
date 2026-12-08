@@ -34,7 +34,7 @@ import TutorHomeworkPanel from "@/components/buddy/panels/TutorHomeworkPanel";
 import TutorAskPanel from "@/components/buddy/panels/TutorAskPanel";
 import TutorGrowthPanel from "@/components/buddy/panels/TutorGrowthPanel";
 import TutorPointsPanel from "@/components/buddy/panels/TutorPointsPanel";
-import PsychologyReadingPanel from "@/components/buddy/panels/PsychologyReadingPanel";
+import PsychologySelfReflection from "@/components/buddy/panels/PsychologySelfReflection";
 import PsychologyListeningPanel from "@/components/buddy/panels/PsychologyListeningPanel";
 import { MorningChatPanel, HabitChainPanel } from "@/components/buddy/panels/MorningPanels";
 import {
@@ -483,7 +483,7 @@ export default function BuddySpace() {
         {activeModule?.type === "tutor_growth" && <TutorGrowthPanel buddy={buddy} profile={profile} tint={tint} />}
         {activeModule?.type === "tutor_points" && <TutorPointsPanel buddy={buddy} profile={profile} tint={tint} />}
         {activeModule?.type === "psych_test" && <PsychologyTestPanel buddy={buddy} tint={tint} />}
-        {activeModule?.type === "psych_reading" && <PsychologyReadingPanel buddy={buddy} tint={tint} />}
+        {activeModule?.type === "psych_reflect" && <PsychologySelfReflection buddy={buddy} tint={tint} />}
         {activeModule?.type === "psych_listen" && <PsychologyListeningPanel buddy={buddy} tint={tint} />}
         {activeModule?.type === "parenting_growth" && (
           <ParentingGrowthPanel buddy={buddy} profile={profile} mine={mine} tint={tint} />

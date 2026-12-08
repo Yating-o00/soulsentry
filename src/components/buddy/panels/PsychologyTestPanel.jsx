@@ -6,6 +6,7 @@ import { httpRequest } from "@/api/httpClient";
 import { PanelCard, TintButton, useBuddyState } from "./shared";
 import { Badge, ScoreBar, SectionTitle } from "./destinyUi";
 import PsychologyOfficialTests from "./PsychologyOfficialTests";
+import PsychologyReadingQa from "./PsychologyReadingPanel";
 
 function bandTone(dimension) {
   if (dimension.negative) {
@@ -102,11 +103,11 @@ export default function PsychologyTestPanel({ buddy, tint }) {
   const modeTabs = (
     <PanelCard>
       <div className="flex gap-1 rounded-full bg-stone-100 p-0.5">
-        {[{ key: "official", label: "权威题库" }, { key: "original", label: "趣味原创" }].map((item) => (
+        {[{ key: "official", label: "权威题库" }, { key: "original", label: "趣味原创" }, { key: "reading", label: "阅读问答" }].map((item) => (
           <button key={item.key} type="button" onClick={() => switchMode(item.key)} className={`flex-1 rounded-full px-2 py-1.5 text-[10px] font-medium ${testMode === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}>{item.label}</button>
         ))}
       </div>
-      <p className="mt-1 text-[8px] leading-4 text-stone-400">{testMode === "official" ? "基于公开量表与权威框架，可补充自己的具体情境做个性化参考；不做诊断。" : "每个类别多套原创趣味题，也可以联网现出一套关于你当前问题的测试。"}</p>
+      <p className="mt-1 text-[8px] leading-4 text-stone-400">{testMode === "official" ? "基于公开量表与权威框架，可补充自己的具体情境做个性化参考；不做诊断。" : testMode === "reading" ? "把阅读书单、案例和个性化问答合并在这里；说出需求或具体问题，联网找视角。" : "每个类别多套原创趣味题，也可以联网现出一套关于你当前问题的测试。"}</p>
     </PanelCard>
   );
   const categories = useMemo(() => ["全部", ...new Set(tests.map((test) => test.category))], [tests]);
@@ -221,6 +222,15 @@ export default function PsychologyTestPanel({ buddy, tint }) {
       toast.error(error?.data?.message || error?.message || "心签没有存成");
     }
   };
+
+  if (testMode === "reading") {
+    return (
+      <div className="space-y-3">
+        {modeTabs}
+        <PsychologyReadingQa tint={tint} />
+      </div>
+    );
+  }
 
   if (testMode === "official") {
     return (

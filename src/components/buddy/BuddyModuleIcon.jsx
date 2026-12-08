@@ -75,6 +75,7 @@ const TYPE_ICONS = {
   psych_today: Sun,
   psych_test: ClipboardList,
   psych_reading: BookOpen,
+  psych_reflect: Sparkles,
   psych_listen: MessagesSquare,
 };
 

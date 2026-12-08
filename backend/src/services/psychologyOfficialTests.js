@@ -3,6 +3,7 @@
 // 认知小测为原创题，只测一小段认知表现，不是智商测验。
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
 import { crisisResponse, detectPsychologyRisk } from "./psychologyListening.js";
+import { OFFICIAL_EXTRA_TESTS } from "./psychologyOfficialExtraTests.js";
 
 const DISCLAIMER = "本测试基于公开量表或权威理论框架整理，只用于自我观察与参考，不是临床诊断，不能替代心理咨询、精神科评估或医疗建议。结果会受睡眠、压力、近期事件影响，请不要用一个分数定义自己。";
 
@@ -27,8 +28,14 @@ const LIKERT_1_5 = [
   { label: "比较符合", value: 4 },
   { label: "很符合", value: 5 },
 ];
+const SCENARIO_SCALE = [
+  { label: "A", value: "A" },
+  { label: "B", value: "B" },
+  { label: "C", value: "C" },
+  { label: "D", value: "D" },
+];
 
-const TESTS = [
+const BASE_TESTS = [
   {
     id: "official_phq9",
     title: "PHQ-9 情绪状态自评",
@@ -300,6 +307,8 @@ const TESTS = [
   },
 ];
 
+const TESTS = [...BASE_TESTS, ...OFFICIAL_EXTRA_TESTS];
+
 const TEST_BY_ID = new Map(TESTS.map((test) => [test.id, test]));
 
 function cleanText(value, max = 300) {
@@ -328,7 +337,7 @@ function publicTest(test) {
 }
 
 export function listOfficialPsychologyTests() {
-  const categories = ["心理健康与情绪量表", "人格测试", "智力与认知测验", "职业与状态评估"];
+  const categories = ["心理健康与情绪量表", "人格测试", "智力与认知测验", "职业与状态评估", "趣味测试"];
   return categories.map((category) => ({
     category,
     tests: TESTS.filter((test) => test.category === category).map(publicTest),
@@ -343,7 +352,7 @@ export function getOfficialPsychologyTest(id) {
     questions: test.questions.map((question) => ({
       id: question.id,
       text: question.text,
-      ...(question.options ? { options: question.options.map((option, index) => ({ label: option, value: String.fromCharCode(65 + index) })) } : {}),
+      ...(question.options ? { options: question.options.map((option, index) => ({ label: typeof option === "string" ? option : option.label, value: String.fromCharCode(65 + index) })) } : {}),
       ...(question.dimension ? { dimension: question.dimension } : {}),
     })),
   };
@@ -392,6 +401,43 @@ export function scoreOfficialPsychologyTest(id, rawAnswers = {}) {
   const test = TEST_BY_ID.get(id);
   if (!test) throw new Error("测试不存在");
   const answers = rawAnswers && typeof rawAnswers === "object" ? rawAnswers : {};
+  if (test.kind === "scenario") {
+    const dimensionScores = new Map((test.dimensions || []).map((dimension) => [dimension.key, 0]));
+    for (const question of test.questions) {
+      const answer = String(answers[question.id] || "");
+      const option = question.options?.[answer.charCodeAt(0) - 65];
+      if (!option) throw new Error("还有题目没有完成");
+      for (const [key, value] of Object.entries(option.scores || {})) {
+        if (dimensionScores.has(key)) dimensionScores.set(key, dimensionScores.get(key) + Number(value || 0));
+      }
+    }
+    const maxPerDimension = test.questions.length * 3;
+    const dimensions = (test.dimensions || []).map((dimension) => {
+      const raw = dimensionScores.get(dimension.key) || 0;
+      const score = Math.min(100, Math.round((raw / Math.max(1, maxPerDimension)) * 100));
+      return {
+        key: dimension.key,
+        label: dimension.label,
+        description: dimension.description,
+        score,
+        band: "fun",
+        band_label: "娱乐参考",
+        interpretation: dimension.high || dimension.description || "这只是一种偏好的描述，不是能力或价值判断。",
+        suggestions: dimension.suggestions || [],
+        negative: false,
+      };
+    });
+    const sorted = [...dimensions].sort((a, b) => b.score - a.score);
+    const top = sorted[0];
+    const overall = Math.round(dimensions.reduce((sum, item) => sum + item.score, 0) / Math.max(1, dimensions.length));
+    return {
+      test_id: test.id, title: test.title, category: test.category, group: test.group, authority: test.authority,
+      total: null, max_total: null, overall, band: { key: "fun", label: "娱乐参考", summary: "答案没有标准化正误，只用来开启自我观察和对话。" },
+      dimensions, summary: `你这次抽到的主题更接近「${top?.label || "探索"}」。${top?.interpretation || ""}`,
+      suggestions: [...new Set(dimensions.flatMap((item) => item.suggestions))].slice(0, 5),
+      safety: null, completed_at: new Date().toISOString(), disclaimer: DISCLAIMER,
+    };
+  }
   if (test.kind === "choice") {
     let correct = 0;
     const allowedChoices = new Set(test.scale.map((item) => String(item.value)));
@@ -427,17 +473,29 @@ export function scoreOfficialPsychologyTest(id, rawAnswers = {}) {
   }
   if (test.scoring === "dimension") {
     const result = scoreDimensions(test, answers);
+    const typeCode = test.type_code_from_dimensions
+      ? (test.dimensions || []).map((dimension) => {
+          const scored = result.dimensions.find((item) => item.key === dimension.key);
+          return scored && scored.score >= 50 ? dimension.high_code : dimension.low_code;
+        }).filter(Boolean).join("")
+      : null;
     return {
       test_id: test.id, title: test.title, category: test.category, group: test.group, authority: test.authority,
       total: null, max_total: null, overall: result.overall, band: result.band, dimensions: result.dimensions,
       summary: result.summary, suggestions: result.suggestions, safety: null,
+      ...(typeCode ? { type_code: typeCode } : {}),
       completed_at: new Date().toISOString(), disclaimer: DISCLAIMER,
     };
   }
-  const rawTotal = test.questions.reduce((sum, question) => sum + Number(answers[question.id] || 0), 0);
-  const total = rawTotal * (test.total_multiplier || 1);
+  const rawTotal = test.questions.reduce((sum, question) => {
+    const value = Number(answers[question.id] || 0);
+    return sum + (question.reverse ? (test.scale.reduce((max, item) => Math.max(max, Number(item.value)), 0) + 1 - value) : value);
+  }, 0);
+  const total = Math.round(rawTotal * (test.total_multiplier || 1));
   const band = bandFor(test.bands, total);
-  const safety = test.safety_item && Number(answers[test.safety_item] || 0) > 0
+  const safetyValue = Number(answers[test.safety_item]);
+  const safetyMin = Math.min(...test.scale.map((item) => Number(item.value)));
+  const safety = test.safety_item && Number.isFinite(safetyValue) && safetyValue > safetyMin
     ? {
         level: "watch",
         title: "先确保你此刻的安全",

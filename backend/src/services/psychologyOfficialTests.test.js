@@ -8,7 +8,7 @@ import {
 
 test("权威题库覆盖心理健康、人格、认知与职业四大类", () => {
   const groups = listOfficialPsychologyTests();
-  assert.deepEqual(groups.map((item) => item.category), ["心理健康与情绪量表", "人格测试", "智力与认知测验", "职业与状态评估"]);
+  assert.deepEqual(groups.map((item) => item.category), ["心理健康与情绪量表", "人格测试", "智力与认知测验", "职业与状态评估", "趣味测试"]);
   for (const group of groups) assert.ok(group.tests.length > 0, `${group.category} 至少有一套测试`);
   const detail = getOfficialPsychologyTest("official_cognitive");
   assert.ok(detail.questions.length > 0);
@@ -51,4 +51,35 @@ test("认知小测按答对数量计分", () => {
   assert.equal(result.total, 6);
   assert.equal(result.overall, 100);
   assert.equal(result.band.key, "sharp");
+});
+
+test("扩展题库包含指定量表与五套趣味测试", () => {
+  const ids = listOfficialPsychologyTests().flatMap((group) => group.tests.map((test) => test.id));
+  for (const id of ["official_sds", "official_sas", "official_phq2", "official_scl90", "official_mmpi", "official_epq", "official_mbti", "official_enneagram", "official_wechsler", "official_raven", "fun_social_battery", "fun_joy_source", "fun_decision_style", "fun_emotion_weather", "fun_study_style"]) {
+    assert.equal(ids.includes(id), true, `${id} 应出现在题库`);
+  }
+  const fun = getOfficialPsychologyTest("fun_social_battery");
+  assert.equal(fun.kind, "scenario");
+  assert.ok(fun.questions[0].options.length >= 3);
+});
+
+test("趣味测试按选项偏好计分，MBTI 风格测试会给出类型代码", () => {
+  const fun = getOfficialPsychologyTest("fun_decision_style");
+  const funAnswers = Object.fromEntries(fun.questions.map((question) => [question.id, "A"]));
+  const funResult = scoreOfficialPsychologyTest("fun_decision_style", funAnswers);
+  assert.equal(funResult.band.key, "fun");
+  assert.ok(funResult.dimensions.length >= 4);
+  const mbti = getOfficialPsychologyTest("official_mbti");
+  const mbtiAnswers = Object.fromEntries(mbti.questions.map((question) => [question.id, 4]));
+  const mbtiResult = scoreOfficialPsychologyTest("official_mbti", mbtiAnswers);
+  assert.match(mbtiResult.type_code, /^[EI][SN][TF][JP]$/);
+});
+
+test("SDS 反向题与安全项按自评阈值处理", () => {
+  const sds = getOfficialPsychologyTest("official_sds");
+  const answers = Object.fromEntries(sds.questions.map((question) => [question.id, 1]));
+  const result = scoreOfficialPsychologyTest("official_sds", answers);
+  assert.ok(result.total >= 20 && result.total <= 100);
+  assert.equal(result.safety, null);
+  assert.ok(result.band.label);
 });

@@ -22,6 +22,7 @@ import {
   runOfficialTestInterpret,
   scoreOfficialPsychologyTest,
 } from "../services/psychologyOfficialTests.js";
+import { runPsychologyReflectionFeedback } from "../services/psychologyReflectionFeedback.js";
 import {
   crisisResponse,
   detectPsychologyRisk,
@@ -54,6 +55,9 @@ const generatedTestScoreSchema = z.object({
 const officialTestSchema = z.object({
   answers: z.record(z.union([z.number(), z.string()])),
   note: z.string().trim().max(800).optional().default(""),
+});
+const reflectionSchema = z.object({
+  session: z.record(z.any()),
 });
 const practiceSchema = z.object({
   case_text: z.string().trim().min(1).max(1200),
@@ -223,6 +227,17 @@ psychologyRouter.post("/listen", aiRequestContext, async (req, res) => {
   } catch (error) {
     console.error("[psychology/listen] 失败:", error?.message || error);
     return res.status(500).json({ error: "LISTEN_FAILED", message: "回应暂时没有准备好，请稍后再试" });
+  }
+});
+
+psychologyRouter.post("/reflection/feedback", aiRequestContext, async (req, res) => {
+  const parsed = reflectionSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "照见内容格式不正确" });
+  try {
+    return res.json({ feedback: await runPsychologyReflectionFeedback({ session: parsed.data.session }) });
+  } catch (error) {
+    console.error("[psychology/reflection/feedback] 失败:", error?.message || error);
+    return res.status(500).json({ error: "REFLECTION_FAILED", message: "反馈暂时没有准备好，请稍后再试" });
   }
 });
 

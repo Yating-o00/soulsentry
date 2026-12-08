@@ -31,6 +31,7 @@ const BUILTIN_ICONS = {
   资料: "folder-open",
   心理测试: "clipboard-list",
   心理阅读: "book-open",
+  阅读与照见: "book-open",
   倾诉与回应: "messages-square",
 };
 
@@ -40,7 +41,7 @@ const BUILTIN_RENDER = {
   reading: { 书架: "shelf", 笔记: "reading_notes" },
   morning: { 习惯: "habit_chain" },
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
-  psychology: { 今日: "psych_today", 心理测试: "psych_test", 心理阅读: "psych_reading", 倾诉与回应: "psych_listen" },
+  psychology: { 今日: "psych_today", 心理测试: "psych_test", 心理阅读: "psych_reading", 阅读与照见: "psych_reading", 倾诉与回应: "psych_listen" },
 };
 
 const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today"]);
@@ -268,7 +269,7 @@ const TYPE_LABELS = {
   destiny: "命理排盘",
   psych_today: "今日状态",
   psych_test: "心理测试",
-  psych_reading: "心理阅读",
+  psych_reading: "阅读与照见",
   psych_listen: "倾诉与回应",
   upcoming: "预告",
 };
@@ -278,8 +279,10 @@ export function moduleTypeLabel(type) {
 }
 
 export function builtinModuleType(buddy, label, index) {
-  const specialized = BUILTIN_RENDER[buddy?.id]?.[label];
+  const renderMap = BUILTIN_RENDER[buddy?.id] || (isPsychologyBuddy(buddy) ? BUILTIN_RENDER.psychology : null);
+  const specialized = renderMap?.[label];
   if (specialized) return specialized;
+  if (isPsychologyBuddy(buddy) && label === "今天") return "psych_today";
   if (index === 0) return "chat";
   if (label === "协同") return "collab";
   if (label === "画像") return "profile";
@@ -298,13 +301,17 @@ export function getDefaultModules(buddy) {
   const seen = new Set();
   return sections
     .map((value, index) => {
-      const label = String(value || "").trim().slice(0, 12);
-      if (!label || seen.has(label)) return null;
+      const rawLabel = String(value || "").trim().slice(0, 12);
+      if (!rawLabel || seen.has(rawLabel)) return null;
+      const legacyPsychologyToday = isPsychologyBuddy(buddy) && rawLabel === "今天";
+      const psychologyReading = isPsychologyBuddy(buddy) && (rawLabel === "心理阅读" || rawLabel === "阅读与照见");
+      const label = legacyPsychologyToday ? "今日" : psychologyReading ? "阅读与照见" : rawLabel;
+      if (seen.has(label)) return null;
       seen.add(label);
       return {
-        id: label,
+        id: legacyPsychologyToday ? "今天" : rawLabel,
         label,
-        type: builtinModuleType(buddy, label, index),
+        type: builtinModuleType(buddy, rawLabel, index),
         icon: BUILTIN_ICONS[label] || "circle",
         builtin: true,
         locked: index < 2,
@@ -607,7 +614,9 @@ function padDestinyModule(buddy, modules) {
 
 /** 自建心理/情绪搭子补上三件套；用户已经保存过专业布局时不强行改回。 */
 function padPsychologyModules(buddy, modules, profile) {
-  if (buddy?.id === "psychology" || !isPsychologyBuddy(buddy)) return modules;
+  const deduped = modules.filter((module, index, list) => module?.type !== "psych_today" || list.findIndex((item) => item?.type === "psych_today") === index);
+  if (buddy?.id === "psychology" || !isPsychologyBuddy(buddy)) return deduped;
+  modules = deduped;
   const missing = psychologyModuleTemplates().filter((module) => !modules.some((item) => item.type === module.type || item.label === module.label));
   if (missing.length === 0) return modules;
   const out = [...modules];
@@ -671,7 +680,10 @@ export function resolveBuddyModules(buddy, profile) {
   for (const entry of saved) {
     const id = typeof entry === "string" ? entry : String(entry?.id || "").trim();
     if (!id || seen.has(id)) continue;
-    const builtin = byId.get(id);
+    let builtin = byId.get(id);
+    if (!builtin && isPsychologyBuddy(buddy) && id === "今天") {
+      builtin = defaults.find((module) => module.type === "psych_today");
+    }
     if (builtin) {
       picked.push(builtin);
       seen.add(id);

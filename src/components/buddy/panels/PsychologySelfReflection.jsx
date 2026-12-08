@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Check, Heart, Loader2, NotebookPen, Plus, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import { httpRequest } from "@/api/httpClient";
 import { PanelCard, useBuddyState } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 
@@ -33,7 +34,7 @@ const EMPTY = {
   distinction: { cameraFact: "", exception: "", preciseStatement: "" },
   perspectives: { self: "", situation: "", relationship: "", selected: "" },
   experiment: { action: "", prediction: "", timeframe: "一周内" },
-  review: { actual: "", supported: "", unsupported: "", newBelief: "" },
+  review: { actual: "", supported: "", unsupported: "", newBelief: "", responsibility: "" },
 };
 
 function newSession() {
@@ -80,6 +81,8 @@ export default function PsychologySelfReflection({ buddy, tint }) {
   const [session, setSession] = useState(null);
   const [energyIndex, setEnergyIndex] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
   const accent = tint?.[2] || "#5b4868";
 
   const persist = (next, extra = {}) => {
@@ -97,10 +100,14 @@ export default function PsychologySelfReflection({ buddy, tint }) {
   const start = () => {
     const next = newSession();
     setSession(next);
+    setFeedback(null);
     persist(next);
   };
 
-  const open = (entry) => setSession(entry);
+  const open = (entry) => {
+    setSession(entry);
+    setFeedback(entry.ai_feedback || null);
+  };
 
   const update = (path, value) => {
     setSession((current) => {
@@ -155,6 +162,29 @@ export default function PsychologySelfReflection({ buddy, tint }) {
     persist(next);
   };
 
+  const askFeedback = async () => {
+    if (!session || feedbackLoading) return;
+    if (!session.event.fact.trim() && !session.event.interpretation.trim()) {
+      toast.info("先写下发生了什么或你当时的解释");
+      return;
+    }
+    setFeedbackLoading(true);
+    try {
+      const data = await httpRequest("/api/psychology/reflection/feedback", {
+        method: "POST",
+        body: { session },
+      });
+      setFeedback(data.feedback);
+      const next = { ...session, ai_feedback: data.feedback, updatedAt: new Date().toISOString() };
+      setSession(next);
+      persist(next);
+    } catch (requestError) {
+      toast.error(requestError?.data?.message || requestError?.message || "反馈暂时没有准备好");
+    } finally {
+      setFeedbackLoading(false);
+    }
+  };
+
   const finish = () => {
     if (!session || !valid()) {
       toast.info("先把这次复盘写完");
@@ -180,6 +210,7 @@ export default function PsychologySelfReflection({ buddy, tint }) {
     const entries = [
       ["观察", session.event.fact],
       ["新认识", session.review.newBelief],
+      ["责任", session.review.responsibility],
       ["能量", ENERGY_CARDS[energyIndex]],
     ].filter(([, text]) => text?.trim()).map(([kind, text], index) => ({
       id: `manual_${Date.now().toString(36)}_${index}`,
@@ -348,6 +379,7 @@ export default function PsychologySelfReflection({ buddy, tint }) {
             <Field label="这次经历支持了什么" value={session.review.supported} onChange={(value) => update("review.supported", value)} placeholder="哪些旧判断被验证了？" />
             <Field label="又没有支持什么" value={session.review.unsupported} onChange={(value) => update("review.unsupported", value)} placeholder="哪些旧判断需要修改或放下？" />
             <Field label="新的认识" value={session.review.newBelief} onChange={(value) => update("review.newBelief", value)} placeholder="新认识不必更积极，只需要更符合这次证据，并留下行动空间。" />
+            <Field label="这件事里，我愿意承担的责任" hint="只承担属于你的那一小部分" value={session.review.responsibility || ""} onChange={(value) => update("review.responsibility", value)} placeholder="例如：我可以主动确认一次，而不是替对方猜；对方的选择不属于我的责任。" />
           </div>
         )}
 
@@ -355,6 +387,61 @@ export default function PsychologySelfReflection({ buddy, tint }) {
           <div className="text-[8px] tracking-widest text-[#4d6180]">这一步的正向反馈 · {affirmation.strength}</div>
           <div className="mt-0.5 text-[10px] font-medium text-stone-700">{affirmation.title}</div>
           <p className="mt-0.5 text-[9px] leading-5 text-stone-500">{affirmation.body}</p>
+        </div>
+
+        <div className="mt-3 rounded-xl border border-[#e6dcec] bg-[#faf7fc] px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[8px] tracking-widest text-[#6b5a77]">换一个角度</div>
+              <p className="mt-0.5 text-[9px] leading-5 text-stone-500">让搭子帮你看见资源、另一面、真善美，也看见现实里需要承担的部分。</p>
+            </div>
+            <button type="button" onClick={askFeedback} disabled={feedbackLoading} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#5a4868] px-3 py-1.5 text-[9px] font-medium text-white disabled:opacity-50">
+              {feedbackLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+              {feedbackLoading ? "正在换角度…" : "让搭子陪我看"}
+            </button>
+          </div>
+          {feedback?.risk === "high" ? (
+            <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2">
+              <div className="text-[10px] font-semibold text-rose-700">{feedback.title || "先确保你此刻的安全"}</div>
+              <p className="mt-0.5 text-[9px] leading-5 text-stone-700">{feedback.reflection || feedback.answer}</p>
+              <ul className="mt-1 space-y-0.5">{(feedback.actions || []).map((item, index) => <li key={index} className="text-[9px] leading-4 text-rose-700">· {item}</li>)}</ul>
+            </div>
+          ) : feedback ? (
+            <div className="mt-2 space-y-1.5">
+              <div className="text-[11px] font-semibold text-stone-800">{feedback.title}</div>
+              <p className="rounded-lg bg-white px-2.5 py-2 text-[9px] leading-5 text-[#6b5a77]">{feedback.affirmation}</p>
+              <div className="space-y-1">
+                {(feedback.reframes || []).map((item) => (
+                  <div key={item.lens} className="rounded-lg bg-white px-2.5 py-1.5">
+                    <div className="text-[8px] font-medium text-stone-500">{item.lens}</div>
+                    <p className="mt-0.5 text-[9px] leading-5 text-stone-600">{item.reframe}</p>
+                  </div>
+                ))}
+              </div>
+              {(feedback.both_sides || []).length > 0 && (
+                <div className="rounded-lg bg-white px-2.5 py-1.5">
+                  <div className="text-[8px] font-medium text-stone-500">这件事的两面</div>
+                  <ul className="mt-0.5 space-y-0.5">{feedback.both_sides.map((item, index) => <li key={index} className="text-[9px] leading-4 text-stone-600">· {item}</li>)}</ul>
+                </div>
+              )}
+              {(feedback.goodness || []).length > 0 && (
+                <div className="rounded-lg bg-[#eef7f1] px-2.5 py-1.5">
+                  <div className="text-[8px] font-medium text-emerald-700">看见真善美</div>
+                  <ul className="mt-0.5 space-y-0.5">{feedback.goodness.map((item, index) => <li key={index} className="text-[9px] leading-4 text-emerald-800">· {item}</li>)}</ul>
+                </div>
+              )}
+              {feedback.responsibility && (
+                <div className="rounded-lg bg-[#faf9f7] px-2.5 py-1.5">
+                  <div className="text-[8px] font-medium text-stone-500">回到现实责任</div>
+                  <p className="mt-0.5 text-[9px] leading-5 text-stone-600">我愿意承担：{feedback.responsibility.mine}</p>
+                  <p className="mt-0.5 text-[9px] leading-5 text-stone-500">不属于我的：{feedback.responsibility.not_mine}</p>
+                  <p className="mt-0.5 text-[9px] leading-5 text-stone-600">下一步：{feedback.responsibility.next}</p>
+                </div>
+              )}
+              {(feedback.steps || []).length > 0 && <ul className="space-y-0.5">{feedback.steps.map((item, index) => <li key={index} className="text-[9px] leading-4 text-stone-500">· {item}</li>)}</ul>}
+              <p className="text-[8px] leading-4 text-stone-400">{feedback.caveat || feedback.disclaimer}</p>
+            </div>
+          ) : null}
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">

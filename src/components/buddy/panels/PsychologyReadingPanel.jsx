@@ -175,7 +175,7 @@ export default function PsychologyReadingPanel({ buddy, tint }) {
     <div className="space-y-3">
       {modeTabs}
       <PanelCard>
-        <SectionTitle icon={BookOpen} extra={<Badge tone="amber">原创导读 · 不摘录原文</Badge>}>心理阅读</SectionTitle>
+        <SectionTitle icon={BookOpen} extra={<Badge tone="amber">原创导读 · 不摘录原文</Badge>}>阅读与照见</SectionTitle>
         <div className="mt-2 flex flex-wrap gap-1">
           {CATEGORIES.map((item) => (
             <button

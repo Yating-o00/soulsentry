@@ -6,8 +6,8 @@ import { httpRequest } from "@/api/httpClient";
 import { PanelCard, useBuddyState } from "./shared";
 import { Badge, ScoreBar, SectionTitle } from "./destinyUi";
 
-const CATEGORIES = ["全部", "心理健康与情绪量表", "人格测试", "智力与认知测验", "职业与状态评估"];
-const GROUP_LABEL = { 权威量表: "公开量表", 权威框架: "权威框架", 趣味认知: "原创趣味", 原创参考: "原创参考" };
+const CATEGORIES = ["全部", "心理健康与情绪量表", "人格测试", "智力与认知测验", "职业与状态评估", "趣味测试"];
+const GROUP_LABEL = { 权威量表: "公开量表", 权威框架: "权威框架", 趣味认知: "原创趣味", 原创参考: "原创参考", 趣味娱乐: "非标准化 · 娱乐参考" };
 
 function AuthorityLine({ authority, group }) {
   if (!authority) return null;
@@ -40,6 +40,7 @@ function ResultView({ test, result, note, interpretation, interpreting, onInterp
           <Badge tone="indigo">{test.category}</Badge>
           <Badge tone={result.band?.key === "severe" || result.band?.key === "low" ? "amber" : "emerald"}>{result.band?.label || "参考"}</Badge>
           {result.total != null ? <Badge>{result.total}/{result.max_total}</Badge> : <Badge>{result.overall}/100</Badge>}
+          {result.type_code && <Badge tone="amber">类型 {result.type_code}</Badge>}
         </div>
         <div className="mt-1 text-[14px] font-semibold text-stone-900">{result.title} · 结果</div>
         <p className="mt-1 text-[11px] leading-6 text-stone-600">{result.summary}</p>
@@ -234,6 +235,7 @@ export default function PsychologyOfficialTests({ buddy, tint }) {
         <PanelCard>
           <SectionTitle icon={ShieldCheck} extra={<Badge>{answeredCount}/{activeTest.questions.length}</Badge>}>{activeTest.title}</SectionTitle>
           <AuthorityLine authority={activeTest.authority} group={activeTest.group} />
+          {activeTest.authority?.note && <p className="mt-1 text-[8px] leading-4 text-stone-400">{activeTest.authority.note}</p>}
           <p className="mt-1 text-[9px] leading-5 text-stone-400">{activeTest.description}</p>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-stone-100">
             <div className="h-full rounded-full" style={{ width: `${(answeredCount / Math.max(1, activeTest.questions.length)) * 100}%`, backgroundColor: tint?.[2] || "#5a4868" }} />

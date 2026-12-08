@@ -133,7 +133,7 @@ test("心理搭子带心理测试、心理阅读与倾诉回应三个模块", ()
   const buddy = getBuddy("psychology");
   assert.ok(buddy);
   const modules = resolveBuddyModules(buddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "协同", "心理测试", "心理阅读", "倾诉与回应"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "协同", "心理测试", "阅读与照见", "倾诉与回应"]);
   assert.deepEqual(
     modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.type),
     ["psych_today", "psych_test", "psych_reading", "psych_listen"]
@@ -154,6 +154,6 @@ test("自建心理搭子会自动补上心理测试、心理阅读与倾诉回�
   const modules = resolveBuddyModules(buddy, null);
   assert.deepEqual(
     modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.label),
-    ["今日", "心理测试", "心理阅读", "倾诉与回应"]
+    ["今日", "心理测试", "阅读与照见", "倾诉与回应"]
   );
 });

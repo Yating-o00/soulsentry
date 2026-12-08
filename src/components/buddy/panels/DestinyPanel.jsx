@@ -15,12 +15,15 @@ import { PanelCard, TintButton, useBuddyState } from "./shared";
 import AuspiciousPanel from "./AuspiciousPanel";
 import BaziProfilePanel from "./BaziProfilePanel";
 import LiuyaoPanel from "./LiuyaoPanel";
+import MeihuaPanel from "./MeihuaPanel";
+import DaliurenPanel from "./DaliurenPanel";
+import GanzhiKnowledgePanel from "./GanzhiKnowledgePanel";
 import DestinyExplainSheet from "./DestinyExplainSheet";
 
 
 
 const PALACE_ORDER = ["命宫", "兄弟", "夫妻", "子女", "财帛", "疾厄", "迁移", "仆役", "官禄", "田宅", "福德", "父母"];
-const QUICK_KNOWLEDGE = ["命宫和身宫的区别", "四化里的化忌怎么理解", "十神是什么", "奇门八门怎么看", "流年和大限的关系"];
+const QUICK_KNOWLEDGE = ["命宫和身宫的区别", "四化里的化忌怎么理解", "十神是什么", "奇门八门怎么看", "流年和大限的关系", "梅花易数怎么时间起卦", "大六壬三传怎么看", "马前课六宫是什么", "干支象意怎么理解"];
 
 function Badge({ tone = "stone", children }) {
   const cls = tone === "rose"
@@ -368,7 +371,8 @@ export default function DestinyPanel({ buddy, tint, view }) {
   const [chartLoading, setChartLoading] = useState(false);
   const [chartError, setChartError] = useState("");
   const [question, setQuestion] = useState("");
-  const [askMode, setAskMode] = useState("question");
+  const [askMode, setAskMode] = useState("meihua");
+  const [knowledgeMode, setKnowledgeMode] = useState("ganzhi");
   const [explain, setExplain] = useState(null);
   const [context, setContext] = useState(null);
   const [reading, setReading] = useState(null);
@@ -421,10 +425,17 @@ export default function DestinyPanel({ buddy, tint, view }) {
   };
 
   const saveHistory = (entry) => {
-    const next = [entry, ...history].slice(0, 12);
+    const next = [entry, ...history].slice(0, 50);
     setHistory(next);
     patch({ destiny: { birth, history: next } });
   };
+
+  const recordReading = (entry) => saveHistory({
+    ...entry,
+    birth,
+    target_date: entry.target_date || targetDate,
+    target_time: entry.target_time || targetTime,
+  });
 
   const ask = async () => {
     const text = question.trim();
@@ -473,6 +484,8 @@ export default function DestinyPanel({ buddy, tint, view }) {
       saveHistory({
         id: `destiny_${Date.now().toString(36)}`,
         at: new Date().toISOString(),
+        method: "bazi",
+        method_label: "命盘问事",
         question: text,
         title: interpretData.reading?.title || "命理解读",
         summary: interpretData.reading?.summary || "",
@@ -522,6 +535,7 @@ export default function DestinyPanel({ buddy, tint, view }) {
     setChart(null);
     setReading(null);
     setContext(null);
+    setAskMode(["meihua", "daliuren", "liuyao"].includes(entry.method) ? entry.method : "question");
     setTab("ask");
   };
 
@@ -560,8 +574,8 @@ export default function DestinyPanel({ buddy, tint, view }) {
           <PanelCard>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <SectionTitle icon={Sparkles}>问事</SectionTitle>
-              <div className="flex rounded-full border border-stone-200 bg-white p-0.5">
-                {[{ key: "question", label: "命理问事" }, { key: "liuyao", label: "六爻金钱卦" }].map((mode) => (
+              <div className="flex flex-wrap gap-0.5 rounded-2xl border border-stone-200 bg-white p-0.5">
+                {[{ key: "meihua", label: "梅花易数" }, { key: "daliuren", label: "大六壬" }, { key: "question", label: "命盘问事" }, { key: "liuyao", label: "六爻" }].map((mode) => (
                   <button
                     key={mode.key}
                     type="button"
@@ -603,15 +617,34 @@ export default function DestinyPanel({ buddy, tint, view }) {
                 )}
                 {askError && <p className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-[10px] text-rose-600">{askError}</p>}
               </>
+            ) : askMode === "meihua" ? (
+              <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">默认用梅花易数时间起卦，适合一件具体事的快速推演。问题较复杂、涉及多方关系或长期推进时，可切换到「大六壬」专业模式。</p>
+            ) : askMode === "daliuren" ? (
+              <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">大六壬专业模式会用月将加时排出天地盘、四课、三传与天将，适合多方关系、长期决策与复杂推进；本页为简化专业盘。</p>
             ) : (
-              <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">
-                铜钱摇六次逐爻成卦；服务端装出本卦与变卦，经文取自《周易》古经，再由解读 Agent 给出白话解释。六爻适合问一件具体、近期、可验证的事。
-              </p>
+              <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">铜钱摇六次逐爻成卦；服务端装出本卦与变卦，经文取自《周易》古经，再由解读 Agent 给出白话解释。六爻适合问一件具体、近期、可验证的事。</p>
             )}
           </PanelCard>
-          {askMode === "liuyao" ? (
-            <LiuyaoPanel tint={tint} />
-          ) : (
+          {askMode === "meihua" && (
+            <MeihuaPanel
+              tint={tint}
+              question={question}
+              setQuestion={setQuestion}
+              onRecord={recordReading}
+              onSwitchDaliuren={() => setAskMode("daliuren")}
+            />
+          )}
+          {askMode === "daliuren" && (
+            <DaliurenPanel
+              tint={tint}
+              question={question}
+              setQuestion={setQuestion}
+              onRecord={recordReading}
+              onSwitchMeihua={() => setAskMode("meihua")}
+            />
+          )}
+          {askMode === "liuyao" && <LiuyaoPanel tint={tint} onRecord={recordReading} />}
+          {askMode === "question" && (
             <>
               <ContextView context={context} />
               <ReadingView reading={reading} entries={entries} />
@@ -631,24 +664,34 @@ export default function DestinyPanel({ buddy, tint, view }) {
       {activeTab === "knowledge" && (
         <>
           <PanelCard>
-            <SectionTitle icon={BookOpen}>命理知识库</SectionTitle>
-            <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">问概念、术语和学习方法；回答只基于已整理的经典条目，并标出书名与篇目。</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {QUICK_KNOWLEDGE.map((item) => (
-                <button key={item} type="button" onClick={() => askKnowledge(item)} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500 hover:border-stone-300">{item}</button>
+            <SectionTitle icon={BookOpen} extra={<Badge tone="indigo">干支象意 · 概念问答</Badge>}>命理知识库</SectionTitle>
+            <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">以干支易象为象意词典和关系图谱；概念问答只基于已整理的条目，并标出书名与篇目。</p>
+            <div className="mt-2 flex gap-1 rounded-full bg-stone-100 p-0.5">
+              {[{ key: "ganzhi", label: "干支易象" }, { key: "qna", label: "概念问答" }].map((item) => (
+                <button key={item.key} type="button" onClick={() => setKnowledgeMode(item.key)} className={`flex-1 rounded-full px-2 py-1.5 text-[9px] font-medium ${knowledgeMode === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}>{item.label}</button>
               ))}
             </div>
-            <div className="mt-2 flex items-center gap-2">
-              <div className="flex min-w-0 flex-1 items-center rounded-xl border border-stone-200 px-2.5">
-                <Search className="h-3.5 w-3.5 text-stone-300" />
-                <input value={knowledgeQuery} onChange={(event) => setKnowledgeQuery(event.target.value)} placeholder="例如：化忌、十神、八门、流年…" className="min-w-0 flex-1 px-2 py-2 text-[11px] outline-none" />
-              </div>
-              <button type="button" onClick={() => askKnowledge()} disabled={knowledgeLoading} className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
-                {knowledgeLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookOpen className="h-3 w-3" />} 查一下
-              </button>
-            </div>
+            {knowledgeMode === "qna" && (
+              <>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {QUICK_KNOWLEDGE.map((item) => (
+                    <button key={item} type="button" onClick={() => askKnowledge(item)} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500 hover:border-stone-300">{item}</button>
+                  ))}
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-center rounded-xl border border-stone-200 px-2.5">
+                    <Search className="h-3.5 w-3.5 text-stone-300" />
+                    <input value={knowledgeQuery} onChange={(event) => setKnowledgeQuery(event.target.value)} placeholder="例如：化忌、十神、八门、梅花易数、大六壬…" className="min-w-0 flex-1 px-2 py-2 text-[11px] outline-none" />
+                  </div>
+                  <button type="button" onClick={() => askKnowledge()} disabled={knowledgeLoading} className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
+                    {knowledgeLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookOpen className="h-3 w-3" />} 查一下
+                  </button>
+                </div>
+              </>
+            )}
           </PanelCard>
-          {knowledge && (
+          {knowledgeMode === "ganzhi" && <GanzhiKnowledgePanel />}
+          {knowledgeMode === "qna" && knowledge && (
             <div className="space-y-2">
               <PanelCard>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -682,10 +725,14 @@ export default function DestinyPanel({ buddy, tint, view }) {
               {history.map((entry) => (
                 <button key={entry.id} type="button" onClick={() => loadHistoryEntry(entry)} className="w-full rounded-xl border border-stone-100 px-2.5 py-2 text-left transition-colors hover:border-stone-300">
                   <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span className="text-[10px] font-medium text-stone-800">{entry.title || entry.question}</span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                      {entry.method_label && <span className="rounded-full bg-[#f6f8fd] px-1.5 py-0.5 text-[8px] text-[#384877]">{entry.method_label}</span>}
+                      <span className="text-[10px] font-medium text-stone-800">{entry.title || entry.question}</span>
+                    </div>
                     <span className="text-[8px] text-stone-400">{String(entry.at || "").replace("T", " ").slice(5, 16)}</span>
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-[9px] leading-relaxed text-stone-500">{entry.summary || entry.question}</p>
+                  {entry.chart_brief && <p className="mt-0.5 text-[8px] text-stone-400">卦课：{entry.chart_brief}</p>}
                   <div className="mt-1 flex flex-wrap gap-1">
                     {(entry.dimensions || []).slice(0, 4).map((dimension) => <span key={dimension} className="rounded-full bg-[#FAF9F7] px-1.5 py-0.5 text-[8px] text-stone-500">{DESTINY_DIMENSION_LABELS[dimension] || dimension}</span>)}
                     {(entry.sources || []).slice(0, 2).map((source) => <span key={`${source.source}-${source.chapter}`} className="text-[8px] text-stone-400">{source.source}</span>)}

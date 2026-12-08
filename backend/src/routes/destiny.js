@@ -10,6 +10,11 @@ import { drawDailyLot } from "../services/destinyLot.js";
 import { castLiuyao } from "../services/destinyLiuyao.js";
 import { runLiuyaoInterpret } from "../services/destinyLiuyaoAgent.js";
 import { runQintian } from "../services/destinyQintian.js";
+import { castMaqianke } from "../services/destinyMaqianke.js";
+import { castMeihua } from "../services/destinyMeihua.js";
+import { castDaliuren } from "../services/destinyDaliuren.js";
+import { runDaliurenInterpret, runMeihuaInterpret } from "../services/destinyDivinationAgents.js";
+import { getGanzhiEntry, getGanzhiGraph, listGanzhiImagery } from "../services/destinyGanzhiImagery.js";
 
 export const destinyRouter = Router();
 destinyRouter.use(requireAuth);
@@ -25,6 +30,17 @@ const birthSchema = z.object({
 });
 const optionalBirthSchema = birthSchema.optional().nullable();
 const linesSchema = z.array(z.number().int().min(6).max(9)).length(6);
+const divinationSchema = z.object({
+  question: z.string().trim().max(800).optional().default(""),
+  date: dateSchema.optional(),
+  time: timeSchema.optional(),
+});
+const ganzhiQuerySchema = z.object({
+  q: z.string().trim().max(40).optional().default(""),
+});
+const ganzhiGraphSchema = z.object({
+  center: z.string().trim().max(8).optional().default(""),
+});
 
 // GET /api/destiny/almanac?date=2026-12-06
 destinyRouter.get("/almanac", async (req, res) => {
@@ -85,6 +101,95 @@ destinyRouter.post("/liuyao/interpret", aiRequestContext, async (req, res) => {
   } catch (error) {
     console.error("[destiny/liuyao/interpret] 失败:", error?.message || error);
     return res.status(500).json({ error: "INTERPRET_FAILED", message: "解读暂时没有完成，请稍后再试" });
+  }
+});
+
+// GET /api/destiny/maqianke?date=2026-12-08&time=10:30 —— 马前课（小六壬）轻量提示
+destinyRouter.get("/maqianke", async (req, res) => {
+  const parsed = z.object({ date: dateSchema.optional(), time: timeSchema.optional() }).safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "日期或时间格式不正确" });
+  try {
+    return res.json({ maqianke: castMaqianke(parsed.data) });
+  } catch (error) {
+    console.error("[destiny/maqianke] 失败:", error?.message || error);
+    return res.status(500).json({ error: "MAQIANKE_FAILED", message: "马前课暂时没有落下来，请稍后再试" });
+  }
+});
+
+// POST /api/destiny/meihua/cast —— 梅花易数时间起卦（不调用 AI）
+destinyRouter.post("/meihua/cast", async (req, res) => {
+  const parsed = divinationSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "起卦信息不完整" });
+  try {
+    return res.json({ cast: castMeihua(parsed.data) });
+  } catch (error) {
+    console.error("[destiny/meihua/cast] 失败:", error?.message || error);
+    return res.status(500).json({ error: "CAST_FAILED", message: "这次卦没有起成，请稍后再试" });
+  }
+});
+
+// POST /api/destiny/meihua/interpret —— 同一时刻重新起卦，再由解读 Agent 白话解释
+destinyRouter.post("/meihua/interpret", aiRequestContext, async (req, res) => {
+  const parsed = divinationSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "起卦信息不完整" });
+  try {
+    const cast = castMeihua(parsed.data);
+    const reading = await runMeihuaInterpret({ cast, question: parsed.data.question });
+    return res.json({ cast, reading });
+  } catch (error) {
+    console.error("[destiny/meihua/interpret] 失败:", error?.message || error);
+    return res.status(500).json({ error: "INTERPRET_FAILED", message: "解读暂时没有完成，请稍后再试" });
+  }
+});
+
+// POST /api/destiny/daliuren/cast —— 大六壬简化专业排盘（不调用 AI）
+destinyRouter.post("/daliuren/cast", async (req, res) => {
+  const parsed = divinationSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "起课信息不完整" });
+  try {
+    return res.json({ chart: castDaliuren(parsed.data) });
+  } catch (error) {
+    console.error("[destiny/daliuren/cast] 失败:", error?.message || error);
+    return res.status(500).json({ error: "CAST_FAILED", message: "这次课没有起成，请稍后再试" });
+  }
+});
+
+// POST /api/destiny/daliuren/interpret —— 大六壬简化专业盘 + 解读 Agent
+destinyRouter.post("/daliuren/interpret", aiRequestContext, async (req, res) => {
+  const parsed = divinationSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "起课信息不完整" });
+  try {
+    const chart = castDaliuren(parsed.data);
+    const reading = await runDaliurenInterpret({ chart, question: parsed.data.question });
+    return res.json({ chart, reading });
+  } catch (error) {
+    console.error("[destiny/daliuren/interpret] 失败:", error?.message || error);
+    return res.status(500).json({ error: "INTERPRET_FAILED", message: "解读暂时没有完成，请稍后再试" });
+  }
+});
+
+// GET /api/destiny/ganzhi?q=甲 —— 干支易象词典
+destinyRouter.get("/ganzhi", async (req, res) => {
+  const parsed = ganzhiQuerySchema.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "请输入要查的干支" });
+  try {
+    const exact = parsed.data.q ? getGanzhiEntry(parsed.data.q) : null;
+    return res.json({ ...listGanzhiImagery({ query: parsed.data.q }), entry: exact });
+  } catch (error) {
+    console.error("[destiny/ganzhi] 失败:", error?.message || error);
+    return res.status(500).json({ error: "GANZHI_FAILED", message: "干支词典暂时没有打开，请稍后再试" });
+  }
+});
+
+// GET /api/destiny/ganzhi/graph?center=子 —— 干支关系图谱
+destinyRouter.get("/ganzhi/graph", async (req, res) => {
+  const parsed = ganzhiGraphSchema.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "干支格式不正确" });
+  try {
+    return res.json({ graph: getGanzhiGraph({ center: parsed.data.center }) });
+  } catch (error) {
+    console.error("[destiny/ganzhi/graph] 失败:", error?.message || error);
+    return res.status(500).json({ error: "GRAPH_FAILED", message: "关系图谱暂时没有打开，请稍后再试" });
   }
 });
 

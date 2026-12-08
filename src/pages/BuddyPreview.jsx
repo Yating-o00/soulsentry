@@ -239,7 +239,7 @@ function GenericModulePreview({ module, buddy }) {
 }
 
 function DestinyPreview({ module }) {
-  const views = ["命盘", "问事", "择日", "知识库", "记录"];
+  const views = ["命盘", "问事", "今日", "知识库", "记录"];
   return (
     <div className="space-y-3">
       <Card>

@@ -1,8 +1,8 @@
 // 命理搭子识别：只在明确的命理 / 术数语境下启用排盘、流年、奇门与知识库，
 // 避免把普通「心理测试」「星座运势」搭子都误判成命理搭子。
 
-const DESTINY_TERMS = /(命理|八字|四柱|紫微|斗数|排盘|奇门|遁甲|流年|流月|流日|大运|十神|占卜|算命|术数|玄学|星盘|风水|择日|destiny|bazi|ziwei|qimen|astrology)/i;
-const DESTINY_STRONG_TERMS = /(命理|八字|四柱|紫微|斗数|排盘|奇门|遁甲|流年|大运|十神|占卜|术数|玄学|bazi|ziwei|qimen)/i;
+const DESTINY_TERMS = /(命理|八字|四柱|紫微|斗数|排盘|奇门|遁甲|六壬|梅花|马前课|马钱课|通胜|干支易象|象意|流年|流月|流日|大运|十神|占卜|算命|术数|玄学|星盘|风水|择日|destiny|bazi|ziwei|qimen|liuren|meihua|astrology)/i;
+const DESTINY_STRONG_TERMS = /(命理|八字|四柱|紫微|斗数|排盘|奇门|遁甲|六壬|梅花|马前课|马钱课|通胜|干支易象|流年|大运|十神|占卜|术数|玄学|bazi|ziwei|qimen|liuren|meihua)/i;
 
 export function isDestinyBuddy(buddy) {
   if (!buddy || typeof buddy !== "object") return false;

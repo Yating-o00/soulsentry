@@ -76,14 +76,14 @@ const destinyBuddy = {
   modules: [],
 };
 
-test("命理搭子整体替换为命盘、协同、问事、择日、知识库、记录", () => {
+test("命理搭子整体替换为命盘、协同、问事、今日、知识库、记录", () => {
   const modules = resolveBuddyModules(destinyBuddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "择日", "知识库", "记录"]);
+  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "今日", "知识库", "记录"]);
   assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["chart", "ask", "auspicious", "knowledge", "history"]);
   assert.equal(modules.find((module) => module.label === "协同")?.type, "collab");
   const locked = modules.filter((module) => module.locked).map((module) => module.label);
   assert.deepEqual(locked, ["命盘", "协同"]);
-  assert.deepEqual(modules.filter((module) => !module.locked).map((module) => module.label), ["问事", "择日", "知识库", "记录"]);
+  assert.deepEqual(modules.filter((module) => !module.locked).map((module) => module.label), ["问事", "今日", "知识库", "记录"]);
 });
 
 test("旧版命理布局无法识别时回到六项默认", () => {
@@ -94,7 +94,7 @@ test("旧版命理布局无法识别时回到六项默认", () => {
   const modules = resolveBuddyModules(buddy, {
     layout: { modules: [{ id: "今天" }, { id: "资料" }, { id: "画像" }] },
   });
-  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "择日", "知识库", "记录"]);
+  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "今日", "知识库", "记录"]);
 });
 
 test("命理搭子可以保存自己的页面模块顺序和增删", () => {
@@ -108,7 +108,7 @@ test("命理搭子可以保存自己的页面模块顺序和增删", () => {
       ],
     },
   });
-  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "择日", "事项"]);
+  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "今日", "事项"]);
   assert.ok(modules.every((module) => module.id !== "destiny_ask"));
 });
 

@@ -100,7 +100,7 @@ function Sources({ sources }) {
   );
 }
 
-export default function LiuyaoPanel({ tint }) {
+export default function LiuyaoPanel({ tint, onRecord }) {
   const [question, setQuestion] = useState("");
   const [tosses, setTosses] = useState([]);
   const [rolling, setRolling] = useState(false);
@@ -156,6 +156,20 @@ export default function LiuyaoPanel({ tint }) {
       });
       setCast(data.cast);
       setReading(data.reading);
+      onRecord?.({
+        id: `liuyao_${Date.now().toString(36)}`,
+        at: new Date().toISOString(),
+        method: "liuyao",
+        method_label: "六爻",
+        question: String(question || "").trim(),
+        title: data.reading?.title || "六爻解读",
+        summary: data.reading?.summary || "",
+        dimensions: ["六爻"],
+        sources: (data.reading?.sources || data.cast?.sources || []).map((source) => ({ source: source.source, chapter: source.chapter })),
+        target_date: data.cast?.date || destinyTodayKey(),
+        target_time: data.cast?.time || destinyNowTime(),
+        chart_brief: `${data.cast?.original?.name || "六爻"}${data.cast?.changed ? `之${data.cast.changed.name}` : ""}`,
+      });
       toast.success("卦象已解");
     } catch (requestError) {
       setError(requestError?.data?.message || requestError?.message || "解读暂时没有完成，请稍后重试");

@@ -563,11 +563,11 @@ const DESTINY_MODULES = [
   },
   {
     id: "destiny_auspicious",
-    label: "择日",
+    label: "今日",
     type: "destiny",
     view: "auspicious",
     icon: "calendar-check",
-    hint: "搬家、结婚、开业等事项的吉日测算",
+    hint: "通胜、马前课与轻量文化提示",
   },
   {
     id: "destiny_knowledge",
@@ -587,7 +587,7 @@ const DESTINY_MODULES = [
   },
 ];
 
-/** 命理搭子的功能项固定为：命盘、协同、问事、择日、知识库、记录。 */
+/** 命理搭子的功能项固定为：命盘、协同、问事、今日、知识库、记录。 */
 export function destinyModules() {
   // 命盘和协同固定在前两项，其余四项允许用户在「调整页面模块」里增删、排序。
   return DESTINY_MODULES.map((module) => ({

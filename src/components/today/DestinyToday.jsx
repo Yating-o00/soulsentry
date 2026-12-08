@@ -10,6 +10,7 @@ import {
   destinyNowTime, destinyTodayKey, loadBirthProfile, normalizeBirthForm, saveBirthProfile,
 } from "@/lib/destinyBuddy";
 import { BirthFields } from "@/components/buddy/panels/destinyUi";
+import MaQianKeCard from "@/components/today/MaQianKeCard";
 
 const ELEMENT_COLORS = { 木: "#5f8f6d", 火: "#c56a4a", 土: "#b08a4f", 金: "#9aa0ac", 水: "#4f6f9e" };
 const ELEMENT_GENERATES = { 木: "火", 火: "土", 土: "金", 金: "水", 水: "木" };
@@ -50,7 +51,7 @@ function AlmanacCard({ date, setDate, almanac, loading, error }) {
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-1.5 text-[10px] tracking-widest text-stone-400"><CalendarDays className="h-3 w-3" /> 甲子日历</div>
+          <div className="flex items-center gap-1.5 text-[10px] tracking-widest text-stone-400"><CalendarDays className="h-3 w-3" /> 通胜</div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-[26px] font-semibold tracking-tight text-stone-900">{date.slice(8)}</span>
             <span className="text-[11px] text-stone-500">{almanac?.weekday || " "}</span>
@@ -495,11 +496,15 @@ export function DestinyDailyTools({ embedded = false }) {
         <AlmanacCard date={date} setDate={setDate} almanac={almanac} loading={loading} error={error} />
       </div>
       <div className="min-w-0">
-        <LotCard />
+        <MaQianKeCard date={date} />
       </div>
-      <div className="min-w-0 lg:col-span-2">
-        <QintianCard />
-      </div>
+      <details className="min-w-0 rounded-2xl border border-stone-200/60 bg-white/60 px-3 py-2 lg:col-span-2">
+        <summary className="cursor-pointer text-[10px] text-stone-500">更多今日提示：每日一签 · 钦天对话</summary>
+        <div className="mt-2 grid gap-3 lg:grid-cols-2">
+          <LotCard />
+          <QintianCard />
+        </div>
+      </details>
     </div>
   );
 
@@ -509,8 +514,8 @@ export function DestinyDailyTools({ embedded = false }) {
     <section className="mt-6">
       <div className="mb-2 flex flex-wrap items-end justify-between gap-2 px-1">
         <div>
-          <h2 className="text-[14px] font-semibold text-stone-800">今日 · 甲子日历</h2>
-          <p className="text-[9px] text-stone-400">黄历 / 每日一签 / 钦天对话 · 传统文化参考</p>
+          <h2 className="text-[14px] font-semibold text-stone-800">今日 · 通胜</h2>
+          <p className="text-[9px] text-stone-400">通胜 / 马前课 · 轻量文化提示</p>
         </div>
         <span className="flex items-center gap-1 text-[8px] text-stone-400"><ShieldCheck className="h-3 w-3" /> 不预测生死 · 不替代医疗/法律/投资</span>
       </div>

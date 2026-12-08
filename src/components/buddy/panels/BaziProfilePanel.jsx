@@ -8,6 +8,7 @@ import { normalizeBirthForm, saveBirthProfile } from "@/lib/destinyBuddy";
 import { explainBaziPillar, explainElement } from "@/lib/destinyGlossary";
 import { PanelCard, TintButton } from "./shared";
 import { Badge, BirthFields, SectionTitle } from "./destinyUi";
+import { ChengGuSection, DaYunSection, ShenshaSection } from "./BaziExtras";
 
 const PILLAR_LABELS = { year: "年柱", month: "月柱", day: "日柱", hour: "时柱" };
 const ELEMENT_COLORS = { 木: "#5f8f6d", 火: "#c56a4a", 土: "#b08a4f", 金: "#8a8f9c", 水: "#4f6f9e" };
@@ -26,6 +27,7 @@ function Pillars({ bazi, onExplain }) {
           <div className="mt-0.5 text-[16px] font-semibold text-stone-800">{pillar.gan_zhi}</div>
           <div className="mt-0.5 text-[9px] text-stone-500">{pillar.shi_shen || "—"}</div>
           <div className="text-[8px] leading-4 text-stone-400">藏干 {pillar.hidden_stems?.join("、") || "—"}</div>
+          <div className="text-[8px] leading-4 text-[#6b5a77]">纳音 {pillar.na_yin || "—"}</div>
         </button>
       ))}
     </div>
@@ -241,6 +243,9 @@ export default function BaziProfilePanel({ birth, tint, onExplain }) {
           <div className="rounded-xl bg-[#FAF9F7] px-3 py-2 text-[9px] leading-relaxed text-stone-500">
             {bazi.day_master_strength.notes.join("；")}
           </div>
+          <ShenshaSection shensha={bazi.shensha} />
+          <ChengGuSection chengGu={bazi.cheng_gu} />
+          <DaYunSection daYun={bazi.da_yun} />
           <p className="text-[8px] leading-relaxed text-stone-400">{bazi.disclaimer}</p>
         </div>
       )}

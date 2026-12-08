@@ -19,6 +19,7 @@ import MeihuaPanel from "./MeihuaPanel";
 import DaliurenPanel from "./DaliurenPanel";
 import GanzhiKnowledgePanel from "./GanzhiKnowledgePanel";
 import DestinyExplainSheet from "./DestinyExplainSheet";
+import { ChengGuSection, DaYunSection, ShenshaSection } from "./BaziExtras";
 
 
 
@@ -255,6 +256,10 @@ function DestinationChart({ chart, tint, onExplain }) {
           </div>
         )}
       </PanelCard>
+
+      <ShenshaSection shensha={bazi.shensha} />
+      <ChengGuSection chengGu={bazi.cheng_gu} />
+      <DaYunSection daYun={bazi.da_yun} />
 
       <PanelCard>
         <SectionTitle

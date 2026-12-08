@@ -6,6 +6,7 @@ import {
   BRANCHES, BRANCH_ELEMENTS, BRANCH_ZODIAC, ELEMENT_CONTROLS, ELEMENT_GENERATES, ELEMENTS, HIDDEN_STEMS,
   STEMS, STEM_ELEMENTS, branchRelation, ganZhiFromIndex, stemElement, tenGod, tenGodGroup,
 } from "./destinyGanzhi.js";
+import { buildBaziShensha, buildChengGu, buildDaYunDetails, naYinOf } from "./destinyBaziExtras.js";
 
 const JIE_MONTH_INDEX = {
   立春: 0, 惊蛰: 1, 清明: 2, 立夏: 3, 芒种: 4, 小暑: 5,
@@ -170,7 +171,7 @@ function buildDayMasterStrength(pillars, fiveElements, dayStem) {
   };
 }
 
-function buildPillars({ date, time }) {
+function buildPillars({ date, time, gender = "female" }) {
   const { year, month, day } = dateParts(date);
   const { hour, minute } = parseClock(time);
   const timestamp = utcMs(year, month, day, hour, minute);
@@ -199,19 +200,28 @@ function buildPillars({ date, time }) {
   const hourBranch = BRANCHES[hourBranchIndex(hour)];
   const hourGanIndex = ((STEMS.indexOf(dayStem) * 2 + BRANCHES.indexOf(hourBranch)) % 10 + 10) % 10;
   const hourGanZhi = `${STEMS[hourGanIndex]}${hourBranch}`;
+  const lunar = Solar.fromYmdHms(year, month, day, hour, minute, 0).getLunar();
 
   const pillars = {
-    year: { gan_zhi: yearGanZhi, stem: yearGanZhi[0], branch: yearGanZhi[1], shi_shen: tenGod(dayStem, yearGanZhi[0]), hidden_stems: hiddenStemList(yearBranch) },
-    month: { gan_zhi: monthGanZhi, stem: monthGanZhi[0], branch: monthGanZhi[1], shi_shen: tenGod(dayStem, monthGanZhi[0]), hidden_stems: hiddenStemList(monthGanZhi[1]) },
-    day: { gan_zhi: dayGanZhi, stem: dayGanZhi[0], branch: dayGanZhi[1], shi_shen: "日主", hidden_stems: hiddenStemList(dayBranch) },
-    hour: { gan_zhi: hourGanZhi, stem: hourGanZhi[0], branch: hourGanZhi[1], shi_shen: tenGod(dayStem, hourGanZhi[0]), hidden_stems: hiddenStemList(hourBranch) },
+    year: { gan_zhi: yearGanZhi, stem: yearGanZhi[0], branch: yearGanZhi[1], shi_shen: tenGod(dayStem, yearGanZhi[0]), hidden_stems: hiddenStemList(yearBranch), na_yin: naYinOf(yearGanZhi) },
+    month: { gan_zhi: monthGanZhi, stem: monthGanZhi[0], branch: monthGanZhi[1], shi_shen: tenGod(dayStem, monthGanZhi[0]), hidden_stems: hiddenStemList(monthGanZhi[1]), na_yin: naYinOf(monthGanZhi) },
+    day: { gan_zhi: dayGanZhi, stem: dayGanZhi[0], branch: dayGanZhi[1], shi_shen: "日主", hidden_stems: hiddenStemList(dayBranch), na_yin: naYinOf(dayGanZhi) },
+    hour: { gan_zhi: hourGanZhi, stem: hourGanZhi[0], branch: hourGanZhi[1], shi_shen: tenGod(dayStem, hourGanZhi[0]), hidden_stems: hiddenStemList(hourBranch), na_yin: naYinOf(hourGanZhi) },
   };
   const fiveElements = buildFiveElements(pillars, dayStem);
   const strength = buildDayMasterStrength(pillars, fiveElements, dayStem);
+  const xunKong = lunar.getDayXunKong();
+  const shensha = buildBaziShensha({
+    pillars,
+    dayStem,
+    yearBranch,
+    dayBranch,
+    xunKongByPillar: { year: xunKong, month: xunKong, day: xunKong, hour: xunKong },
+  });
   return {
     solar_date: date,
     time: `${pad(hour)}:${pad(minute)}`,
-    lunar_date: Solar.fromYmd(year, month, day).getLunar().toString(),
+    lunar_date: lunar.toString(),
     year_pillar: yearGanZhi,
     month_pillar: monthGanZhi,
     day_pillar: dayGanZhi,
@@ -227,6 +237,9 @@ function buildPillars({ date, time }) {
     late_zi: hour >= 23,
     zodiac: BRANCH_ZODIAC[BRANCHES.indexOf(yearBranch)],
     note: hour >= 23 ? "晚子时按次日日柱计算；若你习惯子时不分早晚，日柱可能相差一天。" : "",
+    shensha,
+    cheng_gu: buildChengGu(lunar),
+    da_yun: buildDaYunDetails(lunar, gender, dayStem),
     disclaimer: DISCLAIMER,
   };
 }
@@ -239,7 +252,7 @@ export function buildSimplifiedBazi({ birth } = {}) {
     const solar = Lunar.fromYmd(year, month, day).getSolar();
     solarDate = `${solar.getYear()}-${pad(solar.getMonth())}-${pad(solar.getDay())}`;
   }
-  const result = buildPillars({ date: solarDate, time: birth.time || "12:00" });
+  const result = buildPillars({ date: solarDate, time: birth.time || "12:00", gender: birth.gender });
   return {
     ...result,
     birth_input: { calendar: birth.calendar === "lunar" ? "lunar" : "solar", date: birth.date, time: birth.time || "12:00" },

@@ -6,6 +6,7 @@
 import { astro } from "iztro";
 import { Lunar, Solar } from "lunar-javascript";
 import { chartToObject, generateChartByDatetime } from "qimen-dunjia";
+import { buildBaziShensha, buildChengGu, buildDaYunDetails } from "./destinyBaziExtras.js";
 
 const GENDERS = { male: "男", female: "女" };
 
@@ -125,17 +126,15 @@ function buildBazi(birth) {
       xun_kong: eightChar[`get${key}XunKong`](),
     };
   }
-  let daYun = [];
-  try {
-    const yun = eightChar.getYun(birth.gender === "male" ? 1 : 0);
-    daYun = yun.getDaYun(8).map((item) => ({
-      start_year: item.getStartYear(),
-      end_year: item.getEndYear(),
-      gan_zhi: item.getGanZhi(),
-    }));
-  } catch (_error) {
-    daYun = [];
-  }
+  const daYun = buildDaYunDetails(lunar, birth.gender, eightChar.getDayGan());
+  const xunKongByPillar = Object.fromEntries(pillars.map((key) => [key.toLowerCase(), baziPillars[key.toLowerCase()].xun_kong]));
+  const shensha = buildBaziShensha({
+    pillars: baziPillars,
+    dayStem: eightChar.getDayGan(),
+    yearBranch: eightChar.getYearZhi(),
+    dayBranch: eightChar.getDayZhi(),
+    xunKongByPillar,
+  });
   return {
     day_master: eightChar.getDayGan(),
     day_branch: eightChar.getDayZhi(),
@@ -146,6 +145,8 @@ function buildBazi(birth) {
     ming_gong: eightChar.getMingGong(),
     shen_gong: eightChar.getShenGong(),
     da_yun: daYun,
+    shensha,
+    cheng_gu: buildChengGu(lunar),
   };
 }
 

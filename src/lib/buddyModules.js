@@ -29,6 +29,10 @@ const BUILTIN_ICONS = {
   身体: "heart-pulse",
   "装备与知识": "backpack",
   资料: "folder-open",
+  作业: "clipboard-list",
+  答疑: "messages-square",
+  互动: "sparkles",
+  积分: "trophy",
   心理测试: "clipboard-list",
   心理阅读: "book-open",
   阅读与照见: "book-open",
@@ -42,9 +46,10 @@ const BUILTIN_RENDER = {
   morning: { 习惯: "habit_chain" },
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
   psychology: { 今日: "psych_today", 心理测试: "psych_test", 心理阅读: "psych_reading", 阅读与照见: "psych_reading", 倾诉与回应: "psych_listen" },
+  tutor: { 今日: "tutor_today", 作业: "tutor_homework", 答疑: "tutor_qa", 互动: "tutor_growth", 积分: "tutor_points" },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "tutor_today", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]);
 
 const PRO_TEMPLATES = {
   travel: [
@@ -267,6 +272,11 @@ const TYPE_LABELS = {
   parenting_archive: "成长档案",
   family_doctor: "家庭医生",
   destiny: "命理排盘",
+  tutor_today: "今日陪学",
+  tutor_homework: "作业",
+  tutor_qa: "答疑",
+  tutor_growth: "互动拓展",
+  tutor_points: "积分",
   psych_today: "今日状态",
   psych_test: "心理测试",
   psych_reading: "阅读与照见",

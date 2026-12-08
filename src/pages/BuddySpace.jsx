@@ -29,6 +29,11 @@ import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
 import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import PsychologyTestPanel from "@/components/buddy/panels/PsychologyTestPanel";
 import PsychologyTodayPanel from "@/components/buddy/panels/PsychologyTodayPanel";
+import TutorTodayPanel from "@/components/buddy/panels/TutorTodayPanel";
+import TutorHomeworkPanel from "@/components/buddy/panels/TutorHomeworkPanel";
+import TutorAskPanel from "@/components/buddy/panels/TutorAskPanel";
+import TutorGrowthPanel from "@/components/buddy/panels/TutorGrowthPanel";
+import TutorPointsPanel from "@/components/buddy/panels/TutorPointsPanel";
 import PsychologyReadingPanel from "@/components/buddy/panels/PsychologyReadingPanel";
 import PsychologyListeningPanel from "@/components/buddy/panels/PsychologyListeningPanel";
 import { MorningChatPanel, HabitChainPanel } from "@/components/buddy/panels/MorningPanels";
@@ -472,6 +477,11 @@ export default function BuddySpace() {
             <BuddyChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
           </div>
         )}
+        {activeModule?.type === "tutor_today" && <TutorTodayPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "tutor_homework" && <TutorHomeworkPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "tutor_qa" && <TutorAskPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "tutor_growth" && <TutorGrowthPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "tutor_points" && <TutorPointsPanel buddy={buddy} profile={profile} tint={tint} />}
         {activeModule?.type === "psych_test" && <PsychologyTestPanel buddy={buddy} tint={tint} />}
         {activeModule?.type === "psych_reading" && <PsychologyReadingPanel buddy={buddy} tint={tint} />}
         {activeModule?.type === "psych_listen" && <PsychologyListeningPanel buddy={buddy} tint={tint} />}

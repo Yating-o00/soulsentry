@@ -6,6 +6,7 @@ export const BUDDY_DEFAULT_PERSONA = {
   reading: "gentle", // 读书：温柔陪伴
   morning: "buddy",  // 早起：战友互卷
   running: "buddy",  // 跑步：战友互卷（陪跑型教练）
+  tutor: "gentle",   // 教陪：温柔陪学，先鼓励再纠错
 };
 
 export const COLLAB_PERSONA_TAILS = {

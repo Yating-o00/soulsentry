@@ -14,6 +14,7 @@ const BUDDY_NAMES = {
   reading: "读书搭子",
   morning: "早起搭子",
   running: "跑步搭子",
+  tutor: "教陪搭子",
 };
 
 const MAX_CONTEXT_CHARS = 2400;
@@ -25,6 +26,7 @@ const CAPTURE_KIND = {
   reading: "reading_log",
   morning: "wake_log",
   running: "daily_note",
+  tutor: "tutor_log",
 };
 const ALLOWED_ACTIONS = {
   reading: ["reading_add_books", "buddy_add_capture"],
@@ -32,6 +34,7 @@ const ALLOWED_ACTIONS = {
   running: ["running_log_run", "buddy_add_capture"],
   study: ["buddy_add_capture"],
   morning: ["buddy_add_capture"],
+  tutor: ["buddy_add_capture"],
 };
 
 const ADD_INTENT_RE = /(加|放|添加|加入|放进|加到|同步|记录|记一下|记下|记进|记到|记在|记入|登记|存进|存到|收录|整理|排进|排在|更新|上架|录入)/;

@@ -23,6 +23,7 @@ import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision
 import { findBuddyFullTextSource, loadBuddyKnowledge } from "../services/buddyKnowledge.js";
 import { appendReadingChatArchive, loadReadingChatArchive } from "../services/buddyChatArchive.js";
 import { buildDestinyChart, buildQimenOnly } from "../services/destinyChart.js";
+import { estimateTutorHomework, runTutorAsk, runTutorCheck, runTutorExplore } from "../services/tutorAgent.js";
 import { runDestinyContext, runDestinyInterpret, runDestinyKnowledge } from "../services/destinyAgents.js";
 import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
 import { looksLikePsychologyBuddy } from "../services/psychologyBuddy.js";
@@ -55,7 +56,7 @@ import {
 
 export const buddiesRouter = Router();
 
-const BUDDY_IDS = new Set(["study", "travel", "reading", "morning", "running", "psychology"]);
+const BUDDY_IDS = new Set(["study", "travel", "reading", "morning", "running", "psychology", "tutor"]);
 
 const claimSchema = z.object({
   answers: z
@@ -181,6 +182,13 @@ export function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) 
         extra: { buddy_id: "running" },
       };
     }
+    case "tutor":
+      return {
+        title: `每日作业打卡 · ${a("grade", "三年级")}`,
+        description: `教陪搭子：${a("grade", "三年级")}，主要科目「${a("subjects", "语文、数学、英语")}」，平时作业约「${a("homeworkTime", "1 小时")}」。先从「${a("focus", "时间观念")}」开始，每天记录完成时间，和自己比进步。`,
+        category: "checkin",
+        extra: { repeat_rule: "daily", buddy_id: "tutor" },
+      };
     case "psychology":
       return {
         title: `心理自我照顾 · ${a("focus", "情绪")}`,
@@ -1119,7 +1127,7 @@ buddiesRouter.post("/:id/stop", async (req, res) => {
 
 /* ---------- 板块状态持久化：每个搭子空间的模块数据（清单勾选/阅读分钟/行程/习惯链…） ---------- */
 
-export const BUDDY_NAMES = { study: "学习搭子", travel: "旅游搭子", reading: "读书搭子", morning: "早起搭子", running: "跑步搭子", psychology: "心理搭子" };
+export const BUDDY_NAMES = { study: "学习搭子", travel: "旅游搭子", reading: "读书搭子", morning: "早起搭子", running: "跑步搭子", psychology: "心理搭子", tutor: "教陪搭子" };
 
 /**
  * 结束一段陪伴时，把这段关系的真实内容按主题沉淀成一条心签：
@@ -1261,7 +1269,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "tutor_today", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -2568,6 +2576,110 @@ buddiesRouter.post("/:id/destiny/knowledge", aiRequestContext, async (req, res) 
   }
 });
 
+/* ---------- 教陪搭子：作业时间评估、拍照检查、生活化答疑、课后拓展 ---------- */
+
+const tutorAssignmentSchema = z.object({
+  id: z.string().trim().max(48).optional(),
+  subject: z.string().trim().max(20).optional().default("其他"),
+  title: z.string().trim().max(80).optional().default("作业"),
+  type: z.string().trim().max(20).optional().default("课后作业"),
+  material: z.string().trim().max(40).optional().default(""),
+  quantity: z.number().min(1).max(30).optional().default(1),
+  difficulty: z.number().int().min(1).max(3).optional().default(2),
+});
+const tutorEstimateSchema = z.object({
+  grade: z.string().trim().max(20).optional().default("三年级"),
+  assignments: z.array(tutorAssignmentSchema).min(1).max(12),
+});
+const tutorImageSchema = z.object({
+  grade: z.string().trim().max(20).optional().default("三年级"),
+  subject: z.string().trim().max(20).optional().default(""),
+  image_url: z.string().trim().max(300).optional().default(""),
+  text: z.string().trim().max(2000).optional().default(""),
+});
+const tutorAskSchema = tutorImageSchema.extend({
+  question: z.string().trim().max(1000).optional().default(""),
+});
+const tutorExploreSchema = z.object({
+  grade: z.string().trim().max(20).optional().default("三年级"),
+  interest: z.string().trim().max(80).optional().default(""),
+});
+
+async function activeTutorProfile(req, res) {
+  const { profile } = await getActiveProfile(req.user.id, req.params.id);
+  if (!profile) {
+    res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+    return false;
+  }
+  return true;
+}
+
+buddiesRouter.post("/:id/tutor/estimate", async (req, res) => {
+  if (!(await activeTutorProfile(req, res))) return;
+  const parsed = tutorEstimateSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "作业信息格式不正确" });
+  try {
+    return res.json({ plan: estimateTutorHomework(parsed.data) });
+  } catch (error) {
+    console.error("[tutor/estimate] 失败:", error?.message || error);
+    return res.status(500).json({ error: "ESTIMATE_FAILED", message: "暂时估不出时间，请稍后再试" });
+  }
+});
+
+buddiesRouter.post("/:id/tutor/check", aiRequestContext, async (req, res) => {
+  if (!(await activeTutorProfile(req, res))) return;
+  const parsed = tutorImageSchema.extend({
+    assignment: z.string().trim().max(80).optional().default(""),
+  }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "作业检查信息格式不正确" });
+  try {
+    const report = await runTutorCheck({
+      grade: parsed.data.grade,
+      subject: parsed.data.subject,
+      assignment: parsed.data.assignment,
+      text: parsed.data.text,
+      imageUrl: parsed.data.image_url,
+    });
+    return res.json({ report });
+  } catch (error) {
+    console.error("[tutor/check] 失败:", error?.message || error);
+    return res.status(500).json({ error: "CHECK_FAILED", message: "作业检查暂时没有完成，请稍后再试" });
+  }
+});
+
+buddiesRouter.post("/:id/tutor/ask", aiRequestContext, async (req, res) => {
+  if (!(await activeTutorProfile(req, res))) return;
+  const parsed = tutorAskSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "问题格式不正确" });
+  if (!parsed.data.question && !parsed.data.image_url) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先写下问题或上传题目照片" });
+  }
+  try {
+    const answer = await runTutorAsk({
+      grade: parsed.data.grade,
+      subject: parsed.data.subject,
+      question: parsed.data.question,
+      imageUrl: parsed.data.image_url,
+    });
+    return res.json({ answer });
+  } catch (error) {
+    console.error("[tutor/ask] 失败:", error?.message || error);
+    return res.status(500).json({ error: "ASK_FAILED", message: "答疑暂时没有完成，请稍后再试" });
+  }
+});
+
+buddiesRouter.post("/:id/tutor/explore", aiRequestContext, async (req, res) => {
+  if (!(await activeTutorProfile(req, res))) return;
+  const parsed = tutorExploreSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "拓展信息格式不正确" });
+  try {
+    return res.json({ explore: await runTutorExplore(parsed.data) });
+  } catch (error) {
+    console.error("[tutor/explore] 失败:", error?.message || error);
+    return res.status(500).json({ error: "EXPLORE_FAILED", message: "互动内容暂时没有准备好，请稍后再试" });
+  }
+});
+
 /* ---------- 论文修改：左侧工作稿 ----------
  * 用户会在原文上直接改、续写；工作稿存成同一张 BuddyMaterial 的隐藏行（fileType 标记），
  * 不新增表结构，也不会混进「参考资料」列表和搭子的资料检索。
@@ -3066,6 +3178,8 @@ const BUDDY_EXPERTISE = {
     "你是耐力跑步教练，风格是「陪跑型教练」而不是严厉教官：擅长周期化训练、轻松跑/间歇/节奏跑/长距离配比、配速与心率区间、伤痛预防与交叉训练。严守安全红线：周跑量增幅不超过 10%，每第 4 周减量，缺跑不补课，疼痛先停跑。绝不鼓励带伤硬练或补偿性加量。",
   psychology:
     "你是心理搭子，擅长倾听、情绪命名、自我关怀和关系沟通练习。你不做诊断、不贴人格标签、不建议自行停药或用药；先接住感受，再帮助用户看清需要和可执行的小动作。遇到自伤、自杀或伤害他人的风险，优先建议联系身边人、拨打 12356 或 120/110。",
+  tutor:
+    "你是教陪搭子，服务小学生和家庭：核心是提升孩子的主动性、时间观念和高效学习能力。你检查作业时只指出问题和提示，不代写整页作业；给答案前先给思路，并尽量用生活案例解释。你不评判孩子人格、不制造家长焦虑、不做能力或医学诊断；遇到家长焦虑或亲子冲突，先给可执行的沟通方式。",
 };
 
 // 搭子对话里的「成立小组 / 拉伙伴一起做」意图：本地快速识别并给出可确认的协同小组提案，

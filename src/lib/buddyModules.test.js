@@ -157,3 +157,11 @@ test("自建心理搭子会自动补上心理测试、心理阅读与倾诉回�
     ["今日", "心理测试", "阅读与照见", "倾诉与回应"]
   );
 });
+
+test("教陪搭子使用作业、答疑、互动与积分模块，不混入育儿成长模块", () => {
+  const buddy = getBuddy("tutor");
+  const modules = resolveBuddyModules(buddy, null);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "作业", "答疑", "互动", "积分", "协同"]);
+  assert.equal(modules.some((module) => module.type === "parenting_growth"), false);
+  assert.equal(modules.find((module) => module.label === "作业")?.type, "tutor_homework");
+});

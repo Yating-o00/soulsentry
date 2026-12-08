@@ -7,6 +7,8 @@ const PARENTING_STRONG_TERMS = /(育儿|养育|宝宝|婴儿|幼儿|儿童|亲�
 
 export function isParentingBuddy(buddy) {
   if (!buddy || typeof buddy !== "object") return false;
+  // 教陪/作业陪学是学龄儿童学习场景，不应被塞入婴幼儿成长曲线。
+  if (buddy.id === "tutor" || /(教陪|陪学|作业辅导)/.test(String(buddy.name || ""))) return false;
   const home = buddy.home && typeof buddy.home === "object" ? buddy.home : {};
   const corpus = [
     buddy.name,

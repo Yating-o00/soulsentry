@@ -17,6 +17,12 @@ import {
   scoreGeneratedPsychologyTest,
 } from "../services/psychologyTestGenerator.js";
 import {
+  getOfficialPsychologyTest,
+  listOfficialPsychologyTests,
+  runOfficialTestInterpret,
+  scoreOfficialPsychologyTest,
+} from "../services/psychologyOfficialTests.js";
+import {
   crisisResponse,
   detectPsychologyRisk,
   runPsychologyListening,
@@ -45,6 +51,10 @@ const generatedTestScoreSchema = z.object({
   test: z.record(z.any()),
   answers: z.record(z.number().int().min(1).max(5)),
 });
+const officialTestSchema = z.object({
+  answers: z.record(z.union([z.number(), z.string()])),
+  note: z.string().trim().max(800).optional().default(""),
+});
 const practiceSchema = z.object({
   case_text: z.string().trim().min(1).max(1200),
   response: z.string().trim().min(1).max(1200),
@@ -59,6 +69,47 @@ const wallReplySchema = z.object({
 
 psychologyRouter.get("/tests", async (_req, res) => {
   return res.json({ tests: listPsychologyTests() });
+});
+
+psychologyRouter.get("/official-tests", async (_req, res) => {
+  return res.json({ groups: listOfficialPsychologyTests() });
+});
+
+psychologyRouter.get("/official-tests/:id", async (req, res) => {
+  const test = getOfficialPsychologyTest(req.params.id);
+  if (!test) return res.status(404).json({ error: "NOT_FOUND", message: "测试不存在" });
+  return res.json({ test });
+});
+
+psychologyRouter.post("/official-tests/:id/score", async (req, res) => {
+  const parsed = officialTestSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "答案格式不正确", details: parsed.error.flatten() });
+  }
+  try {
+    return res.json({ result: scoreOfficialPsychologyTest(req.params.id, parsed.data.answers) });
+  } catch (error) {
+    return res.status(400).json({ error: "SCORE_FAILED", message: error?.message || "测试没有完成" });
+  }
+});
+
+psychologyRouter.post("/official-tests/:id/interpret", aiRequestContext, async (req, res) => {
+  const parsed = officialTestSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "答案或补充内容格式不正确" });
+  }
+  const test = getOfficialPsychologyTest(req.params.id);
+  if (!test) return res.status(404).json({ error: "NOT_FOUND", message: "测试不存在" });
+  if (parsed.data.note && detectPsychologyRisk(parsed.data.note) !== "high"
+    && await rejectIfRisky(res, parsed.data.note, req.user.id)) return;
+  try {
+    const result = scoreOfficialPsychologyTest(req.params.id, parsed.data.answers);
+    const interpretation = await runOfficialTestInterpret({ test, result, note: parsed.data.note });
+    return res.json({ result, interpretation });
+  } catch (error) {
+    console.error("[psychology/official-tests/interpret] 失败:", error?.message || error);
+    return res.status(500).json({ error: "INTERPRET_FAILED", message: "个性化解读暂时没有准备好，请稍后再试" });
+  }
 });
 
 psychologyRouter.post("/tests/generate", aiRequestContext, async (req, res) => {

@@ -76,14 +76,14 @@ const destinyBuddy = {
   modules: [],
 };
 
-test("命理搭子整体替换为命盘、协同、问事、今日、知识库、记录", () => {
+test("命理搭子目录默认排序为今日、命盘、问事、协同、知识库、记录", () => {
   const modules = resolveBuddyModules(destinyBuddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "今日", "知识库", "记录"]);
-  assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["chart", "ask", "auspicious", "knowledge", "history"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "知识库", "记录"]);
+  assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["auspicious", "chart", "ask", "knowledge", "history"]);
   assert.equal(modules.find((module) => module.label === "协同")?.type, "collab");
   const locked = modules.filter((module) => module.locked).map((module) => module.label);
   assert.deepEqual(locked, ["命盘", "协同"]);
-  assert.deepEqual(modules.filter((module) => !module.locked).map((module) => module.label), ["问事", "今日", "知识库", "记录"]);
+  assert.deepEqual(modules.filter((module) => !module.locked).map((module) => module.label), ["今日", "问事", "知识库", "记录"]);
 });
 
 test("旧版命理布局无法识别时回到六项默认", () => {
@@ -94,7 +94,7 @@ test("旧版命理布局无法识别时回到六项默认", () => {
   const modules = resolveBuddyModules(buddy, {
     layout: { modules: [{ id: "今天" }, { id: "资料" }, { id: "画像" }] },
   });
-  assert.deepEqual(modules.map((module) => module.label), ["命盘", "协同", "问事", "今日", "知识库", "记录"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "知识库", "记录"]);
 });
 
 test("命理搭子可以保存自己的页面模块顺序和增删", () => {
@@ -133,10 +133,10 @@ test("心理搭子带心理测试、心理阅读与倾诉回应三个模块", ()
   const buddy = getBuddy("psychology");
   assert.ok(buddy);
   const modules = resolveBuddyModules(buddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["今天", "协同", "心理测试", "心理阅读", "倾诉与回应"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "协同", "心理测试", "心理阅读", "倾诉与回应"]);
   assert.deepEqual(
     modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.type),
-    ["psych_test", "psych_reading", "psych_listen"]
+    ["psych_today", "psych_test", "psych_reading", "psych_listen"]
   );
 });
 
@@ -154,6 +154,6 @@ test("自建心理搭子会自动补上心理测试、心理阅读与倾诉回�
   const modules = resolveBuddyModules(buddy, null);
   assert.deepEqual(
     modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.label),
-    ["心理测试", "心理阅读", "倾诉与回应"]
+    ["今日", "心理测试", "心理阅读", "倾诉与回应"]
   );
 });

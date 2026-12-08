@@ -40,10 +40,10 @@ const BUILTIN_RENDER = {
   reading: { 书架: "shelf", 笔记: "reading_notes" },
   morning: { 习惯: "habit_chain" },
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
-  psychology: { 心理测试: "psych_test", 心理阅读: "psych_reading", 倾诉与回应: "psych_listen" },
+  psychology: { 今日: "psych_today", 心理测试: "psych_test", 心理阅读: "psych_reading", 倾诉与回应: "psych_listen" },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today"]);
 
 const PRO_TEMPLATES = {
   travel: [
@@ -266,6 +266,7 @@ const TYPE_LABELS = {
   parenting_archive: "成长档案",
   family_doctor: "家庭医生",
   destiny: "命理排盘",
+  psych_today: "今日状态",
   psych_test: "心理测试",
   psych_reading: "心理阅读",
   psych_listen: "倾诉与回应",
@@ -277,6 +278,8 @@ export function moduleTypeLabel(type) {
 }
 
 export function builtinModuleType(buddy, label, index) {
+  const specialized = BUILTIN_RENDER[buddy?.id]?.[label];
+  if (specialized) return specialized;
   if (index === 0) return "chat";
   if (label === "协同") return "collab";
   if (label === "画像") return "profile";
@@ -538,12 +541,28 @@ function padFamilyDoctorModule(buddy, modules, profile) {
 
 const DESTINY_MODULES = [
   {
+    id: "destiny_auspicious",
+    label: "今日",
+    type: "destiny",
+    view: "auspicious",
+    icon: "calendar-check",
+    hint: "通胜、马前课与轻量文化提示",
+  },
+  {
     id: "destiny_chart",
     label: "命盘",
     type: "destiny",
     view: "chart",
     icon: "compass",
     hint: "出生信息建档、简化四柱、紫微/八字/奇门排盘、流年与合盘",
+  },
+  {
+    id: "destiny_ask",
+    label: "问事",
+    type: "destiny",
+    view: "ask",
+    icon: "sparkles",
+    hint: "梅花易数、大六壬、命盘问事与六爻金钱卦",
   },
   {
     id: "collab",
@@ -554,28 +573,12 @@ const DESTINY_MODULES = [
     builtin: true,
   },
   {
-    id: "destiny_ask",
-    label: "问事",
-    type: "destiny",
-    view: "ask",
-    icon: "sparkles",
-    hint: "把具体问题交给情境/解读 Agent，或摇一支六爻金钱卦",
-  },
-  {
-    id: "destiny_auspicious",
-    label: "今日",
-    type: "destiny",
-    view: "auspicious",
-    icon: "calendar-check",
-    hint: "通胜、马前课与轻量文化提示",
-  },
-  {
     id: "destiny_knowledge",
     label: "知识库",
     type: "destiny",
     view: "knowledge",
     icon: "book-open",
-    hint: "紫微、八字、奇门、六爻的概念与出处",
+    hint: "干支易象词典、关系图谱与命理概念出处",
   },
   {
     id: "destiny_history",
@@ -583,13 +586,13 @@ const DESTINY_MODULES = [
     type: "destiny",
     view: "history",
     icon: "history",
-    hint: "回看问事、排盘与解读记录",
+    hint: "回看梅花、大六壬、命盘与六爻的问事记录",
   },
 ];
 
-/** 命理搭子的功能项固定为：命盘、协同、问事、今日、知识库、记录。 */
+/** 命理搭子的默认目录顺序：今日、命盘、问事、协同、知识库、记录。 */
 export function destinyModules() {
-  // 命盘和协同固定在前两项，其余四项允许用户在「调整页面模块」里增删、排序。
+  // 今日和命盘固定在前两项，其余四项允许用户在「调整页面模块」里增删、排序。
   return DESTINY_MODULES.map((module) => ({
     ...module,
     builtin: true,
@@ -684,6 +687,14 @@ export function resolveBuddyModules(buddy, profile) {
     }
   }
 
+  // 命理搭子的目录顺序由默认顺序或用户自定义布局决定，不再强制把「命盘/协同」提到最前。
+  if (isDestinyBuddy(buddy)) {
+    const savedIds = saved.map((entry) => (typeof entry === "string" ? entry : String(entry?.id || ""))).filter(Boolean);
+    const legacyOrder = ["destiny_chart", "collab", "destiny_ask", "destiny_auspicious", "destiny_knowledge", "destiny_history"];
+    const isLegacyDefault = savedIds.length === legacyOrder.length && savedIds.every((id, index) => id === legacyOrder[index]);
+    const ordered = isLegacyDefault ? defaults : (picked.length > 0 ? picked : defaults);
+    return ordered.slice(0, MAX_BUDDY_MODULES);
+  }
   const home = defaults[0];
   const collab = defaults.find((item) => item.type === "collab");
   const result = [];

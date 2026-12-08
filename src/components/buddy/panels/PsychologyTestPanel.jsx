@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard, TintButton, useBuddyState } from "./shared";
 import { Badge, ScoreBar, SectionTitle } from "./destinyUi";
+import PsychologyOfficialTests from "./PsychologyOfficialTests";
 
 function bandTone(dimension) {
   if (dimension.negative) {
@@ -77,6 +78,7 @@ export default function PsychologyTestPanel({ buddy, tint }) {
   const [aiNotice, setAiNotice] = useState("");
   const [aiSources, setAiSources] = useState([]);
   const [aiCrisis, setAiCrisis] = useState(null);
+  const [testMode, setTestMode] = useState("official");
 
   useEffect(() => {
     let alive = true;
@@ -88,6 +90,25 @@ export default function PsychologyTestPanel({ buddy, tint }) {
   }, []);
 
   const answeredCount = useMemo(() => Object.keys(answers).length, [answers]);
+  const switchMode = (mode) => {
+    setTestMode(mode);
+    setActiveTest(null);
+    setAnswers({});
+    setResult(null);
+    setAiSources([]);
+    setAiNotice("");
+    setAiCrisis(null);
+  };
+  const modeTabs = (
+    <PanelCard>
+      <div className="flex gap-1 rounded-full bg-stone-100 p-0.5">
+        {[{ key: "official", label: "权威题库" }, { key: "original", label: "趣味原创" }].map((item) => (
+          <button key={item.key} type="button" onClick={() => switchMode(item.key)} className={`flex-1 rounded-full px-2 py-1.5 text-[10px] font-medium ${testMode === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}>{item.label}</button>
+        ))}
+      </div>
+      <p className="mt-1 text-[8px] leading-4 text-stone-400">{testMode === "official" ? "基于公开量表与权威框架，可补充自己的具体情境做个性化参考；不做诊断。" : "每个类别多套原创趣味题，也可以联网现出一套关于你当前问题的测试。"}</p>
+    </PanelCard>
+  );
   const categories = useMemo(() => ["全部", ...new Set(tests.map((test) => test.category))], [tests]);
   const visibleTests = category === "全部" ? tests : tests.filter((test) => test.category === category);
 
@@ -201,9 +222,19 @@ export default function PsychologyTestPanel({ buddy, tint }) {
     }
   };
 
+  if (testMode === "official") {
+    return (
+      <div className="space-y-3">
+        {modeTabs}
+        <PsychologyOfficialTests buddy={buddy} tint={tint} />
+      </div>
+    );
+  }
+
   if (activeTest) {
     return (
       <div className="space-y-3">
+        {modeTabs}
         <PanelCard>
           <SectionTitle icon={ClipboardList} extra={<Badge>{answeredCount}/{activeTest.questions.length}</Badge>}>{activeTest.title}</SectionTitle>
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
@@ -271,6 +302,7 @@ export default function PsychologyTestPanel({ buddy, tint }) {
 
   return (
     <div className="space-y-3">
+      {modeTabs}
       <PanelCard>
         <SectionTitle icon={ClipboardList} extra={<Badge tone="amber">原创自评 · 不是临床量表</Badge>}>心理测试</SectionTitle>
         <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">每个类别都有多套题库，换一套就像抽一张卡。结果只用于自我观察，不做诊断。</p>

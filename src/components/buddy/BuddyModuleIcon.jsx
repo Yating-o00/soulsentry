@@ -67,6 +67,7 @@ const TYPE_ICONS = {
   parenting_archive: Baby,
   family_doctor: HeartPulse,
   destiny: Compass,
+  psych_today: Sun,
   psych_test: ClipboardList,
   psych_reading: BookOpen,
   psych_listen: MessagesSquare,

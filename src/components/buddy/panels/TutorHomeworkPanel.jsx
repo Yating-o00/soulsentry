@@ -138,7 +138,7 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
     if (current?.status === "done") return;
     const usedTimer = activeId === item.id && pomoElapsed > 0;
     const elapsedMinutes = usedTimer ? Math.max(1, Math.round(pomoElapsed / 60)) : Number(item.estimated_minutes) || 1;
-    const early = usedTimer && elapsedMinutes < Number(item.estimated_minutes || 0);
+    const early = usedTimer && pomoElapsed >= 60 && elapsedMinutes < Number(item.estimated_minutes || 0);
     let next = {
       ...tutor,
       assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "done", actual_minutes: elapsedMinutes, completed_at: new Date().toISOString() } : entry),
@@ -198,8 +198,9 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
       });
       let next = addPoints(tutor, -POINT_RULES.checkCost, "作业检查");
       const score = Number(data.report?.score);
-      if (Number.isFinite(score) && score >= 90) next = addPoints(next, POINT_RULES.checkGood, "作业检查表现好");
-      else if (Number.isFinite(score) && score >= 70) next = addPoints(next, POINT_RULES.checkImprove, "作业检查有进步");
+      const firstCheck = !(tutor.checks || []).some((entry) => entry.assignmentId === item.id);
+      if (firstCheck && Number.isFinite(score) && score >= 90) next = addPoints(next, POINT_RULES.checkGood, "作业检查表现好");
+      else if (firstCheck && Number.isFinite(score) && score >= 70) next = addPoints(next, POINT_RULES.checkImprove, "作业检查有进步");
       next = bumpCompetency(next, "issue");
       const existing = new Set((next.wrong_book || []).map((wrong) => `${wrong.assignmentId}::${wrong.detail}`));
       const wrongItems = (data.report?.issues || [])

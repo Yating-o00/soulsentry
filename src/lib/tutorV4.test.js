@@ -28,7 +28,7 @@ test("五大社团与活动结构完整、id 唯一", () => {
   const actIds = TUTOR_CLUBS.flatMap((club) => club.acts.map((act) => act.id));
   assert.equal(new Set(actIds).size, actIds.length);
   for (const club of TUTOR_CLUBS) {
-    assert.ok(club.acts.length >= 1);
+    assert.ok(club.acts.length >= 4, `${club.name} 需要至少 4 个活动才能日更`);
     for (const act of club.acts) {
       assert.ok(act.title && act.desc);
       assert.ok(["issue", "view", "interact", "action"].includes(act.dim));
@@ -50,12 +50,14 @@ test("思辨与社团内容每天轮换，树洞始终保留", () => {
   assert.notDeepEqual(first.map((item) => item.id), next.map((item) => item.id));
   assert.equal(new Set(first.map((item) => item.id)).size, first.length);
 
-  const club = TUTOR_CLUBS[0];
-  assert.notDeepEqual(
-    dailyClubActs(club, "2026-12-09").map((item) => item.id),
-    dailyClubActs(club, "2026-12-10").map((item) => item.id)
-  );
-  assert.equal(dailyClubActs(club, "2026-12-09", 20).length, club.acts.length);
+  for (const club of TUTOR_CLUBS) {
+    assert.notDeepEqual(
+      dailyClubActs(club, "2026-12-09").map((item) => item.id),
+      dailyClubActs(club, "2026-12-10").map((item) => item.id),
+      `${club.name} 的今日活动应每天变化`
+    );
+    assert.equal(dailyClubActs(club, "2026-12-09", 20).length, club.acts.length);
+  }
 });
 
 test("勋章规则可读取统计并给出进度", () => {

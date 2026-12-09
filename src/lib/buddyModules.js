@@ -62,11 +62,19 @@ const BUILTIN_RENDER = {
 
 const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]);
 
-const TUTOR_FEATURE_MODULES = [
+const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
+  { id: "今日", label: "今日", type: "tutor_today", icon: "sun", hint: "今日作业进度、积分与自我比较" },
   { id: "思辨", label: "思辨", type: "tutor_mind", icon: "brain", hint: "人文素养、独立思考、爱与表达、全球议题" },
   { id: "社团", label: "社团", type: "tutor_clubs", icon: "users", hint: "戏剧、民乐、科创、体育、阅读五个自主社团" },
+  { id: "作业", label: "作业", type: "tutor_homework", icon: "clipboard-list", hint: "录入作业、估时、计时、拍照检查" },
+  { id: "答疑", label: "答疑", type: "tutor_qa", icon: "messages-square", hint: "拍照或文字问题，先思路后答案" },
+  { id: "互动", label: "互动", type: "tutor_growth", icon: "sparkles", hint: "自然、阅读、双语、编程、AI 与亲子互动" },
+  { id: "积分", label: "成长", type: "tutor_points", icon: "trophy", hint: "勋章、积分、自评与家长管理" },
 ];
+
+const TUTOR_MODULE_INDEX = new Map(TUTOR_MODULES.map((module, index) => [module.id, index]));
+for (const module of TUTOR_MODULES) TUTOR_MODULE_INDEX.set(module.type, TUTOR_MODULES.indexOf(module));
 
 const PRO_TEMPLATES = {
   travel: [
@@ -325,7 +333,7 @@ export function builtinModuleType(buddy, label, index) {
   return renderMap?.[label] || "upcoming";
 }
 
-/** 教陪搭子补上 v4 的目标 / 思辨 / 社团，并把「积分」显示为成长。 */
+/** 教陪搭子按 v4 八栏补齐：目标、今日、思辨、社团、作业、答疑、互动、成长。 */
 function padTutorModules(buddy, modules) {
   if (!isTutorBuddy(buddy)) return modules;
   let out = modules.map((module) => {
@@ -333,25 +341,31 @@ function padTutorModules(buddy, modules) {
     return module;
   });
   const has = (def) => out.some((module) => module.id === def.id || module.type === def.type);
-  if (!has(TUTOR_FEATURE_MODULES[0]) && out.length < MAX_BUDDY_MODULES) {
-    out.unshift({ ...TUTOR_FEATURE_MODULES[0], builtin: true, locked: false });
-  }
-  const insertBefore = (def) => {
-    if (has(def) || out.length >= MAX_BUDDY_MODULES) return;
-    const anchor = out.findIndex((module) => ["作业", "答疑", "互动", "积分", "成长"].includes(module.id)
-      || ["tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"].includes(module.type));
+  for (const def of TUTOR_MODULES) {
+    if (has(def)) continue;
+    if (out.length >= MAX_BUDDY_MODULES) break;
+    const targetIndex = TUTOR_MODULE_INDEX.get(def.id);
+    const insertAt = out.findIndex((module) => {
+      const currentIndex = TUTOR_MODULE_INDEX.get(module.id) ?? TUTOR_MODULE_INDEX.get(module.type);
+      return currentIndex !== undefined && currentIndex > targetIndex;
+    });
     const entry = { ...def, builtin: true, locked: false };
-    if (anchor >= 0) out.splice(anchor, 0, entry);
+    if (insertAt >= 0) out.splice(insertAt, 0, entry);
     else out.push(entry);
-  };
-  insertBefore(TUTOR_FEATURE_MODULES[1]);
-  insertBefore(TUTOR_FEATURE_MODULES[2]);
+  }
   return out.slice(0, MAX_BUDDY_MODULES);
 }
 
 /** 当前搭子的默认页面（来自 buddy.sections），首页 / 协同固定在前两栏 */
 export function getDefaultModules(buddy) {
   if (isDestinyBuddy(buddy)) return destinyModules();
+  if (isTutorBuddy(buddy)) {
+    return TUTOR_MODULES.map((module, index) => ({
+      ...module,
+      builtin: true,
+      locked: index < 2,
+    }));
+  }
   const sections = Array.isArray(buddy?.sections) && buddy.sections.length > 0
     ? buddy.sections
     : ["今天"];
@@ -743,6 +757,9 @@ export function resolveBuddyModules(buddy, profile) {
     let builtin = byId.get(id);
     if (!builtin && isPsychologyBuddy(buddy) && id === "今天") {
       builtin = defaults.find((module) => module.type === "psych_today");
+    }
+    if (!builtin && isTutorBuddy(buddy) && id === "今天") {
+      builtin = defaults.find((module) => module.type === "tutor_today");
     }
     if (builtin) {
       picked.push(builtin);

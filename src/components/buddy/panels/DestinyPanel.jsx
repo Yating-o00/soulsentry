@@ -542,7 +542,8 @@ export default function DestinyPanel({ buddy, tint, view }) {
     setChart(null);
     setReading(null);
     setContext(null);
-    setAskMode(["meihua", "daliuren", "liuyao"].includes(entry.method) ? entry.method : "question");
+    const historyMode = { ganzhi_change: "change", dream: "dream" }[entry.method];
+    setAskMode(historyMode || (["meihua", "daliuren", "liuyao"].includes(entry.method) ? entry.method : "question"));
     setTab("ask");
   };
 
@@ -582,7 +583,7 @@ export default function DestinyPanel({ buddy, tint, view }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <SectionTitle icon={Sparkles}>问事</SectionTitle>
               <div className="flex flex-wrap gap-0.5 rounded-2xl border border-stone-200 bg-white p-0.5">
-                {[{ key: "meihua", label: "梅花易数" }, { key: "daliuren", label: "大六壬" }, { key: "question", label: "命盘问事" }, { key: "liuyao", label: "六爻" }].map((mode) => (
+                {[{ key: "meihua", label: "梅花易数" }, { key: "daliuren", label: "大六壬" }, { key: "question", label: "命盘问事" }, { key: "liuyao", label: "六爻" }, { key: "change", label: "万象" }, { key: "dream", label: "解梦" }].map((mode) => (
                   <button
                     key={mode.key}
                     type="button"
@@ -628,6 +629,10 @@ export default function DestinyPanel({ buddy, tint, view }) {
               <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">默认用梅花易数时间起卦，适合一件具体事的快速推演。问题较复杂、涉及多方关系或长期推进时，可切换到「大六壬」专业模式。</p>
             ) : askMode === "daliuren" ? (
               <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">大六壬专业模式会用月将加时排出天地盘、四课、三传与天将，适合多方关系、长期决策与复杂推进；本页为简化专业盘。</p>
+            ) : askMode === "change" ? (
+              <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">干支易象「万象」用日柱作主象、时柱作客象，再以问题指纹选出变象；任何问题都可以放进象意里看变化，适合整理关系、时机与行动节奏。</p>
+            ) : askMode === "dream" ? (
+              <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">解梦把传统梦象与心理视角放在一起，先识别梦里的象征与情绪，再回到近期生活的线索；它不是对未来的预告，也不替代睡眠或心理专业帮助。</p>
             ) : (
               <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">铜钱摇六次逐爻成卦；服务端装出本卦与变卦，经文取自《周易》古经，再由解读 Agent 给出白话解释。六爻适合问一件具体、近期、可验证的事。</p>
             )}
@@ -651,6 +656,12 @@ export default function DestinyPanel({ buddy, tint, view }) {
             />
           )}
           {askMode === "liuyao" && <LiuyaoPanel tint={tint} onRecord={recordReading} />}
+          {askMode === "change" && (
+            <GanzhiChangePanel buddy={buddy} tint={tint} onRecord={recordReading} />
+          )}
+          {askMode === "dream" && (
+            <DreamPanel buddy={buddy} tint={tint} onRecord={recordReading} />
+          )}
           {askMode === "question" && (
             <>
               <ContextView context={context} />
@@ -667,14 +678,6 @@ export default function DestinyPanel({ buddy, tint, view }) {
       )}
 
       {activeTab === "auspicious" && <AuspiciousPanel tint={tint} />}
-
-      {activeTab === "change" && (
-        <GanzhiChangePanel buddy={buddy} tint={tint} onRecord={recordReading} />
-      )}
-
-      {activeTab === "dream" && (
-        <DreamPanel buddy={buddy} tint={tint} onRecord={recordReading} />
-      )}
 
       {activeTab === "knowledge" && (
         <>

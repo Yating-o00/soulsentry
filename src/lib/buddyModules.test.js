@@ -76,17 +76,14 @@ const destinyBuddy = {
   modules: [],
 };
 
-test("命理搭子目录默认排序包含万象与解梦", () => {
+test("万象与解梦不再作为命理顶层模块，而是并入问事", () => {
   const modules = resolveBuddyModules(destinyBuddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "万象", "解梦", "协同", "知识库", "记录"]);
-  assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["auspicious", "chart", "ask", "change", "dream", "knowledge", "history"]);
-  assert.equal(modules.find((module) => module.label === "协同")?.type, "collab");
-  const locked = modules.filter((module) => module.locked).map((module) => module.label);
-  assert.deepEqual(locked, ["命盘", "协同"]);
-  assert.deepEqual(modules.filter((module) => !module.locked).map((module) => module.label), ["今日", "问事", "万象", "解梦", "知识库", "记录"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "知识库", "记录"]);
+  assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["auspicious", "chart", "ask", "knowledge", "history"]);
+  assert.ok(modules.every((module) => !["destiny_change", "destiny_dream", "change", "dream"].includes(module.id)));
 });
 
-test("旧版命理布局无法识别时回到默认八项", () => {
+test("旧版命理布局无法识别时回到六项默认", () => {
   const buddy = {
     ...destinyBuddy,
     modules: [{ id: "cap_destiny", label: "排盘", type: "checklist", icon: "list-checks" }],
@@ -94,25 +91,22 @@ test("旧版命理布局无法识别时回到默认八项", () => {
   const modules = resolveBuddyModules(buddy, {
     layout: { modules: [{ id: "今天" }, { id: "资料" }, { id: "画像" }] },
   });
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "万象", "解梦", "协同", "知识库", "记录"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "知识库", "记录"]);
 });
 
-test("旧版默认布局只调整顺序时自动补上万象与解梦", () => {
+test("旧布局里残留的万象/解梦顶层模块会被丢弃", () => {
   const modules = resolveBuddyModules(destinyBuddy, {
     layout: {
       modules: [
         { id: "destiny_chart" },
         { id: "destiny_ask" },
         { id: "collab" },
-        { id: "destiny_auspicious" },
-        { id: "destiny_history" },
-        { id: "destiny_knowledge" },
+        { id: "destiny_change" },
+        { id: "destiny_dream" },
       ],
     },
   });
-  assert.deepEqual(modules.map((module) => module.id), [
-    "destiny_chart", "destiny_ask", "destiny_change", "destiny_dream", "collab", "destiny_auspicious", "destiny_history", "destiny_knowledge",
-  ]);
+  assert.deepEqual(modules.map((module) => module.id), ["destiny_chart", "destiny_ask", "collab"]);
 });
 
 test("命理搭子可以保存自己的页面模块顺序和增删", () => {

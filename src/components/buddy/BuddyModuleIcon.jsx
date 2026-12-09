@@ -3,7 +3,7 @@ import {
   ArrowDown, ArrowUp, Baby, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
   Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, ClipboardList, CloudSun,
   Compass, Dumbbell, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, LayoutGrid, Library, Lightbulb,
-  ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, Orbit, PenLine, Ruler, Sparkles, StickyNote, Sun,
+  ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Ruler, Sparkles, StickyNote, Sun,
   Target, Trophy, UserCircle, Users, Utensils, Wallet,
 } from "lucide-react";
 
@@ -38,7 +38,6 @@ const MODULE_ICONS = {
   bookmark: Bookmark,
   target: Target,
   moon: Moon,
-  orbit: Orbit,
   "pen-line": PenLine,
   "layout-grid": LayoutGrid,
   "chef-hat": ChefHat,

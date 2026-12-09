@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import Orb from "@/components/buddy/Orb";
 import { BUDDY_TINTS, personaName } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
+import { withBuddyStoreCopy } from "@/lib/buddyStoreCopy";
 import CustomBuddyDesigner from "@/components/buddy/CustomBuddyDesigner";
 import BuddyShareDialog from "@/components/buddy/BuddyShareDialog";
 import BuddyQrScannerDialog from "@/components/buddy/BuddyQrScannerDialog";
@@ -73,7 +74,7 @@ export default function BuddyStore() {
     queryFn: () => httpRequest("/api/buddies/mine"),
   });
   const profiles = mine?.buddies || {};
-  const buddies = useMemo(() => getAllBuddies(mine), [mine]);
+  const buddies = useMemo(() => getAllBuddies(mine).map(withBuddyStoreCopy), [mine]);
 
   return (
     <div className="max-w-3xl lg:max-w-5xl mx-auto px-4 py-6 md:py-10">

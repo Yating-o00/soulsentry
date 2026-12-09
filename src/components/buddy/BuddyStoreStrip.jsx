@@ -7,6 +7,7 @@ import { httpRequest } from "@/api/httpClient";
 import Orb from "@/components/buddy/Orb";
 import { BUDDY_TINTS } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
+import { withBuddyStoreCopy } from "@/lib/buddyStoreCopy";
 
 // 首页「搭子Store」常驻入口：未认领的横滑货架；全部在岗时给「都在岗」提示卡
 function BuddyStoreStrip() {
@@ -15,7 +16,7 @@ function BuddyStoreStrip() {
     queryFn: () => httpRequest("/api/buddies/mine"),
   });
   const profiles = mine?.buddies || {};
-  const allBuddies = useMemo(() => getAllBuddies(mine), [mine]);
+  const allBuddies = useMemo(() => getAllBuddies(mine).map(withBuddyStoreCopy), [mine]);
   const claimed = allBuddies.filter((b) => profiles[b.id]?.status === "active");
   const unclaimed = allBuddies.filter((b) => profiles[b.id]?.status !== "active");
 

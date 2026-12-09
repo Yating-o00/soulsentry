@@ -7,6 +7,7 @@ import { isParentingBuddy } from "./parentingBuddy.js";
 import { isFamilyDoctorBuddy } from "./familyDoctor.js";
 import { isDestinyBuddy } from "./destinyBuddy.js";
 import { isPsychologyBuddy, psychologyModuleTemplates } from "./psychologyBuddy.js";
+import { isTutorBuddy } from "./tutorBuddy.js";
 
 export const MAX_BUDDY_MODULES = 8;
 
@@ -33,6 +34,10 @@ const BUILTIN_ICONS = {
   答疑: "messages-square",
   互动: "sparkles",
   积分: "trophy",
+  成长: "trophy",
+  目标: "target",
+  思辨: "brain",
+  社团: "users",
   心理测试: "clipboard-list",
   心理阅读: "book-open",
   阅读与照见: "book-open",
@@ -47,10 +52,21 @@ const BUILTIN_RENDER = {
   morning: { 习惯: "habit_chain" },
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
   psychology: { 今日: "psych_today", 心理测试: "psych_test", 自我照见: "psych_reflect", 倾诉与回应: "psych_listen" },
-  tutor: { 今日: "tutor_today", 作业: "tutor_homework", 答疑: "tutor_qa", 互动: "tutor_growth", 积分: "tutor_points" },
+  tutor: {
+    今天: "tutor_today", 今日: "tutor_today",
+    目标: "tutor_goal", 思辨: "tutor_mind", 社团: "tutor_clubs",
+    作业: "tutor_homework", 答疑: "tutor_qa", 互动: "tutor_growth",
+    积分: "tutor_points", 成长: "tutor_points",
+  },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]);
+
+const TUTOR_FEATURE_MODULES = [
+  { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
+  { id: "思辨", label: "思辨", type: "tutor_mind", icon: "brain", hint: "人文素养、独立思考、爱与表达、全球议题" },
+  { id: "社团", label: "社团", type: "tutor_clubs", icon: "users", hint: "戏剧、民乐、科创、体育、阅读五个自主社团" },
+];
 
 const PRO_TEMPLATES = {
   travel: [
@@ -274,10 +290,13 @@ const TYPE_LABELS = {
   family_doctor: "家庭医生",
   destiny: "命理排盘",
   tutor_today: "今日陪学",
+  tutor_goal: "目标",
+  tutor_mind: "思辨",
+  tutor_clubs: "社团",
   tutor_homework: "作业",
   tutor_qa: "答疑",
   tutor_growth: "互动拓展",
-  tutor_points: "积分",
+  tutor_points: "成长",
   psych_today: "今日状态",
   psych_test: "心理测试",
   psych_reading: "阅读与照见",
@@ -291,7 +310,9 @@ export function moduleTypeLabel(type) {
 }
 
 export function builtinModuleType(buddy, label, index) {
-  const renderMap = BUILTIN_RENDER[buddy?.id] || (isPsychologyBuddy(buddy) ? BUILTIN_RENDER.psychology : null);
+  const renderMap = BUILTIN_RENDER[buddy?.id]
+    || (isPsychologyBuddy(buddy) ? BUILTIN_RENDER.psychology : null)
+    || (isTutorBuddy(buddy) ? BUILTIN_RENDER.tutor : null);
   const specialized = renderMap?.[label];
   if (specialized) return specialized;
   if (isPsychologyBuddy(buddy) && label === "今天") return "psych_today";
@@ -301,7 +322,31 @@ export function builtinModuleType(buddy, label, index) {
   if (label === "资料") return buddy?.custom ? "custom_materials" : "upcoming";
   if (/健康观察|观察清单|健康清单/.test(label)) return "parenting_archive";
   if (/生长曲线|身高体重|成长曲线|发育曲线/.test(label)) return "parenting_growth";
-  return BUILTIN_RENDER[buddy?.id]?.[label] || "upcoming";
+  return renderMap?.[label] || "upcoming";
+}
+
+/** 教陪搭子补上 v4 的目标 / 思辨 / 社团，并把「积分」显示为成长。 */
+function padTutorModules(buddy, modules) {
+  if (!isTutorBuddy(buddy)) return modules;
+  let out = modules.map((module) => {
+    if (module?.id === "积分" || module?.type === "tutor_points") return { ...module, label: "成长" };
+    return module;
+  });
+  const has = (def) => out.some((module) => module.id === def.id || module.type === def.type);
+  if (!has(TUTOR_FEATURE_MODULES[0]) && out.length < MAX_BUDDY_MODULES) {
+    out.unshift({ ...TUTOR_FEATURE_MODULES[0], builtin: true, locked: false });
+  }
+  const insertBefore = (def) => {
+    if (has(def) || out.length >= MAX_BUDDY_MODULES) return;
+    const anchor = out.findIndex((module) => ["作业", "答疑", "互动", "积分", "成长"].includes(module.id)
+      || ["tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"].includes(module.type));
+    const entry = { ...def, builtin: true, locked: false };
+    if (anchor >= 0) out.splice(anchor, 0, entry);
+    else out.push(entry);
+  };
+  insertBefore(TUTOR_FEATURE_MODULES[1]);
+  insertBefore(TUTOR_FEATURE_MODULES[2]);
+  return out.slice(0, MAX_BUDDY_MODULES);
 }
 
 /** 当前搭子的默认页面（来自 buddy.sections），首页 / 协同固定在前两栏 */
@@ -311,7 +356,7 @@ export function getDefaultModules(buddy) {
     ? buddy.sections
     : ["今天"];
   const seen = new Set();
-  return sections
+  const modules = sections
     .map((value, index) => {
       const rawLabel = String(value || "").trim().slice(0, 12);
       if (!rawLabel || seen.has(rawLabel)) return null;
@@ -330,6 +375,7 @@ export function getDefaultModules(buddy) {
       };
     })
     .filter(Boolean);
+  return isTutorBuddy(buddy) ? padTutorModules(buddy, modules) : modules;
 }
 
 /** 内置板块 + 该搭子的专业模块目录（不含已经添加的模块，由界面筛选） */
@@ -731,7 +777,9 @@ export function resolveBuddyModules(buddy, profile) {
     result.push(item);
     if (result.length >= MAX_BUDDY_MODULES) break;
   }
-  return padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, result.length > 0 ? result : defaults, profile), profile), profile), profile);
+  const base = result.length > 0 ? result : defaults;
+  const withTutor = isTutorBuddy(buddy) ? padTutorModules(buddy, base) : base;
+  return padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, withTutor, profile), profile), profile), profile);
 }
 
 // 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，

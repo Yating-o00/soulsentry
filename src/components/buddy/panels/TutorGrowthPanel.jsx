@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
-import { addPoints, useTutorState, POINT_RULES } from "./useTutorState";
+import { addPoints, bumpCompetency, useTutorState, POINT_RULES } from "./useTutorState";
 
 const PREVIEW = {
   theme: "今天从身边的一件小事开始",
@@ -67,7 +67,11 @@ export default function TutorGrowthPanel({ buddy, profile, tint }) {
     const key = `${card.category}-${card.title}`;
     if (done.includes(key)) return;
     setDone((current) => [...current, key]);
-    const next = addPoints(tutor, POINT_RULES.interaction, `完成互动：${card.title}`);
+    let next = addPoints(tutor, POINT_RULES.interaction, `完成互动：${card.title}`);
+    const dim = /自然|国际|编程|AI|学科/.test(String(card.category || "")) ? "issue"
+      : /阅读|感知爱/.test(String(card.category || "")) ? "view"
+        : /亲子|双语|互动/.test(String(card.category || "")) ? "interact" : "action";
+    next = bumpCompetency(next, dim);
     update({ ...next, interactions: [{ id: `explore_${Date.now().toString(36)}`, at: new Date().toISOString(), category: card.category, title: card.title }, ...(next.interactions || [])].slice(0, 30) });
     toast.success(`+${POINT_RULES.interaction} 积分，探索完成`);
   };

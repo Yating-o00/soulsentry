@@ -1,11 +1,12 @@
 // 教陪搭子「答疑」：拍照或文字问题 → 思路 + 答案 + 生活案例 + 现实规则。
 import React, { useRef, useState } from "react";
 import { BookOpen, Camera, Lightbulb, Loader2, Send, Sparkles } from "lucide-react";
+import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
-import { addPoints, useTutorState, TUTOR_SUBJECTS, POINT_RULES } from "./useTutorState";
+import { addPoints, bumpCompetency, useTutorState, TUTOR_SUBJECTS, POINT_RULES } from "./useTutorState";
 
 export default function TutorAskPanel({ buddy, profile, tint }) {
   const { tutor, update } = useTutorState(buddy.id);
@@ -44,6 +45,10 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
       toast.info("先写下问题，或拍一张题目照片");
       return;
     }
+    if (tutor.parent?.allow_ask === false) {
+      toast.info("家长暂时关闭了自主答疑，可以请家长一起看这道题");
+      return;
+    }
     if (Number(tutor.points) < cost) {
       toast.info(`这次需要 ${cost} 积分，先完成作业或互动积累积分`);
       return;
@@ -57,7 +62,8 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
         body: { grade, subject, question: question.trim(), image_url: image?.url || "" },
       });
       setAnswer(data.answer);
-      const next = addPoints(tutor, -cost, image ? "拍照答疑" : "文字答疑");
+      let next = addPoints(tutor, -cost, image ? "拍照答疑" : "文字答疑");
+      next = bumpCompetency(next, "issue");
       update({ ...next, interactions: [{ id: `ask_${Date.now().toString(36)}`, at: new Date().toISOString(), subject, question: question.trim().slice(0, 120), image: Boolean(image) }, ...(next.interactions || [])].slice(0, 30) });
       setQuestion("");
       setImage(null);
@@ -73,6 +79,7 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
       <PanelCard>
         <SectionTitle icon={Lightbulb} extra={<Badge tone="amber">积分答疑 · 先思路后答案</Badge>}>答疑解惑</SectionTitle>
         <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">可以打字，也可以拍题目。教陪搭子会先给思路，再给答案，并补一个生活案例，帮孩子理解题目背后的世界规则。文字答疑 {POINT_RULES.askTextCost} 积分，拍照 {POINT_RULES.askPhotoCost} 积分。拍照时只拍题目，尽量避开孩子正脸、姓名和学校等个人信息。</p>
+        {tutor.parent?.allow_ask === false && <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[9px] leading-4 text-amber-700">家长暂时关闭了自主答疑；可以请家长一起看这道题，或先自己读题、圈条件。</p>}
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <label className="block">
             <span className="text-[8px] text-stone-400">科目</span>
@@ -99,7 +106,7 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
         <textarea value={question} onChange={(event) => setQuestion(event.target.value.slice(0, 1000))} rows={3} placeholder="例如：鸡兔同笼，头有 8 个、脚有 26 只，怎么给孩子讲？" className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#356456]" />
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="text-[8px] text-stone-400">本次消耗 {cost} 积分</span>
-          <button type="button" onClick={ask} disabled={asking || uploading} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
+          <button type="button" onClick={ask} disabled={asking || uploading || tutor.parent?.allow_ask === false} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
             {asking ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
             {asking ? "正在想思路…" : "问教陪搭子"}
           </button>
@@ -125,11 +132,17 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
                 {answer.visual.type === "steps" && (
                   <div className="mt-1.5 flex items-stretch gap-1 overflow-x-auto">
                     {(answer.visual.items || []).map((item, index) => (
-                      <div key={`${item.label}-${index}`} className="min-w-[86px] flex-1 rounded-lg bg-[#f7f9fd] px-2 py-1.5 text-center">
+                      <motion.div
+                        key={`${item.label}-${index}`}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: index * 0.08, duration: 0.25 }}
+                        className="min-w-[86px] flex-1 rounded-lg bg-[#f7f9fd] px-2 py-1.5 text-center"
+                      >
                         <div className="text-[8px] text-[#4d6180]">第 {index + 1} 步</div>
                         <div className="mt-0.5 text-[10px] font-medium text-stone-700">{item.label}</div>
                         <div className="text-[8px] text-stone-400">{item.value}</div>
-                      </div>
+                      </motion.div>
                     ))}
                   </div>
                 )}
@@ -140,7 +153,15 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
                       return (
                         <div key={`${item.label}-${index}`} className="flex items-center gap-2">
                           <span className="w-16 shrink-0 text-[8px] text-stone-500">{item.label}</span>
-                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-100"><div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(8, value))}%`, backgroundColor: accent }} /></div>
+                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-100">
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${Math.min(100, Math.max(8, value))}%` }}
+                              transition={{ delay: index * 0.08, duration: 0.45 }}
+                              className="h-full rounded-full"
+                              style={{ backgroundColor: accent }}
+                            />
+                          </div>
                           <span className="w-10 text-right text-[8px] text-stone-400">{item.value}</span>
                         </div>
                       );
@@ -150,13 +171,19 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
                 {answer.visual.type === "number_line" && (
                   <div className="mt-2 flex items-center gap-1 overflow-x-auto">
                     {(answer.visual.items || []).map((item, index) => (
-                      <div key={`${item.label}-${index}`} className="flex items-center gap-1">
+                      <motion.div
+                        key={`${item.label}-${index}`}
+                        initial={{ opacity: 0, scale: 0.9 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={{ delay: index * 0.08, duration: 0.25 }}
+                        className="flex items-center gap-1"
+                      >
                         <div className="rounded-full border border-[#c9d5ef] bg-[#f6f8fd] px-2 py-1 text-center">
                           <div className="text-[9px] font-medium text-[#384877]">{item.label}</div>
                           <div className="text-[8px] text-stone-400">{item.value}</div>
                         </div>
                         {index < (answer.visual.items || []).length - 1 && <span className="text-stone-300">→</span>}
-                      </div>
+                      </motion.div>
                     ))}
                   </div>
                 )}

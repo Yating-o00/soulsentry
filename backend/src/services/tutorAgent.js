@@ -37,7 +37,11 @@ export function estimateTutorHomework({ grade = "三年级", assignments = [] } 
     const quantity = Math.max(1, Math.min(30, Number(item?.quantity) || 1));
     const difficulty = Math.max(1, Math.min(3, Number(item?.difficulty) || 2));
     const material = cleanText(item?.material, 40);
-    const materialFactor = /(奥数|培优|拓展|竞赛)/.test(material) ? 1.2 : /(抄写|口算|朗读)/.test(material) ? 0.9 : 1;
+    const materialFactor = /(奥数|培优|拓展|竞赛)/.test(material) ? 1.2
+      : /(试卷|单元卷|期中|期末|模拟)/.test(material) ? 1.25
+        : /(作文|日记|阅读理解|阅读|实验|实践)/.test(material) ? 1.1
+          : /(抄写|口算|朗读|听写|背诵)/.test(material) ? 0.9
+            : 1;
     const base = SUBJECT_BASE[subject] || SUBJECT_BASE.其他;
     const typeFactor = TYPE_FACTOR[type] || 1;
     const gradeFactor = 1 + (level - 1) * 0.14;
@@ -248,6 +252,130 @@ function sanitizeAsk(raw, fallback) {
   };
 }
 
+/* ---------- 心灵树洞：孩子的自由表达 + AI 正向回应 ---------- */
+const HEART_CRISIS_RE = /(自杀|想死|不想活|自残|伤害自己|活不下去|结束生命|死了算了)/;
+const HEART_DISCLAIMER = "树洞回应用于陪伴和表达，不替代家长、老师或专业心理支持；如果孩子持续低落或出现安全风险，请优先联系现实中的大人和专业帮助。";
+
+export function tutorHeartSafety(message) {
+  const text = cleanText(message, 600);
+  if (!HEART_CRISIS_RE.test(text)) return { level: "normal" };
+  return {
+    level: "crisis",
+    hotline: "12356",
+    note: "如果有伤害自己的想法，请马上告诉爸爸妈妈或信任的大人，或拨打 12356（24 小时心理援助热线）；有立即危险时拨打 120/110。你很重要，不用一个人扛。",
+  };
+}
+
+function heartFallback(message, safety) {
+  if (safety.level === "crisis") {
+    return {
+      reply: "谢谢你愿意写下来，这句话让小琢很心疼。你不需要一个人扛，请马上告诉爸爸妈妈，或任何一个你信任的大人；也可以拨打 12356（24 小时心理援助热线）。有立即危险时拨打 120/110。你很重要，真的。",
+      follow_up: "现在能不能去找一个你信任的大人，陪你说说话？",
+      mood: "需要支持",
+      safety,
+      source: "safety",
+      disclaimer: HEART_DISCLAIMER,
+    };
+  }
+  const text = cleanText(message, 240);
+  const echo = text.length > 42 ? `${text.slice(0, 42)}…` : text;
+  if (/(妈妈|爸爸|爷爷|奶奶|家人)/.test(text)) {
+    return {
+      reply: `你把「${echo}」写下来了，谢谢你信任这个树洞。爱最神奇的地方是：它被你说出来的那一刻，就变得更大了一点。今天可以试试，把这件事亲口告诉家人，说完看看他们的眼睛——那里会有你写的这句话的回声。`,
+      follow_up: "你愿意把这句话说给谁听？",
+      mood: "温暖",
+      safety,
+      source: "fallback",
+      disclaimer: HEART_DISCLAIMER,
+    };
+  }
+  if (/(朋友|同学|老师)/.test(text)) {
+    return {
+      reply: `「${echo}」——读到这里，小琢也感到温暖。能记住别人对你好，是一种珍贵的能力，它叫「感恩」。这份温暖不会消失，它会变成你对待别人的方式，传下去。`,
+      follow_up: "你想怎样把这份温暖也传给一个人？",
+      mood: "温暖",
+      safety,
+      source: "fallback",
+      disclaimer: HEART_DISCLAIMER,
+    };
+  }
+  if (/(孤独|没人|难过|委屈|生气|烦|害怕|紧张)/.test(text)) {
+    return {
+      reply: `谢谢你把「${echo}」写出来。有点难过还能表达出来，说明你比情绪大，而不是被情绪淹没——这真的很了不起。被爱不只是别人给的，你也可以先给自己一份：今晚睡前，做一件 30 秒的小事，抱抱枕头，跟自己说「今天辛苦了」。`,
+      follow_up: "此刻你最希望谁抱抱你，或者听你说一句什么？",
+      mood: "需要被接住",
+      safety,
+      source: "fallback",
+      disclaimer: HEART_DISCLAIMER,
+    };
+  }
+  if (/(谢谢|温暖|开心|幸福|喜欢|爱)/.test(text)) {
+    return {
+      reply: `「${echo}」——真好呀，这句话本身就带着光。幸福的感觉会在「记录它」的时候翻倍，你已经做到了。再进一步：今天把这份开心分给一个人，讲给同学听，或者画下来贴在书桌前。`,
+      follow_up: "你打算把这份开心分享给谁？",
+      mood: "开心",
+      safety,
+      source: "fallback",
+      disclaimer: HEART_DISCLAIMER,
+    };
+  }
+  return {
+    reply: `「${echo}」——写下来了。能说出来的感受，才不会在心里变成疙瘩，这就是「心灵树洞」存在的意义。小琢一直在，如果愿意，明天也可以来坐一坐。`,
+    follow_up: "如果给今天的心情画一个符号，你会画什么？",
+    mood: "复杂",
+    safety,
+    source: "fallback",
+    disclaimer: HEART_DISCLAIMER,
+  };
+}
+
+function sanitizeHeart(raw, fallback) {
+  const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  return {
+    reply: cleanMultiline(data.reply, 600) || fallback.reply,
+    follow_up: cleanText(data.follow_up, 160) || fallback.follow_up,
+    mood: cleanText(data.mood, 20) || fallback.mood,
+    safety: fallback.safety,
+    source: "ai",
+    disclaimer: HEART_DISCLAIMER,
+  };
+}
+
+export async function runTutorHeart({ grade = "三年级", message = "" } = {}) {
+  const text = cleanText(message, 600);
+  const safety = tutorHeartSafety(text);
+  const fallback = heartFallback(text, safety);
+  if (safety.level === "crisis") return fallback;
+  const prompt = `一名小学${grade}孩子，在「心灵树洞」里写下这段话：
+${text || "（没有写具体内容）"}
+
+请只输出 JSON：
+{"reply":"写给这个孩子的一封短短回信（80-180字）","follow_up":"一句温和、开放的追问（40字内）","mood":"你感受到的主要情绪（10字内）"}
+
+要求：
+1. 先接住情绪，再肯定孩子愿意表达；然后给一个很小、今天就能做的现实动作。
+2. 语言适合小学生，短句、具体、有温度；不评判、不说教、不诊断、不贴标签。
+3. 不给成人化建议，不涉及政治、宗教、医疗或用药；不索取孩子的真实姓名、学校、住址等隐私。
+4. 如果孩子提到被欺负、被伤害或持续低落，鼓励 TA 告诉信任的大人；只有出现自伤/自杀风险时才提示 12356/120/110。
+5. 不要假装是心理医生，也不要承诺保密到脱离现实支持。`;
+  try {
+    const result = await invokeKimiText({
+      systemPrompt: "你是小学教陪搭子的心灵树洞回应者。你温柔、克制、有边界，帮助孩子把感受说出来，并给一个很小的现实行动；你不做心理诊断，不评判孩子，不制造恐惧。输出严格 JSON。",
+      prompt,
+      responseJsonSchema: true,
+      withUsage: true,
+      models: FAST_TEXT_MODELS,
+      maxTokens: 1600,
+      fetchTimeout: 30000,
+      preferDeepSeek: true,
+    });
+    return sanitizeHeart(result.data, fallback);
+  } catch (error) {
+    console.warn("[tutor/heart] 回应降级:", error?.message || error);
+    return fallback;
+  }
+}
+
 const EXPLORE_FALLBACK = {
   theme: "今天从身边的一件小事开始",
   cards: [
@@ -322,4 +450,4 @@ function sanitizeExplore(raw) {
   };
 }
 
-export { DISCLAIMER as TUTOR_DISCLAIMER };
+export { DISCLAIMER as TUTOR_DISCLAIMER, HEART_DISCLAIMER as TUTOR_HEART_DISCLAIMER, heartFallback as tutorHeartFallback };

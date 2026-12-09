@@ -166,3 +166,31 @@ test("自建心理搭子会自动补上心理测试、自我照见与倾诉回�
 test("教陪搭子暂不进入内置搭子货架", () => {
   assert.equal(getBuddy("tutor"), null);
 });
+
+const tutorBuddy = {
+  id: "tutor",
+  custom: true,
+  name: "教陪搭子",
+  slogan: "提升主动性与时间观念，陪孩子把作业做完",
+  abilities: ["作业检查", "计时打卡", "课后互动"],
+  sections: ["今日", "作业", "答疑", "互动", "积分"],
+  modules: [],
+};
+
+test("教陪搭子自动补上目标、思辨、社团，并把积分显示为成长", () => {
+  const modules = resolveBuddyModules(tutorBuddy, null);
+  assert.deepEqual(modules.map((module) => module.label), ["目标", "今日", "思辨", "社团", "作业", "答疑", "互动", "成长"]);
+  assert.deepEqual(modules.filter((module) => module.type.startsWith("tutor_")).map((module) => module.type), [
+    "tutor_goal", "tutor_today", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points",
+  ]);
+});
+
+test("已保存的教陪布局会补上缺失的新模块，并保留原有顺序", () => {
+  const modules = resolveBuddyModules(tutorBuddy, { layout: { modules: [{ id: "积分" }, { id: "作业" }, { id: "答疑" }] } });
+  const labels = modules.map((module) => module.label);
+  assert.ok(labels.includes("目标"));
+  assert.ok(labels.includes("思辨"));
+  assert.ok(labels.includes("社团"));
+  assert.ok(labels.includes("成长"));
+  assert.ok(labels.indexOf("作业") < labels.indexOf("答疑"));
+});

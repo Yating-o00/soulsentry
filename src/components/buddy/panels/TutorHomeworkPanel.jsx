@@ -6,7 +6,7 @@ import { httpRequest } from "@/api/httpClient";
 import { PanelCard, TintButton } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import {
-  addPoints, formatTutorTime, localEstimate, markStreak, todayAssignments, tutorTodayKey, useTutorState, TUTOR_SUBJECTS, TUTOR_TYPES, POINT_RULES,
+  addPoints, bumpCompetency, formatTutorTime, localEstimate, markStreak, todayAssignments, tutorTodayKey, useTutorState, TUTOR_SUBJECTS, TUTOR_TYPES, POINT_RULES,
 } from "./useTutorState";
 
 function mmss(seconds) {
@@ -103,6 +103,7 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
       assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "done", actual_minutes: actual, completed_at: new Date().toISOString() } : entry),
     };
     next = addPoints(next, POINT_RULES.complete + (early ? POINT_RULES.onTimeBonus : 0), early ? "按时完成作业" : "完成作业");
+    next = bumpCompetency(next, "action");
     next = markStreak(next);
     update(next);
     setActiveId("");
@@ -112,9 +113,27 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
 
   const markDone = (item) => finishAssignment(item, item.estimated_minutes);
 
+  const rateQuality = (item, level) => {
+    const current = tutor.assignments.find((entry) => entry.id === item.id);
+    if (!current || current.quality) return;
+    const bonus = level === "great" ? POINT_RULES.qualityGreat : level === "good" ? POINT_RULES.qualityGood : POINT_RULES.qualityDone;
+    const label = level === "great" ? "超棒" : level === "good" ? "不错" : "完成了";
+    let next = addPoints(tutor, bonus, `作业质量自评：${label}`);
+    next = {
+      ...next,
+      assignments: next.assignments.map((entry) => entry.id === item.id ? { ...entry, quality: level, quality_points: bonus } : entry),
+    };
+    update(next);
+    toast.success(`自评「${label}」，+${bonus} 积分`);
+  };
+
   const uploadAndCheck = async (item, fileList) => {
     const file = fileList?.[0];
     if (!file || checkingId) return;
+    if (tutor.parent?.allow_check === false) {
+      toast.info("家长暂时关闭了自主拍照检查，可以请家长一起看，或先按检查清单自查");
+      return;
+    }
     if (Number(tutor.points) < POINT_RULES.checkCost) {
       toast.info(`作业检查需要 ${POINT_RULES.checkCost} 积分，先完成几项作业积累积分`);
       return;
@@ -133,6 +152,7 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
       const score = Number(data.report?.score);
       if (Number.isFinite(score) && score >= 90) next = addPoints(next, POINT_RULES.checkGood, "作业检查表现好");
       else if (Number.isFinite(score) && score >= 70) next = addPoints(next, POINT_RULES.checkImprove, "作业检查有进步");
+      next = bumpCompetency(next, "issue");
       next = {
         ...next,
         checks: [{ id: `check_${Date.now().toString(36)}`, assignmentId: item.id, at: new Date().toISOString(), report: data.report }, ...(next.checks || [])].slice(0, 30),
@@ -225,6 +245,30 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
                     </label>
                   </div>
                 </div>
+                {item.status === "done" && !item.quality && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-[#faf9f7] px-2 py-1.5">
+                    <span className="text-[8px] text-stone-500">这次完成得怎么样？</span>
+                    {[
+                      { key: "great", label: "超棒", emoji: "🤩", bonus: POINT_RULES.qualityGreat },
+                      { key: "good", label: "不错", emoji: "😊", bonus: POINT_RULES.qualityGood },
+                      { key: "done", label: "完成了", emoji: "💪", bonus: POINT_RULES.qualityDone },
+                    ].map((option) => (
+                      <button
+                        key={option.key}
+                        type="button"
+                        onClick={() => rateQuality(item, option.key)}
+                        className="rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[8px] text-stone-600"
+                      >
+                        {option.emoji} {option.label} +{option.bonus}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {item.quality && (
+                  <div className="mt-1 text-[8px] text-emerald-600">
+                    自评：{item.quality === "great" ? "超棒" : item.quality === "good" ? "不错" : "完成了"} · +{item.quality_points} 积分
+                  </div>
+                )}
                 {activeId === item.id && (
                   <div className="mt-2 flex items-center justify-between rounded-lg bg-[#faf7fc] px-2.5 py-1.5">
                     <span className="text-[8px] text-stone-500">专注计时</span>
@@ -236,7 +280,8 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
             ))}
           </div>
         )}
-        <p className="mt-2 text-[8px] leading-4 text-stone-400">完成一项 +{POINT_RULES.complete}；早于预估完成再 +{POINT_RULES.onTimeBonus}。检查消耗 {POINT_RULES.checkCost} 积分，检查表现好会返还更多积分。拍照时只拍作业页，尽量避开孩子正脸、姓名和学校等个人信息。</p>
+        <p className="mt-2 text-[8px] leading-4 text-stone-400">完成一项 +{POINT_RULES.complete}；早于预估完成再 +{POINT_RULES.onTimeBonus}；完成后自评「完成了/不错/超棒」再 +{POINT_RULES.qualityDone}~{POINT_RULES.qualityGreat}。检查消耗 {POINT_RULES.checkCost} 积分，检查表现好会返还更多积分。拍照时只拍作业页，尽量避开孩子正脸、姓名和学校等个人信息。</p>
+        {tutor.parent?.allow_check === false && <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[8px] leading-4 text-amber-700">家长暂时关闭了自主拍照检查；可以先按检查清单自查，或请家长一起看。</p>}
       </PanelCard>
 
       {report && (

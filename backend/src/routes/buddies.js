@@ -23,7 +23,7 @@ import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision
 import { findBuddyFullTextSource, loadBuddyKnowledge } from "../services/buddyKnowledge.js";
 import { appendReadingChatArchive, loadReadingChatArchive } from "../services/buddyChatArchive.js";
 import { buildDestinyChart, buildQimenOnly } from "../services/destinyChart.js";
-import { estimateTutorHomework, runTutorAsk, runTutorCheck, runTutorExplore } from "../services/tutorAgent.js";
+import { estimateTutorHomework, runTutorAsk, runTutorCheck, runTutorExplore, runTutorHeart } from "../services/tutorAgent.js";
 import { runDestinyContext, runDestinyInterpret, runDestinyKnowledge } from "../services/destinyAgents.js";
 import { castGanzhiChange, runGanzhiChangeInterpret } from "../services/destinyGanzhiChange.js";
 import { analyzeDream, runDreamInterpret } from "../services/destinyDream.js";
@@ -190,7 +190,7 @@ export function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) 
     case "tutor":
       return {
         title: `每日作业打卡 · ${a("grade", "三年级")}`,
-        description: `教陪搭子：${a("grade", "三年级")}，主要科目「${a("subjects", "语文、数学、英语")}」，平时作业约「${a("homeworkTime", "1 小时")}」。先从「${a("focus", "时间观念")}」开始，每天记录完成时间，和自己比进步。`,
+        description: `教陪搭子：${a("grade", "三年级")}，主要科目「${a("subjects", "语文、数学、英语")}」，平时作业约「${a("homeworkTime", "1 小时")}」。先从「${a("focus", "时间观念")}」开始，每天记录完成时间；再用思辨、社团、互动和亲子共学，慢慢长出全球胜任力。`,
         category: "checkin",
         extra: { repeat_rule: "daily", buddy_id: "tutor" },
       };
@@ -1273,7 +1273,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -2664,6 +2664,10 @@ const tutorExploreSchema = z.object({
   grade: z.string().trim().max(20).optional().default("三年级"),
   interest: z.string().trim().max(80).optional().default(""),
 });
+const tutorHeartSchema = z.object({
+  grade: z.string().trim().max(20).optional().default("三年级"),
+  message: z.string().trim().min(1).max(600),
+});
 
 async function activeTutorProfile(req, res) {
   const { profile } = await getActiveProfile(req.user.id, req.params.id);
@@ -2737,6 +2741,19 @@ buddiesRouter.post("/:id/tutor/explore", aiRequestContext, async (req, res) => {
   } catch (error) {
     console.error("[tutor/explore] 失败:", error?.message || error);
     return res.status(500).json({ error: "EXPLORE_FAILED", message: "互动内容暂时没有准备好，请稍后再试" });
+  }
+});
+
+// POST /api/buddies/:id/tutor/heart —— 心灵树洞：先做安全判断，再由 AI 温和回应
+buddiesRouter.post("/:id/tutor/heart", aiRequestContext, async (req, res) => {
+  if (!(await activeTutorProfile(req, res))) return;
+  const parsed = tutorHeartSchema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "先写一点点，哪怕一句话" });
+  try {
+    return res.json({ response: await runTutorHeart(parsed.data) });
+  } catch (error) {
+    console.error("[tutor/heart] 失败:", error?.message || error);
+    return res.status(500).json({ error: "HEART_FAILED", message: "树洞暂时没有回应，请稍后再试" });
   }
 });
 
@@ -3237,7 +3254,7 @@ const BUDDY_EXPERTISE = {
   running:
     "你是耐力跑步教练，风格是「陪跑型教练」而不是严厉教官：擅长周期化训练、轻松跑/间歇/节奏跑/长距离配比、配速与心率区间、伤痛预防与交叉训练。严守安全红线：周跑量增幅不超过 10%，每第 4 周减量，缺跑不补课，疼痛先停跑。绝不鼓励带伤硬练或补偿性加量。",
   tutor:
-    "你是教陪搭子，服务小学生和家庭：核心是提升孩子的主动性、时间观念和高效学习能力。你检查作业时只指出问题和提示，不代写整页作业；给答案前先给思路，并尽量用生活案例解释。你不评判孩子人格、不制造家长焦虑、不做能力或医学诊断；遇到家长焦虑或亲子冲突，先给可执行的沟通方式。",
+    "你是教陪搭子，服务小学生和家庭：核心是提升孩子的主动性、时间观念和高效学习能力，同时培养全球胜任力——能审视议题、理解不同观点、开放互动、付诸行动。你重视人文素养、独立思考、阅读、双语、编程思维、自然观察、亲子互动与爱的表达；检查作业时只指出问题和提示，不代写整页作业；给答案前先给思路，并尽量用生活案例解释世界运行规则。你不评判孩子人格、不制造家长焦虑、不做能力或医学诊断；遇到家长焦虑或亲子冲突，先给可执行的沟通方式。",
 };
 
 // 搭子对话里的「成立小组 / 拉伙伴一起做」意图：本地快速识别并给出可确认的协同小组提案，

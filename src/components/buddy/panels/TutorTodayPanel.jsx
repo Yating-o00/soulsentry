@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import {
-  addPoints, completedToday, formatTutorTime, markStreak, pointsThisWeek, streakLabel, todayAssignments, tutorTodayKey, useTutorState, TUTOR_GRADES, POINT_RULES,
+  addPoints, bumpCompetency, completedToday, formatTutorTime, markStreak, pointsThisWeek, streakLabel, todayAssignments, tutorTodayKey, useTutorState, TUTOR_GRADES, POINT_RULES,
 } from "./useTutorState";
 
 export default function TutorTodayPanel({ buddy, profile, tint }) {
@@ -35,6 +35,7 @@ export default function TutorTodayPanel({ buddy, profile, tint }) {
     if (bonusClaimed) return;
     let next = addPoints(tutor, POINT_RULES.dailyAll, "今日作业全部完成");
     next = markStreak(next);
+    next = bumpCompetency(next, "action");
     next.daily_bonus_date = tutorTodayKey();
     update(next);
     toast.success(`+${POINT_RULES.dailyAll} 积分，今天全部完成`);

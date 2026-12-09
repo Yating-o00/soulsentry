@@ -27,7 +27,8 @@ function isEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || "").trim());
 }
 
-export function feedbackMailConfig() {
+/** 共享的 SMTP 连接配置：反馈邮件与约定提醒邮件复用同一套环境变量。 */
+export function smtpMailConfig() {
   const user = clean(process.env.SMTP_USER, 200);
   const pass = String(process.env.SMTP_PASS || "");
   const host = clean(process.env.SMTP_HOST, 200) || (user.endsWith("@gmail.com") ? "smtp.gmail.com" : "");
@@ -40,6 +41,12 @@ export function feedbackMailConfig() {
     user,
     pass,
     from: clean(process.env.FEEDBACK_FROM, 300) || user || "no-reply@xinzhan-soulsentry.cn",
+  };
+}
+
+export function feedbackMailConfig() {
+  return {
+    ...smtpMailConfig(),
     to: clean(process.env.FEEDBACK_TO, 200) || DEFAULT_FEEDBACK_TO,
   };
 }

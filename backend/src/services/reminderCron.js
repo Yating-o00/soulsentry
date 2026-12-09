@@ -1,5 +1,14 @@
 import { schedule } from "node-cron";
-import { sendDueReminders, sendEndTimeFollowUps, sendForgetReminders, sendSnoozeComebacks, sendRecurringCheckbacks, sendOverdueDecayReminders } from "./reminderSender.js";
+import {
+  sendDueReminders,
+  sendAdvanceReminders,
+  sendPersistentReminders,
+  sendEndTimeFollowUps,
+  sendForgetReminders,
+  sendSnoozeComebacks,
+  sendRecurringCheckbacks,
+  sendOverdueDecayReminders
+} from "./reminderSender.js";
 import { configureWebPush } from "../lib/webPush.js";
 
 let started = false;
@@ -19,6 +28,30 @@ export function startReminderCron() {
       }
     } catch (err) {
       console.error("[reminderCron] failed:", err);
+    }
+  });
+
+  // 每分钟检查一次用户基础设置里的提前提醒（含通知规则与邮件提前量）
+  schedule("* * * * *", async () => {
+    try {
+      const result = await sendAdvanceReminders();
+      if (result.sent > 0 || result.inAppFallback > 0) {
+        console.log("[reminderCron] advance reminders:", result);
+      }
+    } catch (err) {
+      console.error("[reminderCron] advance reminder failed:", err);
+    }
+  });
+
+  // 每分钟检查持续提醒（过期未完成 + 用户勾选 persistent_reminder）
+  schedule("* * * * *", async () => {
+    try {
+      const result = await sendPersistentReminders();
+      if (result.sent > 0) {
+        console.log("[reminderCron] persistent reminders:", result);
+      }
+    } catch (err) {
+      console.error("[reminderCron] persistent reminder failed:", err);
     }
   });
 
@@ -82,5 +115,5 @@ export function startReminderCron() {
     }
   });
 
-  console.log("[reminderCron] scheduled: every minute (reminders + follow-ups + snooze comebacks) + every 10 minutes (forget + overdue decay)");
+  console.log("[reminderCron] scheduled: every minute (reminders + advance + persistent + follow-ups + snooze comebacks) + every 10 minutes (forget + overdue decay)");
 }

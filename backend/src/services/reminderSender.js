@@ -5,6 +5,12 @@ import { computeNextReminderTime } from "../lib/recurrence.js";
 import { buildReminderCopy } from "./reminderCopy.js";
 import { getWeatherForCoords, weatherContextForReminder } from "./weatherService.js";
 import {
+  buildAdvancePoints,
+  loadNotificationRules,
+  resolveNotificationPolicy
+} from "./notificationPolicy.js";
+import { isReminderMailConfigured, sendReminderMail } from "./reminderMail.js";
+import {
   DAILY_REMINDER_BUDGET,
   getDailyReminderUsage,
   nextDailyReminderUsage,
@@ -64,6 +70,21 @@ function buildTaskMetadataWithExtra(task, patch) {
   return base;
 }
 
+// 提前/持续提醒与到点提醒可能在同一分钟写 metadata：写前重读一次，
+// 避免用旧快照覆盖另一条任务链刚写下的 reminder_sent_at / 打卡锚点。
+async function patchTaskMetadataLatest(taskId, patch) {
+  const latest = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: { metadata: true }
+  });
+  if (!latest) return false;
+  await prisma.task.update({
+    where: { id: taskId },
+    data: { metadata: buildTaskMetadataWithExtra({ metadata: latest.metadata }, patch) }
+  });
+  return true;
+}
+
 // 「轻轻放下」生效期间：本周期内一切主动提醒（到点/顺延唤回/打卡核对/温和跟进/遗忘/逾期衰减）一律静默。
 // 截止点由 tasks.js PATCH 归一化写入 gentle_dismiss_until（重复约定=下一期锚点，一次性=今天 23:59 北京），
 // 到点自然失效，无需清理。
@@ -97,12 +118,90 @@ function getOpenid(preferences) {
   return extra.openid || null;
 }
 
-export async function trySendPush({ userId, preferences, payload, task, logPrefix, budgetAware = true }) {
+/**
+ * 统一派发入口：按约定「基础设置」+ 用户免打扰 + 分类通知规则决定走哪些渠道。
+ * - 任务级 channels 优先；任务没配时用命中的用户规则，再退回 in_app + browser
+ * - 渠道 email 只在到期/提前两类提醒发送，避免每日打卡核对也发邮件
+ * - 免打扰或规则静音时，只写应用内通知（不弹窗、不响铃），不打断用户
+ * - trigger: reminder | advance | persistent | follow_up | forget | snooze | checkback | decay | ...
+ * - channelFilter: 某些触发只希望走指定渠道（如仅邮件提前点）
+ */
+export async function trySendPush({
+  userId,
+  preferences,
+  payload,
+  task,
+  logPrefix,
+  budgetAware = true,
+  userEmail = null,
+  trigger = "reminder",
+  channelFilter = null,
+  allowWechat = true,
+  allowEmail = true
+}) {
+  const rules = await loadNotificationRules(userId);
+  const policy = resolveNotificationPolicy({ task, preferences, rules, now: new Date(), userEmail });
+
+  const permits = (channel) =>
+    policy.channels.includes(channel) && (!channelFilter || channelFilter.includes(channel));
+  const inAppEligible = permits("in_app");
+  const pushEligible = policy.push && permits("browser");
+  const emailEligible = allowEmail
+    && policy.email
+    && permits("email")
+    && policy.emailRecipient
+    && ["reminder", "advance"].includes(trigger)
+    && (trigger !== "reminder" || policy.emailDue);
+
+  const finalPayload = (() => {
+    const next = { ...payload };
+    if (policy.silent) next.silent = true;
+    else next.silent = false;
+    if (policy.sound) next.sound = policy.sound;
+    const type = payload?.data?.type;
+    if (policy.persistent && (type === "reminder" || type === "persistent_reminder")) {
+      next.requireInteraction = true;
+    }
+    return next;
+  })();
+
+  const createInApp = async (reason) => {
+    if (!inAppEligible) return false;
+    await createInAppNotification(userId, finalPayload.title || payload.title, finalPayload.body || payload.body, {
+      ...(payload.data || {}),
+      url: payload.url,
+      sound: policy.sound,
+      channels: policy.channels,
+      reason,
+      ...(policy.dnd.active ? { dnd_window: `${policy.dnd.start}-${policy.dnd.end}` } : {}),
+      ...(policy.rule?.id ? { rule_id: policy.rule.id, rule_title: policy.rule.title } : {})
+    });
+    return true;
+  };
+
+  // 用户规则命中静音：弹窗与声音全免，但保留通知中心记录（规则文案即「不发送弹窗和声音」）
+  if (policy.muted) {
+    const inAppCreated = await createInApp("muted_by_rule");
+    console.log(`[reminderSender] ${logPrefix} user=${userId} muted by rule "${policy.rule?.title || ""}", in-app only`);
+    return { ok: false, muted: true, reason: "muted_by_rule", inAppFallback: inAppCreated, inAppOnly: inAppCreated };
+  }
+
+  // 免打扰时段：不推送、不响铃，只把提醒留在通知中心，避免深夜打扰
+  if (policy.dnd.active) {
+    const inAppCreated = await createInApp("dnd");
+    console.log(`[reminderSender] ${logPrefix} user=${userId} in DND ${policy.dnd.start}-${policy.dnd.end}, in-app only`);
+    return { ok: false, dnd: true, reason: "dnd", inAppFallback: inAppCreated, inAppOnly: inAppCreated };
+  }
+
+  if (!inAppEligible && !pushEligible && !emailEligible) {
+    return { ok: false, reason: "no_enabled_channel" };
+  }
+
   const subscription = getPushSubscription(preferences);
   const pushEnabled = shouldSendPush(preferences);
   const openid = getOpenid(preferences);
 
-  // 每日主动提醒预算：超限后不再走推送渠道（仅留应用内通知），避免制造心理压力
+  // 每日主动提醒预算：超限后不再走推送/邮件渠道（仅留应用内通知），避免制造心理压力
   const todayStr = chinaDateStr();
   let budgetBlocked = false;
   if (budgetAware && getDailyReminderUsage(preferences, todayStr) >= DAILY_REMINDER_BUDGET) {
@@ -110,13 +209,17 @@ export async function trySendPush({ userId, preferences, payload, task, logPrefi
     console.log(`[reminderSender] ${logPrefix} user=${userId} daily budget exhausted (${DAILY_REMINDER_BUDGET}), hold push`);
   }
 
+  // 应用内是通知中心的落点：只要任务渠道包含 in_app，就落一条记录，不依赖推送结果
+  const inAppCreated = await createInApp(budgetBlocked ? "daily_budget_exceeded" : "in_app_channel");
+
   let webPushOk = false;
   let wechatOk = false;
+  let emailOk = false;
 
-  // 1. 尝试 Web Push（浏览器 / PWA 场景）
-  if (!budgetBlocked && subscription && pushEnabled) {
+  // 1. 浏览器 / PWA Web Push
+  if (!budgetBlocked && pushEligible && subscription && pushEnabled) {
     try {
-      await sendPushNotification(subscription, payload);
+      await sendPushNotification(subscription, finalPayload);
       console.log(`[reminderSender] ${logPrefix} user=${userId} push sent to ${subscription.endpoint?.slice(0, 60)}...`);
       webPushOk = true;
     } catch (err) {
@@ -138,10 +241,10 @@ export async function trySendPush({ userId, preferences, payload, task, logPrefi
     }
   }
 
-  // 2. 同时尝试微信小程序订阅消息（与 Web Push 独立，不互相阻塞）
-  if (!budgetBlocked && openid && task) {
+  // 2. 微信小程序订阅消息（浏览器渠道的另一种投递方式；提前/持续提醒不占用模板配额）
+  if (!budgetBlocked && pushEligible && allowWechat && openid && task) {
     const type = payload.data?.type === "follow_up" ? "follow_up" : "reminder";
-    const wechatResult = await sendWechatSubscribeMessage(openid, task, type, payload.body);
+    const wechatResult = await sendWechatSubscribeMessage(openid, task, type, finalPayload.body);
     if (wechatResult.ok) {
       console.log(`[reminderSender] ${logPrefix} user=${userId} wechat subscribe sent`);
       wechatOk = true;
@@ -152,8 +255,30 @@ export async function trySendPush({ userId, preferences, payload, task, logPrefi
     }
   }
 
-  // 任一渠道成功即视为推送成功，并计入当日预算
-  if (webPushOk || wechatOk) {
+  // 3. 邮件渠道（SMTP 未配置时静默跳过，应用内记录仍在）
+  if (!budgetBlocked && emailEligible) {
+    if (!isReminderMailConfigured()) {
+      console.log(`[reminderSender] ${logPrefix} user=${userId} email channel selected but SMTP not configured`);
+    } else {
+      const mail = await sendReminderMail({
+        to: policy.emailRecipient,
+        title: finalPayload.title || payload.title,
+        body: finalPayload.body || payload.body,
+        taskTitle: task?.title,
+        dueAt: task?.reminderTime || task?.endTime,
+        taskUrl: payload.url
+      });
+      if (mail.sent) {
+        emailOk = true;
+        console.log(`[reminderSender] ${logPrefix} user=${userId} email sent`);
+      } else if (mail.reason && mail.reason !== "not_configured") {
+        console.warn(`[reminderSender] ${logPrefix} user=${userId} email failed:`, mail.reason);
+      }
+    }
+  }
+
+  // 任一外部渠道成功即视为推送成功，并计入当日预算
+  if (webPushOk || wechatOk || emailOk) {
     if (budgetAware) {
       try {
         await prisma.userPreference.update({
@@ -174,28 +299,25 @@ export async function trySendPush({ userId, preferences, payload, task, logPrefi
     }
     return {
       ok: true,
-      channel: wechatOk ? "wechat_subscribe" : "web_push",
+      channel: wechatOk ? "wechat_subscribe" : webPushOk ? "web_push" : "email",
       webPushOk,
       wechatOk,
+      emailOk,
+      inAppCreated
     };
   }
 
-  // 3. 兜底：应用内通知
   const reason = budgetBlocked
     ? "daily_budget_exceeded"
-    : !subscription && !openid
-      ? "no_push_subscription_or_openid"
-      : !pushEnabled
-        ? "push_disabled_by_user"
-        : "all_channels_failed";
+    : !pushEligible && !emailEligible
+      ? "channel_not_selected"
+      : !subscription && !openid
+        ? "no_push_subscription_or_openid"
+        : !pushEnabled
+          ? "push_disabled_by_user"
+          : "all_channels_failed";
   console.log(`[reminderSender] ${logPrefix} user=${userId} fallback to in-app: ${reason}`);
-  await createInAppNotification(
-    userId,
-    payload.title,
-    payload.body,
-    { ...payload.data, url: payload.url, fallback_reason: reason }
-  );
-  return { ok: false, reason, inAppFallback: true };
+  return { ok: false, reason, inAppFallback: inAppCreated, inAppOnly: inAppCreated, webPushOk, wechatOk, emailOk };
 }
 
 export async function sendDueReminders() {
@@ -254,7 +376,7 @@ export async function sendDueReminders() {
           kind: "reminder",
           context: {
             location: st?.current_place_name || null,
-            timeText: task.reminderTime ? new Date(task.reminderTime).toLocaleString("zh-CN", { hour12: false }) : null,
+            timeText: task.reminderTime ? new Date(task.reminderTime).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : null,
             weather,
             isRecurring: !!recurringRule
           }
@@ -277,6 +399,8 @@ export async function sendDueReminders() {
         preferences: task.user.preferences,
         payload,
         task,
+        userEmail: task.user?.email || null,
+        trigger: "reminder",
         logPrefix: `start-reminder task=${task.id}`,
       });
     }
@@ -295,9 +419,14 @@ export async function sendDueReminders() {
       const data = { metadata: buildTaskMetadataWithExtra(task, {
         reminder_sent_at: now.toISOString(),
         ...(anchorISO && recurringRule ? { recurrence_fired_for: anchorISO } : {}),
+        // 持续提醒：以本次到期发送为起点，之后按 notification_interval 由 sendPersistentReminders 续提醒
+        ...(extraFields.persistent_reminder === true ? { persistent_last_sent_at: now.toISOString() } : {}),
         // 提醒已送达（推送或应用内）而用户还没打卡：挂上本期打卡核对锚点，
-        // 由 sendRecurringCheckbacks 在 +5/+20 分钟轻声补提醒，仍未勾选则等下一期
-        ...(anchorISO && recurringRule && delivered && !recurrenceDoneToday ? { recurrence_checkback_anchor: anchorISO, recurrence_checkback_count: 0 } : {})
+        // 由 sendRecurringCheckbacks 在 +5/+20 分钟轻声补提醒，仍未勾选则等下一期。
+        // 免打扰/静音规则期间不挂锚点：此刻的补提醒同样不会弹窗，只会在通知中心堆记录。
+        ...(anchorISO && recurringRule && delivered && !recurrenceDoneToday && !["dnd", "muted_by_rule"].includes(result.reason)
+          ? { recurrence_checkback_anchor: anchorISO, recurrence_checkback_count: 0 }
+          : {})
       }) };
       if (nextReminder) {
         data.reminderTime = nextReminder;
@@ -375,7 +504,7 @@ export async function sendEndTimeFollowUps() {
       task,
       kind: "follow_up",
       context: {
-        timeText: task.endTime ? new Date(task.endTime).toLocaleString("zh-CN", { hour12: false }) : null
+        timeText: task.endTime ? new Date(task.endTime).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : null
       }
     });
 
@@ -394,6 +523,8 @@ export async function sendEndTimeFollowUps() {
       preferences: task.user.preferences,
       payload,
       task,
+      userEmail: task.user?.email || null,
+      trigger: "follow_up",
       logPrefix: `end-followup task=${task.id}`,
     });
 
@@ -476,6 +607,8 @@ export async function sendForgetReminders() {
       preferences: task.user.preferences,
       payload,
       task,
+      userEmail: task.user?.email || null,
+      trigger: "forget",
       logPrefix: `forget-reminder task=${task.id}`,
     });
 
@@ -591,6 +724,8 @@ export async function sendSnoozeComebacks() {
       preferences: task.user.preferences,
       payload,
       task,
+      userEmail: task.user?.email || null,
+      trigger: "snooze",
       logPrefix: `snooze-comeback task=${task.id}${evening ? " evening" : ""}`
     });
     if (result.ok) sent += 1;
@@ -711,6 +846,8 @@ export async function sendRecurringCheckbacks() {
       preferences: task.user.preferences,
       payload,
       task,
+      userEmail: task.user?.email || null,
+      trigger: "checkback",
       logPrefix: `recurring-checkback task=${task.id}#${count + 1}`
     });
     if (result.ok) sent += 1;
@@ -804,6 +941,8 @@ export async function sendOverdueDecayReminders() {
       preferences: task.user.preferences,
       payload,
       task,
+      userEmail: task.user?.email || null,
+      trigger: "decay",
       logPrefix: `overdue-decay task=${task.id} stage=${stage}`
     });
     if (result.ok) sent += 1;
@@ -817,6 +956,260 @@ export async function sendOverdueDecayReminders() {
 
   const result = { sent, inAppFallback, total: candidates.length };
   if (sent > 0 || inAppFallback > 0) console.log("[reminderSender] overdue decay:", result);
+  return result;
+}
+
+function getAdvanceSentKeys(extra) {
+  return Array.isArray(extra?.advance_sent_keys)
+    ? extra.advance_sent_keys.filter((key) => typeof key === "string")
+    : [];
+}
+
+/**
+ * 提前提醒（按用户基础设置）：
+ * - task.advance_reminders（分钟）与用户通知规则 action_advance_minutes 合并
+ * - reminder_strategy.steps 里的自定义节点也在此调度（关闭页面同样能收到）
+ * - email_reminder.advance_hours 只走邮件渠道，不额外弹推送
+ * 每个「本轮提醒时刻 + 提前量」只发一次，去重键同步序列化给前端，避免双端重复。
+ */
+export async function sendAdvanceReminders() {
+  const now = new Date();
+  const horizon = new Date(now.getTime() + 49 * 3600 * 1000);
+  const candidates = await prisma.task.findMany({
+    where: {
+      deletedAt: null,
+      status: { notIn: ["DONE", "ARCHIVED"] },
+      reminderTime: { gt: now, lte: horizon }
+    },
+    include: { user: { include: { preferences: true } } },
+    take: 500
+  });
+
+  let sent = 0;
+  let skipped = 0;
+  let inAppFallback = 0;
+
+  for (const task of candidates) {
+    const extra = getTaskExtraFields(task);
+    if (isGentlyDismissed(extra, now)) {
+      skipped += 1;
+      continue;
+    }
+    const recurringRule = ["daily", "weekly", "monthly", "custom"].includes(extra.repeat_rule) ? extra.repeat_rule : null;
+    const beijingToday = chinaDateStr(now);
+    if (recurringRule && extra.recurrence_last_done === beijingToday) continue;
+    // 用户已明确「稍后」：本次提醒的提前量不再按原时刻打扰，交给顺延唤回
+    const snoozeUntil = extra.snooze_until ? new Date(extra.snooze_until) : null;
+    if (snoozeUntil && !isNaN(snoozeUntil.getTime()) && snoozeUntil.getTime() > now.getTime()) continue;
+
+    const rules = await loadNotificationRules(task.userId);
+    const policy = resolveNotificationPolicy({
+      task,
+      preferences: task.user?.preferences,
+      rules,
+      now,
+      userEmail: task.user?.email || null
+    });
+    const points = buildAdvancePoints({ task, policy, now });
+    if (points.length === 0) continue;
+
+    const sentKeys = getAdvanceSentKeys(extra);
+    const firedKeys = [];
+    let weather;
+    const getWeather = async () => {
+      if (weather === undefined) {
+        weather = await getWeatherContextForUser(task.user?.preferences, task);
+      }
+      return weather;
+    };
+
+    for (const point of points) {
+      if (sentKeys.includes(point.key) || firedKeys.includes(point.key)) continue;
+
+      let copy;
+      if (point.type === "strategy") {
+        const custom = String(point.customMessage || "").trim();
+        const ahead = point.minutes >= 60 ? `${Math.round(point.minutes / 60)} 小时` : `${point.minutes} 分钟`;
+        copy = {
+          title: `⏳ ${task.title} 倒计时`,
+          body: custom || `还有 ${ahead}，先跟你打个招呼。`
+        };
+        if (point.messageType === "urgent") copy.title = `🚨 紧急提醒：${task.title}`;
+        else if (point.messageType === "encouraging") copy.title = `✨ 加油：${task.title}`;
+        else if (point.messageType === "summary") copy.title = `📊 状态摘要：${task.title}`;
+      } else {
+        copy = await buildReminderCopy({
+          task,
+          kind: "advance",
+          context: {
+            advanceMinutes: point.minutes,
+            timeText: task.reminderTime ? new Date(task.reminderTime).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : null,
+            weather: await getWeather(),
+            isRecurring: !!recurringRule
+          }
+        });
+      }
+
+      const payload = {
+        title: copy.title,
+        body: copy.body,
+        url: `/tasks?taskId=${task.id}`,
+        tag: `advance-${task.id}-${point.type}-${point.minutes}`,
+        requireInteraction: false,
+        vibrate: [150, 80, 150],
+        data: {
+          taskId: task.id,
+          type: "advance_reminder",
+          advance_type: point.type,
+          minutes: point.minutes,
+          anchor: point.key.split("|")[0]
+        }
+      };
+
+      const result = await trySendPush({
+        userId: task.userId,
+        preferences: task.user.preferences,
+        payload,
+        task,
+        userEmail: task.user?.email || null,
+        trigger: "advance",
+        // 提前提醒是用户主动设置的服务，不占用每日主动提醒预算——
+        // 否则几个提前量就会把到点提醒挤成应用内，反而违背用户预期
+        budgetAware: false,
+        // 配了「邮件提前 N 小时」时，邮件只在那些点发送；普通提前点走应用内/浏览器
+        channelFilter: point.type === "email"
+          ? ["email"]
+          : policy.advanceEmailHours.length > 0
+            ? ["in_app", "browser"]
+            : null,
+        allowWechat: false,
+        allowEmail: point.type !== "strategy",
+        logPrefix: `advance-reminder task=${task.id} ${point.type} ${point.minutes}m`
+      });
+
+      if (result.ok) sent += 1;
+      else if (result.inAppFallback) inAppFallback += 1;
+      else skipped += 1;
+      firedKeys.push(point.key);
+    }
+
+    if (firedKeys.length > 0) {
+      try {
+        const nextKeys = [...new Set([...sentKeys, ...firedKeys])].slice(-60);
+        await patchTaskMetadataLatest(task.id, { advance_sent_keys: nextKeys });
+      } catch (err) {
+        console.warn(`[reminderSender] task=${task.id} failed to mark advance keys:`, err?.message || err);
+      }
+    }
+  }
+
+  const result = { sent, inAppFallback, skipped, total: candidates.length };
+  if (sent > 0 || inAppFallback > 0) console.log("[reminderSender] advance reminders:", result);
+  return result;
+}
+
+/**
+ * 持续提醒（按用户基础设置）：
+ * - 仅处理「已到期但未完成、勾了 persistent_reminder」的约定；到期后最多续提醒 24 小时，
+ *   之后交给逾期衰减治理，避免长期债务被反复骚扰
+ * - 间隔取 notification_interval（5-60 分钟），只在有推送/微信通道时执行；
+ *   应用内持续提醒仍由页面打开时的 NotificationManager 承担，避免双端重复
+ * - 深夜静默、免打扰、每日预算与普通提醒共用
+ */
+export async function sendPersistentReminders() {
+  const now = new Date();
+  if (isQuietHours(now)) return { sent: 0, total: 0, quiet: true };
+
+  const since = new Date(now.getTime() - 24 * 3600 * 1000);
+  const candidates = await prisma.task.findMany({
+    where: {
+      deletedAt: null,
+      status: { notIn: ["DONE", "ARCHIVED"] },
+      reminderTime: { not: null, lte: now, gte: since }
+    },
+    include: { user: { include: { preferences: true } } },
+    take: 300
+  });
+
+  let sent = 0;
+  let skipped = 0;
+  const todayStr = chinaDateStr(now);
+
+  for (const task of candidates) {
+    const extra = getTaskExtraFields(task);
+    if (extra.persistent_reminder !== true) continue;
+    if (isGentlyDismissed(extra, now)) {
+      skipped += 1;
+      continue;
+    }
+    const recurringRule = ["daily", "weekly", "monthly", "custom"].includes(extra.repeat_rule) ? extra.repeat_rule : null;
+    if (recurringRule && extra.recurrence_last_done === todayStr) continue;
+    const snoozeUntil = extra.snooze_until ? new Date(extra.snooze_until) : null;
+    if (snoozeUntil && !isNaN(snoozeUntil.getTime()) && snoozeUntil.getTime() > now.getTime()) continue;
+
+    const preferences = task.user?.preferences;
+    // 没有推送/微信通道时不做服务端重复：页面打开时由应用内提醒卡片持续提醒
+    if (!shouldSendPush(preferences)) continue;
+    if (!getPushSubscription(preferences) && !getOpenid(preferences)) continue;
+    if (getDailyReminderUsage(preferences, todayStr) >= DAILY_REMINDER_BUDGET) continue;
+
+    const rules = await loadNotificationRules(task.userId);
+    const policy = resolveNotificationPolicy({
+      task,
+      preferences,
+      rules,
+      now,
+      userEmail: task.user?.email || null
+    });
+    if (!policy.persistent || policy.muted || policy.dnd.active || !policy.push) continue;
+
+    const lastSent = extra.persistent_last_sent_at ? new Date(extra.persistent_last_sent_at) : null;
+    const intervalMs = policy.interval * 60 * 1000;
+    if (lastSent && !isNaN(lastSent.getTime()) && now.getTime() - lastSent.getTime() < intervalMs) continue;
+
+    const copy = await buildReminderCopy({
+      task,
+      kind: "persistent",
+      context: {
+        isRecurring: !!recurringRule,
+        timeText: task.reminderTime ? new Date(task.reminderTime).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }) : null
+      }
+    });
+
+    const payload = {
+      title: copy.title,
+      body: copy.body,
+      url: `/tasks?taskId=${task.id}`,
+      tag: `persistent-${task.id}`,
+      requireInteraction: true,
+      vibrate: [200, 100, 200],
+      data: { taskId: task.id, type: "persistent_reminder" }
+    };
+
+    const result = await trySendPush({
+      userId: task.userId,
+      preferences,
+      payload,
+      task,
+      userEmail: task.user?.email || null,
+      trigger: "persistent",
+      channelFilter: ["browser"],
+      allowWechat: false,
+      allowEmail: false,
+      logPrefix: `persistent-reminder task=${task.id}`
+    });
+    if (result.ok) sent += 1;
+    else skipped += 1;
+
+    try {
+      await patchTaskMetadataLatest(task.id, { persistent_last_sent_at: now.toISOString() });
+    } catch (err) {
+      console.warn(`[reminderSender] task=${task.id} failed to mark persistent sent:`, err?.message || err);
+    }
+  }
+
+  const result = { sent, skipped, total: candidates.length };
+  if (sent > 0) console.log("[reminderSender] persistent reminders:", result);
   return result;
 }
 

@@ -18,6 +18,8 @@ import LiuyaoPanel from "./LiuyaoPanel";
 import MeihuaPanel from "./MeihuaPanel";
 import DaliurenPanel from "./DaliurenPanel";
 import GanzhiKnowledgePanel from "./GanzhiKnowledgePanel";
+import GanzhiChangePanel from "./GanzhiChangePanel";
+import DreamPanel from "./DreamPanel";
 import DestinyExplainSheet from "./DestinyExplainSheet";
 import { ChengGuSection, DaYunSection, ShenshaSection } from "./BaziExtras";
 
@@ -665,6 +667,14 @@ export default function DestinyPanel({ buddy, tint, view }) {
       )}
 
       {activeTab === "auspicious" && <AuspiciousPanel tint={tint} />}
+
+      {activeTab === "change" && (
+        <GanzhiChangePanel buddy={buddy} tint={tint} onRecord={recordReading} />
+      )}
+
+      {activeTab === "dream" && (
+        <DreamPanel buddy={buddy} tint={tint} onRecord={recordReading} />
+      )}
 
       {activeTab === "knowledge" && (
         <>

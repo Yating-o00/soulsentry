@@ -13,6 +13,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import LocationReminderSettings from "./LocationReminderSettings";
 import LocationPrivacyPanel from "./LocationPrivacyPanel";
 import EmailReminderSettings from "./EmailReminderSettings";
+import ReminderPlanPreview from "./ReminderPlanPreview";
 
 const SOUND_OPTIONS = [
 { value: "default", label: "默认", emoji: "🔔" },
@@ -21,6 +22,7 @@ const SOUND_OPTIONS = [
 { value: "chime", label: "铃声", emoji: "🎼" },
 { value: "bells", label: "钟声", emoji: "🔊" },
 { value: "none", label: "静音", emoji: "🔇" }];
+
 
 
 export default function NotificationSettings({ taskDefaults, onUpdate }) {
@@ -39,6 +41,11 @@ export default function NotificationSettings({ taskDefaults, onUpdate }) {
 
   const [testSound, setTestSound] = useState(null);
   const [customAdvanceTime, setCustomAdvanceTime] = useState("");
+
+  // 渠道以任务当前值为准：邮件标签页单独开关邮件时，这里能即时同步，避免旧 state 覆盖
+  const activeChannels = Array.isArray(taskDefaults?.notification_channels)
+    ? taskDefaults.notification_channels
+    : (settings.notification_channels || []);
 
   const handleSoundTest = (sound) => {
     setTestSound(sound);
@@ -59,12 +66,21 @@ export default function NotificationSettings({ taskDefaults, onUpdate }) {
   };
 
   const toggleNotificationChannel = (channel) => {
-    const current = settings.notification_channels || [];
+    const current = activeChannels;
     const updated = current.includes(channel) ?
     current.filter((c) => c !== channel) :
     [...current, channel];
 
     const newSettings = { ...settings, notification_channels: updated };
+    // 勾选「邮件」时顺带启用邮件提醒并补上账户邮箱，避免渠道亮了却因邮件开关关闭而不发
+    if (channel === "email") {
+      const existing = taskDefaults?.email_reminder || {};
+      newSettings.email_reminder = {
+        ...existing,
+        enabled: updated.includes("email"),
+        recipient_email: existing.recipient_email || currentUser?.email || ""
+      };
+    }
     setSettings(newSettings);
     onUpdate?.(newSettings);
   };
@@ -78,6 +94,14 @@ export default function NotificationSettings({ taskDefaults, onUpdate }) {
       </TabsList>
 
       <TabsContent value="basic" className="space-y-4">
+        <ReminderPlanPreview
+          task={taskDefaults}
+          channels={activeChannels}
+          advanceReminders={settings.advance_reminders}
+          persistentReminder={settings.persistent_reminder}
+          notificationInterval={settings.notification_interval}
+        />
+
         <Card className="border-0 shadow-lg">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
@@ -101,7 +125,7 @@ export default function NotificationSettings({ taskDefaults, onUpdate }) {
                 whileTap={{ scale: 0.95 }}
                 onClick={() => toggleNotificationChannel(channel.value)}
                 className={`px-5 py-3 text-sm font-semibold rounded-xl border-2 transition-all duration-200 ${
-                  settings.notification_channels?.includes(channel.value)
+                  activeChannels.includes(channel.value)
                     ? "bg-gradient-to-r from-purple-500 to-blue-600 border-purple-500 text-black shadow-lg shadow-purple-500/30"
                     : "bg-white text-slate-500 border-slate-200 hover:border-purple-300"
                 }`}>

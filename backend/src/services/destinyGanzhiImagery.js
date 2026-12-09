@@ -293,4 +293,86 @@ export function getGanzhiGraph({ center = "" } = {}) {
   };
 }
 
+const ELEMENT_GENERATES = { 木: "火", 火: "土", 土: "金", 金: "水", 水: "木" };
+const ELEMENT_CONTROLS = { 木: "土", 土: "水", 水: "火", 火: "金", 金: "木" };
+
+function pairMatch(list, a, b) {
+  return list.find((item) => (item[0] === a && item[1] === b) || (item[0] === b && item[1] === a)) || null;
+}
+
+/** 两个天干之间的关系：五合 / 相冲 / 同类；没有直接关系时回落到五行生克。 */
+export function getStemRelation(aName, bName) {
+  const a = STEM_BY_NAME.get(aName);
+  const b = STEM_BY_NAME.get(bName);
+  if (!a || !b) return null;
+  const he = pairMatch(STEM_HE, aName, bName);
+  if (he) {
+    return { key: "he", label: "五合", element: he[2], note: `${aName}与${bName}五合化${he[2]}，象意上偏向吸引、合作与互补。` };
+  }
+  const chong = pairMatch(STEM_CHONG, aName, bName);
+  if (chong) {
+    return { key: "chong", label: "相冲", note: `${aName}与${bName}相冲，象意上代表不同方向的张力，需要沟通与校准。` };
+  }
+  if (a.element === b.element) {
+    return { key: "same", label: "同类", note: `${aName}与${bName}同属${a.element}，象意上共享相似气质，也会放大同一种倾向。` };
+  }
+  return getElementRelation(a.element, b.element);
+}
+
+/** 两个地支之间的关系，可能同时命中多个（如既六合又三合）。 */
+export function getBranchRelation(aName, bName) {
+  const a = BRANCH_BY_NAME.get(aName);
+  const b = BRANCH_BY_NAME.get(bName);
+  if (!a || !b) return [];
+  const out = [];
+  const he = pairMatch(BRANCH_HE, aName, bName);
+  if (he) {
+    out.push({ key: "he", label: "六合", element: he[2], note: `${aName}与${bName}六合，象意上偏向连接、协商与相互补位。` });
+  }
+  const chong = pairMatch(BRANCH_CHONG, aName, bName);
+  if (chong) {
+    out.push({ key: "chong", label: "六冲", note: `${aName}与${bName}相冲，象意上代表拉扯、变动与重新校准，不等于坏事。` });
+  }
+  const hai = pairMatch(BRANCH_HAI, aName, bName);
+  if (hai) {
+    out.push({ key: "hai", label: "六害", note: `${aName}与${bName}相害，提醒在关系里留意隐性消耗与未说出口的期待。` });
+  }
+  const sanhe = SAN_HE.find((item) => item.slice(0, 3).includes(aName) && item.slice(0, 3).includes(bName));
+  if (sanhe) {
+    out.push({ key: "sanhe", label: "三合", element: sanhe[3], note: `${sanhe.slice(0, 3).join("、")}三合${sanhe[3]}，象意上是一种互相成全的合力。` });
+  }
+  const sanhui = SAN_HUI.find((item) => item.slice(0, 3).includes(aName) && item.slice(0, 3).includes(bName));
+  if (sanhui) {
+    out.push({ key: "sanhui", label: "三会", element: sanhui[3], note: `${sanhui.slice(0, 3).join("、")}三会${sanhui[3]}，象意上偏向同方向、同季节的聚集。` });
+  }
+  if (out.length === 0) {
+    const element = getElementRelation(a.element, b.element);
+    if (element) out.push(element);
+  }
+  return out;
+}
+
+/** 五行关系：同气 / 生 / 被生 / 克 / 被克。 */
+export function getElementRelation(aElement, bElement) {
+  const a = String(aElement || "");
+  const b = String(bElement || "");
+  if (!a || !b) return null;
+  if (a === b) {
+    return { key: "same", label: "同气", note: `${a}与${b}同属一行，气质相近，容易互相放大，也容易缺少外部制衡。` };
+  }
+  if (ELEMENT_GENERATES[a] === b) {
+    return { key: "generate", label: `${a}生${b}`, note: `${a}生${b}，象意上是我在滋养、推动对方，投入感更强。` };
+  }
+  if (ELEMENT_GENERATES[b] === a) {
+    return { key: "generated", label: `${b}生${a}`, note: `${b}生${a}，象意上外部条件在滋养你，可以借力。` };
+  }
+  if (ELEMENT_CONTROLS[a] === b) {
+    return { key: "control", label: `${a}克${b}`, note: `${a}克${b}，象意上你想推动或约束这件事，但会比较耗神。` };
+  }
+  if (ELEMENT_CONTROLS[b] === a) {
+    return { key: "controlled", label: `${b}克${a}`, note: `${b}克${a}，象意上外部压力偏强，先补条件、找支持，再决定推进速度。` };
+  }
+  return null;
+}
+
 export { DISCLAIMER as GANZHI_IMAGERY_DISCLAIMER, STEMS as GANZHI_STEMS, BRANCHES as GANZHI_BRANCHES };

@@ -48,6 +48,42 @@ const NOTIFICATION_SOUNDS = {
   none: null
 };
 
+// 渠道口径与后端 notificationPolicy 保持一致：
+// 任务「基础设置」优先；任务未设置时用命中的通知规则；都没有则应用内 + 浏览器。
+// 与后端 notificationPolicy 同口径：更具体的分类/优先级规则优先
+const findMatchingRule = (rules, task) => {
+  const candidates = (Array.isArray(rules) ? rules : [])
+    .map((rule, index) => {
+      if (!rule || !rule.is_enabled) return null;
+      const category = rule.condition_category || "all";
+      const priority = rule.condition_priority || "all";
+      const categoryHit = category === "all" || category === task?.category;
+      const priorityHit = priority === "all" || priority === task?.priority;
+      if (!categoryHit || !priorityHit) return null;
+      const score = (category !== "all" ? 2 : 0) + (priority !== "all" ? 1 : 0);
+      return { rule, index, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  return candidates[0]?.rule || null;
+};
+
+const resolveTaskChannels = (task, matchingRule) => {
+  const hasTaskChannels = Array.isArray(task?.notification_channels);
+  const taskChannels = hasTaskChannels ? task.notification_channels : [];
+  const ruleChannels = Array.isArray(matchingRule?.action_channels) ? matchingRule.action_channels : [];
+  // 显式空数组表示用户把所有渠道都关掉了，不再回落到规则/默认
+  const channels = hasTaskChannels
+    ? taskChannels
+    : ruleChannels.length > 0
+      ? ruleChannels
+      : ["in_app", "browser"];
+  return {
+    inApp: channels.includes("in_app"),
+    browser: channels.includes("browser")
+  };
+};
+
 export default function NotificationManager() {
   // 检查浏览器是否支持 Notification API（iOS Safari 旧版本不支持）
   const notificationSupported = typeof window !== 'undefined' && 'Notification' in window;
@@ -66,6 +102,8 @@ export default function NotificationManager() {
   const audioRef = useRef(null);
   const queryClient = useQueryClient();
   const persistentIntervals = useRef({});
+  // 有后台推送订阅时，提前提醒/持续提醒由服务端 cron 负责，避免同一时刻弹两条
+  const [hasLocalPushSubscription, setHasLocalPushSubscription] = useState(false);
 
   // 全部加 retry: 1 + 静默错误，避免预览沙箱偶发 Network Error 抛 unhandled rejection
   const swallow = (fn) => async () => {
@@ -102,6 +140,10 @@ export default function NotificationManager() {
     retry: 1,
   });
 
+  // 本地订阅 + 服务端已保存订阅 = 后台推送可用；否则保留页面内提醒，宁可重复也不漏
+  const serverPushReady = hasLocalPushSubscription
+    && Boolean(currentUser?.preferences?.push_subscription);
+
   const updateTaskMutation = useMutation({
     mutationFn: ({ id, data }) => base44.entities.Task.update(id, data),
     onSuccess: () => {
@@ -123,6 +165,24 @@ export default function NotificationManager() {
     }
   }, [permission, notificationSupported]);
 
+  // 检测是否有 Push 订阅：本地有订阅且服务端也保存了订阅，才认为服务端能接管提醒
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = registration?.pushManager
+          ? await registration.pushManager.getSubscription()
+          : null;
+        if (!cancelled) setHasLocalPushSubscription(Boolean(subscription));
+      } catch {
+        if (!cancelled) setHasLocalPushSubscription(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   const playSound = (soundType) => {
     const soundUrl = NOTIFICATION_SOUNDS[soundType];
     if (!soundUrl || soundType === "none") return;
@@ -137,28 +197,31 @@ export default function NotificationManager() {
 
   var sendNotification = function(task, isAdvanceReminder) {
     if (typeof isAdvanceReminder === 'undefined') isAdvanceReminder = false;
-    if (!notificationSupported || permission !== "granted") return;
 
-    // Check DND
-    if (currentUser?.dnd_settings?.enabled) {
+    // 免打扰：不弹窗、不响铃（也包含引导页设置的夜间免打扰）
+    const dnd = currentUser?.dnd_settings;
+    const dndEnabled = dnd?.enabled || currentUser?.preferences?.quiet_hours_enabled === true;
+    if (dndEnabled) {
       const now = new Date();
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
-      
-      const startTimeStr = currentUser.dnd_settings.start_time && typeof currentUser.dnd_settings.start_time === 'string' ? currentUser.dnd_settings.start_time : "22:00";
-      const endTimeStr = currentUser.dnd_settings.end_time && typeof currentUser.dnd_settings.end_time === 'string' ? currentUser.dnd_settings.end_time : "08:00";
-      const startParts = (startTimeStr && typeof startTimeStr === 'string' && startTimeStr.includes(':')) ? startTimeStr.split(':') : ['22', '00'];
-      const endParts = (endTimeStr && typeof endTimeStr === 'string' && endTimeStr.includes(':')) ? endTimeStr.split(':') : ['08', '00'];
-      const [startH, startM] = (startParts && startParts.length >= 2) ? startParts.map(Number) : [22, 0];
-      const [endH, endM] = (endParts && endParts.length >= 2) ? endParts.map(Number) : [8, 0];
+
+      const startTimeStr = (dnd?.start_time || currentUser?.preferences?.quiet_hours_start) && typeof (dnd?.start_time || currentUser?.preferences?.quiet_hours_start) === 'string'
+        ? (dnd?.start_time || currentUser?.preferences?.quiet_hours_start)
+        : "22:00";
+      const endTimeStr = (dnd?.end_time || currentUser?.preferences?.quiet_hours_end) && typeof (dnd?.end_time || currentUser?.preferences?.quiet_hours_end) === 'string'
+        ? (dnd?.end_time || currentUser?.preferences?.quiet_hours_end)
+        : "08:00";
+      const startParts = startTimeStr.includes(':') ? startTimeStr.split(':') : ['22', '00'];
+      const endParts = endTimeStr.includes(':') ? endTimeStr.split(':') : ['08', '00'];
+      const [startH, startM] = startParts.length >= 2 ? startParts.map(Number) : [22, 0];
+      const [endH, endM] = endParts.length >= 2 ? endParts.map(Number) : [8, 0];
       const startMinutes = startH * 60 + startM;
       const endMinutes = endH * 60 + endM;
 
       let isDND = false;
       if (startMinutes < endMinutes) {
-        // Same day range (e.g. 09:00 to 17:00)
         isDND = currentMinutes >= startMinutes && currentMinutes < endMinutes;
       } else {
-        // Overnight range (e.g. 22:00 to 08:00)
         isDND = currentMinutes >= startMinutes || currentMinutes < endMinutes;
       }
 
@@ -168,134 +231,130 @@ export default function NotificationManager() {
       }
     }
 
-    // Check for matching rules
-    const matchingRule = rules.find(rule => 
-      rule.is_enabled && 
-      (rule.condition_category === "all" || rule.condition_category === task.category) &&
-      (rule.condition_priority === "all" || rule.condition_priority === task.priority)
-    );
+    // 命中的分类/优先级规则：静音、渠道、音效与后端口径一致
+    const matchingRule = findMatchingRule(rules, task);
 
     if (matchingRule && matchingRule.action_mute) {
       console.log(`Notification muted by rule: ${matchingRule.title}`);
-      // Log the behavior even if muted, or skip? Maybe skip log for now or log as 'muted'
-      return; 
+      return;
     }
 
-    const soundToPlay = matchingRule ? matchingRule.action_sound : (task.notification_sound || "default");
+    const channelMode = resolveTaskChannels(task, matchingRule);
+    const canBrowser = channelMode.browser && notificationSupported && permission === "granted";
+    if (!canBrowser && !channelMode.inApp) return;
+
+    const soundToPlay = matchingRule?.action_sound || task.notification_sound || "default";
 
     // 处理高级提醒策略的消息
-    let title = isAdvanceReminder 
+    let title = isAdvanceReminder
       ? `📋 即将到来：${task.title}`
       : `⏰ 提醒：${task.title}`;
     let body = task.description || "现在是完成这个约定的时间";
     let messageType = "default";
-
-    // 检查是否有自定义策略消息
-    if (isAdvanceReminder && task.reminder_strategy?.steps) {
-        // 查找匹配的step
-        // 注意：这里的匹配逻辑比较简单，实际上可能需要传递具体触发的minutes
-        // 为了简化，我们假设isAdvanceReminder如果是对象，包含了具体的step信息
-        // 或者我们通过遍历找到最接近的
-    }
 
     // 如果传入了具体的消息配置 (用于复杂策略)
     if (typeof isAdvanceReminder === 'object' && isAdvanceReminder.custom_message) {
         title = isAdvanceReminder.title || title;
         body = isAdvanceReminder.custom_message;
         messageType = isAdvanceReminder.message_type;
-        
+
         if (messageType === 'urgent') title = `🚨 紧急提醒：${task.title}`;
         if (messageType === 'encouraging') title = `✨ 加油：${task.title}`;
         if (messageType === 'summary') title = `📊 状态摘要：${task.title}`;
     }
 
-    // 触发设备震动（优先使用 Navigator.vibrate，再在 Notification 选项中声明）
-    const vibrationPattern = [200, 100, 200];
-    if (typeof navigator !== "undefined" && navigator.vibrate) {
+    // 浏览器系统通知只在用户勾选了「浏览器通知」时出现
+    var notification;
+    if (canBrowser) {
+      const vibrationPattern = [200, 100, 200];
+      if (typeof navigator !== "undefined" && navigator.vibrate) {
+        try {
+          navigator.vibrate(vibrationPattern);
+        } catch (e) {
+          console.log("Vibration failed:", e);
+        }
+      }
+
       try {
-        navigator.vibrate(vibrationPattern);
+        notification = new Notification(title, {
+          body: body,
+          icon: "/favicon.ico",
+          tag: task.id,
+          requireInteraction: task.persistent_reminder,
+          silent: soundToPlay === "none",
+          vibrate: vibrationPattern,
+        });
+
+        if (soundToPlay !== "none") playSound(soundToPlay);
+
+        notification.onclick = function() {
+          window.focus();
+          notification.close();
+
+          logBehaviorMutation.mutate({
+            event_type: "notification_interacted",
+            task_id: task.id,
+            hour_of_day: new Date().getHours(),
+            day_of_week: new Date().getDay(),
+            category: task.category,
+            response_time_seconds: 0,
+          });
+        };
       } catch (e) {
-        console.log("Vibration failed:", e);
+        console.log("Notification creation failed:", e);
       }
     }
 
-    var notification;
-    try {
-      notification = new Notification(title, {
-        body: body,
-        icon: "/favicon.ico",
-        tag: task.id,
-        requireInteraction: task.persistent_reminder,
-        silent: soundToPlay === "none",
-        vibrate: vibrationPattern,
-      });
-
-      playSound(soundToPlay);
-
-      notification.onclick = function() {
-        window.focus();
-        notification.close();
-        
-        logBehaviorMutation.mutate({
-          event_type: "notification_interacted",
-          task_id: task.id,
-          hour_of_day: new Date().getHours(),
-          day_of_week: new Date().getDay(),
-          category: task.category,
-          response_time_seconds: 0,
-        });
-      };
-    } catch (e) {
-      console.log("Notification creation failed:", e);
-    }
-
-    // 显示可交互的提醒小组件：立即处理（打卡履约）/ 延后（15·30·60 分钟）/ 轻轻放下（本周期静默）
-    toast.custom((t) => (
-      <ReminderActionCard
-        task={task}
-        body={body}
-        onClose={() => toast.dismiss(t)}
-        onAction={(type, minutes) => {
-          if (type === "snoozed") {
-            logBehaviorMutation.mutate({
-              event_type: "task_snoozed",
-              task_id: task.id,
-              hour_of_day: new Date().getHours(),
-              day_of_week: new Date().getDay(),
-              category: task.category,
-              metadata: { snooze_minutes: minutes }
-            });
-            checkedTasks.current.delete(task.id);
-          } else if (type === "completed") {
-            logBehaviorMutation.mutate({
-              event_type: "task_completed",
-              task_id: task.id,
-              hour_of_day: new Date().getHours(),
-              day_of_week: new Date().getDay(),
-              category: task.category,
-            });
-            if (persistentIntervals.current[task.id]) {
-              clearInterval(persistentIntervals.current[task.id]);
-              delete persistentIntervals.current[task.id];
+    // 应用内提醒卡片只在勾选了「应用内」时出现
+    if (channelMode.inApp) {
+      // 显示可交互的提醒小组件：立即处理（打卡履约）/ 延后（15·30·60 分钟）/ 轻轻放下（本周期静默）
+      toast.custom((t) => (
+        <ReminderActionCard
+          task={task}
+          body={body}
+          onClose={() => toast.dismiss(t)}
+          onAction={(type, minutes) => {
+            if (type === "snoozed") {
+              logBehaviorMutation.mutate({
+                event_type: "task_snoozed",
+                task_id: task.id,
+                hour_of_day: new Date().getHours(),
+                day_of_week: new Date().getDay(),
+                category: task.category,
+                metadata: { snooze_minutes: minutes }
+              });
+              checkedTasks.current.delete(task.id);
+            } else if (type === "completed") {
+              logBehaviorMutation.mutate({
+                event_type: "task_completed",
+                task_id: task.id,
+                hour_of_day: new Date().getHours(),
+                day_of_week: new Date().getDay(),
+                category: task.category,
+              });
+              if (persistentIntervals.current[task.id]) {
+                clearInterval(persistentIntervals.current[task.id]);
+                delete persistentIntervals.current[task.id];
+              }
+            } else if (type === "dismissed") {
+              logBehaviorMutation.mutate({
+                event_type: "task_gently_dismissed",
+                task_id: task.id,
+                hour_of_day: new Date().getHours(),
+                day_of_week: new Date().getDay(),
+                category: task.category,
+              });
+              checkedTasks.current.delete(task.id);
             }
-          } else if (type === "dismissed") {
-            logBehaviorMutation.mutate({
-              event_type: "task_gently_dismissed",
-              task_id: task.id,
-              hour_of_day: new Date().getHours(),
-              day_of_week: new Date().getDay(),
-              category: task.category,
-            });
-            checkedTasks.current.delete(task.id);
-          }
-          toast.dismiss(t);
-        }}
-      />
-    ), {
-      duration: task.persistent_reminder ? Infinity : 10000,
-      unstyled: true,
-      classNames: { toast: '!bg-transparent !border-0 !shadow-none !p-0' },
-    });
+            toast.dismiss(t);
+          }}
+        />
+      ), {
+        duration: task.persistent_reminder ? Infinity : 10000,
+        unstyled: true,
+        classNames: { toast: '!bg-transparent !border-0 !shadow-none !p-0' },
+      });
+    }
 
     // 仅针对非重复/非每日提醒的约定更新数据库状态
     // 如果是 isAdvanceReminder（提前提醒）或者是每日循环提醒（通过参数判断），则不更新 reminder_sent
@@ -309,6 +368,10 @@ export default function NotificationManager() {
 
   const setupPersistentReminder = (task) => {
     if (persistentIntervals.current[task.id]) return;
+    // 浏览器渠道 + 已有 Push 订阅：服务端 sendPersistentReminders 会按间隔续推，
+    // 这里不再重复弹一条；仅应用内渠道仍由页面内提醒卡片承担
+    const taskChannels = Array.isArray(task.notification_channels) ? task.notification_channels : ["browser"];
+    if (serverPushReady && taskChannels.includes("browser")) return;
 
     const interval = task.notification_interval || 15;
     persistentIntervals.current[task.id] = setInterval(() => {
@@ -436,11 +499,7 @@ export default function NotificationManager() {
       }
 
       // Find matching rules for advance reminders
-      const matchingRule = rules.find(rule => 
-        rule.is_enabled && 
-        (rule.condition_category === "all" || rule.condition_category === task.category) &&
-        (rule.condition_priority === "all" || rule.condition_priority === task.priority)
-      );
+      const matchingRule = findMatchingRule(rules, task);
 
       const ruleAdvanceReminders = matchingRule?.action_advance_minutes || [];
       const allAdvanceReminders = [...new Set([...(task.advance_reminders || []), ...ruleAdvanceReminders])];
@@ -462,6 +521,20 @@ export default function NotificationManager() {
             const minutesUntil = differenceInMinutes(reminderTime, now);
             // 允许稍微过期的检查（比如最近1分钟内），避免错过
             if (minutesUntil <= minutes && minutesUntil > minutes - 5) {
+
+              // 服务端已按同一基础设置调度提前提醒（含自定义策略节点）：
+              // 有 Push 订阅时由服务端推送；或服务端已记录该提前点已发，均不重复弹。
+              const sentKeys = Array.isArray(task.advance_sent_keys) ? task.advance_sent_keys : [];
+              const serverType = point.type === 'standard' ? 'advance' : 'strategy';
+              const serverKey = `${reminderTime.toISOString()}|${serverType}|${minutes}`;
+              const taskHasBrowserChannel = !Array.isArray(task.notification_channels)
+                || task.notification_channels.includes("browser");
+              const serverWillPush = serverPushReady && taskHasBrowserChannel && !task.snooze_until && !isMultiDay;
+              if (sentKeys.includes(serverKey) || serverWillPush) {
+                checkedTasks.current.add(checkKey);
+                markNotified(checkKey);
+                return;
+              }
 
               if (point.type === 'standard') {
                   sendNotification(task, true);
@@ -545,7 +618,7 @@ export default function NotificationManager() {
         checkedTasks.current.delete(id);
       }
     });
-  }, [tasks, permission]);
+  }, [tasks, permission, serverPushReady]);
 
   // 组件卸载时清理所有定时器
   useEffect(() => {

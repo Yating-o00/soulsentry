@@ -76,17 +76,17 @@ const destinyBuddy = {
   modules: [],
 };
 
-test("命理搭子目录默认排序为今日、命盘、问事、协同、知识库、记录", () => {
+test("命理搭子目录默认排序包含万象与解梦", () => {
   const modules = resolveBuddyModules(destinyBuddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "知识库", "记录"]);
-  assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["auspicious", "chart", "ask", "knowledge", "history"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "万象", "解梦", "协同", "知识库", "记录"]);
+  assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["auspicious", "chart", "ask", "change", "dream", "knowledge", "history"]);
   assert.equal(modules.find((module) => module.label === "协同")?.type, "collab");
   const locked = modules.filter((module) => module.locked).map((module) => module.label);
   assert.deepEqual(locked, ["命盘", "协同"]);
-  assert.deepEqual(modules.filter((module) => !module.locked).map((module) => module.label), ["今日", "问事", "知识库", "记录"]);
+  assert.deepEqual(modules.filter((module) => !module.locked).map((module) => module.label), ["今日", "问事", "万象", "解梦", "知识库", "记录"]);
 });
 
-test("旧版命理布局无法识别时回到六项默认", () => {
+test("旧版命理布局无法识别时回到默认八项", () => {
   const buddy = {
     ...destinyBuddy,
     modules: [{ id: "cap_destiny", label: "排盘", type: "checklist", icon: "list-checks" }],
@@ -94,7 +94,25 @@ test("旧版命理布局无法识别时回到六项默认", () => {
   const modules = resolveBuddyModules(buddy, {
     layout: { modules: [{ id: "今天" }, { id: "资料" }, { id: "画像" }] },
   });
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "知识库", "记录"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "万象", "解梦", "协同", "知识库", "记录"]);
+});
+
+test("旧版默认布局只调整顺序时自动补上万象与解梦", () => {
+  const modules = resolveBuddyModules(destinyBuddy, {
+    layout: {
+      modules: [
+        { id: "destiny_chart" },
+        { id: "destiny_ask" },
+        { id: "collab" },
+        { id: "destiny_auspicious" },
+        { id: "destiny_history" },
+        { id: "destiny_knowledge" },
+      ],
+    },
+  });
+  assert.deepEqual(modules.map((module) => module.id), [
+    "destiny_chart", "destiny_ask", "destiny_change", "destiny_dream", "collab", "destiny_auspicious", "destiny_history", "destiny_knowledge",
+  ]);
 });
 
 test("命理搭子可以保存自己的页面模块顺序和增删", () => {
@@ -129,15 +147,8 @@ test("已有家庭医生/体检报告板块时也会升级成统一入口", () =
 });
 
 
-test("心理搭子带心理测试、自我照见与倾诉回应模块", () => {
-  const buddy = getBuddy("psychology");
-  assert.ok(buddy);
-  const modules = resolveBuddyModules(buddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "协同", "心理测试", "自我照见", "倾诉与回应"]);
-  assert.deepEqual(
-    modules.filter((module) => module.type.startsWith("psych_")).map((module) => module.type),
-    ["psych_today", "psych_test", "psych_reflect", "psych_listen"]
-  );
+test("内置心理搭子已下线，不再出现在搭子货架", () => {
+  assert.equal(getBuddy("psychology"), null);
 });
 
 

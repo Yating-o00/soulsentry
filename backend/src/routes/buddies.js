@@ -25,6 +25,8 @@ import { appendReadingChatArchive, loadReadingChatArchive } from "../services/bu
 import { buildDestinyChart, buildQimenOnly } from "../services/destinyChart.js";
 import { estimateTutorHomework, runTutorAsk, runTutorCheck, runTutorExplore } from "../services/tutorAgent.js";
 import { runDestinyContext, runDestinyInterpret, runDestinyKnowledge } from "../services/destinyAgents.js";
+import { castGanzhiChange, runGanzhiChangeInterpret } from "../services/destinyGanzhiChange.js";
+import { analyzeDream, runDreamInterpret } from "../services/destinyDream.js";
 import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
 import { looksLikePsychologyBuddy } from "../services/psychologyBuddy.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
@@ -56,7 +58,10 @@ import {
 
 export const buddiesRouter = Router();
 
-const BUDDY_IDS = new Set(["study", "travel", "reading", "morning", "running", "psychology", "tutor"]);
+// 心理搭子已从内置货架下线：心理/情绪能力仍保留给用户自建的心理搭子。
+// 历史档案不在读取时删除，但不再对客户端展示；同 id 的自建搭子存在时才返回。
+const BUDDY_IDS = new Set(["study", "travel", "reading", "morning", "running", "tutor"]);
+const RETIRED_BUDDY_IDS = new Set(["psychology"]);
 
 const claimSchema = z.object({
   answers: z
@@ -189,13 +194,6 @@ export function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) 
         category: "checkin",
         extra: { repeat_rule: "daily", buddy_id: "tutor" },
       };
-    case "psychology":
-      return {
-        title: `心理自我照顾 · ${a("focus", "情绪")}`,
-        description: `心理搭子陪伴计划：先从「${a("focus", "情绪")}」开始，按「${a("pace", "30 分钟")}」的节奏，采用「${a("style", "先听我说")}」的方式。它不是心理治疗，也不替代专业帮助；如果出现自伤、自杀或伤害他人的风险，请优先联系现实支持与专业帮助。`,
-        category: "personal",
-        extra: { buddy_id: "psychology" },
-      };
     case "travel":
       return {
         title: `${a("dest", "下一趟旅行")} · 行前清单核对`,
@@ -230,10 +228,15 @@ buddiesRouter.get("/mine", async (req, res) => {
       buddy && typeof buddy === "object" ? hydrateCustomBuddy(buddy) : buddy,
     ])
   );
+  const profiles = extra.buddy_profiles && typeof extra.buddy_profiles === "object" ? extra.buddy_profiles : {};
+  // 下线的内置搭子不再返回给客户端；若用户恰好用同 id 自建了搭子，则保留其档案。
+  const visibleProfiles = Object.fromEntries(
+    Object.entries(profiles).filter(([id]) => !RETIRED_BUDDY_IDS.has(id) || Boolean(hydratedCustom[id]))
+  );
   return res.json({
     persona: extra.persona || "gentle",
     id_profile: extra.id_profile || null,
-    buddies: extra.buddy_profiles && typeof extra.buddy_profiles === "object" ? extra.buddy_profiles : {},
+    buddies: visibleProfiles,
     // 用户自己设计的搭子：只在自己的 Store 上架，定义随账号持久化
     custom_buddies: hydratedCustom,
   });
@@ -1127,6 +1130,7 @@ buddiesRouter.post("/:id/stop", async (req, res) => {
 
 /* ---------- 板块状态持久化：每个搭子空间的模块数据（清单勾选/阅读分钟/行程/习惯链…） ---------- */
 
+// 心理搭子已从内置货架下线，名称仅用于历史约定/沉淀的展示，不再对应可认领的内置搭子。
 export const BUDDY_NAMES = { study: "学习搭子", travel: "旅游搭子", reading: "读书搭子", morning: "早起搭子", running: "跑步搭子", psychology: "心理搭子", tutor: "教陪搭子" };
 
 /**
@@ -2471,6 +2475,18 @@ const destinyQuestionSchema = z.object({
 const destinyKnowledgeSchema = z.object({
   query: z.string().trim().min(1).max(200),
 });
+const destinyGanzhiChangeSchema = z.object({
+  question: z.string().trim().min(1).max(800),
+  date: destinyDateSchema,
+  time: destinyTimeSchema,
+});
+const destinyDreamSchema = z.object({
+  dream: z.string().trim().min(2).max(2000),
+  mood: z.string().trim().max(20).optional().default(""),
+  recurring: z.boolean().optional().default(false),
+  date: destinyDateSchema,
+  time: destinyTimeSchema,
+});
 
 function destinyTargetMoment(payload = {}) {
   const now = new Date(Date.now() + 8 * 3600000);
@@ -2573,6 +2589,50 @@ buddiesRouter.post("/:id/destiny/knowledge", aiRequestContext, async (req, res) 
   } catch (error) {
     console.error("[destiny/knowledge] 失败:", error?.message || error);
     return res.status(500).json({ error: "KNOWLEDGE_FAILED", message: "知识库暂时没返回，请稍后重试" });
+  }
+});
+
+// POST /api/buddies/:id/destiny/ganzhi/change —— 干支易象 · 万象推演
+buddiesRouter.post("/:id/destiny/ganzhi/change", aiRequestContext, async (req, res) => {
+  if (!(await activeDestinyProfile(req, res))) return;
+  const parsed = destinyGanzhiChangeSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "请先写一句你想推演的事", details: parsed.error.flatten() });
+  }
+  try {
+    const cast = castGanzhiChange({
+      question: parsed.data.question,
+      date: parsed.data.date,
+      time: parsed.data.time
+    });
+    const reading = await runGanzhiChangeInterpret({ question: parsed.data.question, cast });
+    return res.json({ cast, reading });
+  } catch (error) {
+    console.error("[destiny/ganzhi-change] 失败:", error?.message || error);
+    return res.status(500).json({ error: "CHANGE_FAILED", message: "这次万象推演没有完成，请稍后重试" });
+  }
+});
+
+// POST /api/buddies/:id/destiny/dream —— 解梦：传统梦象 + 心理视角 + 现实线索
+buddiesRouter.post("/:id/destiny/dream", aiRequestContext, async (req, res) => {
+  if (!(await activeDestinyProfile(req, res))) return;
+  const parsed = destinyDreamSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "请先描述一下你的梦", details: parsed.error.flatten() });
+  }
+  try {
+    const analysis = analyzeDream({
+      dream: parsed.data.dream,
+      mood: parsed.data.mood,
+      recurring: parsed.data.recurring,
+      date: parsed.data.date,
+      time: parsed.data.time
+    });
+    const reading = await runDreamInterpret({ analysis });
+    return res.json({ analysis, reading });
+  } catch (error) {
+    console.error("[destiny/dream] 失败:", error?.message || error);
+    return res.status(500).json({ error: "DREAM_FAILED", message: "这次解梦没有完成，请稍后重试" });
   }
 });
 
@@ -3176,8 +3236,6 @@ const BUDDY_EXPERTISE = {
     "你是睡眠与作息科学专家：擅长渐进式早起、睡眠卫生、习惯链设计、破功后的温柔修复。懂生理节律，给的建议科学且可执行。",
   running:
     "你是耐力跑步教练，风格是「陪跑型教练」而不是严厉教官：擅长周期化训练、轻松跑/间歇/节奏跑/长距离配比、配速与心率区间、伤痛预防与交叉训练。严守安全红线：周跑量增幅不超过 10%，每第 4 周减量，缺跑不补课，疼痛先停跑。绝不鼓励带伤硬练或补偿性加量。",
-  psychology:
-    "你是心理搭子，擅长倾听、情绪命名、自我关怀和关系沟通练习。你不做诊断、不贴人格标签、不建议自行停药或用药；先接住感受，再帮助用户看清需要和可执行的小动作。遇到自伤、自杀或伤害他人的风险，优先建议联系身边人、拨打 12356 或 120/110。",
   tutor:
     "你是教陪搭子，服务小学生和家庭：核心是提升孩子的主动性、时间观念和高效学习能力。你检查作业时只指出问题和提示，不代写整页作业；给答案前先给思路，并尽量用生活案例解释。你不评判孩子人格、不制造家长焦虑、不做能力或医学诊断；遇到家长焦虑或亲子冲突，先给可执行的沟通方式。",
 };

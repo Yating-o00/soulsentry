@@ -55,6 +55,7 @@ export default function NotificationSettingsPage() {
     action_mute: false,
     action_sound: "default",
     action_channels: ["in_app"],
+    action_advance_minutes: [],
     is_enabled: true
   });
 
@@ -120,6 +121,7 @@ export default function NotificationSettingsPage() {
         action_mute: false,
         action_sound: "default",
         action_channels: ["in_app"],
+        action_advance_minutes: [],
         is_enabled: true
       });
       toast.success("规则创建成功");
@@ -412,8 +414,8 @@ export default function NotificationSettingsPage() {
                         {!newRule.action_mute && (
                           <div className="space-y-1.5">
                             <Label className="text-xs text-slate-500">使用提示音</Label>
-                            <Select 
-                              value={newRule.action_sound} 
+                            <Select
+                              value={newRule.action_sound}
                               onValueChange={(val) => setNewRule({...newRule, action_sound: val})}
                             >
                               <SelectTrigger><SelectValue /></SelectTrigger>
@@ -423,9 +425,41 @@ export default function NotificationSettingsPage() {
                             </Select>
                           </div>
                         )}
-                        
+
+                        {!newRule.action_mute && (
+                          <div className="space-y-2">
+                            <Label className="text-xs text-slate-500">在约定到点前额外提醒</Label>
+                            <div className="flex flex-wrap gap-2">
+                              {[5, 15, 30, 60].map((minutes) => {
+                                const current = newRule.action_advance_minutes || [];
+                                const selected = current.includes(minutes);
+                                return (
+                                  <button
+                                    key={minutes}
+                                    type="button"
+                                    onClick={() => setNewRule({
+                                      ...newRule,
+                                      action_advance_minutes: selected
+                                        ? current.filter((item) => item !== minutes)
+                                        : [...current, minutes].sort((a, b) => b - a)
+                                    })}
+                                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition ${
+                                      selected
+                                        ? "bg-blue-50 border-blue-400 text-blue-700"
+                                        : "bg-white border-slate-200 text-slate-600 hover:border-blue-300"
+                                    }`}
+                                  >
+                                    {minutes < 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`}前
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
                         <div className="space-y-2 pt-2 border-t">
                             <Label className="text-xs text-slate-500">通知渠道</Label>
+                            <p className="text-[10px] text-slate-400">约定「基础设置」里单独选过渠道时，以约定自己的设置为准。</p>
                             <div className="flex gap-4">
                                 <div className="flex items-center space-x-2">
                                     <Checkbox 
@@ -440,8 +474,20 @@ export default function NotificationSettingsPage() {
                                     <Label htmlFor="ch-inapp" className="font-normal text-sm">应用内</Label>
                                 </div>
                                 <div className="flex items-center space-x-2">
-                                    <Checkbox 
-                                        id="ch-email" 
+                                    <Checkbox
+                                        id="ch-browser"
+                                        checked={newRule.action_channels?.includes("browser")}
+                                        onCheckedChange={(c) => {
+                                            const current = newRule.action_channels || [];
+                                            const next = c ? [...current, "browser"] : current.filter(x => x !== "browser");
+                                            setNewRule({...newRule, action_channels: next});
+                                        }}
+                                    />
+                                    <Label htmlFor="ch-browser" className="font-normal text-sm">浏览器推送</Label>
+                                </div>
+                                <div className="flex items-center space-x-2">
+                                    <Checkbox
+                                        id="ch-email"
                                         checked={newRule.action_channels?.includes("email")}
                                         onCheckedChange={(c) => {
                                             const current = newRule.action_channels || [];
@@ -502,6 +548,11 @@ export default function NotificationSettingsPage() {
                         ) : (
                           <span className="text-slate-500">
                             音效: {SOUNDS.find(s => s.value === rule.action_sound)?.label}
+                          </span>
+                        )}
+                        {rule.action_advance_minutes?.length > 0 && (
+                          <span className="text-slate-500">
+                            提前 {rule.action_advance_minutes.map((m) => m < 60 ? `${m}分` : `${m / 60}小时`).join("/")}
                           </span>
                         )}
                         {rule.action_channels && rule.action_channels.length > 0 && (

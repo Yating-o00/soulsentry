@@ -584,6 +584,22 @@ const DESTINY_MODULES = [
     hint: "梅花易数、大六壬、命盘问事与六爻金钱卦",
   },
   {
+    id: "destiny_change",
+    label: "万象",
+    type: "destiny",
+    view: "change",
+    icon: "orbit",
+    hint: "干支易象测万物变化：输入任何问题，用日柱、时柱与变象做一次象意推演",
+  },
+  {
+    id: "destiny_dream",
+    label: "解梦",
+    type: "destiny",
+    view: "dream",
+    icon: "moon",
+    hint: "解析梦境里的象征、情绪与现实线索",
+  },
+  {
     id: "collab",
     label: "协同",
     type: "collab",
@@ -609,9 +625,9 @@ const DESTINY_MODULES = [
   },
 ];
 
-/** 命理搭子的默认目录顺序：今日、命盘、问事、协同、知识库、记录。 */
+/** 命理搭子的默认目录顺序：今日、命盘、问事、万象、解梦、协同、知识库、记录。 */
 export function destinyModules() {
-  // 今日和命盘固定在前两项，其余四项允许用户在「调整页面模块」里增删、排序。
+  // 今日、命盘固定在前两项；其余入口允许用户在「调整页面模块」里增删、排序。
   return DESTINY_MODULES.map((module) => ({
     ...module,
     builtin: true,
@@ -619,7 +635,7 @@ export function destinyModules() {
   }));
 }
 
-/** 命理搭子以六项为默认；已保存的自定义布局由 resolveBuddyModules 正常读取。 */
+/** 已保存的自定义布局由 resolveBuddyModules 正常读取；旧默认布局会补上新增入口。 */
 function padDestinyModule(buddy, modules) {
   return modules;
 }
@@ -638,6 +654,21 @@ function padPsychologyModules(buddy, modules, profile) {
   const insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
   out.splice(insertAt, 0, ...missing);
   return out.slice(0, MAX_BUDDY_MODULES);
+}
+
+/** 已保存的命理布局补上后来新增的「万象」「解梦」入口；没有空位时不强行塞入。 */
+function padDestinyFeatureModules(modules) {
+  const additions = DESTINY_MODULES.filter((module) => ["destiny_change", "destiny_dream"].includes(module.id));
+  const out = [...modules];
+  for (const module of additions) {
+    if (out.some((item) => item?.id === module.id)) continue;
+    if (out.length >= MAX_BUDDY_MODULES) break;
+    const entry = { ...module, builtin: true, locked: false };
+    const anchor = out.findIndex((item) => item.id === "destiny_knowledge" || item.id === "destiny_history" || item.type === "collab");
+    if (anchor >= 0) out.splice(anchor, 0, entry);
+    else out.push(entry);
+  }
+  return out;
 }
 
 export function resolveBuddyModules(buddy, profile) {
@@ -717,9 +748,13 @@ export function resolveBuddyModules(buddy, profile) {
   if (isDestinyBuddy(buddy)) {
     const savedIds = saved.map((entry) => (typeof entry === "string" ? entry : String(entry?.id || ""))).filter(Boolean);
     const legacyOrder = ["destiny_chart", "collab", "destiny_ask", "destiny_auspicious", "destiny_knowledge", "destiny_history"];
+    const legacyIds = new Set(legacyOrder);
     const isLegacyDefault = savedIds.length === legacyOrder.length && savedIds.every((id, index) => id === legacyOrder[index]);
+    // 只调整过顺序、仍是旧六项的布局，补上「万象」「解梦」；动过增删的自定义布局不强行塞回。
+    const isLegacyComposition = savedIds.length === legacyOrder.length && savedIds.every((id) => legacyIds.has(id));
     const ordered = isLegacyDefault ? defaults : (picked.length > 0 ? picked : defaults);
-    return ordered.slice(0, MAX_BUDDY_MODULES);
+    const withFeatures = isLegacyDefault || isLegacyComposition ? padDestinyFeatureModules(ordered) : ordered;
+    return withFeatures.slice(0, MAX_BUDDY_MODULES);
   }
   const home = defaults[0];
   const collab = defaults.find((item) => item.type === "collab");

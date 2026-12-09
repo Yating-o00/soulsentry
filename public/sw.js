@@ -1,7 +1,7 @@
 // SoulSentry Service Worker
 // 负责：1) Web Push 接收 + 通知弹窗  2) 通知点击导航  3) 后台同步
 // 版本号变更会强制 SW 更新
-const SW_VERSION = 'v4-2026-10-08-geo-sync-fix';
+const SW_VERSION = 'v5-2026-12-09-context-notification';
 
 self.addEventListener('install', (event) => {
   // 立即激活新 SW，避免旧版本继续接管
@@ -49,10 +49,10 @@ async function handlePush(event) {
     icon: '/icon-192.png',
     badge: '/icon-192.png',
     tag,
-    renotify: true,                  // 同 tag 时也强制响铃 + 弹窗
-    requireInteraction: !!payload.requireInteraction, // critical 级别可设为 true
-    silent: false,                   // 永远响铃 / 振动
-    vibrate: payload.vibrate || [200, 100, 200],
+    renotify: !payload.silent,       // 静音渠道（用户设置了「无声」）不强制响铃
+    requireInteraction: !!payload.requireInteraction, // 持续提醒 / critical 级别可设为 true
+    silent: payload.silent === true, // 尊重约定基础设置里的「静音」音效
+    vibrate: payload.silent === true ? [] : (payload.vibrate || [200, 100, 200]),
     timestamp: Date.now(),
     data,
     actions: payload.actions || [

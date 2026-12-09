@@ -468,9 +468,6 @@ export default function BuddySpace() {
             <RunningChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} allTasks={allTasks} />
           </div>
         )}
-        {activeModule?.type === "chat" && buddyId === "psychology" && (
-          <BuddyChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
-        )}
         {activeModule?.type === "psych_today" && (
           <div className="space-y-3">
             <PsychologyTodayPanel buddy={buddy} tint={tint} />

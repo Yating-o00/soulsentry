@@ -29,7 +29,6 @@ import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
 import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import PsychologyTestPanel from "@/components/buddy/panels/PsychologyTestPanel";
 import PsychologyTodayPanel from "@/components/buddy/panels/PsychologyTodayPanel";
-import TutorTodayPanel from "@/components/buddy/panels/TutorTodayPanel";
 import TutorGoalPanel from "@/components/buddy/panels/TutorGoalPanel";
 import TutorMindPanel from "@/components/buddy/panels/TutorMindPanel";
 import TutorClubsPanel from "@/components/buddy/panels/TutorClubsPanel";
@@ -477,7 +476,6 @@ export default function BuddySpace() {
             <BuddyChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
           </div>
         )}
-        {activeModule?.type === "tutor_today" && <TutorTodayPanel buddy={buddy} profile={profile} tint={tint} />}
         {activeModule?.type === "tutor_goal" && <TutorGoalPanel buddy={buddy} profile={profile} tint={tint} onOpenModule={setTab} />}
         {activeModule?.type === "tutor_mind" && <TutorMindPanel buddy={buddy} profile={profile} tint={tint} />}
         {activeModule?.type === "tutor_clubs" && <TutorClubsPanel buddy={buddy} />}

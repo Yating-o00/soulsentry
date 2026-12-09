@@ -32,6 +32,8 @@ export function newTutorState() {
     assignments: [],
     checks: [],
     interactions: [],
+    wrong_book: [],
+    growth_daily: {},
     points: 30,
     ledger: [{ id: "welcome", delta: 30, reason: "教陪搭子见面礼", at: new Date().toISOString() }],
     streak: { last_date: "", count: 0 },
@@ -51,7 +53,7 @@ function numberMap(value) {
 }
 
 export function useTutorState(buddyId) {
-  const { state, patch } = useBuddyState(buddyId);
+  const { state, patch, loaded } = useBuddyState(buddyId);
   const raw = state?.tutor && typeof state.tutor === "object" ? state.tutor : {};
   const mind = objectOf(raw.mind);
   const parent = objectOf(raw.parent);
@@ -61,6 +63,8 @@ export function useTutorState(buddyId) {
     assignments: Array.isArray(raw.assignments) ? raw.assignments : [],
     checks: Array.isArray(raw.checks) ? raw.checks : [],
     interactions: Array.isArray(raw.interactions) ? raw.interactions : [],
+    wrong_book: Array.isArray(raw.wrong_book) ? raw.wrong_book : [],
+    growth_daily: objectOf(raw.growth_daily),
     ledger: Array.isArray(raw.ledger) ? raw.ledger : [],
     streak: raw.streak && typeof raw.streak === "object" ? raw.streak : { last_date: "", count: 0 },
     competency: { ...newTutorState().competency, ...numberMap(raw.competency) },
@@ -77,7 +81,7 @@ export function useTutorState(buddyId) {
     },
   };
   const update = (next) => patch({ tutor: next });
-  return { tutor, update, patch };
+  return { tutor, update, patch, loaded };
 }
 
 export function addPoints(tutor, delta, reason) {

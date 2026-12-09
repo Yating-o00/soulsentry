@@ -1,6 +1,6 @@
 // 教陪搭子「积分」：明确奖励规则、自己与自己比较、积分流水。
 import React, { useMemo, useState } from "react";
-import { Award, BarChart3, Gift, Target, Trophy, Users } from "lucide-react";
+import { Award, BarChart3, ChevronDown, ChevronRight, Trophy, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
 import { PanelCard } from "./shared";
@@ -42,6 +42,7 @@ export default function TutorPointsPanel({ buddy, profile, tint }) {
   const { tutor, update } = useTutorState(buddy.id);
   const accent = tint?.[2] || "#356456";
   const [goal, setGoal] = useState(Number(tutor.weekly_goal) || 60);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const weekly = pointsThisWeek(tutor);
   const thisWeek = useMemo(() => weekStats(tutor, 0), [tutor]);
   const lastWeek = useMemo(() => weekStats(tutor, 1), [tutor]);
@@ -50,6 +51,7 @@ export default function TutorPointsPanel({ buddy, profile, tint }) {
   const stats = useMemo(() => tutorStats(tutor), [tutor]);
   const badges = TUTOR_BADGES.map((badge) => ({ ...badge, earned: badge.earned(stats), progress: badge.progress(stats) }));
   const totalMinutes = (tutor.assignments || []).filter((item) => item.status === "done").reduce((sum, item) => sum + Number(item.actual_minutes || 0), 0);
+  const openWrong = (tutor.wrong_book || []).filter((item) => !item.resolved).length;
   const setParent = (patch) => update({ ...tutor, parent: { ...(tutor.parent || {}), ...patch } });
 
   const saveGoal = () => {
@@ -97,20 +99,30 @@ export default function TutorPointsPanel({ buddy, profile, tint }) {
           ))}
         </div>
         <p className="mt-2 rounded-xl bg-[#faf9f7] px-2.5 py-1.5 text-[8px] leading-4 text-stone-500">
-          成长档案：累计完成 {stats.homeworkDone} 项作业 · 按时 {stats.onTime} 项 · 认真检查 {stats.goodChecks} 次 · 思辨 {stats.mindDone} 次 · 社团 {stats.clubJoined} 个 · 专注 {Math.round(totalMinutes)} 分钟。
+          累计：作业 {stats.homeworkDone} 项 · 按时 {stats.onTime} 项 · 检查 {stats.goodChecks} 次 · 思辨 {stats.mindDone} 次 · 社团 {stats.clubActs} 次 · 互动 {stats.interactions} 次 · 专注 {Math.round(totalMinutes)} 分钟 · 待订正 {openWrong} 道。
         </p>
       </PanelCard>
 
       <PanelCard>
-        <SectionTitle icon={Award} extra={<Badge tone="indigo">规则透明</Badge>}>积分规则</SectionTitle>
-        <div className="mt-2 divide-y divide-stone-100">
-          {RULES.map(([label, value, note]) => (
-            <div key={label} className="flex items-start justify-between gap-2 py-1.5">
-              <div><div className="text-[9px] text-stone-600">{label}</div><div className="text-[8px] text-stone-400">{note}</div></div>
-              <span className={`shrink-0 text-[10px] font-semibold ${String(value).startsWith("-") ? "text-rose-500" : "text-emerald-600"}`}>{value}</span>
+        <button type="button" onClick={() => setRulesOpen((current) => !current)} className="flex w-full items-center justify-between gap-2 text-left">
+          <SectionTitle icon={Award} extra={<Badge tone="indigo">规则透明</Badge>}>积分规则</SectionTitle>
+          <span className="inline-flex items-center gap-0.5 text-[8px] text-stone-400">
+            {rulesOpen ? "收起" : "展开"} {rulesOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          </span>
+        </button>
+        {rulesOpen && (
+          <>
+            <div className="mt-2 divide-y divide-stone-100">
+              {RULES.map(([label, value, note]) => (
+                <div key={label} className="flex items-start justify-between gap-2 py-1.5">
+                  <div><div className="text-[9px] text-stone-600">{label}</div><div className="text-[8px] text-stone-400">{note}</div></div>
+                  <span className={`shrink-0 text-[10px] font-semibold ${String(value).startsWith("-") ? "text-rose-500" : "text-emerald-600"}`}>{value}</span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+            <p className="mt-1.5 text-[8px] leading-4 text-stone-400">积分主要兑换答疑、拍照解题和作业检查；目标是让孩子看到：按时完成、认真检查、主动探索，会带来更多自主权。</p>
+          </>
+        )}
       </PanelCard>
 
       <PanelCard>
@@ -156,11 +168,6 @@ export default function TutorPointsPanel({ buddy, profile, tint }) {
           </div>
         </div>
         <p className="mt-1.5 text-[8px] leading-4 text-stone-400">学习数据保存在当前搭子档案，只对当前账号可见。家长管理用于家庭约定，不是账号级安全锁。</p>
-      </PanelCard>
-
-      <PanelCard>
-        <SectionTitle icon={Target} extra={<Gift className="h-3 w-3 text-stone-400" />}>积分怎么用</SectionTitle>
-        <p className="mt-1 text-[9px] leading-5 text-stone-500">积分主要用来兑换更多答疑与拍照解题：文字 {POINT_RULES.askTextCost} 分、拍照 {POINT_RULES.askPhotoCost} 分、作业检查 {POINT_RULES.checkCost} 分。真正目标是让孩子看到：按时完成、认真检查、主动探索，会带来更多自主权。</p>
       </PanelCard>
     </div>
   );

@@ -2655,6 +2655,9 @@ const tutorImageSchema = z.object({
   grade: z.string().trim().max(20).optional().default("三年级"),
   subject: z.string().trim().max(20).optional().default(""),
   image_url: z.string().trim().max(300).optional().default(""),
+  file_url: z.string().trim().max(300).optional().default(""),
+  file_name: z.string().trim().max(200).optional().default(""),
+  file_type: z.string().trim().max(100).optional().default(""),
   text: z.string().trim().max(2000).optional().default(""),
 });
 const tutorAskSchema = tutorImageSchema.extend({
@@ -2663,6 +2666,7 @@ const tutorAskSchema = tutorImageSchema.extend({
 const tutorExploreSchema = z.object({
   grade: z.string().trim().max(20).optional().default("三年级"),
   interest: z.string().trim().max(80).optional().default(""),
+  date_key: z.string().trim().max(10).optional().default(""),
 });
 const tutorHeartSchema = z.object({
   grade: z.string().trim().max(20).optional().default("三年级"),
@@ -2715,14 +2719,27 @@ buddiesRouter.post("/:id/tutor/ask", aiRequestContext, async (req, res) => {
   if (!(await activeTutorProfile(req, res))) return;
   const parsed = tutorAskSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "问题格式不正确" });
-  if (!parsed.data.question && !parsed.data.image_url) {
-    return res.status(400).json({ error: "INVALID_INPUT", message: "先写下问题或上传题目照片" });
+  if (!parsed.data.question && !parsed.data.image_url && !parsed.data.file_url) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先写下问题，或上传题目照片/文件" });
   }
   try {
+    let materialText = parsed.data.text;
+    if (parsed.data.file_url && !parsed.data.image_url) {
+      const extracted = await readAttachmentText({
+        url: parsed.data.file_url,
+        name: parsed.data.file_name || "题目材料",
+        type: parsed.data.file_type,
+      }, { maxChars: 8000, preserveLines: true }).catch((error) => {
+        console.warn("[tutor/ask] 附件读取失败:", error?.message || error);
+        return null;
+      });
+      if (extracted) materialText = [materialText, extracted].filter(Boolean).join("\n\n").slice(0, 8000);
+    }
     const answer = await runTutorAsk({
       grade: parsed.data.grade,
       subject: parsed.data.subject,
       question: parsed.data.question,
+      text: materialText,
       imageUrl: parsed.data.image_url,
     });
     return res.json({ answer });
@@ -2737,7 +2754,7 @@ buddiesRouter.post("/:id/tutor/explore", aiRequestContext, async (req, res) => {
   const parsed = tutorExploreSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT", message: "拓展信息格式不正确" });
   try {
-    return res.json({ explore: await runTutorExplore(parsed.data) });
+    return res.json({ explore: await runTutorExplore({ grade: parsed.data.grade, interest: parsed.data.interest, dateKey: parsed.data.date_key }) });
   } catch (error) {
     console.error("[tutor/explore] 失败:", error?.message || error);
     return res.status(500).json({ error: "EXPLORE_FAILED", message: "互动内容暂时没有准备好，请稍后再试" });

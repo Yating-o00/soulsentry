@@ -1,11 +1,12 @@
 // 教陪搭子「互动」：按年级的课后拓展、自然、亲子、阅读、双语、编程与 AI。
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Compass, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import { addPoints, bumpCompetency, useTutorState, POINT_RULES } from "./useTutorState";
+import { tutorDayKey } from "@/lib/tutorV4";
 
 const PREVIEW = {
   theme: "今天从身边的一件小事开始",
@@ -37,50 +38,79 @@ const CATEGORY_TONE = {
 };
 
 export default function TutorGrowthPanel({ buddy, profile, tint }) {
-  const { tutor, update } = useTutorState(buddy.id);
+  const { tutor, update, loaded } = useTutorState(buddy.id);
   const grade = tutor.grade || profile?.answers?.grade || "三年级";
   const accent = tint?.[2] || "#356456";
+  const dateKey = tutorDayKey();
+  const cachedToday = tutor.growth_daily?.[dateKey];
+  const hasCache = Boolean(cachedToday?.cards?.length);
   const [interest, setInterest] = useState("");
-  const [explore, setExplore] = useState(PREVIEW);
+  const [explore, setExplore] = useState(hasCache ? cachedToday : PREVIEW);
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState([]);
+  const autoLoadedRef = useRef("");
+  const interactions = tutor.interactions || [];
+  const doneKeys = new Set(interactions.map((entry) => entry.key).filter(Boolean));
+  const growthCount = interactions.filter((entry) => entry.kind === "growth").length;
 
-  const refresh = async (override) => {
+  const refresh = async (override, silent = false) => {
     const text = String(override || interest || "").trim();
     if (loading) return;
     setLoading(true);
     try {
       const data = await httpRequest(`/api/buddies/${buddy.id}/tutor/explore`, {
         method: "POST",
-        body: { grade, interest: text },
+        body: { grade, interest: text, date_key: dateKey },
       });
       setExplore(data.explore);
       setInterest(text);
+      const daily = { ...(tutor.growth_daily || {}), [dateKey]: data.explore };
+      const recentKeys = Object.keys(daily).sort().slice(-3);
+      update({ ...tutor, growth_daily: Object.fromEntries(recentKeys.map((key) => [key, daily[key]])) });
     } catch (error) {
-      toast.error(error?.data?.message || error?.message || "互动内容暂时没有准备好");
+      if (!silent) toast.error(error?.data?.message || error?.message || "互动内容暂时没有准备好");
     } finally {
       setLoading(false);
     }
   };
 
+  useEffect(() => {
+    if (cachedToday?.cards?.length) setExplore(cachedToday);
+  }, [dateKey, cachedToday]);
+
+  useEffect(() => {
+    if (!loaded || hasCache || autoLoadedRef.current === dateKey) return;
+    autoLoadedRef.current = dateKey;
+    refresh("", true);
+  }, [dateKey, hasCache, loaded]);
+
   const finishCard = (card) => {
-    const key = `${card.category}-${card.title}`;
-    if (done.includes(key)) return;
-    setDone((current) => [...current, key]);
+    const key = `${dateKey}-${card.category}-${card.title}`;
+    if (doneKeys.has(key)) return;
     let next = addPoints(tutor, POINT_RULES.interaction, `完成互动：${card.title}`);
     const dim = /自然|国际|编程|AI|学科/.test(String(card.category || "")) ? "issue"
       : /阅读|感知爱/.test(String(card.category || "")) ? "view"
         : /亲子|双语|互动/.test(String(card.category || "")) ? "interact" : "action";
     next = bumpCompetency(next, dim);
-    update({ ...next, interactions: [{ id: `explore_${Date.now().toString(36)}`, at: new Date().toISOString(), category: card.category, title: card.title }, ...(next.interactions || [])].slice(0, 30) });
+    update({
+      ...next,
+      interactions: [{
+        id: `explore_${Date.now().toString(36)}`,
+        at: new Date().toISOString(),
+        kind: "growth",
+        key,
+        date: dateKey,
+        category: card.category,
+        title: card.title,
+      }, ...(next.interactions || [])].slice(0, 40),
+    });
     toast.success(`+${POINT_RULES.interaction} 积分，探索完成`);
   };
 
   return (
     <div className="space-y-3">
       <PanelCard>
-        <SectionTitle icon={Compass} extra={<Badge tone="emerald">课后 · 不刷题</Badge>}>互动拓展</SectionTitle>
-        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">除了作业，也留一点空间给自然、阅读、双语、编程、AI 和亲子互动。每次选一张卡，完成就积累积分；不追求打卡数量。</p>
+        <SectionTitle icon={Compass} extra={<Badge tone="emerald">{dateKey} · 每天换一批</Badge>}>互动拓展</SectionTitle>
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">自然、阅读、双语、编程、AI、亲子互动。今天选一张做，完成就积累积分；累计完成 {growthCount} 次。</p>
         <div className="mt-2 flex flex-wrap gap-1">
           {["自然", "阅读", "双语", "编程", "AI", "亲子互动", "感知爱", "国际视野"].map((item) => (
             <button key={item} type="button" onClick={() => { setInterest(item); refresh(item); }} disabled={loading} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500 disabled:opacity-40">{item}</button>
@@ -98,9 +128,9 @@ export default function TutorGrowthPanel({ buddy, profile, tint }) {
       <PanelCard>
         <div className="flex flex-wrap items-center gap-1.5"><Badge tone="indigo">{grade}</Badge><span className="text-[11px] font-semibold text-stone-800">{explore.theme}</span></div>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          {explore.cards.map((card) => {
-            const key = `${card.category}-${card.title}`;
-            const finished = done.includes(key);
+          {(explore.cards || []).map((card) => {
+            const key = `${dateKey}-${card.category}-${card.title}`;
+            const finished = doneKeys.has(key);
             return (
               <div key={key} className="rounded-xl border border-stone-100 bg-white px-2.5 py-2">
                 <div className="flex flex-wrap items-center gap-1">

@@ -167,6 +167,8 @@ export const TUTOR_CLUBS = [
     acts: [
       { id: "drama_face", title: "表情模仿秀", desc: "模仿「惊讶/委屈/得意/害羞」四种表情，让家人猜。表演让人理解别人的心——这是同理心的体操。", dim: "interact" },
       { id: "drama_ending", title: "给故事演一个结尾", desc: "选一本读过的书，和家长分角色演一个不一样的结尾。台词自己编——编台词就是编思考。", dim: "action" },
+      { id: "drama_weather", title: "情绪天气预报", desc: "用动作和表情演「今天的天气」：晴、阴、雷阵雨。让孩子给情绪一个形状，再说说为什么。", dim: "view" },
+      { id: "drama_silent", title: "无声表演", desc: "不说话，只用动作让家人猜一件事：刷牙、等公交、找东西。被看懂的感觉，就是表达的力量。", dim: "interact" },
     ],
   },
   {
@@ -189,6 +191,8 @@ export const TUTOR_CLUBS = [
         },
       },
       { id: "folk_rhythm", title: "节奏拍打游戏", desc: "用手拍出「强弱弱｜强弱弱」的华尔兹节奏——这是圆舞曲的心跳。音乐的规则感，来自数学。", dim: "interact" },
+      { id: "folk_map", title: "民乐地图", desc: "听一首陕北民歌和一首江南丝竹，说说它们像哪里的风、哪里的水。音乐里藏着地理和乡音。", dim: "view" },
+      { id: "folk_poem", title: "给古诗配节奏", desc: "选一首会背的古诗，用拍手或桌面敲出节奏。诗的平仄，本来就是一种音乐。", dim: "action" },
     ],
   },
   {
@@ -222,6 +226,8 @@ export const TUTOR_CLUBS = [
     acts: [
       { id: "sport_rope", title: "跳绳挑战 + 测心率", desc: "跳绳 1 分钟计数，跳完马上数脉搏 15 秒×4=心率。明天再试一次：心率恢复越快，说明身体越有力量。", dim: "action" },
       { id: "sport_game", title: "家庭 mini 运动会", desc: "和家长比赛平板支撑或投篮 10 次。输的人洗碗——但记住：规则比输赢重要，输了不赖皮的人才是真冠军。", dim: "interact" },
+      { id: "sport_minute", title: "一分钟挑战", desc: "一分钟能拍球/跳绳/开合跳多少次？记下来，明天只和今天的自己比。", dim: "action" },
+      { id: "sport_balance", title: "平衡游戏", desc: "单脚站立，看能坚持几秒；闭上眼睛再试一次。身体的控制感，会回到学习里。", dim: "interact" },
     ],
   },
   {
@@ -233,17 +239,19 @@ export const TUTOR_CLUBS = [
     acts: [
       { id: "read_charlotte", title: "本周共读：《夏洛的网》", desc: "一只蜘蛛用网写字救朋友。「真正的朋友，是在他需要时出现」。读完和家人聊：你愿意为谁织一张网？", dim: "view" },
       { id: "read_chain", title: "故事接龙 3 分钟", desc: "全家轮流讲故事，每人一句。听着别人的故事往下接——这是专注力和想象力的双重锻炼。", dim: "interact" },
+      { id: "read_letter", title: "给作者写封信", desc: "读完一本书，给作者写三句话：我喜欢什么、我想问什么、我不同意什么。读书不是只能点头。", dim: "view" },
+      { id: "read_person", title: "人物小传", desc: "给书里一个配角写 3 句话的小传：他想要什么、怕什么、最后变了没有。看见别人，也看见自己。", dim: "view" },
     ],
   },
 ];
 
 export const TUTOR_LEARNING_MAP = [
+  { id: "homework", emoji: "📚", label: "作业打卡", desc: "计时·检查·错题集", moduleId: "作业" },
   { id: "mind", emoji: "📜", label: "人文思辨", desc: "历史·艺术·思考", moduleId: "思辨" },
   { id: "clubs", emoji: "🎭", label: "自主社团", desc: "五大社团", moduleId: "社团" },
-  { id: "homework", emoji: "📚", label: "作业打卡", desc: "计时·检查·积分", moduleId: "作业" },
-  { id: "qa", emoji: "💡", label: "答疑解惑", desc: "拍照·思路·生活案例", moduleId: "答疑" },
+  { id: "qa", emoji: "💡", label: "答疑解惑", desc: "拍照·文件·生活案例", moduleId: "答疑" },
   { id: "growth", emoji: "🌱", label: "互动拓展", desc: "自然·阅读·双语·AI", moduleId: "互动" },
-  { id: "points", emoji: "🏅", label: "成长档案", desc: "勋章·积分·家长管理", moduleId: "成长" },
+  { id: "points", emoji: "🏅", label: "成长档案", desc: "勋章·积分·家长管理", moduleId: "积分" },
 ];
 
 export const TUTOR_BADGES = [
@@ -260,4 +268,50 @@ export const TUTOR_BADGES = [
 
 export function competencyTotal(competency = {}) {
   return COMPETENCY_DIMS.reduce((sum, dim) => sum + Math.max(0, Number(competency?.[dim.key]) || 0), 0);
+}
+
+/** 北京时间日期键；思辨、社团、互动按这个键每天轮换。 */
+export function tutorDayKey(date = new Date()) {
+  return new Date(date.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function daySeed(dateKey, salt = "") {
+  // 用「日期序号 + 主题盐」做种子：相邻日期整体前进一格，保证每天真的换一批。
+  const parsed = Date.parse(`${dateKey}T00:00:00Z`);
+  const day = Number.isFinite(parsed) ? Math.floor(parsed / 86400000) : 0;
+  let saltHash = 2166136261;
+  for (const char of salt) {
+    saltHash ^= char.codePointAt(0) || 0;
+    saltHash = Math.imul(saltHash, 16777619) >>> 0;
+  }
+  return (day + saltHash) >>> 0;
+}
+
+/** 当天思辨内容：心灵树洞固定保留，其余每个主题轮换一条。 */
+export function dailyMindItems(dateKey = tutorDayKey()) {
+  const treehole = TUTOR_MIND_ITEMS.find((item) => item.kind === "hole");
+  const categories = ["爱与表达", "人文素养", "独立思考", "全球议题"];
+  const picks = categories.map((cat) => {
+    const pool = TUTOR_MIND_ITEMS.filter((item) => item.cat === cat && item.kind !== "hole");
+    if (pool.length === 0) return null;
+    return pool[daySeed(dateKey, cat) % pool.length];
+  }).filter(Boolean);
+  const seen = new Set();
+  return [treehole, ...picks].filter(Boolean).filter((item) => {
+    if (!item || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
+/** 当天社团活动：每个社团轮换 2 条，已完成记录仍保留在成长档案里。 */
+export function dailyClubActs(club, dateKey = tutorDayKey(), count = 2) {
+  const acts = Array.isArray(club?.acts) ? club.acts : [];
+  if (acts.length <= count) return acts;
+  const start = daySeed(dateKey, club.id) % acts.length;
+  const picked = [];
+  for (let offset = 0; offset < count; offset += 1) {
+    picked.push(acts[(start + offset) % acts.length]);
+  }
+  return picked;
 }

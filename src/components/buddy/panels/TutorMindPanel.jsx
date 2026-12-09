@@ -5,7 +5,8 @@ import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import { addPoints, bumpCompetency, useTutorState, POINT_RULES } from "./useTutorState";
-import { TUTOR_MIND_ITEMS } from "@/lib/tutorV4";
+import { dailyMindItems, tutorDayKey } from "@/lib/tutorV4";
+import { VoiceTextarea } from "./VoiceInput";
 
 // 教陪搭子「思辨」：爱与表达、人文素养、独立思考、全球议题。
 // 不设标准答案，不排名；孩子自由表达，AI 只做温和、有边界的正向回应。
@@ -32,7 +33,10 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
   const [sendingId, setSendingId] = useState("");
 
   const doneMap = tutor.mind?.done || {};
-  const visible = TUTOR_MIND_ITEMS.filter((item) => category === "全部" || item.cat === category);
+  const dateKey = tutorDayKey();
+  const visible = dailyMindItems(dateKey).filter((item) => category === "全部" || item.cat === category);
+  const doneKey = (item) => `${dateKey}::${item.id}`;
+  const todayDone = visible.filter((item) => doneMap[doneKey(item)]).length;
 
   const award = (item, extra = {}) => {
     let next = addPoints(tutor, POINT_RULES.mind, `完成思辨：${item.title}`);
@@ -41,7 +45,7 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
       ...next,
       mind: {
         ...next.mind,
-        done: { ...(next.mind?.done || {}), [item.id]: true },
+        done: { ...(next.mind?.done || {}), [doneKey(item)]: true },
         entries: extra.entry
           ? [extra.entry, ...(next.mind?.entries || [])].slice(0, 60)
           : (next.mind?.entries || []),
@@ -51,7 +55,7 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
   };
 
   const completeRead = (item) => {
-    if (doneMap[item.id]) return;
+    if (doneMap[doneKey(item)]) return;
     if (String(texts[item.id] || "").trim()) {
       submitHeart(item);
       return;
@@ -61,7 +65,7 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
   };
 
   const answerQuiz = (item, optionIndex) => {
-    if (doneMap[item.id] || quizAnswers[item.id] !== undefined) return;
+    if (doneMap[doneKey(item)] || quizAnswers[item.id] !== undefined) return;
     setQuizAnswers((current) => ({ ...current, [item.id]: optionIndex }));
     award(item);
     toast.success(optionIndex === item.quiz.answer ? `答对了，+${POINT_RULES.mind} 积分` : `学到了，+${POINT_RULES.mind} 积分`);
@@ -104,7 +108,7 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
         toast.info("这段话很重要，先看看下面的安全提示");
         return;
       }
-      if (doneMap[item.id]) {
+      if (doneMap[doneKey(item)]) {
         update({
           ...tutor,
           mind: { ...tutor.mind, entries: [entry, ...(tutor.mind?.entries || [])].slice(0, 60) },
@@ -125,10 +129,12 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
     <div className="space-y-3">
       <PanelCard>
         <SectionTitle icon={Sparkles} extra={<Badge tone="rose">不评判 · 不排名</Badge>}>人文思辨 · 爱与表达</SectionTitle>
-        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">
-          这里没有标准答案。孩子可以读、可以答、可以写；尤其是「心灵树洞」，写什么都可以，小琢会认真回应。每次真实思考或表达，都会积累一点胜任力。
-        </p>
-        <div className="mt-2 flex flex-wrap gap-1">
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">每天换一批，主题不变。没有标准答案；树洞写什么都可以。</p>
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          <Badge>{dateKey}</Badge>
+          <span className="text-[8px] text-stone-400">今日 {visible.length} 个 · 已完成 {todayDone} 个 · 累计表达 {Object.keys(doneMap).length} 次</span>
+        </div>
+        <div className="mt-1.5 flex flex-wrap gap-1">
           {CATEGORIES.map((item) => (
             <button
               key={item}
@@ -144,7 +150,7 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
       </PanelCard>
 
       {visible.map((item) => {
-        const done = doneMap[item.id];
+        const done = doneMap[doneKey(item)];
         const response = responses[item.id];
         const quizAnswer = quizAnswers[item.id];
         return (
@@ -192,12 +198,14 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
             {(item.kind === "read" || item.kind === "opinion") && (
               <div className="mt-2">
                 {!done && (
-                  <textarea
+                  <VoiceTextarea
                     value={texts[item.id] || ""}
-                    onChange={(event) => setTexts((current) => ({ ...current, [item.id]: event.target.value.slice(0, 600) }))}
+                    onChange={(value) => setTexts((current) => ({ ...current, [item.id]: value.slice(0, 600) }))}
                     rows={3}
+                    maxLength={600}
                     placeholder={item.kind === "opinion" ? item.prompt : "读完后，用一句话写下你的想法（可选）"}
-                    className="w-full resize-none rounded-xl border border-stone-200 px-2.5 py-2 text-[10px] leading-5 outline-none focus:border-[#384877]"
+                    inputClassName="text-[10px] leading-5"
+                    voiceSize="xs"
                   />
                 )}
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -234,12 +242,15 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
                     </button>
                   ))}
                 </div>
-                <textarea
+                <VoiceTextarea
                   value={texts[item.id] || ""}
-                  onChange={(event) => setTexts((current) => ({ ...current, [item.id]: event.target.value.slice(0, 600) }))}
+                  onChange={(value) => setTexts((current) => ({ ...current, [item.id]: value.slice(0, 600) }))}
                   rows={4}
+                  maxLength={600}
                   placeholder="在这里写什么都可以…没有对错，不会被评判。"
-                  className="mt-2 w-full resize-none rounded-xl border border-stone-200 bg-[#faf9f7] px-2.5 py-2 text-[10px] leading-5 outline-none focus:border-[#c98aa2]"
+                  className="mt-2"
+                  inputClassName="border-[#f0dfe7] bg-[#fbf5f8] text-[10px] leading-5"
+                  voiceSize="xs"
                 />
                 <div className="mt-1.5 flex items-center justify-between gap-2">
                   <span className="text-[8px] text-stone-400">只保存在这颗搭子的档案里；紧急情况请先找身边的大人。</span>

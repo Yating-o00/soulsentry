@@ -177,20 +177,22 @@ const tutorBuddy = {
   modules: [],
 };
 
-test("教陪搭子自动补上目标、思辨、社团，并把积分显示为成长", () => {
+test("教陪搭子去掉今日，作业排在目标后面，积分显示为成长", () => {
   const modules = resolveBuddyModules(tutorBuddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["目标", "今日", "思辨", "社团", "作业", "答疑", "互动", "成长"]);
+  assert.deepEqual(modules.map((module) => module.label), ["目标", "作业", "思辨", "社团", "答疑", "互动", "成长"]);
   assert.deepEqual(modules.filter((module) => module.type.startsWith("tutor_")).map((module) => module.type), [
-    "tutor_goal", "tutor_today", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points",
+    "tutor_goal", "tutor_homework", "tutor_mind", "tutor_clubs", "tutor_qa", "tutor_growth", "tutor_points",
   ]);
+  assert.ok(modules.every((module) => module.type !== "tutor_today"));
 });
 
 test("已保存的教陪布局会补上缺失的新模块，并保留原有顺序", () => {
-  const modules = resolveBuddyModules(tutorBuddy, { layout: { modules: [{ id: "积分" }, { id: "作业" }, { id: "答疑" }] } });
+  const modules = resolveBuddyModules(tutorBuddy, { layout: { modules: [{ id: "今日" }, { id: "积分" }, { id: "作业" }, { id: "答疑" }] } });
   const labels = modules.map((module) => module.label);
   assert.ok(labels.includes("目标"));
   assert.ok(labels.includes("思辨"));
   assert.ok(labels.includes("社团"));
   assert.ok(labels.includes("成长"));
+  assert.ok(!labels.includes("今日"));
   assert.ok(labels.indexOf("作业") < labels.indexOf("答疑"));
 });

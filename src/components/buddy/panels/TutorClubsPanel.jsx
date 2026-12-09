@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import { addPoints, bumpCompetency, useTutorState, POINT_RULES } from "./useTutorState";
-import { TUTOR_CLUBS } from "@/lib/tutorV4";
+import { TUTOR_CLUBS, dailyClubActs, tutorDayKey } from "@/lib/tutorV4";
 
 // 教陪搭子「社团」：戏剧、民乐、科创、体育、阅读五个自主社团。
 // 加入 + 活动打卡，让孩子在真实兴趣里练表达、协作、探究、规则与同理心。
@@ -18,6 +18,7 @@ export default function TutorClubsPanel({ buddy }) {
   const doneActs = tutor.clubs?.acts || {};
   const joinedCount = Object.keys(joined).length;
   const activeCount = Object.keys(doneActs).length;
+  const dateKey = tutorDayKey();
 
   const joinClub = (club) => {
     setOpenId(club.id);
@@ -48,9 +49,7 @@ export default function TutorClubsPanel({ buddy }) {
     <div className="space-y-3">
       <PanelCard>
         <SectionTitle icon={Users} extra={<Badge tone="indigo">{joinedCount} 个已加入 · {activeCount} 次活动</Badge>}>自主社团</SectionTitle>
-        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">
-          社团是「全球胜任力」的演练场：戏剧练表达与协作，民乐养审美与文化根，科创练探究与试错，体育练拼搏与规则，阅读养同理心。加入和完成活动都会积累积分。
-        </p>
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">每天每个社团换 2 个活动，完成记录会保留。加入 +{POINT_RULES.clubJoin}，完成 +{POINT_RULES.clubActivity}。</p>
         <div className="mt-2 space-y-1.5">
           {TUTOR_CLUBS.map((club) => {
             const actsDone = club.acts.filter((act) => doneActs[act.id]).length;
@@ -93,8 +92,9 @@ export default function TutorClubsPanel({ buddy }) {
               <SectionTitle icon={Sparkles} extra={<span className="text-[8px] text-stone-400">{club.slogan}</span>}>{club.icon} {club.name}</SectionTitle>
               <button type="button" onClick={() => setOpenId("")} className="text-[8px] text-stone-400">收起</button>
             </div>
-            <div className="mt-2 space-y-1.5">
-              {club.acts.map((act) => {
+            <p className="mt-1 text-[8px] text-stone-400">{dateKey} · 今日推荐 {dailyClubActs(club, dateKey).length} 项 · 累计完成 {club.acts.filter((act) => doneActs[act.id]).length}/{club.acts.length}</p>
+            <div className="mt-1.5 space-y-1.5">
+              {dailyClubActs(club, dateKey).map((act) => {
                 const done = doneActs[act.id];
                 const quizAnswer = quizAnswers[act.id];
                 return (
@@ -145,7 +145,7 @@ export default function TutorClubsPanel({ buddy }) {
       })()}
 
       <p className="rounded-xl bg-stone-50 px-3 py-2 text-[8px] leading-relaxed text-stone-400">
-        社团活动以兴趣和真实参与为主，不排名、不比较孩子之间的水平。活动安全、低成本、可在家完成；家长可以只做观众和提问者。
+        以兴趣和真实参与为主，不排名。活动安全、低成本、可在家完成。
       </p>
     </div>
   );

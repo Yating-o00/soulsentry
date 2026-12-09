@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   COMPETENCY_DIMS, TUTOR_BADGES, TUTOR_CLUBS, TUTOR_MIND_ITEMS, competencyTotal,
+  dailyClubActs, dailyMindItems, tutorDayKey,
 } from "./tutorV4.js";
 
 test("全球胜任力四维度齐全", () => {
@@ -34,6 +35,27 @@ test("五大社团与活动结构完整、id 唯一", () => {
       if (act.quiz) assert.ok(act.quiz.answer >= 0 && act.quiz.answer < act.quiz.options.length);
     }
   }
+});
+
+test("日期键按北京时间生成", () => {
+  assert.match(tutorDayKey(new Date("2026-12-09T15:59:00Z")), /^2026-12-09$/);
+  assert.equal(tutorDayKey(new Date("2026-12-09T16:00:00Z")), "2026-12-10");
+});
+
+test("思辨与社团内容每天轮换，树洞始终保留", () => {
+  const first = dailyMindItems("2026-12-09");
+  const next = dailyMindItems("2026-12-10");
+  assert.equal(first[0].kind, "hole");
+  assert.equal(next[0].kind, "hole");
+  assert.notDeepEqual(first.map((item) => item.id), next.map((item) => item.id));
+  assert.equal(new Set(first.map((item) => item.id)).size, first.length);
+
+  const club = TUTOR_CLUBS[0];
+  assert.notDeepEqual(
+    dailyClubActs(club, "2026-12-09").map((item) => item.id),
+    dailyClubActs(club, "2026-12-10").map((item) => item.id)
+  );
+  assert.equal(dailyClubActs(club, "2026-12-09", 20).length, club.acts.length);
 });
 
 test("勋章规则可读取统计并给出进度", () => {

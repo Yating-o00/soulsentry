@@ -64,14 +64,15 @@ const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "par
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
-  { id: "今日", label: "今日", type: "tutor_today", icon: "sun", hint: "今日作业进度、积分与自我比较" },
-  { id: "思辨", label: "思辨", type: "tutor_mind", icon: "brain", hint: "人文素养、独立思考、爱与表达、全球议题" },
-  { id: "社团", label: "社团", type: "tutor_clubs", icon: "users", hint: "戏剧、民乐、科创、体育、阅读五个自主社团" },
-  { id: "作业", label: "作业", type: "tutor_homework", icon: "clipboard-list", hint: "录入作业、估时、计时、拍照检查" },
-  { id: "答疑", label: "答疑", type: "tutor_qa", icon: "messages-square", hint: "拍照或文字问题，先思路后答案" },
-  { id: "互动", label: "互动", type: "tutor_growth", icon: "sparkles", hint: "自然、阅读、双语、编程、AI 与亲子互动" },
-  { id: "积分", label: "成长", type: "tutor_points", icon: "trophy", hint: "勋章、积分、自评与家长管理" },
+  { id: "作业", label: "作业", type: "tutor_homework", icon: "clipboard-list", hint: "录入作业、估时、番茄钟、拍照检查与错题集" },
+  { id: "思辨", label: "思辨", type: "tutor_mind", icon: "brain", hint: "每天换一批：人文素养、独立思考、爱与表达、全球议题" },
+  { id: "社团", label: "社团", type: "tutor_clubs", icon: "users", hint: "戏剧、民乐、科创、体育、阅读，每天换活动" },
+  { id: "答疑", label: "答疑", type: "tutor_qa", icon: "messages-square", hint: "拍照/文件/语音提问，先思路后答案" },
+  { id: "互动", label: "互动", type: "tutor_growth", icon: "sparkles", hint: "每天换一批自然、阅读、双语、编程、AI 与亲子互动" },
+  { id: "积分", label: "成长", type: "tutor_points", icon: "trophy", hint: "勋章、积分、实际数据与家长管理" },
 ];
+
+const RETIRED_TUTOR_MODULES = new Set(["今日", "今天", "tutor_today"]);
 
 const TUTOR_MODULE_INDEX = new Map(TUTOR_MODULES.map((module, index) => [module.id, index]));
 for (const module of TUTOR_MODULES) TUTOR_MODULE_INDEX.set(module.type, TUTOR_MODULES.indexOf(module));
@@ -333,13 +334,15 @@ export function builtinModuleType(buddy, label, index) {
   return renderMap?.[label] || "upcoming";
 }
 
-/** 教陪搭子按 v4 八栏补齐：目标、今日、思辨、社团、作业、答疑、互动、成长。 */
+/** 教陪搭子按 v4 七栏补齐：目标、作业、思辨、社团、答疑、互动、成长。 */
 function padTutorModules(buddy, modules) {
   if (!isTutorBuddy(buddy)) return modules;
-  let out = modules.map((module) => {
-    if (module?.id === "积分" || module?.type === "tutor_points") return { ...module, label: "成长" };
-    return module;
-  });
+  let out = modules
+    .filter((module) => !RETIRED_TUTOR_MODULES.has(module?.id) && !RETIRED_TUTOR_MODULES.has(module?.type))
+    .map((module) => {
+      if (module?.id === "积分" || module?.type === "tutor_points") return { ...module, label: "成长" };
+      return module;
+    });
   const has = (def) => out.some((module) => module.id === def.id || module.type === def.type);
   for (const def of TUTOR_MODULES) {
     if (has(def)) continue;
@@ -754,12 +757,10 @@ export function resolveBuddyModules(buddy, profile) {
   for (const entry of saved) {
     const id = typeof entry === "string" ? entry : String(entry?.id || "").trim();
     if (!id || seen.has(id)) continue;
+    if (isTutorBuddy(buddy) && (RETIRED_TUTOR_MODULES.has(id) || entry?.type === "tutor_today")) continue;
     let builtin = byId.get(id);
     if (!builtin && isPsychologyBuddy(buddy) && id === "今天") {
       builtin = defaults.find((module) => module.type === "psych_today");
-    }
-    if (!builtin && isTutorBuddy(buddy) && id === "今天") {
-      builtin = defaults.find((module) => module.type === "tutor_today");
     }
     if (builtin) {
       picked.push(builtin);

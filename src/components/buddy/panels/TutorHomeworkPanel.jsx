@@ -1,13 +1,19 @@
-// 教陪搭子「作业」：录入作业 → 后台估时 → 计时完成 → 拍照检查 → 积分。
-import React, { useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, Clock3, Loader2, Play, Plus, Square } from "lucide-react";
+// 教陪搭子「作业」：极简录入 → 智能估时 → 番茄钟 → 拍照批改 / 线上答疑 → 错题集。
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Camera, CheckCircle2, Clock3, Loader2, Pause, Play, Plus, RotateCcw, Send } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard, TintButton } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
+import { VoiceInput, VoiceTextarea } from "./VoiceInput";
 import {
   addPoints, bumpCompetency, formatTutorTime, localEstimate, markStreak, todayAssignments, tutorTodayKey, useTutorState, TUTOR_SUBJECTS, TUTOR_TYPES, POINT_RULES,
 } from "./useTutorState";
+
+const FOCUS_SECONDS = 25 * 60;
+const BREAK_SECONDS = 5 * 60;
+const RING_RADIUS = 70;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 function mmss(seconds) {
   const value = Math.max(0, Math.round(seconds));
@@ -18,100 +24,142 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
   const { tutor, update } = useTutorState(buddy.id);
   const grade = tutor.grade || profile?.answers?.grade || "三年级";
   const accent = tint?.[2] || "#356456";
-  const [subject, setSubject] = useState("语文");
-  const [title, setTitle] = useState("");
+  const [subject, setSubject] = useState("数学");
   const [type, setType] = useState("课后作业");
-  const [material, setMaterial] = useState("");
+  const [content, setContent] = useState("");
   const [quantity, setQuantity] = useState(1);
-  const [difficulty, setDifficulty] = useState(2);
+  const [minutesInput, setMinutesInput] = useState("");
   const [adding, setAdding] = useState(false);
   const [activeId, setActiveId] = useState("");
-  const [remaining, setRemaining] = useState(0);
+  const [pomoMode, setPomoMode] = useState("focus");
+  const [pomoRemaining, setPomoRemaining] = useState(FOCUS_SECONDS);
+  const [pomoElapsed, setPomoElapsed] = useState(0);
+  const [pomoRunning, setPomoRunning] = useState(false);
   const [checkingId, setCheckingId] = useState("");
   const [report, setReport] = useState(null);
+  const [qaFor, setQaFor] = useState("");
+  const [qaQuestion, setQaQuestion] = useState("");
+  const [qaAnswer, setQaAnswer] = useState(null);
+  const [qaLoading, setQaLoading] = useState(false);
   const timerRef = useRef(null);
   const today = todayAssignments(tutor);
+  const wrongBook = Array.isArray(tutor.wrong_book) ? tutor.wrong_book : [];
+  const unresolvedWrong = wrongBook.filter((item) => !item.resolved);
+
+  const autoEstimate = useMemo(
+    () => localEstimate({ grade, subject, type, quantity, difficulty: 2, material: content }),
+    [grade, subject, type, quantity, content]
+  );
 
   useEffect(() => {
-    if (!activeId || remaining <= 0) return undefined;
-    timerRef.current = window.setInterval(() => setRemaining((current) => Math.max(0, current - 1)), 1000);
+    if (!activeId || !pomoRunning) return undefined;
+    timerRef.current = window.setInterval(() => {
+      setPomoRemaining((current) => Math.max(0, current - 1));
+      setPomoElapsed((current) => (pomoMode === "focus" ? current + 1 : current));
+    }, 1000);
     return () => {
       if (timerRef.current) window.clearInterval(timerRef.current);
     };
-  }, [activeId, remaining > 0]);
+  }, [activeId, pomoRunning, pomoMode]);
 
   useEffect(() => {
-    if (!activeId || remaining !== 0) return;
-    const item = today.find((entry) => entry.id === activeId);
-    if (item) finishAssignment(item, Math.max(1, Math.round((item.estimated_minutes * 60 - remaining) / 60)));
-  }, [remaining, activeId]);
-
-  const addAssignment = async () => {
-    const cleanTitle = title.trim() || `${subject}${type}`;
-    if (adding) return;
-    setAdding(true);
-    const base = { subject, title: cleanTitle, type, material: material.trim(), quantity: Number(quantity) || 1, difficulty: Number(difficulty) || 2 };
-    let estimated = localEstimate({ grade, ...base });
-    try {
-      const data = await httpRequest(`/api/buddies/${buddy.id}/tutor/estimate`, {
-        method: "POST",
-        body: { grade, assignments: [base] },
-      });
-      estimated = data.plan?.items?.[0]?.estimated_minutes || estimated;
-    } catch (_error) {
-      // 后台估时不可用时使用本地规则，不阻断录入
+    if (!activeId || pomoRemaining > 0) return;
+    if (pomoMode === "focus") {
+      setPomoMode("break");
+      setPomoRemaining(BREAK_SECONDS);
+      setPomoRunning(true);
+      toast.success("番茄完成，休息 5 分钟");
+    } else {
+      setPomoMode("focus");
+      setPomoRemaining(FOCUS_SECONDS);
+      setPomoRunning(false);
+      toast.info("休息结束，准备好再开始下一个番茄");
     }
-    const item = {
-      ...base,
-      id: `hw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-      date: tutorTodayKey(),
-      estimated_minutes: estimated,
-      status: "todo",
-      order: today.length + 1,
-      created_at: new Date().toISOString(),
-    };
-    update({ ...tutor, grade, assignments: [...tutor.assignments, item] });
-    setTitle("");
-    setMaterial("");
-    setQuantity(1);
-    toast.success(`已加入计划：预计 ${formatTutorTime(estimated)}`);
-    setAdding(false);
-  };
+  }, [pomoRemaining, activeId, pomoMode]);
 
-  const startTimer = (item) => {
-    if (item.status === "done") return;
+  const startPomodoro = (item) => {
     if (activeId === item.id) {
-      setActiveId("");
-      setRemaining(0);
+      setPomoRunning((current) => !current);
       return;
     }
     setActiveId(item.id);
-    setRemaining(Math.max(60, Number(item.estimated_minutes || 15) * 60));
+    setPomoMode("focus");
+    setPomoRemaining(FOCUS_SECONDS);
+    setPomoElapsed(0);
+    setPomoRunning(true);
+    setQaFor("");
+    setQaAnswer(null);
     update({
       ...tutor,
       assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "doing", started_at: new Date().toISOString() } : entry),
     });
   };
 
-  const finishAssignment = (item, elapsedMinutes) => {
+  const addAssignment = async () => {
+    const text = content.trim();
+    if (!text) {
+      toast.info("先写一句作业内容");
+      return;
+    }
+    if (adding) return;
+    setAdding(true);
+    const base = { subject, title: text.slice(0, 80), type, material: text.slice(0, 40), quantity: Number(quantity) || 1, difficulty: 2 };
+    let estimated = Number(minutesInput) > 0 ? Math.round(Number(minutesInput)) : localEstimate({ grade, ...base });
+    if (!(Number(minutesInput) > 0)) {
+      try {
+        const data = await httpRequest(`/api/buddies/${buddy.id}/tutor/estimate`, {
+          method: "POST",
+          body: { grade, assignments: [base] },
+        });
+        estimated = data.plan?.items?.[0]?.estimated_minutes || estimated;
+      } catch (_error) {
+        // 后台估时不可用时用本地规则，不阻断录入
+      }
+    }
+    const item = {
+      ...base,
+      id: `hw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+      date: tutorTodayKey(),
+      estimated_minutes: Math.max(5, Math.min(120, estimated)),
+      status: "todo",
+      order: today.length + 1,
+      created_at: new Date().toISOString(),
+    };
+    update({ ...tutor, grade, assignments: [...tutor.assignments, item] });
+    setContent("");
+    setQuantity(1);
+    setMinutesInput("");
+    toast.success(`已加入，预计 ${formatTutorTime(item.estimated_minutes)}`);
+    setAdding(false);
+  };
+
+  const finishAssignment = (item) => {
     const current = tutor.assignments.find((entry) => entry.id === item.id);
     if (current?.status === "done") return;
-    const actual = Math.max(1, Math.round(Number(elapsedMinutes) || Number(item.estimated_minutes) || 1));
-    const early = actual <= Number(item.estimated_minutes || 0);
+    const usedTimer = activeId === item.id && pomoElapsed > 0;
+    const elapsedMinutes = usedTimer ? Math.max(1, Math.round(pomoElapsed / 60)) : Number(item.estimated_minutes) || 1;
+    const early = usedTimer && elapsedMinutes < Number(item.estimated_minutes || 0);
     let next = {
       ...tutor,
-      assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "done", actual_minutes: actual, completed_at: new Date().toISOString() } : entry),
+      assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "done", actual_minutes: elapsedMinutes, completed_at: new Date().toISOString() } : entry),
     };
     next = addPoints(next, POINT_RULES.complete + (early ? POINT_RULES.onTimeBonus : 0), early ? "按时完成作业" : "完成作业");
+    const todayKey = tutorTodayKey();
+    const allDone = next.assignments.filter((entry) => entry.date === todayKey).every((entry) => entry.status === "done");
+    if (allDone && next.daily_all_date !== todayKey) {
+      next = addPoints(next, POINT_RULES.dailyAll, "今日作业全部完成");
+      next = { ...next, daily_all_date: todayKey };
+    }
     next = bumpCompetency(next, "action");
     next = markStreak(next);
     update(next);
-    setActiveId("");
-    setRemaining(0);
-    toast.success(`${item.title} 完成，+${POINT_RULES.complete + (early ? POINT_RULES.onTimeBonus : 0)} 积分`);
+    if (activeId === item.id) {
+      setActiveId("");
+      setPomoRunning(false);
+      setPomoRemaining(FOCUS_SECONDS);
+    }
+    toast.success(`完成，+${POINT_RULES.complete + (early ? POINT_RULES.onTimeBonus : 0)} 积分`);
   };
-
-  const markDone = (item) => finishAssignment(item, item.estimated_minutes);
 
   const rateQuality = (item, level) => {
     const current = tutor.assignments.find((entry) => entry.id === item.id);
@@ -131,11 +179,11 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
     const file = fileList?.[0];
     if (!file || checkingId) return;
     if (tutor.parent?.allow_check === false) {
-      toast.info("家长暂时关闭了自主拍照检查，可以请家长一起看，或先按检查清单自查");
+      toast.info("家长暂时关闭了自主拍照检查");
       return;
     }
     if (Number(tutor.points) < POINT_RULES.checkCost) {
-      toast.info(`作业检查需要 ${POINT_RULES.checkCost} 积分，先完成几项作业积累积分`);
+      toast.info(`作业检查需要 ${POINT_RULES.checkCost} 积分`);
       return;
     }
     setCheckingId(item.id);
@@ -153,14 +201,30 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
       if (Number.isFinite(score) && score >= 90) next = addPoints(next, POINT_RULES.checkGood, "作业检查表现好");
       else if (Number.isFinite(score) && score >= 70) next = addPoints(next, POINT_RULES.checkImprove, "作业检查有进步");
       next = bumpCompetency(next, "issue");
+      const existing = new Set((next.wrong_book || []).map((wrong) => `${wrong.assignmentId}::${wrong.detail}`));
+      const wrongItems = (data.report?.issues || [])
+        .filter((issue) => issue.index !== "自查" && (issue.detail || issue.hint) && !existing.has(`${item.id}::${issue.detail || issue.hint}`))
+        .map((issue, index) => ({
+          id: `wrong_${Date.now().toString(36)}_${index}`,
+          at: new Date().toISOString(),
+          assignmentId: item.id,
+          subject: item.subject,
+          assignmentTitle: item.title,
+          type: issue.type || "检查",
+          detail: issue.detail || issue.hint,
+          correction: issue.correction || "",
+          hint: issue.hint || "",
+          resolved: false,
+        }));
       next = {
         ...next,
-        checks: [{ id: `check_${Date.now().toString(36)}`, assignmentId: item.id, at: new Date().toISOString(), report: data.report }, ...(next.checks || [])].slice(0, 30),
+        wrong_book: [...wrongItems, ...(next.wrong_book || [])].slice(0, 30),
+        checks: [{ id: `check_${Date.now().toString(36)}`, assignmentId: item.id, at: new Date().toISOString(), report: data.report }, ...(next.checks || [])].slice(0, 20),
         assignments: next.assignments.map((entry) => entry.id === item.id ? { ...entry, checked: true } : entry),
       };
       update(next);
       setReport({ item, image_url: uploaded.file_url, ...data.report });
-      toast.success("检查完成，看看具体问题");
+      toast.success(wrongItems.length > 0 ? `检查完成，${wrongItems.length} 道已加入错题集` : "检查完成，没有发现明显问题");
     } catch (error) {
       toast.error(error?.data?.message || error?.message || "作业检查暂时没有完成");
     } finally {
@@ -168,120 +232,237 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
     }
   };
 
+  const askAboutAssignment = async (item) => {
+    const text = qaQuestion.trim();
+    if (!text) {
+      toast.info("先写一句想问什么");
+      return;
+    }
+    if (tutor.parent?.allow_ask === false) {
+      toast.info("家长暂时关闭了自主答疑");
+      return;
+    }
+    if (Number(tutor.points) < POINT_RULES.askTextCost) {
+      toast.info(`这次需要 ${POINT_RULES.askTextCost} 积分`);
+      return;
+    }
+    if (qaLoading) return;
+    setQaLoading(true);
+    setQaAnswer(null);
+    try {
+      const data = await httpRequest(`/api/buddies/${buddy.id}/tutor/ask`, {
+        method: "POST",
+        body: { grade, subject: item.subject, question: `${item.title}：${text}` },
+      });
+      let next = addPoints(tutor, -POINT_RULES.askTextCost, "作业线上答疑");
+      next = bumpCompetency(next, "issue");
+      next = {
+        ...next,
+        interactions: [{ id: `ask_${Date.now().toString(36)}`, at: new Date().toISOString(), category: "作业答疑", title: item.title, question: text.slice(0, 120) }, ...(next.interactions || [])].slice(0, 30),
+      };
+      update(next);
+      setQaAnswer({ itemId: item.id, ...data.answer });
+      setQaQuestion("");
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "答疑暂时没有完成");
+    } finally {
+      setQaLoading(false);
+    }
+  };
+
+  const resolveWrong = (wrongId) => {
+    update({
+      ...tutor,
+      wrong_book: (tutor.wrong_book || []).map((item) => item.id === wrongId ? { ...item, resolved: true, resolved_at: new Date().toISOString() } : item),
+    });
+  };
+
   const totalEstimated = today.reduce((sum, item) => sum + Number(item.estimated_minutes || 0), 0);
+  const timerTotal = pomoMode === "focus" ? FOCUS_SECONDS : BREAK_SECONDS;
+  const timerProgress = Math.min(1, Math.max(0, (timerTotal - pomoRemaining) / timerTotal));
+  const activeItem = today.find((item) => item.id === activeId);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <PanelCard>
-        <SectionTitle icon={Plus} extra={<Badge tone="indigo">{grade} · 今日计划</Badge>}>录入今天的作业</SectionTitle>
-        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">按科目一项一项录入；后台会按年级、科目、题型和难度估算时间。估时只是起点，真实完成时间更重要。</p>
-        <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          <label className="block">
-            <span className="text-[8px] text-stone-400">科目</span>
-            <select value={subject} onChange={(event) => setSubject(event.target.value)} className="mt-0.5 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[11px] text-stone-600 outline-none focus:border-[#356456]">
-              {TUTOR_SUBJECTS.map((item) => <option key={item} value={item}>{item}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className="text-[8px] text-stone-400">作业类型</span>
-            <select value={type} onChange={(event) => setType(event.target.value)} className="mt-0.5 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[11px] text-stone-600 outline-none focus:border-[#356456]">
-              {TUTOR_TYPES.map((item) => <option key={item} value={item}>{item}</option>)}
-            </select>
-          </label>
+        <SectionTitle icon={Plus} extra={<Badge tone="indigo">智能估时 · 快速录入</Badge>}>录入作业</SectionTitle>
+        <div className="mt-2 grid grid-cols-3 gap-1.5">
+          {TUTOR_SUBJECTS.map((item) => (
+            <button key={item} type="button" onClick={() => setSubject(item)} className={`rounded-xl px-2 py-1.5 text-[10px] font-medium ${subject === item ? "bg-[#356456] text-white" : "bg-[#faf9f7] text-stone-600"}`}>{item}</button>
+          ))}
         </div>
-        <input value={title} onChange={(event) => setTitle(event.target.value.slice(0, 80))} placeholder="例如：数学练习册第 12-13 页" className="mt-2 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[11px] outline-none focus:border-[#356456]" />
-        <input value={material} onChange={(event) => setMaterial(event.target.value.slice(0, 40))} placeholder="教材/辅导书（可选），如：人教版口算、奥数培优" className="mt-2 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[10px] outline-none focus:border-[#356456]" />
-        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {TUTOR_TYPES.map((item) => (
+            <button key={item} type="button" onClick={() => setType(item)} className={`rounded-full border px-2 py-0.5 text-[8px] ${type === item ? "border-[#356456] bg-[#eef5f1] text-[#356456]" : "border-stone-200 text-stone-500"}`}>{item}</button>
+          ))}
+        </div>
+        <div className="mt-2">
+          <VoiceInput
+            value={content}
+            onChange={(value) => setContent(value.slice(0, 80))}
+            maxLength={80}
+            placeholder="一句话写作业，如：练习册 P20 应用题"
+            inputClassName="text-[11px]"
+            voiceSize="xs"
+          />
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-end gap-2">
           <label className="block">
-            <span className="text-[8px] text-stone-400">数量（页/题/篇）</span>
-            <input type="number" min="1" max="30" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} className="mt-0.5 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[11px] outline-none focus:border-[#356456]" />
+            <span className="text-[8px] text-stone-400">数量（页/题）</span>
+            <input type="number" min="1" max="30" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} className="mt-0.5 w-16 rounded-xl border border-stone-200 px-2 py-1.5 text-[10px] outline-none focus:border-[#356456]" />
           </label>
           <label className="block">
-            <span className="text-[8px] text-stone-400">难度</span>
-            <select value={difficulty} onChange={(event) => setDifficulty(Number(event.target.value))} className="mt-0.5 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[11px] text-stone-600 outline-none focus:border-[#356456]">
-              <option value={1}>简单</option><option value={2}>一般</option><option value={3}>有挑战</option>
-            </select>
+            <span className="text-[8px] text-stone-400">预计分钟</span>
+            <input type="number" min="5" max="120" value={minutesInput} onChange={(event) => setMinutesInput(event.target.value)} placeholder={String(autoEstimate)} className="mt-0.5 w-20 rounded-xl border border-stone-200 px-2 py-1.5 text-[10px] outline-none focus:border-[#356456]" />
           </label>
-          <div className="flex items-end">
-            <TintButton tint={tint} onClick={addAssignment} disabled={adding} className="!min-h-[38px] w-full !px-3 text-[10px]">
-              {adding ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Plus className="mr-1 h-3 w-3" />}
-              {adding ? "估时中…" : "加入计划"}
-            </TintButton>
+          <div className="min-w-0 flex-1 rounded-lg bg-[#eef5f1] px-2 py-1.5 text-[9px] leading-4 text-[#356456]">
+            预计 {formatTutorTime(Number(minutesInput) > 0 ? Number(minutesInput) : autoEstimate)} · 可手动改
           </div>
+          <TintButton tint={tint} onClick={addAssignment} disabled={adding || !content.trim()} className="!min-h-[34px] !px-3 text-[10px]">
+            {adding ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Plus className="mr-1 h-3 w-3" />}
+            {adding ? "加入中…" : "加入今天"}
+          </TintButton>
         </div>
       </PanelCard>
 
+      {activeItem && (
+        <PanelCard>
+          <div className="flex items-center justify-between gap-2">
+            <SectionTitle icon={Clock3} extra={<Badge tone={pomoMode === "focus" ? "indigo" : "emerald"}>{pomoMode === "focus" ? "专注" : "休息"}</Badge>}>番茄钟 · {activeItem.title}</SectionTitle>
+            <button type="button" onClick={() => { setActiveId(""); setPomoRunning(false); }} className="text-[8px] text-stone-400">收起</button>
+          </div>
+          <div className="mt-1 flex flex-col items-center">
+            <div className="relative h-[170px] w-[170px]">
+              <svg width="170" height="170" viewBox="0 0 170 170">
+                <circle cx="85" cy="85" r={RING_RADIUS} fill="none" stroke="#eef0f3" strokeWidth="10" />
+                <circle
+                  cx="85"
+                  cy="85"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke={accent}
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  strokeDashoffset={RING_CIRCUMFERENCE * (1 - timerProgress)}
+                  transform="rotate(-90 85 85)"
+                  className="transition-all duration-500"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <div className="text-[32px] font-semibold tabular-nums text-stone-800">{mmss(pomoRemaining)}</div>
+                <div className="text-[8px] text-stone-400">{pomoMode === "focus" ? "专注 25 分钟" : "休息 5 分钟"} · 已专注 {Math.round(pomoElapsed / 60)} 分</div>
+              </div>
+            </div>
+            <div className="mt-1 flex flex-wrap justify-center gap-1.5">
+              <button type="button" onClick={() => setPomoRunning((current) => !current)} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-600">
+                {pomoRunning ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />} {pomoRunning ? "暂停" : "继续"}
+              </button>
+              <button type="button" onClick={() => setPomoRemaining(0)} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500">跳到下一段</button>
+              <button type="button" onClick={() => finishAssignment(activeItem)} className="rounded-full bg-[#356456] px-2.5 py-1 text-[9px] font-medium text-white">写完了，打卡</button>
+            </div>
+          </div>
+        </PanelCard>
+      )}
+
       <PanelCard>
-        <SectionTitle icon={Clock3} extra={<span className="text-[8px] text-stone-400">共 {today.length} 项 · 预计 {formatTutorTime(totalEstimated)}</span>}>今日作业</SectionTitle>
+        <SectionTitle icon={Clock3} extra={<span className="text-[8px] text-stone-400">{today.length} 项 · 预计 {formatTutorTime(totalEstimated)}</span>}>作业清单</SectionTitle>
         {today.length === 0 ? (
-          <p className="mt-2 rounded-xl border border-dashed border-stone-200 px-3 py-4 text-center text-[9px] text-stone-400">还没有录入作业。先加一项，开始今天的计时。</p>
+          <p className="mt-2 rounded-xl border border-dashed border-stone-200 px-3 py-4 text-center text-[9px] text-stone-400">先录入一项作业，再开始一个番茄钟。</p>
         ) : (
-          <div className="mt-2 space-y-1.5">
-            {today.map((item) => (
-              <div key={item.id} className={`rounded-xl border px-2.5 py-2 ${activeId === item.id ? "border-[#cbbfd6] bg-[#faf7fc]" : "border-stone-100 bg-white"}`}>
+          <div className="mt-1.5 space-y-1.5">
+            {today.map((item) => {
+              const lastCheck = (tutor.checks || []).find((entry) => entry.assignmentId === item.id);
+              const priorMinutes = (tutor.assignments || [])
+                .filter((entry) => entry.id !== item.id && entry.status === "done" && entry.subject === item.subject && entry.title === item.title && Number(entry.actual_minutes) > 0)
+                .map((entry) => Number(entry.actual_minutes));
+              const bestMinutes = priorMinutes.length > 0 ? Math.min(...priorMinutes) : 0;
+              const beatBest = item.status === "done" && Number(item.actual_minutes) > 0 && (!bestMinutes || Number(item.actual_minutes) < bestMinutes);
+              return (
+              <div key={item.id} className="rounded-xl border border-stone-100 bg-white px-2.5 py-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="text-[10px] font-medium text-stone-700">{item.title}</span>
-                      <Badge tone="indigo">{item.subject}</Badge>
-                      {item.checked && <Badge tone="emerald">已检查</Badge>}
+                      <Badge>{item.subject}</Badge>
+                      {item.checked && <Badge tone="emerald">已检查{lastCheck?.report?.score != null ? ` ${lastCheck.report.score} 分` : ""}</Badge>}
                     </div>
-                    <div className="mt-0.5 text-[8px] text-stone-400">{item.type}{item.material ? ` · ${item.material}` : ""} · 预计 {formatTutorTime(item.estimated_minutes)}{item.actual_minutes ? ` · 实际 ${formatTutorTime(item.actual_minutes)}` : ""}</div>
+                    <div className="mt-0.5 text-[8px] text-stone-400">
+                      {item.type} · 预计 {formatTutorTime(item.estimated_minutes)}{item.actual_minutes ? ` · 实际 ${formatTutorTime(item.actual_minutes)}` : ""}
+                      {beatBest ? " · 刷新自己的最佳" : bestMinutes ? ` · 自己最佳 ${formatTutorTime(bestMinutes)}` : ""}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1">
                     {item.status !== "done" ? (
                       <>
-                        <button type="button" onClick={() => startTimer(item)} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2 py-1 text-[8px] text-stone-500">
-                          {activeId === item.id ? <Square className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
-                          {activeId === item.id ? "暂停" : "计时"}
+                        <button type="button" onClick={() => startPomodoro(item)} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2 py-1 text-[8px] text-stone-500">
+                          {activeId === item.id && pomoRunning ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />} 番茄钟
                         </button>
-                        <button type="button" onClick={() => markDone(item)} className="rounded-full bg-[#eef5f1] px-2 py-1 text-[8px] text-[#356456]">直接完成</button>
+                        <button type="button" onClick={() => finishAssignment(item)} className="rounded-full bg-[#eef5f1] px-2 py-1 text-[8px] text-[#356456]">直接完成</button>
                       </>
                     ) : <span className="inline-flex items-center gap-1 text-[8px] text-emerald-600"><CheckCircle2 className="h-3 w-3" /> 已完成</span>}
                     <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-stone-200 px-2 py-1 text-[8px] text-stone-500">
                       {checkingId === item.id ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Camera className="h-2.5 w-2.5" />}
-                      {checkingId === item.id ? "检查中" : "拍照检查"}
+                      {checkingId === item.id ? "批改中" : "拍照批改"}
                       <input type="file" accept="image/*" className="hidden" onChange={(event) => uploadAndCheck(item, event.target.files)} />
                     </label>
+                    <button type="button" onClick={() => setQaFor(qaFor === item.id ? "" : item.id)} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2 py-1 text-[8px] text-[#384877]">
+                      <Send className="h-2.5 w-2.5" /> 线上答疑
+                    </button>
                   </div>
                 </div>
+
                 {item.status === "done" && !item.quality && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-[#faf9f7] px-2 py-1.5">
-                    <span className="text-[8px] text-stone-500">这次完成得怎么样？</span>
+                    <span className="text-[8px] text-stone-500">完成得怎么样？</span>
                     {[
                       { key: "great", label: "超棒", emoji: "🤩", bonus: POINT_RULES.qualityGreat },
                       { key: "good", label: "不错", emoji: "😊", bonus: POINT_RULES.qualityGood },
                       { key: "done", label: "完成了", emoji: "💪", bonus: POINT_RULES.qualityDone },
                     ].map((option) => (
-                      <button
-                        key={option.key}
-                        type="button"
-                        onClick={() => rateQuality(item, option.key)}
-                        className="rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[8px] text-stone-600"
-                      >
+                      <button key={option.key} type="button" onClick={() => rateQuality(item, option.key)} className="rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[8px] text-stone-600">
                         {option.emoji} {option.label} +{option.bonus}
                       </button>
                     ))}
                   </div>
                 )}
-                {item.quality && (
-                  <div className="mt-1 text-[8px] text-emerald-600">
-                    自评：{item.quality === "great" ? "超棒" : item.quality === "good" ? "不错" : "完成了"} · +{item.quality_points} 积分
-                  </div>
-                )}
-                {activeId === item.id && (
-                  <div className="mt-2 flex items-center justify-between rounded-lg bg-[#faf7fc] px-2.5 py-1.5">
-                    <span className="text-[8px] text-stone-500">专注计时</span>
-                    <span className="text-[18px] font-semibold tabular-nums text-[#5a4868]">{mmss(remaining)}</span>
-                    <button type="button" onClick={() => finishAssignment(item, Math.max(1, Math.round((item.estimated_minutes * 60 - remaining) / 60)))} className="rounded-full bg-[#5a4868] px-2 py-1 text-[8px] text-white">结束并记录</button>
+                {item.quality && <div className="mt-1 text-[8px] text-emerald-600">自评：{item.quality === "great" ? "超棒" : item.quality === "good" ? "不错" : "完成了"} · +{item.quality_points}</div>}
+
+                {qaFor === item.id && (
+                  <div className="mt-2 rounded-xl bg-[#f7f9fd] px-2.5 py-2">
+                    <div className="text-[8px] tracking-widest text-[#4d6180]">针对这项作业提问 · {POINT_RULES.askTextCost} 积分</div>
+                    <VoiceTextarea
+                      value={qaQuestion}
+                      onChange={(value) => setQaQuestion(value.slice(0, 500))}
+                      rows={2}
+                      maxLength={500}
+                      placeholder="例如：这道应用题为什么先算括号？"
+                      className="mt-1"
+                      inputClassName="text-[10px] leading-5"
+                      voiceSize="xs"
+                    />
+                    <div className="mt-1 flex justify-end">
+                      <button type="button" onClick={() => askAboutAssignment(item)} disabled={qaLoading} className="inline-flex items-center gap-1 rounded-full bg-[#384877] px-2.5 py-1 text-[9px] font-medium text-white disabled:opacity-50">
+                        {qaLoading ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Send className="h-2.5 w-2.5" />} {qaLoading ? "答疑中…" : "问一问"}
+                      </button>
+                    </div>
+                    {qaAnswer?.itemId === item.id && (
+                      <div className="mt-1.5 rounded-lg bg-white px-2 py-1.5">
+                        <div className="text-[10px] font-medium text-stone-800">{qaAnswer.title}</div>
+                        <p className="mt-0.5 text-[9px] leading-5 text-stone-600">{qaAnswer.answer}</p>
+                        {qaAnswer.steps?.length > 0 && <p className="mt-0.5 text-[8px] leading-4 text-stone-500">思路：{qaAnswer.steps.slice(0, 3).join("；")}</p>}
+                        {qaAnswer.life_example && <p className="mt-0.5 text-[8px] leading-4 text-[#356456]">生活里：{qaAnswer.life_example}</p>}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
-        <p className="mt-2 text-[8px] leading-4 text-stone-400">完成一项 +{POINT_RULES.complete}；早于预估完成再 +{POINT_RULES.onTimeBonus}；完成后自评「完成了/不错/超棒」再 +{POINT_RULES.qualityDone}~{POINT_RULES.qualityGreat}。检查消耗 {POINT_RULES.checkCost} 积分，检查表现好会返还更多积分。拍照时只拍作业页，尽量避开孩子正脸、姓名和学校等个人信息。</p>
-        {tutor.parent?.allow_check === false && <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[8px] leading-4 text-amber-700">家长暂时关闭了自主拍照检查；可以先按检查清单自查，或请家长一起看。</p>}
+        <p className="mt-1.5 text-[8px] leading-4 text-stone-400">25 分钟专注 + 5 分钟休息；完成、按时、自评与检查都会积累积分。拍照只拍作业页，避开正脸、姓名和学校。</p>
+        {tutor.parent?.allow_check === false && <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[8px] leading-4 text-amber-700">家长暂时关闭了自主拍照批改。</p>}
       </PanelCard>
 
       {report && (
@@ -289,30 +470,49 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone="indigo">作业检查</Badge>
             {report.score != null && <Badge tone={report.score >= 90 ? "emerald" : "amber"}>{report.score} 分</Badge>}
-            <span className="text-[9px] text-stone-400">{report.item?.subject} · {report.item?.title}</span>
+            {report.issues?.length > 0 && <Badge tone="rose">{report.issues.length} 处待订正</Badge>}
           </div>
-          {report.image_url && <img src={report.image_url} alt="作业检查照片" className="mt-2 max-h-56 w-full rounded-xl border border-stone-100 object-contain" />}
-          <p className="mt-1 text-[11px] leading-6 text-stone-700">{report.summary}</p>
+          <p className="mt-1 text-[10px] leading-5 text-stone-700">{report.summary}</p>
           {report.issues?.length > 0 && (
-            <div className="mt-2 space-y-1.5">
-              {report.issues.map((issue, index) => (
-                <div key={`${issue.index}-${index}`} className="rounded-xl bg-[#faf9f7] px-2.5 py-2">
+            <div className="mt-1.5 space-y-1">
+              {report.issues.slice(0, 5).map((issue, index) => (
+                <div key={`${issue.index}-${index}`} className="rounded-lg bg-[#faf9f7] px-2 py-1.5">
                   <div className="flex flex-wrap items-center gap-1">
                     <Badge tone="amber">{issue.type || "检查"}</Badge>
                     {issue.index && <span className="text-[8px] text-stone-400">{issue.index}</span>}
                   </div>
-                  <p className="mt-0.5 text-[9px] leading-5 text-stone-600">{issue.detail}</p>
-                  {issue.correction && <p className="mt-0.5 text-[9px] leading-5 text-stone-500">修改建议：{issue.correction}</p>}
-                  {issue.hint && <p className="mt-0.5 text-[8px] leading-4 text-[#6b5a77]">提示：{issue.hint}</p>}
+                  <p className="mt-0.5 text-[9px] leading-4 text-stone-600">{issue.detail}</p>
+                  {issue.correction && <p className="text-[8px] leading-4 text-stone-500">修改：{issue.correction}</p>}
                 </div>
               ))}
             </div>
           )}
-          {report.encouragement && <p className="mt-2 rounded-lg bg-[#eef5f1] px-2.5 py-1.5 text-[9px] leading-5 text-[#356456]">{report.encouragement}</p>}
-          {report.next_practice && <p className="mt-1 text-[9px] text-stone-500">下一步：{report.next_practice}</p>}
-          <p className="mt-1 text-[8px] leading-4 text-stone-400">{report.disclaimer}</p>
+          {report.encouragement && <p className="mt-1.5 rounded-lg bg-[#eef5f1] px-2 py-1.5 text-[9px] leading-4 text-[#356456]">{report.encouragement}</p>}
         </PanelCard>
       )}
+
+      <PanelCard>
+        <SectionTitle icon={RotateCcw} extra={<span className="text-[8px] text-stone-400">{unresolvedWrong.length} 道待订正 · 共 {wrongBook.length} 道</span>}>错题集</SectionTitle>
+        {wrongBook.length === 0 ? (
+          <p className="mt-2 text-[9px] text-stone-400">拍照批改后，发现的问题会自动收进这里。</p>
+        ) : (
+          <div className="mt-1.5 space-y-1">
+            {wrongBook.slice(0, 6).map((wrong) => (
+              <div key={wrong.id} className={`rounded-xl border px-2.5 py-1.5 ${wrong.resolved ? "border-stone-100 bg-stone-50 opacity-70" : "border-amber-100 bg-white"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1">
+                    <Badge tone={wrong.resolved ? "emerald" : "amber"}>{wrong.resolved ? "已订正" : wrong.type}</Badge>
+                    <span className="truncate text-[9px] text-stone-600">{wrong.assignmentTitle}</span>
+                  </div>
+                  {!wrong.resolved && <button type="button" onClick={() => resolveWrong(wrong.id)} className="rounded-full border border-emerald-200 px-2 py-0.5 text-[8px] text-emerald-700">标为已订正</button>}
+                </div>
+                <p className="mt-0.5 text-[9px] leading-4 text-stone-600">{wrong.detail}</p>
+                {(wrong.correction || wrong.hint) && <p className="text-[8px] leading-4 text-stone-400">{[wrong.correction, wrong.hint].filter(Boolean).join(" · ")}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+      </PanelCard>
     </div>
   );
 }

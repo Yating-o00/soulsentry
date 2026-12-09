@@ -52,7 +52,7 @@ export function useBuddyState(buddyId) {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] }),
   });
 
-  return { state, patch: mutation.mutate, patchAsync: mutation.mutateAsync, patching: mutation.isPending };
+  return { state, patch: mutation.mutate, patchAsync: mutation.mutateAsync, patching: mutation.isPending, loaded: mine != null };
 }
 
 function deepMerge(base, patch) {

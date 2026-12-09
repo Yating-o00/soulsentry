@@ -29,7 +29,7 @@ export default function TutorGoalPanel({ buddy, profile, tint, onOpenModule }) {
           <Badge tone="amber">共 {actionCount} 次行动</Badge>
         </div>
         <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">
-          不培养「答题机器」，培养能理解世界、独立思考、与人协作、为美好事物行动的人。图谱随孩子在思辨、社团和作业中的每一次真实行动生长。
+          理解世界、独立思考、与人协作、愿意行动。图谱随每一次真实行动生长。
         </p>
         <div className="mt-2 space-y-2">
           {COMPETENCY_DIMS.map((dim) => {
@@ -98,7 +98,7 @@ export default function TutorGoalPanel({ buddy, profile, tint, onOpenModule }) {
       </PanelCard>
 
       <p className="rounded-xl bg-stone-50 px-3 py-2 text-[8px] leading-relaxed text-stone-400">
-        全球胜任力不是一张考卷，而是孩子在真实生活里一次次「看见问题、听懂别人、开口合作、做出行动」的累积。这里只记录行动次数，不给孩子贴能力标签。
+        只记录行动次数，不给孩子贴能力标签。
       </p>
     </div>
   );

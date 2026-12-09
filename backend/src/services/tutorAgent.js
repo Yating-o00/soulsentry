@@ -196,10 +196,11 @@ function askFallback({ grade, subject, question }) {
   };
 }
 
-export async function runTutorAsk({ grade = "三年级", subject = "", question = "", imageUrl = "" } = {}) {
+export async function runTutorAsk({ grade = "三年级", subject = "", question = "", text = "", imageUrl = "" } = {}) {
   const fallback = askFallback({ grade, subject, question });
-  const prompt = `小学${grade}${subject ? ` ${subject}` : ""}问题：${cleanMultiline(question, 1000) || "（见图片）"}
-
+  const material = cleanMultiline(text, 6000);
+  const prompt = `小学${grade}${subject ? ` ${subject}` : ""}问题：${cleanMultiline(question, 1000) || "（见图片或附件）"}
+${material ? `\n家长/孩子上传的题目或材料（已识别，可能有误）：\n${material}\n` : ""}
 请输出严格 JSON：
 {"title":"回答标题（30字内）","answer":"先用孩子能懂的话解释题目和答案（150-350字）","steps":["分步骤思路，2-5步，不直接替孩子写完整作业"],"life_example":"一个生活中的类比案例，帮助孩子理解题意（80字内）","world_rule":"这道题背后反映的现实世界运行规则或做事方法（80字内）","extension":"一个拓展思考或亲子讨论问题（60字内）","parent_prompt":"给家长的一句引导提示（50字内）","visual":{"type":"none|steps|bar|number_line","title":"图示标题","caption":"一句说明","items":[{"label":"步骤/类别","value":"短说明或数字"}]}}
 
@@ -400,9 +401,25 @@ const EXPLORE_FALLBACK = {
   disclaimer: DISCLAIMER,
 };
 
-export async function runTutorExplore({ grade = "三年级", interest = "" } = {}) {
-  const prompt = `为一名小学${grade}孩子设计一组课后拓展互动，兴趣关键词：${cleanText(interest, 80) || "广泛探索"}。
-请输出严格 JSON：
+function dayOrdinal(dateKey) {
+  const parsed = Date.parse(`${String(dateKey || "")}T00:00:00Z`);
+  return Number.isFinite(parsed) ? Math.floor(parsed / 86400000) : Math.floor(Date.now() / 86400000);
+}
+
+function dailyExploreFallback(dateKey = "") {
+  const cards = EXPLORE_FALLBACK.cards;
+  const start = ((dayOrdinal(dateKey) % cards.length) + cards.length) % cards.length;
+  return {
+    ...EXPLORE_FALLBACK,
+    theme: "今天换一批身边的小事",
+    cards: [...cards.slice(start), ...cards.slice(0, start)].slice(0, 6),
+  };
+}
+
+export async function runTutorExplore({ grade = "三年级", interest = "", dateKey = "" } = {}) {
+  const fallback = dailyExploreFallback(dateKey);
+  const prompt = `为一名小学${grade}孩子设计一组课后拓展互动，日期：${cleanText(dateKey, 10) || "今天"}，兴趣关键词：${cleanText(interest, 80) || "广泛探索"}。
+请输出与昨天不同的一批新内容，不要重复旧卡片。严格 JSON：
 {"theme":"今天的探索主题（20字内）","cards":[{"category":"学科拓展|亲近自然|亲子互动|感知爱|阅读拓展|双语练习|国际视野|编程辅导|编程思维|AI互动|自我学习","title":"活动标题","why":"为什么值得做（50字内）","activity":"孩子能做的具体活动（80字内）","parent_tip":"给家长的一句引导（50字内）","minutes":5-30}],"challenge":"一个今天可完成的小挑战（60字内）","deep_questions":[{"subject":"数学|语文|英语|科学","question":"一个适合该年级的开放性问题，引发深度思考","hint":"给孩子的思考提示"}]}
 要求：至少 6 张卡片，覆盖自然、亲子、阅读、双语、编程/AI 等不同方向；活动要安全、低成本、适合家庭；不布置超纲学科刷题，不制造家长焦虑；语言适合孩子。`;
   try {
@@ -416,14 +433,14 @@ export async function runTutorExplore({ grade = "三年级", interest = "" } = {
       fetchTimeout: 40000,
       preferDeepSeek: true,
     });
-    return sanitizeExplore(result.data);
+    return sanitizeExplore(result.data, fallback);
   } catch (error) {
     console.warn("[tutor/explore] AI 拓展降级:", error?.message || error);
-    return EXPLORE_FALLBACK;
+    return fallback;
   }
 }
 
-function sanitizeExplore(raw) {
+function sanitizeExplore(raw, fallback = EXPLORE_FALLBACK) {
   const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const cards = (Array.isArray(data.cards) ? data.cards : []).slice(0, 10).map((item) => ({
     category: cleanText(item?.category, 16) || "拓展",
@@ -434,9 +451,9 @@ function sanitizeExplore(raw) {
     minutes: Math.max(5, Math.min(60, Math.round(Number(item?.minutes) || 15))),
   })).filter((item) => item.title && item.activity);
   return {
-    theme: cleanText(data.theme, 40) || EXPLORE_FALLBACK.theme,
-    cards: cards.length >= 3 ? cards : EXPLORE_FALLBACK.cards,
-    challenge: cleanText(data.challenge, 160) || EXPLORE_FALLBACK.challenge,
+    theme: cleanText(data.theme, 40) || fallback.theme,
+    cards: cards.length >= 3 ? cards : fallback.cards,
+    challenge: cleanText(data.challenge, 160) || fallback.challenge,
     deep_questions: (Array.isArray(data.deep_questions) ? data.deep_questions : []).slice(0, 4).map((item) => ({
       subject: cleanText(item?.subject, 12),
       question: cleanText(item?.question, 180),
@@ -445,7 +462,7 @@ function sanitizeExplore(raw) {
       subject: cleanText(item?.subject, 12),
       question: cleanText(item?.question, 180),
       hint: cleanText(item?.hint, 120),
-    })).filter((item) => item.question) : EXPLORE_FALLBACK.deep_questions,
+    })).filter((item) => item.question) : fallback.deep_questions,
     disclaimer: DISCLAIMER,
   };
 }

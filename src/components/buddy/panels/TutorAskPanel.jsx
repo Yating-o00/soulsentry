@@ -1,12 +1,19 @@
-// 教陪搭子「答疑」：拍照或文字问题 → 思路 + 答案 + 生活案例 + 现实规则。
+// 教陪搭子「答疑」：文字/语音/拍照/粘贴文件 → 思路 + 答案 + 生活案例。
 import React, { useRef, useState } from "react";
-import { BookOpen, Camera, Lightbulb, Loader2, Send, Sparkles } from "lucide-react";
+import { BookOpen, FileText, Lightbulb, Loader2, Paperclip, Send, Sparkles, X } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
+import { VoiceTextarea } from "./VoiceInput";
 import { addPoints, bumpCompetency, useTutorState, TUTOR_SUBJECTS, POINT_RULES } from "./useTutorState";
+
+const ACCEPT = "image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.xls,.ppt,.pptx";
+
+function isImageFile(file) {
+  return file?.type?.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp)$/i.test(file?.name || "");
+}
 
 export default function TutorAskPanel({ buddy, profile, tint }) {
   const { tutor, update } = useTutorState(buddy.id);
@@ -14,35 +21,53 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
   const accent = tint?.[2] || "#356456";
   const [subject, setSubject] = useState("数学");
   const [question, setQuestion] = useState("");
-  const [image, setImage] = useState(null);
+  const [attachment, setAttachment] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState(null);
   const [error, setError] = useState("");
   const fileRef = useRef(null);
-  const cost = image ? POINT_RULES.askPhotoCost : POINT_RULES.askTextCost;
+  const cost = attachment?.isImage ? POINT_RULES.askPhotoCost : POINT_RULES.askTextCost;
 
   const upload = async (fileList) => {
     const file = fileList?.[0];
     if (!file || uploading) return;
+    if (file.size > 50 * 1024 * 1024) {
+      toast.info("文件超过 50MB，请压缩后再上传");
+      return;
+    }
     setUploading(true);
     try {
       const formData = new FormData();
       formData.append("file", file);
       const data = await httpRequest("/api/uploads", { method: "POST", body: formData });
-      setImage({ url: data.file_url, name: data.file_name });
+      setAttachment({
+        url: data.file_url,
+        name: data.file_name || file.name,
+        type: data.file_type || file.type,
+        isImage: isImageFile(file),
+      });
+      toast.success(isImageFile(file) ? "图片已就绪" : "材料已上传，会先读取内容再回答");
     } catch (requestError) {
-      toast.error(requestError?.data?.message || requestError?.message || "图片上传失败");
+      toast.error(requestError?.data?.message || requestError?.message || "上传失败");
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
     }
   };
 
+  const handlePaste = (event) => {
+    const files = Array.from(event.clipboardData?.files || []);
+    if (files.length > 0) {
+      event.preventDefault();
+      upload(files);
+    }
+  };
+
   const ask = async () => {
     if (asking) return;
-    if (!question.trim() && !image) {
-      toast.info("先写下问题，或拍一张题目照片");
+    if (!question.trim() && !attachment) {
+      toast.info("先写下问题，或拍一张题、粘贴一份材料");
       return;
     }
     if (tutor.parent?.allow_ask === false) {
@@ -59,14 +84,34 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
     try {
       const data = await httpRequest(`/api/buddies/${buddy.id}/tutor/ask`, {
         method: "POST",
-        body: { grade, subject, question: question.trim(), image_url: image?.url || "" },
+        body: {
+          grade,
+          subject,
+          question: question.trim(),
+          image_url: attachment?.isImage ? attachment.url : "",
+          file_url: attachment && !attachment.isImage ? attachment.url : "",
+          file_name: attachment?.name || "",
+          file_type: attachment?.type || "",
+        },
       });
       setAnswer(data.answer);
-      let next = addPoints(tutor, -cost, image ? "拍照答疑" : "文字答疑");
+      let next = addPoints(tutor, -cost, attachment ? "拍照/文件答疑" : "文字答疑");
       next = bumpCompetency(next, "issue");
-      update({ ...next, interactions: [{ id: `ask_${Date.now().toString(36)}`, at: new Date().toISOString(), subject, question: question.trim().slice(0, 120), image: Boolean(image) }, ...(next.interactions || [])].slice(0, 30) });
+      update({
+        ...next,
+        interactions: [{
+          id: `ask_${Date.now().toString(36)}`,
+          at: new Date().toISOString(),
+          kind: "ask",
+          category: "答疑",
+          subject,
+          title: question.trim().slice(0, 40) || attachment?.name || "题目答疑",
+          question: question.trim().slice(0, 120),
+          attachment: attachment?.name || "",
+        }, ...(next.interactions || [])].slice(0, 30),
+      });
       setQuestion("");
-      setImage(null);
+      setAttachment(null);
     } catch (requestError) {
       setError(requestError?.data?.message || requestError?.message || "答疑暂时没有完成");
     } finally {
@@ -75,43 +120,57 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5" onPaste={handlePaste}>
       <PanelCard>
-        <SectionTitle icon={Lightbulb} extra={<Badge tone="amber">积分答疑 · 先思路后答案</Badge>}>答疑解惑</SectionTitle>
-        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">可以打字，也可以拍题目。教陪搭子会先给思路，再给答案，并补一个生活案例，帮孩子理解题目背后的世界规则。文字答疑 {POINT_RULES.askTextCost} 积分，拍照 {POINT_RULES.askPhotoCost} 积分。拍照时只拍题目，尽量避开孩子正脸、姓名和学校等个人信息。</p>
-        {tutor.parent?.allow_ask === false && <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[9px] leading-4 text-amber-700">家长暂时关闭了自主答疑；可以请家长一起看这道题，或先自己读题、圈条件。</p>}
-        <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          <label className="block">
-            <span className="text-[8px] text-stone-400">科目</span>
-            <select value={subject} onChange={(event) => setSubject(event.target.value)} className="mt-0.5 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[11px] text-stone-600 outline-none focus:border-[#356456]">
-              {TUTOR_SUBJECTS.map((item) => <option key={item} value={item}>{item}</option>)}
-            </select>
-          </label>
-          <div className="flex items-end justify-between gap-2">
-            <span className="text-[8px] text-stone-400">当前积分 <strong className="text-[13px] text-stone-700">{tutor.points}</strong></span>
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1.5 text-[9px] text-stone-500">
-              {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Camera className="h-3 w-3" />}
-              {uploading ? "上传中" : image ? "换一张" : "拍题目"}
-              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(event) => upload(event.target.files)} />
-            </label>
-          </div>
+        <SectionTitle icon={Lightbulb} extra={<Badge tone="amber">先思路 · 后答案</Badge>}>答疑解惑</SectionTitle>
+        <p className="mt-0.5 text-[9px] leading-4 text-stone-400">打字、说话、拍题，或直接粘贴截图/文件。材料会自动读取，再给思路和答案。</p>
+        <div className="mt-2 grid grid-cols-3 gap-1.5">
+          {TUTOR_SUBJECTS.map((item) => (
+            <button key={item} type="button" onClick={() => setSubject(item)} className={`rounded-xl px-2 py-1.5 text-[10px] font-medium ${subject === item ? "bg-[#356456] text-white" : "bg-[#faf9f7] text-stone-600"}`}>{item}</button>
+          ))}
         </div>
-        {image && (
+
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1.5 text-[9px] text-stone-500">
+            {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Paperclip className="h-3 w-3" />}
+            {uploading ? "上传中" : attachment ? "换一份" : "拍照 / 文件"}
+            <input ref={fileRef} type="file" accept={ACCEPT} className="hidden" onChange={(event) => upload(event.target.files)} />
+          </label>
+          <span className="text-[8px] text-stone-400">可直接粘贴截图或文件 · 本次 {cost} 积分</span>
+        </div>
+
+        {attachment && (
           <div className="mt-2 flex items-center gap-2 rounded-xl bg-[#faf9f7] px-2.5 py-1.5">
-            <img src={image.url} alt={image.name || "题目"} className="h-10 w-10 rounded-lg object-cover" />
-            <span className="min-w-0 flex-1 truncate text-[9px] text-stone-500">{image.name || "题目图片"}</span>
-            <button type="button" onClick={() => setImage(null)} className="text-[8px] text-stone-400">移除</button>
+            {attachment.isImage ? (
+              <img src={attachment.url} alt={attachment.name} className="h-10 w-10 rounded-lg object-cover" />
+            ) : (
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-stone-400"><FileText className="h-4 w-4" /></span>
+            )}
+            <span className="min-w-0 flex-1 truncate text-[9px] text-stone-500">{attachment.name}</span>
+            <button type="button" onClick={() => setAttachment(null)} className="rounded-full p-1 text-stone-400"><X className="h-3 w-3" /></button>
           </div>
         )}
-        <textarea value={question} onChange={(event) => setQuestion(event.target.value.slice(0, 1000))} rows={3} placeholder="例如：鸡兔同笼，头有 8 个、脚有 26 只，怎么给孩子讲？" className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#356456]" />
+
+        <div className="mt-2">
+          <VoiceTextarea
+            value={question}
+            onChange={(value) => setQuestion(value.slice(0, 1000))}
+            rows={3}
+            maxLength={1000}
+            placeholder="例如：鸡兔同笼，头有 8 个、脚有 26 只，怎么讲？"
+            inputClassName="text-[11px] leading-6"
+            voiceSize="sm"
+          />
+        </div>
         <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="text-[8px] text-stone-400">本次消耗 {cost} 积分</span>
+          <span className="text-[8px] text-stone-400">只拍题目，避开孩子正脸、姓名和学校。</span>
           <button type="button" onClick={ask} disabled={asking || uploading || tutor.parent?.allow_ask === false} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
             {asking ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
             {asking ? "正在想思路…" : "问教陪搭子"}
           </button>
         </div>
         {error && <p className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-[10px] text-rose-600">{error}</p>}
+        {tutor.parent?.allow_ask === false && <p className="mt-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[9px] leading-4 text-amber-700">家长暂时关闭了自主答疑；可以先自己读题、圈条件，或请家长一起看。</p>}
       </PanelCard>
 
       {answer && (
@@ -154,13 +213,7 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
                         <div key={`${item.label}-${index}`} className="flex items-center gap-2">
                           <span className="w-16 shrink-0 text-[8px] text-stone-500">{item.label}</span>
                           <div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-100">
-                            <motion.div
-                              initial={{ width: 0 }}
-                              animate={{ width: `${Math.min(100, Math.max(8, value))}%` }}
-                              transition={{ delay: index * 0.08, duration: 0.45 }}
-                              className="h-full rounded-full"
-                              style={{ backgroundColor: accent }}
-                            />
+                            <motion.div initial={{ width: 0 }} animate={{ width: `${Math.min(100, Math.max(8, value))}%` }} transition={{ delay: index * 0.08, duration: 0.45 }} className="h-full rounded-full" style={{ backgroundColor: accent }} />
                           </div>
                           <span className="w-10 text-right text-[8px] text-stone-400">{item.value}</span>
                         </div>
@@ -171,13 +224,7 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
                 {answer.visual.type === "number_line" && (
                   <div className="mt-2 flex items-center gap-1 overflow-x-auto">
                     {(answer.visual.items || []).map((item, index) => (
-                      <motion.div
-                        key={`${item.label}-${index}`}
-                        initial={{ opacity: 0, scale: 0.9 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        transition={{ delay: index * 0.08, duration: 0.25 }}
-                        className="flex items-center gap-1"
-                      >
+                      <motion.div key={`${item.label}-${index}`} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: index * 0.08, duration: 0.25 }} className="flex items-center gap-1">
                         <div className="rounded-full border border-[#c9d5ef] bg-[#f6f8fd] px-2 py-1 text-center">
                           <div className="text-[9px] font-medium text-[#384877]">{item.label}</div>
                           <div className="text-[8px] text-stone-400">{item.value}</div>

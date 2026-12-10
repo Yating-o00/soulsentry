@@ -41,7 +41,10 @@ psychologyRouter.use(requireAuth);
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
 const testScoreSchema = z.object({
-  answers: z.record(z.number().int().min(1).max(5)),
+  answers: z.record(z.union([
+    z.number().int().min(1).max(5),
+    z.array(z.string().trim().min(1).max(40)),
+  ])),
 });
 const listeningSchema = z.object({
   text: z.string().trim().min(1).max(2000),
@@ -50,7 +53,10 @@ const listeningSchema = z.object({
 });
 const generatedTestScoreSchema = z.object({
   test: z.record(z.any()),
-  answers: z.record(z.number().int().min(1).max(5)),
+  answers: z.record(z.union([
+    z.number().int().min(1).max(5),
+    z.array(z.string().trim().min(1).max(40)),
+  ])),
 });
 const officialTestSchema = z.object({
   answers: z.record(z.union([z.number(), z.string()])),

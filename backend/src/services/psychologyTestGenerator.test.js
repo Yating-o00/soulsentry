@@ -48,12 +48,78 @@ test("无效维度或题目不足时拒绝生成", () => {
   assert.equal(filtered.questions.length, 4);
 });
 
-test("联网出题失败时回退到相近的原创测试", () => {
+test("联网出题失败时回退到趣味组合题", () => {
   const fallback = fallbackGeneratedPsychologyTest("最近工作很内耗");
-  assert.equal(fallback.test.id, "work");
+  assert.equal(fallback.test.type, "combo");
   assert.equal(fallback.test.fallback, true);
   assert.ok(fallback.notice.includes("联网出题"));
   assert.ok(fallback.test.questions.length > 0);
+  assert.ok(fallback.test.questions[0].options.length >= 4);
+});
+
+const rawComboTest = {
+  title: "周末避难所",
+  category: "生活",
+  tagline: "你会带哪三样东西躲进周末",
+  minutes: 2,
+  description: "看看你的恢复方式暴露了什么隐藏偏好。",
+  question: {
+    text: "如果周末只能带三样东西躲进一间小屋，你会选？",
+    pick: 3,
+    options: [
+      { id: "a", label: "一本没看完的小说", interpretation: "你需要故事和情绪出口，独处时靠叙事恢复。", emoji: "📖" },
+      { id: "b", label: "一副降噪耳机", interpretation: "你对噪音敏感，需要主动控制输入来找回自己。", emoji: "🎧" },
+      { id: "c", label: "一大包零食", interpretation: "你诚实面对即时满足，口腹之欲是你最低成本的安慰。", emoji: "🍿" },
+      { id: "d", label: "一张瑜伽垫", interpretation: "你靠身体动起来的方式清理脑子里的杂音。", emoji: "🧘" },
+      { id: "e", label: "一个电话", interpretation: "再独处的周末也需要一条和外界连接的线。", emoji: "📞" },
+      { id: "f", label: "一盏香薰蜡烛", interpretation: "你重视氛围和仪式感，环境对了，人才能松下来。", emoji: "🕯️" },
+    ],
+  },
+  combos: [
+    { ids: ["a", "b", "f"], title: "沉浸式独處组", note: "你选的都是“把外界关掉”的配置，周末对你来说是重建内在秩序的空间。" },
+  ],
+};
+
+test("AI 生成的组合题会被规范化并正确计分", () => {
+  const test = normalizeGeneratedPsychologyTest(rawComboTest, "周末怎么恢复");
+  assert.equal(test.type, "combo");
+  assert.equal(test.generated, true);
+  assert.equal(test.questions.length, 1);
+  assert.equal(test.questions[0].pick, 3);
+  assert.equal(test.questions[0].options.length, 6);
+  assert.equal(test.combos.length, 1);
+  const result = scoreGeneratedPsychologyTest(test, { q1: ["a", "b", "c"] });
+  assert.equal(result.type, "combo");
+  assert.equal(result.dimensions.length, 3);
+  assert.ok(result.summary.includes("一本没看完的小说"));
+});
+
+test("AI 生成的情境单选题会被规范化并正确计分", () => {
+  const test = normalizeGeneratedPsychologyTest({
+    title: "好友爽约你会怎么做",
+    category: "社交",
+    tagline: "一个情境看清你的关系模式",
+    minutes: 1,
+    description: "看看关系里的小意外怎么暴露你的默认反应。",
+    type: "choice",
+    question: {
+      text: "约好见面的朋友临时爽约，而且解释得很潦草。你最可能怎么做？",
+      pick: 1,
+      options: [
+        { id: "a", label: "自己吃顿好的", interpretation: "你不太把别人的临时变化当成对自己的否定，能独自把日子过好。", emoji: "🍜" },
+        { id: "b", label: "马上约别人", interpretation: "你需要关系填补空缺，独处会让你更放大被爽约的感觉。", emoji: "📱" },
+        { id: "c", label: "直接回家躺着", interpretation: "你倾向于退回自己的空间，用休息消化失望，而不是立刻找人倾诉。", emoji: "🛋️" },
+      ],
+    },
+    combos: [],
+  }, "朋友爽约");
+  assert.equal(test.type, "choice");
+  assert.equal(test.questions[0].pick, 1);
+  assert.equal(test.questions[0].options.length, 3);
+  const result = scoreGeneratedPsychologyTest(test, { q1: ["b"] });
+  assert.equal(result.type, "choice");
+  assert.equal(result.dimensions.length, 1);
+  assert.ok(result.summary.includes("马上约别人"));
 });
 
 test("按主题识别测试分类", () => {

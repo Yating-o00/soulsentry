@@ -3,13 +3,39 @@
 import { FAST_TEXT_MODELS, invokeKimiText, invokeKimiWebSearch } from "../lib/kimi.js";
 import { sanitizeWebReferences } from "../lib/webReferences.js";
 import {
-  getPsychologyTest,
   PSYCHOLOGY_TEST_DISCLAIMER,
   PSYCHOLOGY_TEST_SCALE,
   scoreTestDefinition,
 } from "./psychologyTests.js";
 
 export { scoreTestDefinition as scoreGeneratedPsychologyTest };
+
+const COMBO_FALLBACK = {
+  id: "ai_island",
+  title: "荒岛求生——你的隐藏性格",
+  category: "生活",
+  tagline: "你会带哪三样东西上荒岛",
+  minutes: 2,
+  type: "combo",
+  description: "从 6 样物品里选 3 样，看出你面对未知时的优先级和隐藏性格。",
+  disclaimer: PSYCHOLOGY_TEST_DISCLAIMER,
+  questions: [
+    {
+      id: "items",
+      text: "你独自漂流到一座荒岛，岛上允许你带 5 样东西，但你只能从以下选项中选择 3 样。你会选哪三样？",
+      pick: 3,
+      options: [
+        { id: "knife", label: "一把瑞士军刀", interpretation: "务实派，遇到问题先想解决方案，朋友眼中“靠谱担当”。", emoji: "🔪" },
+        { id: "notebook", label: "一本空白笔记本和笔", interpretation: "内心戏丰富，独处能力极强，可能需要《荒野作家》这个头衔。", emoji: "📓" },
+        { id: "lighter", label: "一个打火机", interpretation: "生存本能强，但可能有点“控制欲”——毕竟火种=权力。", emoji: "🔥" },
+        { id: "mirror", label: "一面镜子", interpretation: "自恋指数偏高（划掉），其实是注重自我形象和反思的人。", emoji: "🪞" },
+        { id: "noodles", label: "一箱泡面", interpretation: "诚实面对欲望，人生信条是“先吃饱再说”。", emoji: "🍜" },
+        { id: "parrot", label: "一只会说话的鹦鹉", interpretation: "社交需求极高，宁可饿着也要有人聊天，孤独恐惧症晚期。", emoji: "🦜" },
+      ],
+    },
+  ],
+  combos: [],
+};
 
 const CATEGORY_RULES = [
   { category: "工作", re: /(工作|职场|领导|同事|加班|职业|倦怠|辞职|升职|失业|面试|上班)/ },
@@ -34,27 +60,92 @@ function cleanList(value, maxItems, maxLen) {
     .slice(0, maxItems);
 }
 
-const FALLBACK_TESTS = [
-  { re: /(工作|职场|领导|同事|加班|职业|倦怠|辞职|升职|上班)/, id: "work" },
-  { re: /(关系|伴侣|恋爱|婚姻|亲密|分手|冷战|喜欢)/, id: "relationship" },
-  { re: /(社交|朋友|孤独|拒绝|讨好|合群|人际)/, id: "social_battery" },
-  { re: /(焦虑|内耗|失眠|压力|情绪|反复)/, id: "rumination_index" },
-  { re: /(自我|自信|自卑|价值|意义|完美)/, id: "selfcare" },
-];
-
 export function fallbackGeneratedPsychologyTest(topic = "") {
-  const picked = FALLBACK_TESTS.find((item) => item.re.test(String(topic || "")))?.id || "personality";
-  const test = getPsychologyTest(picked) || getPsychologyTest("personality");
   return {
-    test: { ...test, generated: false, fallback: true },
+    test: { ...COMBO_FALLBACK, id: `ai_${Date.now().toString(36)}`, generated: false, fallback: true },
     references: [],
     web_used: false,
-    notice: "联网出题暂时没有成功，先为你选一套最接近的原创测试。",
+    notice: "联网出题暂时没有成功，先用一套经典趣味组合题。",
+  };
+}
+
+function normalizeGeneratedComboTest(raw, topic = "") {
+  const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const detectedCategory = detectPsychologyTopicCategory(topic);
+  const category = detectedCategory !== "生活" ? detectedCategory : (cleanText(data.category, 12) || "生活");
+  const type = String(data.type || "").toLowerCase() === "choice" ? "choice" : "combo";
+
+  const rawQuestion = data.question && typeof data.question === "object" ? data.question : (Array.isArray(data.questions) ? data.questions[0] : null);
+  const minOptions = type === "choice" ? 2 : 4;
+  if (!rawQuestion || !Array.isArray(rawQuestion.options) || rawQuestion.options.length < minOptions) {
+    throw new Error("生成的组合题选项不足");
+  }
+
+  const optionMap = new Map();
+  const options = [];
+  const maxOptions = type === "choice" ? 4 : 8;
+  for (const item of rawQuestion.options.slice(0, maxOptions)) {
+    const label = cleanText(item?.label, 40);
+    const interpretation = cleanText(item?.interpretation, 220);
+    if (!label || !interpretation) continue;
+    let id = String(item?.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
+    if (!id || optionMap.has(id)) id = `o${options.length + 1}`;
+    while (optionMap.has(id)) id = `o${options.length + 1}_${optionMap.size}`;
+    optionMap.set(id, true);
+    options.push({
+      id,
+      label,
+      interpretation,
+      emoji: cleanText(item?.emoji, 4) || ["🔹", "🔸", "🔺", "🔻", "🔶", "🔷", "💠", "⚜️"][options.length % 8],
+    });
+  }
+  if (options.length < minOptions) throw new Error("生成的组合题有效选项不足");
+
+  const rawPick = Math.round(Number(rawQuestion.pick) || 3);
+  const pick = type === "choice" ? 1 : Math.max(1, Math.min(options.length - 1, rawPick));
+  const id = /^[A-Za-z0-9_-]{1,48}$/.test(String(data.id || ""))
+    ? String(data.id)
+    : `ai_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const combos = type === "combo"
+    ? (Array.isArray(data.combos) ? data.combos : [])
+      .filter((item) => Array.isArray(item.ids) && item.ids.length === pick && item.ids.every((optId) => optionMap.has(String(optId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24))))
+      .map((item) => ({
+        ids: item.ids.map((optId) => String(optId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24)),
+        title: cleanText(item.title, 20),
+        note: cleanText(item.note, 160),
+      }))
+      .filter((item) => item.title && item.note)
+      .slice(0, 3)
+    : [];
+
+  return {
+    id,
+    title: cleanText(data.title, 30) || `关于「${cleanText(topic, 12) || "此刻"}」的趣味测试`,
+    category,
+    tagline: cleanText(data.tagline, 40) || (type === "choice" ? "选一个最像你的答案" : "选一个最像你的组合"),
+    minutes: Math.max(1, Math.min(5, Math.round(Number(data.minutes) || 2))),
+    description: cleanText(data.description, 160) || "一份根据你的主题生成的趣味非标测试，没有标准答案，只用于自我观察。",
+    type,
+    disclaimer: PSYCHOLOGY_TEST_DISCLAIMER,
+    questions: [
+      {
+        id: "q1",
+        text: cleanText(rawQuestion.text, 160) || (type === "choice" ? "下面几个选项中，请选出最像你此刻状态的一个。" : "下面几个选项中，请选出最吸引你的几项。"),
+        pick,
+        options,
+      },
+    ],
+    combos,
+    generated: true,
   };
 }
 
 export function normalizeGeneratedPsychologyTest(raw, topic = "") {
   const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  if (data.type === "combo" || (data.question && Array.isArray(data.question?.options))) {
+    return normalizeGeneratedComboTest(raw, topic);
+  }
   const detectedCategory = detectPsychologyTopicCategory(topic);
   const category = detectedCategory !== "生活" ? detectedCategory : (cleanText(data.category, 12) || "生活");
   const rawDimensions = Array.isArray(data.dimensions) ? data.dimensions.slice(0, 5) : [];
@@ -118,20 +209,24 @@ export function normalizeGeneratedPsychologyTest(raw, topic = "") {
 }
 
 function buildPrompt(topic, webAnswer) {
-  return `用户想做一份关于「${topic}」的趣味心理自评测试，可能涉及工作、生活、关系或自我状态。
+  return `用户想做一份关于「${topic}」的趣味心理自评测试，可能涉及工作、生活、关系或自我状态。这次希望是非标准化趣味题：不给符合/不符合量表，而是用一个有画面感的小场景，让用户做选择。题型可以从下面两种里选一种最适合用户主题的：
+
+- 组合选择：给出 4-8 个具体选项，让用户选 1-4 项（如荒岛求生带哪几样、周末选哪几件事、会议桌上你会坐哪几个位置）。
+- 情境二选一/三选一：给出一个两难或三难情境，让用户选一个最想采取的行动（如“好友爽约，你会 A. 自己吃 B. 约别人 C. 回家躺着”）。
 
 联网检索到的相关视角（只作为选题和框架灵感，不能照抄题目，不能引用其中的诊断结论，也不要声称这些来源得出了某个确定结论）：
 ${webAnswer ? webAnswer.slice(0, 2400) : "（本轮没有检索到可用材料，请基于通用心理学常识原创）"}
 
-请为用户生成一份原创自评测试，严格输出简体中文 JSON：
-{"title":"测试标题（20字内，轻松有画面感）","category":"工作|情感|社交|自我觉察|生活","tagline":"一句副标题（20字内）","minutes":3,"description":"这段测试想帮用户看见什么（60字内）","dimensions":[{"key":"英文小写维度键","label":"维度名（6字内）","description":"这个维度看什么（30字内）","high":"得分高时的正向解释，说明资源与可能的代价（80字内）","low":"得分低时的正向解释，说明资源与可能的代价（80字内）","suggestions":["一个可执行的小动作","另一个小动作"]}],"questions":[{"id":"q1","text":"生活化的问题（40字内）","dimension":"维度键","reverse":false}]}
+请为用户生成一份原创趣味非标测试，严格输出简体中文 JSON：
+{"title":"测试标题（20字内，轻松有画面感）","category":"工作|情感|社交|自我觉察|生活","tagline":"一句副标题（20字内）","minutes":2,"description":"这段测试想帮用户看见什么（60字内）","type":"combo|choice","question":{"text":"一个有画面感的场景题（80字内）","pick":3,"options":[{"id":"a","label":"选项名（12字内）","interpretation":"选中此项的性格/倾向解读，轻松但有洞察（80字内）","emoji":"一个 emoji"},{"id":"b",...}]},"combos":[{"ids":["a","b","c"],"title":"组合名（10字内）","note":"这个特定组合揭示的整体倾向（60字内）"}]}
 
 要求：
-1. 3 个维度（最少 2 个、最多 4 个），每个维度 2-3 题，总题数 6-9 题；题目要像日常场景或小选择，有画面感，避免“你是否患有……”等病理化措辞。
-2. 五级量表由系统统一提供，题目里不要写选项；题目可以带一点趣味和反差，但必须能认真回答。
-3. high/low 都要正向、具体，既看见资源也允许代价；不贴人格标签、不比较优劣；suggestions 要小到今天就能做。
-4. 结果用于照见自我、接纳自我和提升自我，不做诊断、不提供用药或治疗建议，不生成临床量表或人格障碍相关内容。
-5. 必须原创，不要照搬检索材料里的现成题目。`;
+1. 选项要具体、有画面感、带 emoji，避免抽象形容词堆砌；combo 一般 4-8 个选项，choice 一般 2-3 个选项。
+2. type 说明：combo 表示选 pick 项；choice 表示单选（pick 为 1）。
+3. 每个选项的 interpretation 要正向、有洞察，既看见资源也允许代价；不贴病理标签、不比较优劣。
+4. combos 仅用于 combo 题型，可选，最多 3 个有代表性的特定组合解读；choice 题型可以留空数组。
+5. 结果用于照见自我、接纳自我和提升自我，不做诊断、不提供用药或治疗建议，不生成临床量表或人格障碍相关内容。
+6. 必须原创，不要照搬检索材料里的现成题目。`;
 }
 
 export async function generatePsychologyTest({ topic = "" } = {}) {

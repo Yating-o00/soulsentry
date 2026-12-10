@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard, useBuddyState } from "./shared";
 import { Badge, ScoreBar, SectionTitle } from "./destinyUi";
+import { VoiceTextarea } from "./VoiceInput";
 
 const CATEGORIES = ["全部", "心理健康与情绪量表", "人格测试", "智力与认知测验", "职业与状态评估", "趣味测试"];
 const GROUP_LABEL = { 权威量表: "公开量表", 权威框架: "权威框架", 趣味认知: "原创趣味", 原创参考: "原创参考", 趣味娱乐: "非标准化 · 娱乐参考" };
@@ -67,12 +68,15 @@ function ResultView({ test, result, note, interpretation, interpreting, onInterp
       )}
       <div className="rounded-xl border border-[#e6dcec] bg-[#faf7fc] px-3 py-2">
         <div className="text-[8px] tracking-widest text-[#6b5a77]">补充你的具体情境（可选）</div>
-        <textarea
+        <VoiceTextarea
           value={note}
-          onChange={(event) => note.set(event.target.value.slice(0, 800))}
+          onChange={(value) => note.set(value.slice(0, 800))}
           rows={3}
+          maxLength={800}
           placeholder="例如：最近刚换工作，睡眠不好，和伴侣冷战……补充内容只用于个性化解读，不参与计分。"
-          className="mt-1 w-full resize-none rounded-lg border border-[#e6dcec] bg-white px-2.5 py-2 text-[10px] leading-5 outline-none focus:border-[#7b6488]"
+          inputClassName="rounded-lg border-[#e6dcec] bg-white px-2.5 py-2 text-[10px] leading-5"
+          voiceSize="xs"
+          className="mt-1"
         />
         <button type="button" onClick={onInterpret} disabled={interpreting} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#5a4868] px-3 py-1.5 text-[9px] font-medium text-white disabled:opacity-50">
           {interpreting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}

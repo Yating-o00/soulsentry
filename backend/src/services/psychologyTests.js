@@ -311,6 +311,70 @@ const TESTS = [
       { id: "ri6", text: "比起继续想，我更愿意先做一点再说。", dimension: "action" },
     ],
   },
+  // 趣味原创 · 非标准化答案：组合选择题，每个选项对应一段性格解读。
+  {
+    id: "island_survival",
+    title: "荒岛求生——你的隐藏性格",
+    category: "趣味",
+    tagline: "你会带哪三样东西上荒岛",
+    minutes: 2,
+    type: "combo",
+    description: "从 6 样物品里选 3 样，看出你面对未知时的优先级和隐藏性格。",
+    disclaimer: "这是一份趣味自评，不是临床诊断，结果只代表你此刻的偏好。",
+    questions: [
+      {
+        id: "items",
+        text: "你独自漂流到一座荒岛，岛上允许你带 5 样东西，但你只能从以下选项中选择 3 样。你会选哪三样？",
+        pick: 3,
+        options: [
+          { id: "knife", label: "一把瑞士军刀", interpretation: "务实派，遇到问题先想解决方案，朋友眼中“靠谱担当”。", emoji: "🔪" },
+          { id: "notebook", label: "一本空白笔记本和笔", interpretation: "内心戏丰富，独处能力极强，可能需要《荒野作家》这个头衔。", emoji: "📓" },
+          { id: "lighter", label: "一个打火机", interpretation: "生存本能强，但可能有点“控制欲”——毕竟火种=权力。", emoji: "🔥" },
+          { id: "mirror", label: "一面镜子", interpretation: "自恋指数偏高（划掉），其实是注重自我形象和反思的人。", emoji: "🪞" },
+          { id: "noodles", label: "一箱泡面", interpretation: "诚实面对欲望，人生信条是“先吃饱再说”。", emoji: "🍜" },
+          { id: "parrot", label: "一只会说话的鹦鹉", interpretation: "社交需求极高，宁可饿着也要有人聊天，孤独恐惧症晚期。", emoji: "🦜" },
+        ],
+      },
+    ],
+    combos: [
+      {
+        ids: ["knife", "lighter", "noodles"],
+        title: "硬核生存组",
+        note: "你选的全是“先活下去”的配置，说明你面对危机时 priorities 非常清晰：先生存，再谈别的。",
+      },
+      {
+        ids: ["notebook", "mirror", "parrot"],
+        title: "精神富养组",
+        note: "你选了记录、反思和陪伴，说明比起单纯活下来，你更在意“这段日子怎么过才有意义”。",
+      },
+    ],
+  },
+  {
+    id: "weekend_rain",
+    title: "下雨的周末你会怎么过",
+    category: "趣味",
+    tagline: "你的恢复方式暴露了你的性格",
+    minutes: 2,
+    type: "combo",
+    description: "一个突然下雨、没有任何计划的周末，你会选哪三件事填满它？",
+    disclaimer: "这是一份趣味自评，不是临床诊断，结果只代表你此刻的偏好。",
+    questions: [
+      {
+        id: "activities",
+        text: "周六早上醒来发现外面在下雨，而且你今天没有任何计划。下面 6 件事里，你会选哪 3 件来度过这一天？",
+        pick: 3,
+        options: [
+          { id: "movie", label: "窝在沙发看一部收藏很久的电影", interpretation: "你需要情绪价值和沉浸式体验，浪漫或剧情片最能给你充电。", emoji: "🎬" },
+          { id: "cook", label: "认真做一顿饭或烤点什么", interpretation: "你把照顾自己和创造具体成果当成恢复，动手过程本身就能治愈你。", emoji: "🍳" },
+          { id: "clean", label: "趁下雨整理房间、换洗床单", interpretation: "你需要对环境有掌控感，干净和秩序是你恢复的第一步。", emoji: "🧹" },
+          { id: "read", label: "翻开一本买了很久的书", interpretation: "你靠输入和思考恢复，独处阅读是你最舒服的充电方式。", emoji: "📖" },
+          { id: "friend", label: "约朋友线上或线下聊聊天", interpretation: "社交是你的恢复来源之一，和朋友在一起比独处更能让你回血。", emoji: "☕" },
+          { id: "work", label: "处理一些拖了很久的待办事项", interpretation: "你很难真正停下，把“待办”清掉反而能让你松一口气。", emoji: "✅" },
+        ],
+      },
+    ],
+    combos: [],
+  },
 ];
 
 function bandOf(score) {
@@ -327,7 +391,7 @@ export function listPsychologyTests() {
   return TESTS.map(({ questions, dimensions, ...test }) => ({
     ...test,
     question_count: questions.length,
-    dimension_count: dimensions.length,
+    dimension_count: Array.isArray(dimensions) ? dimensions.length : 0,
   }));
 }
 
@@ -336,16 +400,12 @@ export function getPsychologyTest(id) {
   if (!test) return null;
   return {
     ...test,
-    scale: SCALE,
-    disclaimer: DISCLAIMER,
+    scale: test.type === "combo" ? undefined : SCALE,
+    disclaimer: test.disclaimer || DISCLAIMER,
   };
 }
 
-export function scoreTestDefinition(test, rawAnswers = {}) {
-  if (!test || !Array.isArray(test.dimensions) || !Array.isArray(test.questions)) {
-    throw new Error("测试内容不完整");
-  }
-  const answers = rawAnswers && typeof rawAnswers === "object" ? rawAnswers : {};
+function scoreScaleTest(test, answers) {
   const buckets = new Map(test.dimensions.map((item) => [item.key, []]));
   for (const question of test.questions) {
     const value = Number(answers[question.id]);
@@ -382,6 +442,7 @@ export function scoreTestDefinition(test, rawAnswers = {}) {
     test_id: test.id,
     title: test.title,
     category: test.category,
+    type: "scale",
     overall,
     summary,
     dimensions,
@@ -389,6 +450,65 @@ export function scoreTestDefinition(test, rawAnswers = {}) {
     completed_at: new Date().toISOString(),
     disclaimer: test.disclaimer || DISCLAIMER,
   };
+}
+
+function scoreComboTest(test, answers) {
+  const question = test.questions[0];
+  if (!question || !Array.isArray(question.options)) {
+    throw new Error("测试内容不完整");
+  }
+  const selected = answers[question.id];
+  if (!Array.isArray(selected) || selected.length !== question.pick) {
+    throw new Error("还有题目没有完成");
+  }
+  const optionMap = new Map(question.options.map((item) => [item.id, item]));
+  const selectedOptions = selected.map((id) => {
+    const option = optionMap.get(id);
+    if (!option) throw new Error("答案格式不正确");
+    return option;
+  });
+  const combo = (test.combos || []).find((item) => item.ids.length === selected.length && item.ids.every((id) => selected.includes(id)));
+  const isChoice = test.type === "choice";
+  const summary = combo
+    ? `${combo.title}：${combo.note}`
+    : isChoice
+      ? `你选择了「${selectedOptions.map((item) => item.label).join("、")}」。这个选择背后藏着这样的你。`
+      : `你选择了 ${selectedOptions.map((item) => item.label).join("、")}。下面是每个选择背后的隐藏性格线索。`;
+  const dimensions = selectedOptions.map((item) => ({
+    key: item.id,
+    label: `${item.emoji} ${item.label}`,
+    score: 100,
+    band: "high",
+    band_label: isChoice ? "你的选择" : "选中",
+    interpretation: item.interpretation,
+    suggestions: [],
+  }));
+  return {
+    test_id: test.id,
+    title: test.title,
+    category: test.category,
+    type: test.type || "combo",
+    overall: selected.length,
+    summary,
+    dimensions,
+    suggestions: [],
+    completed_at: new Date().toISOString(),
+    disclaimer: test.disclaimer || DISCLAIMER,
+  };
+}
+
+export function scoreTestDefinition(test, rawAnswers = {}) {
+  if (!test || !Array.isArray(test.questions)) {
+    throw new Error("测试内容不完整");
+  }
+  const answers = rawAnswers && typeof rawAnswers === "object" ? rawAnswers : {};
+  if (test.type === "combo" || test.type === "choice") {
+    return scoreComboTest(test, answers);
+  }
+  if (!Array.isArray(test.dimensions)) {
+    throw new Error("测试内容不完整");
+  }
+  return scoreScaleTest(test, answers);
 }
 
 export function scorePsychologyTest(id, rawAnswers = {}) {

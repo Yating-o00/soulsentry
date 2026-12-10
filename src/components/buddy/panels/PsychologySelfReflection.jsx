@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard, useBuddyState } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
+import { VoiceInput, VoiceTextarea } from "./VoiceInput";
 
 const STEPS = [
   { short: "还原", title: "还原一次具体经历", subtitle: "先把摄像机拍到的，与脑海里的判断分开。" },
@@ -66,7 +67,15 @@ function Field({ label, value, onChange, placeholder, hint, rows = 3 }) {
         <span className="text-[9px] font-medium text-stone-600">{label}</span>
         {hint && <span className="text-[8px] text-stone-400">{hint}</span>}
       </div>
-      <textarea value={value} onChange={(event) => onChange(event.target.value)} rows={rows} placeholder={placeholder} className="mt-1 w-full resize-none rounded-xl border border-stone-200 px-2.5 py-2 text-[10px] leading-5 outline-none focus:border-[#7b6488]" />
+      <VoiceTextarea
+        value={value}
+        onChange={onChange}
+        rows={rows}
+        placeholder={placeholder}
+        inputClassName="px-2.5 py-2 text-[10px] leading-5"
+        voiceSize="xs"
+        className="mt-1"
+      />
     </label>
   );
 }
@@ -325,7 +334,14 @@ export default function PsychologySelfReflection({ buddy, tint }) {
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="block">
                 <span className="text-[9px] font-medium text-stone-600">最强情绪</span>
-                <input value={session.event.emotion} onChange={(event) => update("event.emotion", event.target.value.slice(0, 30))} placeholder="例如：紧张、委屈、愤怒" className="mt-1 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[10px] outline-none focus:border-[#7b6488]" />
+                <VoiceInput
+                  value={session.event.emotion}
+                  onChange={(value) => update("event.emotion", value.slice(0, 30))}
+                  placeholder="例如：紧张、委屈、愤怒"
+                  inputClassName="px-2.5 py-2 text-[10px]"
+                  voiceSize="xs"
+                  className="mt-1"
+                />
               </label>
               <label className="block">
                 <span className="text-[9px] font-medium text-stone-600">情绪强度 {session.event.intensity}/10</span>

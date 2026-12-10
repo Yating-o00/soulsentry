@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
+import { VoiceInput, VoiceTextarea } from "./VoiceInput";
 
 const CATEGORIES = ["全部", "情感", "技能", "社交", "成长", "自我觉察"];
 const TYPES = [
@@ -177,9 +178,15 @@ export default function PsychologyReadingQa({ tint }) {
             </button>
           ))}
         </div>
-        <div className="mt-2 flex items-center rounded-xl border border-stone-200 px-2.5">
-          <Search className="h-3.5 w-3.5 text-stone-300" />
-          <input value={query} onChange={(event) => setQuery(event.target.value.slice(0, 60))} placeholder="搜书名、主题或关键词" className="min-w-0 flex-1 px-2 py-2 text-[11px] outline-none" />
+        <div className="mt-2 relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-300" />
+          <VoiceInput
+            value={query}
+            onChange={(value) => setQuery(value.slice(0, 60))}
+            placeholder="搜书名、主题或关键词"
+            inputClassName="pl-8 pr-10 py-2 text-[11px]"
+            voiceSize="xs"
+          />
         </div>
       </PanelCard>
 
@@ -191,14 +198,16 @@ export default function PsychologyReadingQa({ tint }) {
             <button key={item} type="button" onClick={() => { setQuestion(item); ask(item); }} disabled={asking} className="rounded-full border border-stone-200 px-2 py-0.5 text-[8px] text-stone-500 disabled:opacity-40">{item}</button>
           ))}
         </div>
-        <textarea
+        <VoiceTextarea
           value={question}
-          onChange={(event) => setQuestion(event.target.value.slice(0, 300))}
+          onChange={(value) => setQuestion(value.slice(0, 300))}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); ask(); } }}
           rows={3}
           maxLength={300}
           placeholder="例如：每次伴侣不回消息，我就会反复想是不是自己做错了，怎么才能不这么难受？"
-          className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] leading-6 outline-none focus:border-[#7b6488]"
+          inputClassName="text-[11px] leading-6"
+          voiceSize="xs"
+          className="mt-2"
         />
         <div className="mt-1.5 flex items-center justify-between gap-2">
           <span className="text-[8px] text-stone-400">⌘ / Ctrl + Enter 发送</span>

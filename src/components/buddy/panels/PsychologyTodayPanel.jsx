@@ -4,6 +4,7 @@ import { CalendarDays, CheckCircle2, Heart, Loader2, Moon, Sun, Zap } from "luci
 import { toast } from "sonner";
 import { PanelCard, useBuddyState } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
+import { VoiceTextarea } from "./VoiceInput";
 
 const EMOTIONS = ["平静", "开心", "有动力", "焦虑", "低落", "疲惫", "委屈", "愤怒", "孤独", "说不清"];
 const MOOD_LABELS = ["很低", "偏低", "一般", "不错", "很好"];
@@ -146,7 +147,15 @@ export default function PsychologyTodayPanel({ buddy, tint }) {
             <button key={emotion} type="button" onClick={() => toggleEmotion(emotion)} className={`rounded-full border px-2.5 py-1 text-[9px] ${form.emotions.includes(emotion) ? "border-transparent text-white" : "border-stone-200 text-stone-500"}`} style={form.emotions.includes(emotion) ? { backgroundColor: accent } : undefined}>{emotion}</button>
           ))}
         </div>
-        <textarea value={form.note} onChange={(event) => setForm((current) => ({ ...current, note: event.target.value.slice(0, 300) }))} rows={2} placeholder="今天发生了什么？一句话也可以。" className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[10px] leading-5 outline-none focus:border-[#7b6488]" />
+        <VoiceTextarea
+          value={form.note}
+          onChange={(value) => setForm((current) => ({ ...current, note: value.slice(0, 300) }))}
+          rows={2}
+          maxLength={300}
+          placeholder="今天发生了什么？一句话也可以。"
+          inputClassName="text-[10px] leading-5"
+          voiceSize="xs"
+        />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[8px] text-stone-400">{saved.updated_at ? `上次记录 ${timeLabel(saved.updated_at)}` : "今天还没有记录"}</span>
           <button type="button" onClick={saveState} disabled={saving} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
@@ -167,7 +176,16 @@ export default function PsychologyTodayPanel({ buddy, tint }) {
           ].map(([key, label, placeholder]) => (
             <label key={key} className="block">
               <span className="text-[9px] font-medium text-stone-600">{label}</span>
-              <textarea value={review[key]} onChange={(event) => setReview((current) => ({ ...current, [key]: event.target.value.slice(0, 220) }))} rows={2} placeholder={placeholder} className="mt-1 w-full resize-none rounded-xl border border-stone-200 px-2.5 py-2 text-[9px] leading-5 outline-none focus:border-[#7b6488]" />
+              <VoiceTextarea
+                value={review[key]}
+                onChange={(value) => setReview((current) => ({ ...current, [key]: value.slice(0, 220) }))}
+                rows={2}
+                maxLength={220}
+                placeholder={placeholder}
+                inputClassName="px-2.5 py-2 text-[9px] leading-5"
+                voiceSize="xs"
+                className="mt-1"
+              />
             </label>
           ))}
         </div>

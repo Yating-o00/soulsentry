@@ -7,13 +7,8 @@ import { httpRequest } from "@/api/httpClient";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import { VoiceTextarea } from "./VoiceInput";
+import { TUTOR_ATTACHMENT_ACCEPT, uploadTutorAttachment } from "./tutorAttachments";
 import { addPoints, bumpCompetency, useTutorState, TUTOR_SUBJECTS, POINT_RULES } from "./useTutorState";
-
-const ACCEPT = "image/*,.pdf,.doc,.docx,.txt,.md,.csv,.xlsx,.xls,.ppt,.pptx";
-
-function isImageFile(file) {
-  return file?.type?.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp)$/i.test(file?.name || "");
-}
 
 export default function TutorAskPanel({ buddy, profile, tint }) {
   const { tutor, update } = useTutorState(buddy.id);
@@ -32,22 +27,11 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
   const upload = async (fileList) => {
     const file = fileList?.[0];
     if (!file || uploading) return;
-    if (file.size > 50 * 1024 * 1024) {
-      toast.info("文件超过 50MB，请压缩后再上传");
-      return;
-    }
     setUploading(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const data = await httpRequest("/api/uploads", { method: "POST", body: formData });
-      setAttachment({
-        url: data.file_url,
-        name: data.file_name || file.name,
-        type: data.file_type || file.type,
-        isImage: isImageFile(file),
-      });
-      toast.success(isImageFile(file) ? "图片已就绪" : "材料已上传，会先读取内容再回答");
+      const nextAttachment = await uploadTutorAttachment(file);
+      setAttachment(nextAttachment);
+      toast.success(nextAttachment.isImage ? "图片已就绪" : "材料已上传，会先读取内容再回答");
     } catch (requestError) {
       toast.error(requestError?.data?.message || requestError?.message || "上传失败");
     } finally {
@@ -58,10 +42,16 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
 
   const handlePaste = (event) => {
     const files = Array.from(event.clipboardData?.files || []);
-    if (files.length > 0) {
-      event.preventDefault();
-      upload(files);
+    if (files.length === 0) {
+      for (const item of Array.from(event.clipboardData?.items || [])) {
+        if (item.kind !== "file") continue;
+        const file = item.getAsFile?.();
+        if (file) files.push(file);
+      }
     }
+    if (files.length === 0) return;
+    event.preventDefault();
+    upload(files);
   };
 
   const ask = async () => {
@@ -134,7 +124,7 @@ export default function TutorAskPanel({ buddy, profile, tint }) {
           <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1.5 text-[9px] text-stone-500">
             {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Paperclip className="h-3 w-3" />}
             {uploading ? "上传中" : attachment ? "换一份" : "拍照 / 文件"}
-            <input ref={fileRef} type="file" accept={ACCEPT} className="hidden" onChange={(event) => upload(event.target.files)} />
+            <input ref={fileRef} type="file" accept={TUTOR_ATTACHMENT_ACCEPT} className="hidden" onChange={(event) => upload(event.target.files)} />
           </label>
           <span className="text-[8px] text-stone-400">可直接粘贴截图或文件 · 本次 {cost} 积分</span>
         </div>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { estimateTutorHomework, runTutorHeart, tutorHeartFallback, tutorHeartSafety } from "./tutorAgent.js";
+import { estimateTutorHomework, runTutorHeart, sanitizeCheck, tutorHeartFallback, tutorHeartSafety } from "./tutorAgent.js";
 
 test("教陪作业估时会按年级、科目、数量与难度给出时间", () => {
   const plan = estimateTutorHomework({
@@ -26,6 +26,59 @@ test("心灵树洞识别自伤风险并直接给出安全支持，不调用 AI",
   assert.equal(response.safety.level, "crisis");
   assert.match(response.reply, /12356/);
   assert.match(response.follow_up, /信任的大人/);
+});
+
+test("作业检查会整理逐题坐标、题数与正确率", () => {
+  const report = sanitizeCheck({
+    summary: "30 题全对，计算很稳。",
+    score: 100,
+    total_count: 30,
+    correct_count: 30,
+    wrong_count: 0,
+    marks: [
+      { index: "1", status: "correct", x: 0.05, y: 0.2, w: 0.2, h: 0.04 },
+      { index: "2", status: "correct", x: 0.4, y: 0.2, width: 0.2, height: 0.04 },
+      { index: "3", status: "wrong", x: 1.2, y: 2, w: 0.3, h: 0.1 },
+    ],
+  }, {});
+  assert.equal(report.total_count, 30);
+  assert.equal(report.correct_count, 30);
+  assert.equal(report.wrong_count, 0);
+  assert.equal(report.accuracy, 100);
+  assert.equal(report.score, 100);
+  assert.equal(report.marks.length, 2);
+  assert.equal(report.marks[1].w, 0.2);
+});
+
+test("作业坐标兼容百分比和中文判定", () => {
+  const report = sanitizeCheck({
+    marks: [
+      { index: "1", status: "正确", x: 5, y: 10, w: 20, h: 5 },
+      { index: "2", status: "错误", x: 40, y: 10, w: 20, h: 5 },
+    ],
+  }, {});
+  assert.equal(report.total_count, 2);
+  assert.equal(report.correct_count, 1);
+  assert.equal(report.wrong_count, 1);
+  assert.equal(report.accuracy, 50);
+  assert.equal(report.marks[0].status, "correct");
+  assert.equal(report.marks[1].status, "wrong");
+  assert.equal(report.marks[0].x, 0.05);
+  assert.equal(report.marks[0].y, 0.1);
+});
+
+test("缺少汇总字段时，作业检查会用坐标推断题数", () => {
+  const report = sanitizeCheck({
+    marks: [
+      { index: "1", status: "correct", x: 0.1, y: 0.1, w: 0.2, h: 0.05 },
+      { index: "2", status: "wrong", x: 0.4, y: 0.1, w: 0.2, h: 0.05 },
+      { index: "3", status: "unclear", x: 0.7, y: 0.1, w: 0.2, h: 0.05 },
+    ],
+  }, {});
+  assert.equal(report.total_count, 3);
+  assert.equal(report.correct_count, 1);
+  assert.equal(report.wrong_count, 1);
+  assert.equal(report.accuracy, 33);
 });
 
 test("心灵树洞兜底回应对家人、朋友和低落情绪给出具体回应", () => {

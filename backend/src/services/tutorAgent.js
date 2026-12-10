@@ -124,7 +124,11 @@ function checkFallback({ grade, subject, assignment, text }) {
   return {
     summary: content ? `已收到${grade || ""}${subject || ""}作业的文字内容。这里先给一个自我检查清单，等图片识别可用后可以再看更细的批改。` : "图片识别暂时不可用，先请孩子按检查清单自查一遍。",
     score: null,
+    total_count: null,
     correct_count: null,
+    wrong_count: null,
+    accuracy: null,
+    marks: [],
     issues: [
       { index: "自查", type: "习惯", detail: "有没有漏题、抄错数字或单位？", correction: "", hint: "从第一题开始逐题指读一遍。" },
       { index: "自查", type: "审题", detail: "题目要求是选择、计算还是说明？", correction: "", hint: "用笔圈出题目里的关键词。" },
@@ -141,20 +145,22 @@ export async function runTutorCheck({ grade = "三年级", subject = "", assignm
 作业名称：${cleanText(assignment, 80) || "未填写"}
 孩子/家长补充的文字：${cleanMultiline(text, 1200) || "（无）"}
 
-请只输出 JSON：
-{"summary":"一句话总结这次检查（80字内）","score":0-100,"correct_count":整数或null,"issues":[{"index":"题号","type":"计算/审题/书写/漏题/概念/表达","detail":"具体问题","correction":"正确答案或修改建议","hint":"给孩子的提示，不直接代写"}],"encouragement":"具体、正向的鼓励（80字内）","next_practice":"一个下一步练习（60字内）"}
+请先逐题扫描整张照片，再只输出 JSON。下面是字段示例，数值仅作示意，必须按照片实际识别结果填写：
+{"summary":"一句话总结这次检查（80字内）","score":100,"total_count":30,"correct_count":30,"wrong_count":0,"marks":[{"index":"1","status":"correct","x":0.06,"y":0.18,"w":0.24,"h":0.05}],"issues":[{"index":"题号","type":"计算","detail":"具体问题","correction":"正确答案或修改建议","hint":"给孩子的提示，不直接代写"}],"encouragement":"具体、正向的鼓励（80字内）","next_practice":"一个下一步练习（60字内）"}
 
-要求：
-1. 只检查作业，不替孩子完成整页作业；错误要指出具体题号和原因，给提示而不是只给答案。
-2. 看不清的字或题用「看不清」标注，不要猜测；识别可能有误，提醒以老师批改为准。
-3. 先肯定孩子做到的一个具体点，再指出最多 5 个问题；不做人格评价，不制造焦虑。
-4. 如果图片不是作业或无法辨认，summary 说明原因，issues 返回空数组。`;
+识别与标注要求：
+1. 逐题扫描整张照片，包括没有印刷题号的算式和填空；不要漏掉任何一题。按从上到下、从左到右的顺序，用 1..N 给每道题编号；标题、栏目名、说明文字、例题不算题目，不计入 total_count。
+2. marks 必须覆盖所有识别出的题目，数量与 total_count 一致。x、y 是题目区域左上角占整张图片宽、高的比例，w、h 是宽、高比例，都用 0-1 的小数；题目区域要覆盖题号、算式和孩子的答案。照片边缘的题也要给出完整坐标。
+3. status 用 correct（正确）、wrong（错误）、unclear（看不清）；看不清的字或题标 unclear，不要猜测。correct_count 和 wrong_count 要与 marks 中的判定一致。
+4. 只检查作业，不替孩子完成整页作业；错误要指出具体题号和原因，给提示而不是只给答案。issues 只列最需要讲的 5 个问题，但 marks 仍要覆盖全部题目。
+5. 先肯定孩子做到的一个具体点，再指出问题；不做人格评价，不制造焦虑。
+6. 如果图片不是作业、拍摄模糊或完全无法辨认，total_count 返回 0、marks 返回空数组，summary 说明原因，请提醒重新拍照。`;
   try {
     const result = await visionJson({
-      systemPrompt: "你是小学作业检查助手。你耐心、具体、正向，帮助孩子找到错误原因和自查方法；你不代写作业，不评判孩子人格，不做能力诊断。输出严格 JSON。",
+      systemPrompt: "你是小学作业检查助手。你耐心、具体、正向，帮助孩子找到错误原因和自查方法；你不代写作业，不评判孩子人格，不做能力诊断。你还会逐题标出每道题在照片中的位置，供家长在照片上查看批改结果。输出严格 JSON。",
       prompt,
       imageUrl,
-      maxTokens: 4200,
+      maxTokens: 6000,
     });
     return sanitizeCheck(result.data, fallback);
   } catch (error) {
@@ -163,12 +169,94 @@ export async function runTutorCheck({ grade = "三年级", subject = "", assignm
   }
 }
 
-function sanitizeCheck(raw, fallback) {
+const CHECK_MARK_STATUS = new Set(["correct", "wrong", "unclear"]);
+const CHECK_MARK_STATUS_ALIAS = {
+  正确: "correct",
+  对: "correct",
+  错误: "wrong",
+  错: "wrong",
+  看不清: "unclear",
+  无法辨认: "unclear",
+};
+
+function unitNumber(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  return Math.max(0, Math.min(1, number));
+}
+
+function countNumber(value, max = 80) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return null;
+  return Math.min(max, Math.round(number));
+}
+
+/** 逐题坐标：把模型返回的 x/y/w/h 压到 0-1，并丢掉无效框。 */
+function sanitizeMarks(raw) {
+  return (Array.isArray(raw) ? raw : []).slice(0, 80).map((item, index) => {
+    if (!item || typeof item !== "object") return null;
+    const numbers = [item.x, item.y, item.w ?? item.width, item.h ?? item.height].map(Number);
+    if (numbers.some((value) => !Number.isFinite(value))) return null;
+    // 兼容模型按 0-100 百分比而不是 0-1 返回坐标
+    const scale = Math.max(...numbers) > 1.5 ? 100 : 1;
+    const x = unitNumber(numbers[0] / scale);
+    const y = unitNumber(numbers[1] / scale);
+    const rawW = unitNumber(numbers[2] / scale);
+    const rawH = unitNumber(numbers[3] / scale);
+    if (x == null || y == null || rawW == null || rawH == null) return null;
+    const w = Math.min(rawW, 1 - x);
+    const h = Math.min(rawH, 1 - y);
+    if (w < 0.004 || h < 0.004) return null;
+    const rawStatus = String(item.status || "").trim().toLowerCase();
+    const status = CHECK_MARK_STATUS.has(rawStatus)
+      ? rawStatus
+      : (CHECK_MARK_STATUS_ALIAS[rawStatus] || "unclear");
+    return {
+      index: cleanText(item.index, 16) || String(index + 1),
+      status,
+      x: Number(x.toFixed(4)),
+      y: Number(y.toFixed(4)),
+      w: Number(w.toFixed(4)),
+      h: Number(h.toFixed(4)),
+    };
+  }).filter(Boolean);
+}
+
+export function sanitizeCheck(raw, fallback) {
   const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const marks = sanitizeMarks(data.marks);
+  const markCorrect = marks.filter((item) => item.status === "correct").length;
+  const markWrong = marks.filter((item) => item.status === "wrong").length;
+
+  let total = countNumber(data.total_count);
+  let correctCount = countNumber(data.correct_count);
+  let wrongCount = countNumber(data.wrong_count);
+  if (correctCount == null && marks.length > 0) correctCount = markCorrect;
+  if (wrongCount == null && marks.length > 0) wrongCount = markWrong;
+  if (total == null) {
+    if (marks.length > 0) total = marks.length;
+    else if (correctCount != null && wrongCount != null) total = correctCount + wrongCount;
+  }
+  if (correctCount == null && total != null && wrongCount != null) correctCount = Math.max(0, total - wrongCount);
+  if (wrongCount == null && total != null && correctCount != null) wrongCount = Math.max(0, total - correctCount);
+  if (total != null && correctCount != null) correctCount = Math.min(correctCount, total);
+  if (total != null && wrongCount != null) wrongCount = Math.min(wrongCount, total);
+  const accuracy = total != null && total > 0 && correctCount != null
+    ? Math.round((correctCount / total) * 100)
+    : null;
+  const rawScore = Number(data.score);
+  const score = Number.isFinite(rawScore)
+    ? Math.max(0, Math.min(100, Math.round(rawScore)))
+    : (accuracy ?? fallback.score);
+
   return {
     summary: cleanText(data.summary, 200) || fallback.summary,
-    score: Number.isFinite(Number(data.score)) ? Math.max(0, Math.min(100, Math.round(Number(data.score)))) : fallback.score,
-    correct_count: Number.isFinite(Number(data.correct_count)) ? Math.max(0, Math.round(Number(data.correct_count))) : null,
+    score,
+    total_count: total,
+    correct_count: correctCount,
+    wrong_count: wrongCount,
+    accuracy,
+    marks,
     issues: (Array.isArray(data.issues) ? data.issues : []).slice(0, 6).map((item) => ({
       index: cleanText(item?.index, 20),
       type: cleanText(item?.type, 20),

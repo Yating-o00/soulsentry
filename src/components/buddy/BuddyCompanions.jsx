@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
@@ -25,6 +25,18 @@ function BuddyCompanions() {
   const active = allBuddies.filter((b) => profiles[b.id]?.status === "active");
   const collapsible = active.length > PC_COLLAPSE_THRESHOLD;
   const [expanded, setExpanded] = useState(false);
+  const [lockedHeight, setLockedHeight] = useState(0);
+  const listRef = useRef(null);
+
+  // PC 端展开后用折叠时的高度做上限，内部滚动而不是把首页撑长。
+  const toggleExpanded = () => {
+    if (expanded) {
+      setExpanded(false);
+      return;
+    }
+    setLockedHeight(listRef.current?.offsetHeight || 0);
+    setExpanded(true);
+  };
 
   return (
     <section className="mt-6">
@@ -32,7 +44,15 @@ function BuddyCompanions() {
         <h2 className="text-base font-semibold text-[#1c1917]">进行中的陪伴</h2>
         <span className="text-xs text-[#a8a29e]">{active.length} 颗搭子在岗</span>
       </div>
-      <div className="mt-3 space-y-3 px-1">
+      <div className="mt-3 px-1">
+        <div
+          ref={listRef}
+          className={cn(
+            "space-y-3",
+            expanded && "lg:max-h-[var(--buddy-list-max)] lg:overflow-y-auto lg:pr-1 lg:[scrollbar-width:thin]"
+          )}
+          style={{ "--buddy-list-max": `${lockedHeight || 264}px` }}
+        >
         {active.length === 0 && (
           <Link
             to={createPageUrl("BuddyStore")}
@@ -78,14 +98,15 @@ function BuddyCompanions() {
             </Link>
           );
         })}
+        </div>
         {collapsible && (
           <button
             type="button"
-            onClick={() => setExpanded((v) => !v)}
+            onClick={toggleExpanded}
             aria-expanded={expanded}
-            className="hidden w-full items-center justify-center gap-1.5 rounded-2xl border border-stone-100 bg-white py-2.5 text-xs text-[#57534e] transition-colors hover:border-[#384877]/40 hover:text-[#384877] lg:flex"
+            className="mt-3 hidden w-full items-center justify-center gap-1.5 rounded-2xl border border-stone-100 bg-white py-2.5 text-xs text-[#57534e] transition-colors hover:border-[#384877]/40 hover:text-[#384877] lg:flex"
           >
-            {expanded ? "收起" : `展开另外 ${active.length - PC_COLLAPSE_THRESHOLD} 颗搭子`}
+            {expanded ? "收起 · 可上下滑动查看" : `展开另外 ${active.length - PC_COLLAPSE_THRESHOLD} 颗搭子`}
             {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
         )}

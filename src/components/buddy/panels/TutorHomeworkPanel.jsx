@@ -253,9 +253,8 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
       };
       update(next);
       setReport({ item, ...checkedReport });
-      if (Number(checkedReport.total_count) > 0) {
-        setViewer({ image_url: uploaded.url, report: checkedReport, assignment: item.title });
-      }
+      // 批改完成就立刻把带标注的照片呈现出来；即使这次没有识别到题目，也让用户看到原图
+      setViewer({ image_url: uploaded.url, report: checkedReport, assignment: item.title });
       const total = Number(checkedReport.total_count);
       const correct = Number(checkedReport.correct_count);
       toast.success(
@@ -550,7 +549,7 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
                     <label className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-stone-200 px-2 py-1 text-[8px] text-stone-500">
                       {checkingId === item.id ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Camera className="h-2.5 w-2.5" />}
                       {checkingId === item.id ? "批改中" : "拍照批改"}
-                      <input type="file" accept="image/*" className="hidden" onChange={(event) => uploadAndCheck(item, event.target.files)} />
+                      <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(event) => { uploadAndCheck(item, event.target.files); event.target.value = ""; }} />
                     </label>
                     <button type="button" onClick={() => toggleQa(item.id)} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2 py-1 text-[8px] text-[#384877]">
                       <Send className="h-2.5 w-2.5" /> 线上答疑

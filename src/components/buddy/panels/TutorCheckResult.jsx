@@ -196,7 +196,10 @@ export default function TutorCheckResult({ open, imageUrl, report, assignment, t
         {summaryLine && report?.summary && (
           <p className="mx-auto mt-1 max-w-lg text-[10px] leading-4 text-white/45">{report.summary}</p>
         )}
-        <p className="mt-2 text-[9px] text-white/30">识别可能有误，请以孩子和老师核对为准</p>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[9px] text-white/30">
+          <span>识别可能有误，请以孩子和老师核对为准</span>
+          <button type="button" onClick={onClose} className="text-[10px] text-white/60 underline underline-offset-2">关闭</button>
+        </div>
       </div>
 
       {certificateOpen && (

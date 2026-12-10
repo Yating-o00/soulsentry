@@ -24,7 +24,7 @@ process.on("unhandledRejection", (reason) => {
 });
 
 const demoUser = await ensureDemoUser();
-// Demo Store 常驻两颗专业搭子：心理与命理，访客打开货架即可认领体验
+// Demo 货架：补齐心理/命理搭子，并清空认领关系，所有搭子都由访客自行认领
 await ensureDemoBuddies(demoUser?.id);
 // 冒烟/测试环境可用 DISABLE_REMINDER_CRON=1 关闭定时提醒，避免与手动验证互相干扰
 if (process.env.DISABLE_REMINDER_CRON !== "1") startReminderCron();

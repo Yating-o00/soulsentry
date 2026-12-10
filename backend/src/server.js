@@ -3,6 +3,7 @@ import { WebSocketServer } from "ws";
 import { app } from "./app.js";
 import { env } from "./config/env.js";
 import { ensureDemoUser } from "./lib/ensureDemoUser.js";
+import { ensureDemoBuddies } from "./lib/demoBuddies.js";
 import { startReminderCron } from "./services/reminderCron.js";
 import { startStatsCron } from "./services/statsRollup.js";
 import { startCollabNudgeSweep } from "./services/collabNudge.js";
@@ -22,7 +23,9 @@ process.on("unhandledRejection", (reason) => {
   console.error("[unhandledRejection]", reason);
 });
 
-await ensureDemoUser();
+const demoUser = await ensureDemoUser();
+// Demo Store 常驻两颗专业搭子：心理与命理，访客打开货架即可认领体验
+await ensureDemoBuddies(demoUser?.id);
 // 冒烟/测试环境可用 DISABLE_REMINDER_CRON=1 关闭定时提醒，避免与手动验证互相干扰
 if (process.env.DISABLE_REMINDER_CRON !== "1") startReminderCron();
 // 协同约定停滞推动轮询（10min）：成员久未推进时 Agent 主动出面

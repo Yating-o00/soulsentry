@@ -468,17 +468,105 @@ ${text || "（没有写具体内容）"}
 const EXPLORE_FALLBACK = {
   theme: "今天从身边的一件小事开始",
   cards: [
-    { category: "亲近自然", title: "找一片叶子的脉络", why: "观察细节会让孩子对世界保持好奇。", activity: "散步时捡一片叶子，回家用纸和铅笔拓印叶脉。", parent_tip: "问孩子：你看到了几种线条？", minutes: 15 },
-    { category: "亲子互动", title: "今天谁来当小老师", why: "讲给别人听，是最快的学习方式。", activity: "让孩子挑一道今天学会的题，讲给家长听。", parent_tip: "家长只提问，不纠正，先听完。", minutes: 10 },
-    { category: "阅读拓展", title: "读一个短故事，换一个结尾", why: "阅读和想象能拓展孩子看世界的角度。", activity: "读一个短故事，让孩子说说如果是自己会怎么结尾。", parent_tip: "把孩子的结尾记下来。", minutes: 15 },
-    { category: "双语练习", title: "用英语说出三样今天看到的东西", why: "把语言放回生活，记忆更牢。", activity: "看到什么就说什么：tree、cloud、bus。", parent_tip: "不纠正发音，先鼓励开口。", minutes: 10 },
-    { category: "编程思维", title: "把一件事拆成步骤", why: "编程首先是顺序和条件。", activity: "让孩子写出“刷牙”的 5 个步骤，再找出哪一步可以重复。", parent_tip: "问：如果少了一步会怎样？", minutes: 10 },
-    { category: "AI 互动", title: "问 AI 一个好问题", why: "学会提问，比记住答案更重要。", activity: "让孩子想一个“为什么”，和家长一起查证。", parent_tip: "先猜答案，再查资料验证。", minutes: 10 },
-    { category: "感知爱", title: "今天谁给过你一点善意？", why: "感知被爱和表达感谢，是重要的情感能力。", activity: "睡前说出今天被帮助或帮助别人的一件小事，画一个代表它的符号。", parent_tip: "家长也分享一件今天被孩子温暖到的小事。", minutes: 10 },
-    { category: "编程辅导", title: "设计一个猜数字小游戏", why: "顺序、条件和循环，是编程思维的第一步。", activity: "用纸笔写出猜数字的步骤：先想一个数、猜、比较、再猜，直到猜中。", parent_tip: "问孩子：哪一步在重复？如果猜大了应该怎样？", minutes: 15 },
-    { category: "学科拓展", title: "把今天的知识用在一个生活问题上", why: "知识用起来，才会变成深度思维。", activity: "从今天的数学/语文/英语课里挑一个知识点，找一个生活中的例子讲给家长听。", parent_tip: "只问“这个知识在生活中哪里用得到”，不考背诵。", minutes: 15 },
-    { category: "自我学习", title: "给自己定一个 10 分钟的小目标", why: "自己定的目标，更容易主动完成。", activity: "让孩子选一件 10 分钟能完成的小事，自己计时，完成后打勾。", parent_tip: "不追加任务，让完成感停下来。", minutes: 10 },
-    { category: "国际化视野", title: "世界另一边的孩子今天在做什么？", why: "看见不同的生活，会打开孩子的世界。", activity: "一起看地图，猜一猜另一个国家同龄孩子的一天，再查证一个事实。", parent_tip: "不比较好坏，只描述不同。", minutes: 15 },
+    {
+      category: "亲近自然",
+      title: "给小区里的一棵树做「身份证」",
+      why: "观察细节会让孩子对世界保持好奇，也练习描述和记录。",
+      activity: "选一棵每天都会经过的树，观察树皮、叶形、叶脉，用绳子量一量树围，做一张自然观察卡。",
+      example: "树名（猜）：银杏\n叶子：扇形，叶脉像扇骨\n树皮：灰褐色，有纵向裂纹\n树围：约 45 厘米\n今天的变化：叶子边缘开始变黄",
+      parent_tip: "只问「你看到了什么不同」，不急着告诉孩子树名，回家再一起查。",
+      minutes: 15,
+    },
+    {
+      category: "亲子互动",
+      title: "今晚的「三问一夸」",
+      why: "具体的提问和具体的肯定，比「今天怎么样」更能打开孩子。",
+      activity: "睡前问孩子三个具体问题，再就一件真实的小事夸他，不评价结果，只描述你看到的行为。",
+      example: "问：今天哪件事让你笑了？\n问：哪道题你一开始不会，后来会了？\n问：明天最想先做哪件事？\n夸：你今天自己把书包收好了，这叫「负责」。",
+      parent_tip: "夸的时候说具体行为，不说「你真棒」；孩子回答时先听完，不打断。",
+      minutes: 10,
+    },
+    {
+      category: "阅读拓展",
+      title: "读《龟兔赛跑》，换一个角色讲结局",
+      why: "换视角复述，能同时练习阅读理解和表达。",
+      activity: "读完后先让孩子用兔子的视角重讲一遍，再改一个结局：如果乌龟在终点前停下来等兔子，会发生什么？",
+      example: "兔子视角：我不是输给乌龟，是输给了「反正来得及」的念头。\n新结局：乌龟在终点前停下来，等兔子一起冲线。\n追问：它们最后都赢了什么？谁赢的东西不一样？",
+      parent_tip: "把孩子的原话记下来，不纠正「对不对」，只追问「为什么」。",
+      minutes: 15,
+    },
+    {
+      category: "双语练习",
+      title: "在面包店点早餐：英文对话练习",
+      why: "把学过的句子放进真实场景，孩子才敢开口。",
+      activity: "家长当店员，孩子当顾客，照着下面的对话完成一次点单；熟练后交换角色，把 sandwich 换成孩子喜欢的食物。",
+      example: "店员：Good morning! What would you like?\n孩子：I'd like a sandwich and a glass of milk, please.\n店员：Sure. Anything else?\n孩子：No, thanks. How much is it?\n店员：It's twelve yuan.\n孩子：Here you are.\n中文对照：早上好！您想要什么？/ 我想要一个三明治和一杯牛奶。/ 还要别的吗？/ 不用了，谢谢。多少钱？/ 十二元。/ 给你。",
+      parent_tip: "先完整演一遍，再交换角色；发音不准不打断，先让孩子把整句说完。",
+      minutes: 10,
+    },
+    {
+      category: "编程思维",
+      title: "给「整理书包」写一段顺序程序",
+      why: "编程首先是顺序、条件和重复，生活里的步骤就是最好的例子。",
+      activity: "让孩子把整理书包写成 5 个步骤，再找出哪一步需要重复、哪一步顺序不能换。",
+      example: "1. 打开书包\n2. 拿出今天的作业本\n3. 按课表装入明天要用的书\n4. 放入铅笔盒\n5. 拉上拉链\n哪一步在重复？→ 第 3 步，对每本书重复一次。\n如果交换第 2 步和第 3 步，会发生什么？",
+      parent_tip: "问「哪一步可以重复」「哪两步不能换」，让孩子自己找，不直接给答案。",
+      minutes: 10,
+    },
+    {
+      category: "AI互动",
+      title: "向 AI 提一个能被验证的问题",
+      why: "学会提问和验证，比记住答案更重要。",
+      activity: "孩子先猜答案，再让 AI 回答，最后一起查一个可靠资料，看谁猜得更接近。",
+      example: "孩子问：为什么天空是蓝色的，而日落是红色的？\n先猜：可能是太阳的颜色变了？\n查证：瑞利散射——蓝光波长短，更容易被空气分子散射。\n再问：为什么海水看起来也是蓝色的？",
+      parent_tip: "AI 的回答只当线索，最后一定要一起查一个可信来源；允许孩子猜错。",
+      minutes: 10,
+    },
+    {
+      category: "感知爱",
+      title: "今天谁给过你一点善意？",
+      why: "感知被爱和表达感谢，是重要的情感能力。",
+      activity: "睡前说出今天被帮助或帮助别人的一件小事，画一个代表它的符号，贴在自己的探索地图上。",
+      example: "事件：同桌借我一块橡皮。\n我当时的感受：有点意外，也有点暖。\n我可以怎么回应：明天主动问他需不需要帮助。\n符号：一块橡皮加一颗小星星。",
+      parent_tip: "家长也分享一件今天被孩子温暖到的小事，具体到动作和场景。",
+      minutes: 10,
+    },
+    {
+      category: "编程辅导",
+      title: "猜数字：把比较变成程序",
+      why: "顺序、条件和循环，都藏在这个小游戏里。",
+      activity: "家长心里想一个 1-10 的数，孩子用「猜—比较—缩小范围」的方法找出来，再把过程写成伪代码或 Scratch 积木。",
+      example: "目标数：7（家长先保密）\n第 1 次猜 5 → 小了，范围变成 6-10\n第 2 次猜 8 → 大了，范围变成 6-7\n第 3 次猜 6 → 小了，答案只能是 7\n第 4 次猜 7 → 猜中！\n伪代码：\n重复执行直到猜中：\n  如果 猜的数 < 答案 → 说「再大一点」\n  如果 猜的数 > 答案 → 说「再小一点」",
+      parent_tip: "先玩再写；问孩子「哪一步在重复」「猜大了应该把范围改到哪里」。",
+      minutes: 15,
+    },
+    {
+      category: "学科拓展",
+      title: "用「平均分」解决一个真实问题",
+      why: "知识用起来，才会变成真正的理解。",
+      activity: "家里有 12 块饼干，3 个人平均分，每人几块？如果再来 1 个人呢？让孩子画一画、算一算，再讲给家长听。",
+      example: "12 ÷ 3 = 4（每人 4 块）\n12 ÷ 4 = 3（4 个人时每人 3 块）\n追问：为什么人数变多，每人反而变少？\n生活里还有哪些「平均分」？",
+      parent_tip: "只问「你是怎么想的」，让孩子把分的过程画出来，不急着纠正算法。",
+      minutes: 15,
+    },
+    {
+      category: "自我学习",
+      title: "给明天的自己留一张「启动卡」",
+      why: "把开始的动作变小，孩子更容易主动启动。",
+      activity: "睡前写下明天第一件要做的事和第一步动作，放在书桌上；第二天只要求完成第一步。",
+      example: "明天第一件事：背 5 个英语单词\n第一步：打开单词本，读到第 3 个单词\n启动时间：7:40\n如果不想开始：只读 1 个单词也算启动",
+      parent_tip: "第二天只检查「有没有开始」，不追加任务；让完成感停在第一步。",
+      minutes: 10,
+    },
+    {
+      category: "国际化视野",
+      title: "和另一个国家的小学生换一天",
+      why: "看见不同的生活，会打开孩子的世界。",
+      activity: "选一个国家，查一查当地小学生的作息、午餐和课间活动，做一张和自己的对比表。",
+      example: "日本小学生：8:30 到校，午餐由学生轮流分餐，下午 3 点左右放学后参加社团。\n芬兰小学生：上课时间较短，课间必须到户外活动，作业通常不多。\n我们的相同点：都要上课、都有课间、都有喜欢的科目。",
+      parent_tip: "不比较好坏，只描述不同；最后问孩子「你最想体验哪一天，为什么」。",
+      minutes: 15,
+    },
   ],
   challenge: "今天选一张卡片，完成后在本子里画一个符号，积累成自己的探索地图。",
   deep_questions: [
@@ -494,13 +582,21 @@ function dayOrdinal(dateKey) {
   return Number.isFinite(parsed) ? Math.floor(parsed / 86400000) : Math.floor(Date.now() / 86400000);
 }
 
-function dailyExploreFallback(dateKey = "") {
+export function dailyExploreFallback(dateKey = "") {
   const cards = EXPLORE_FALLBACK.cards;
-  const start = ((dayOrdinal(dateKey) % cards.length) + cards.length) % cards.length;
+  // 双语和编程是家长最需要看到具体样例的方向：每天固定保留，再轮换其他卡片。
+  const fixed = cards.filter((card) => card.category === "双语练习" || /编程/.test(card.category));
+  const fixedCategories = new Set(fixed.map((card) => card.category));
+  const rest = cards.filter((card) => !fixedCategories.has(card.category));
+  const start = ((dayOrdinal(dateKey) % rest.length) + rest.length) % rest.length;
+  const rotated = [...rest.slice(start), ...rest.slice(0, start)];
+  const picked = [...fixed, ...rotated].slice(0, 6);
+  // 固定卡片也随日期换位置，避免每天看到同样的开头
+  const offset = ((dayOrdinal(dateKey) % picked.length) + picked.length) % picked.length;
   return {
     ...EXPLORE_FALLBACK,
     theme: "今天换一批身边的小事",
-    cards: [...cards.slice(start), ...cards.slice(0, start)].slice(0, 6),
+    cards: [...picked.slice(offset), ...picked.slice(0, offset)],
   };
 }
 
@@ -508,16 +604,24 @@ export async function runTutorExplore({ grade = "三年级", interest = "", date
   const fallback = dailyExploreFallback(dateKey);
   const prompt = `为一名小学${grade}孩子设计一组课后拓展互动，日期：${cleanText(dateKey, 10) || "今天"}，兴趣关键词：${cleanText(interest, 80) || "广泛探索"}。
 请输出与昨天不同的一批新内容，不要重复旧卡片。严格 JSON：
-{"theme":"今天的探索主题（20字内）","cards":[{"category":"学科拓展|亲近自然|亲子互动|感知爱|阅读拓展|双语练习|国际视野|编程辅导|编程思维|AI互动|自我学习","title":"活动标题","why":"为什么值得做（50字内）","activity":"孩子能做的具体活动（80字内）","parent_tip":"给家长的一句引导（50字内）","minutes":5-30}],"challenge":"一个今天可完成的小挑战（60字内）","deep_questions":[{"subject":"数学|语文|英语|科学","question":"一个适合该年级的开放性问题，引发深度思考","hint":"给孩子的思考提示"}]}
-要求：至少 6 张卡片，覆盖自然、亲子、阅读、双语、编程/AI 等不同方向；活动要安全、低成本、适合家庭；不布置超纲学科刷题，不制造家长焦虑；语言适合孩子。`;
+{"theme":"今天的探索主题（20字内）","cards":[{"category":"学科拓展|亲近自然|亲子互动|感知爱|阅读拓展|双语练习|国际视野|编程辅导|编程思维|AI互动|自我学习","title":"活动标题","why":"为什么值得做（50字内）","activity":"孩子能做的具体活动（80字内）","example":"可以直接照着做的具体案例：对话/代码/步骤/话术，可多行，用 \\n 换行","parent_tip":"给家长的一句引导（50字内）","minutes":5-30}],"challenge":"一个今天可完成的小挑战（60字内）","deep_questions":[{"subject":"数学|语文|英语|科学","question":"一个适合该年级的开放性问题，引发深度思考","hint":"给孩子的思考提示"}]}
+要求：
+1. 至少 6 张卡片，覆盖自然、亲子、阅读、双语、编程/AI 等不同方向；活动要安全、低成本、适合家庭；不布置超纲学科刷题，不制造家长焦虑；语言适合${grade}孩子。
+2. example 必须是能直接照着做的明确案例，不要空泛鼓励：
+   - 双语练习：给出 4-6 行、A/B 两个角色的真实生活对话（点餐、问路、校园、超市等），每句英文后附中文对照；低年级句子更短。
+   - 编程辅导/编程思维：给出具体题目、输入/输出、步骤或伪代码（或 Scratch 积木描述），孩子能照着做出来，不能只写「设计一个游戏」。
+   - 阅读拓展：给出具体书名/故事、2-3 个追问或换结局示例。
+   - 亲子互动：给出可以直接照着说的 3 句话术。
+   - AI互动/自然/学科等：给出具体问题、观察对象、操作步骤或对比素材。
+3. example 用 \\n 换行，控制在 260 字内；整份内容像家长今天就能带着孩子做的一份小教案。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是小学教陪搭子的课后拓展设计师。你重视孩子的好奇心、主动性、阅读、双语、编程思维、自然观察、亲子互动和国际化视野；活动具体、安全、低成本，不做学科焦虑营销。输出严格 JSON。",
+      systemPrompt: "你是小学教陪搭子的课后拓展设计师。你重视孩子的好奇心、主动性、阅读、双语、编程思维、自然观察、亲子互动和国际化视野；活动具体、安全、低成本，不做学科焦虑营销。每张卡片都必须给出可以直接照着做的具体案例或对话，不能只写活动方向。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,
       models: FAST_TEXT_MODELS,
-      maxTokens: 4200,
+      maxTokens: 5200,
       fetchTimeout: 40000,
       preferDeepSeek: true,
     });
@@ -528,29 +632,38 @@ export async function runTutorExplore({ grade = "三年级", interest = "", date
   }
 }
 
-function sanitizeExplore(raw, fallback = EXPLORE_FALLBACK) {
+const categoryKey = (value) => String(value || "").replace(/\s+/g, "").trim();
+
+export function sanitizeExplore(raw, fallback = EXPLORE_FALLBACK) {
   const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const cards = (Array.isArray(data.cards) ? data.cards : []).slice(0, 10).map((item) => ({
-    category: cleanText(item?.category, 16) || "拓展",
-    title: cleanText(item?.title, 40),
-    why: cleanText(item?.why, 120),
-    activity: cleanText(item?.activity, 220),
-    parent_tip: cleanText(item?.parent_tip, 120),
-    minutes: Math.max(5, Math.min(60, Math.round(Number(item?.minutes) || 15))),
-  })).filter((item) => item.title && item.activity);
+  // 模型漏写 example 时，按类别借用内置案例，保证每个方向都能看到具体样例。
+  const fallbackExamples = new Map(
+    (fallback?.cards || [])
+      .map((card) => [categoryKey(card.category), card.example])
+      .filter(([, example]) => example)
+  );
+  const cards = (Array.isArray(data.cards) ? data.cards : []).slice(0, 10).map((item) => {
+    const category = cleanText(item?.category, 16) || "拓展";
+    return {
+      category,
+      title: cleanText(item?.title, 40),
+      why: cleanText(item?.why, 120),
+      activity: cleanText(item?.activity, 220),
+      example: cleanMultiline(item?.example, 700) || fallbackExamples.get(categoryKey(category)) || "",
+      parent_tip: cleanText(item?.parent_tip, 120),
+      minutes: Math.max(5, Math.min(60, Math.round(Number(item?.minutes) || 15))),
+    };
+  }).filter((item) => item.title && item.activity);
+  const deepQuestions = (Array.isArray(data.deep_questions) ? data.deep_questions : []).slice(0, 4).map((item) => ({
+    subject: cleanText(item?.subject, 12),
+    question: cleanText(item?.question, 180),
+    hint: cleanText(item?.hint, 120),
+  })).filter((item) => item.question);
   return {
     theme: cleanText(data.theme, 40) || fallback.theme,
     cards: cards.length >= 3 ? cards : fallback.cards,
     challenge: cleanText(data.challenge, 160) || fallback.challenge,
-    deep_questions: (Array.isArray(data.deep_questions) ? data.deep_questions : []).slice(0, 4).map((item) => ({
-      subject: cleanText(item?.subject, 12),
-      question: cleanText(item?.question, 180),
-      hint: cleanText(item?.hint, 120),
-    })).filter((item) => item.question).length ? (Array.isArray(data.deep_questions) ? data.deep_questions : []).slice(0, 4).map((item) => ({
-      subject: cleanText(item?.subject, 12),
-      question: cleanText(item?.question, 180),
-      hint: cleanText(item?.hint, 120),
-    })).filter((item) => item.question) : fallback.deep_questions,
+    deep_questions: deepQuestions.length ? deepQuestions : fallback.deep_questions,
     disclaimer: DISCLAIMER,
   };
 }

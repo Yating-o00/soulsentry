@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { estimateTutorHomework, runTutorHeart, sanitizeCheck, tutorHeartFallback, tutorHeartSafety } from "./tutorAgent.js";
+import { dailyExploreFallback, estimateTutorHomework, runTutorHeart, sanitizeCheck, sanitizeExplore, tutorHeartFallback, tutorHeartSafety } from "./tutorAgent.js";
 
 test("教陪作业估时会按年级、科目、数量与难度给出时间", () => {
   const plan = estimateTutorHomework({
@@ -79,6 +79,35 @@ test("缺少汇总字段时，作业检查会用坐标推断题数", () => {
   assert.equal(report.correct_count, 1);
   assert.equal(report.wrong_count, 1);
   assert.equal(report.accuracy, 33);
+});
+
+test("互动兜底每天包含双语对话和编程案例", () => {
+  const explore = dailyExploreFallback("2026-12-10");
+  assert.equal(explore.cards.length, 6);
+  const bilingual = explore.cards.find((card) => card.category === "双语练习");
+  const coding = explore.cards.find((card) => card.category === "编程辅导");
+  const codingThinking = explore.cards.find((card) => card.category === "编程思维");
+  assert.match(bilingual.example, /Good morning/);
+  assert.match(bilingual.example, /中文对照/);
+  assert.match(coding.example, /伪代码|重复执行/);
+  assert.ok(codingThinking === undefined || codingThinking.example.length > 0);
+});
+
+test("互动内容保留模型案例，缺失时按类别补上具体示例", () => {
+  const explore = sanitizeExplore({
+    theme: "测试主题",
+    cards: [
+      { category: "双语练习", title: "测试双语", why: "w", activity: "演一遍" },
+      { category: "编程辅导", title: "测试编程", why: "w", activity: "写程序", example: "repeat 3 times: print('hi')" },
+      { category: "阅读拓展", title: "测试阅读", why: "w", activity: "读故事", example: "自定义阅读示例" },
+    ],
+    deep_questions: [{ subject: "数学", question: "1+1 为什么等于 2？", hint: "" }],
+  }, dailyExploreFallback("2026-12-10"));
+  assert.equal(explore.cards.length, 3);
+  assert.match(explore.cards[0].example, /Good morning/);
+  assert.equal(explore.cards[1].example, "repeat 3 times: print('hi')");
+  assert.equal(explore.cards[2].example, "自定义阅读示例");
+  assert.match(explore.deep_questions[0].question, /1\+1/);
 });
 
 test("心灵树洞兜底回应对家人、朋友和低落情绪给出具体回应", () => {

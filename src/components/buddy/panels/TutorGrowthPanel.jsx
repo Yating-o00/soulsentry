@@ -11,17 +11,60 @@ import { tutorDayKey } from "@/lib/tutorV4";
 const PREVIEW = {
   theme: "今天从身边的一件小事开始",
   cards: [
-    { category: "亲近自然", title: "找一片叶子的脉络", why: "观察细节会让孩子对世界保持好奇。", activity: "散步时捡一片叶子，回家用纸和铅笔拓印叶脉。", parent_tip: "问孩子：你看到了几种线条？", minutes: 15 },
-    { category: "亲子互动", title: "今天谁来当小老师", why: "讲给别人听，是最快的学习方式。", activity: "让孩子挑一道今天学会的题，讲给家长听。", parent_tip: "家长只提问，不纠正，先听完。", minutes: 10 },
-    { category: "阅读拓展", title: "读一个短故事，换一个结尾", why: "阅读和想象能拓展孩子看世界的角度。", activity: "读一个短故事，让孩子说说如果是自己会怎么结尾。", parent_tip: "把孩子的结尾记下来。", minutes: 15 },
-    { category: "双语练习", title: "用英语说出三样今天看到的东西", why: "把语言放回生活，记忆更牢。", activity: "看到什么就说什么：tree、cloud、bus。", parent_tip: "不纠正发音，先鼓励开口。", minutes: 10 },
-    { category: "编程思维", title: "把一件事拆成步骤", why: "编程首先是顺序和条件。", activity: "让孩子写出「刷牙」的 5 个步骤，再找出哪一步可以重复。", parent_tip: "问：如果少了一步会怎样？", minutes: 10 },
-    { category: "AI 互动", title: "问 AI 一个好问题", why: "学会提问，比记住答案更重要。", activity: "让孩子想一个「为什么」，和家长一起查证。", parent_tip: "先猜答案，再查资料验证。", minutes: 10 },
-    { category: "感知爱", title: "今天谁给过你一点善意？", why: "感知被爱和表达感谢，是重要的情感能力。", activity: "睡前说出今天被帮助或帮助别人的一件小事，画一个代表它的符号。", parent_tip: "家长也分享一件今天被孩子温暖到的小事。", minutes: 10 },
-    { category: "编程辅导", title: "设计一个猜数字小游戏", why: "顺序、条件和循环，是编程思维的第一步。", activity: "用纸笔写出猜数字的步骤：先想一个数、猜、比较、再猜，直到猜中。", parent_tip: "问孩子：哪一步在重复？如果猜大了应该怎样？", minutes: 15 },
-    { category: "自我学习", title: "给自己定一个 10 分钟的小目标", why: "自己定的目标，更容易主动完成。", activity: "让孩子选一件 10 分钟能完成的小事，自己计时，完成后打勾。", parent_tip: "不追加任务，让完成感停下来。", minutes: 10 },
-    { category: "国际化视野", title: "世界另一边的孩子今天在做什么？", why: "看见不同的生活，会打开孩子的世界。", activity: "一起看地图，猜一猜另一个国家同龄孩子的一天，再查证一个事实。", parent_tip: "不比较好坏，只描述不同。", minutes: 15 },
-    { category: "学科拓展", title: "把今天的知识用在一个生活问题上", why: "知识用起来，才会变成深度思维。", activity: "从今天的数学/语文/英语课里挑一个知识点，找一个生活中的例子讲给家长听。", parent_tip: "只问「这个知识在生活中哪里用得到」，不考背诵。", minutes: 15 },
+    {
+      category: "双语练习",
+      title: "在面包店点早餐：英文对话练习",
+      why: "把学过的句子放进真实场景，孩子才敢开口。",
+      activity: "家长当店员，孩子当顾客，照着下面的对话完成一次点单；熟练后交换角色。",
+      example: "店员：Good morning! What would you like?\n孩子：I'd like a sandwich and a glass of milk, please.\n店员：Sure. Anything else?\n孩子：No, thanks. How much is it?\n店员：It's twelve yuan.\n孩子：Here you are.",
+      parent_tip: "先完整演一遍，再交换角色；发音不准不打断。",
+      minutes: 10,
+    },
+    {
+      category: "编程辅导",
+      title: "猜数字：把比较变成程序",
+      why: "顺序、条件和循环，都藏在这个小游戏里。",
+      activity: "家长心里想一个 1-10 的数，孩子用「猜—比较—缩小范围」找出它，再写成伪代码或 Scratch 积木。",
+      example: "目标数：7（家长先保密）\n第 1 次猜 5 → 小了，范围变成 6-10\n第 2 次猜 8 → 大了，范围变成 6-7\n第 3 次猜 7 → 猜中！\n伪代码：\n重复执行直到猜中：\n  如果 猜的数 < 答案 → 说「再大一点」\n  如果 猜的数 > 答案 → 说「再小一点」",
+      parent_tip: "先玩再写；问孩子「哪一步在重复」。",
+      minutes: 15,
+    },
+    {
+      category: "编程思维",
+      title: "给「整理书包」写一段顺序程序",
+      why: "编程首先是顺序、条件和重复，生活步骤就是最好的例子。",
+      activity: "让孩子把整理书包写成 5 个步骤，再找出哪一步需要重复、哪两步不能换。",
+      example: "1. 打开书包\n2. 拿出今天的作业本\n3. 按课表装入明天要用的书\n4. 放入铅笔盒\n5. 拉上拉链\n哪一步在重复？→ 第 3 步，对每本书重复一次。",
+      parent_tip: "问「哪一步可以重复」「哪两步不能换」。",
+      minutes: 10,
+    },
+    {
+      category: "阅读拓展",
+      title: "读《龟兔赛跑》，换一个角色讲结局",
+      why: "换视角复述，能同时练习阅读理解和表达。",
+      activity: "读完后用兔子的视角重讲一遍，再改一个结局：如果乌龟在终点前停下来等兔子，会怎样？",
+      example: "兔子视角：我不是输给乌龟，是输给了「反正来得及」的念头。\n新结局：乌龟在终点前停下来，等兔子一起冲线。\n追问：它们最后都赢了什么？",
+      parent_tip: "把孩子的原话记下来，只追问「为什么」。",
+      minutes: 15,
+    },
+    {
+      category: "亲子互动",
+      title: "今晚的「三问一夸」",
+      why: "具体的提问和具体的肯定，比「今天怎么样」更能打开孩子。",
+      activity: "睡前问三个具体问题，再就一件真实的小事夸孩子，只描述看到的行为。",
+      example: "问：今天哪件事让你笑了？\n问：哪道题你一开始不会，后来会了？\n问：明天最想先做哪件事？\n夸：你今天自己把书包收好了，这叫「负责」。",
+      parent_tip: "夸具体行为，不说「你真棒」；孩子回答时先听完。",
+      minutes: 10,
+    },
+    {
+      category: "AI互动",
+      title: "向 AI 提一个能被验证的问题",
+      why: "学会提问和验证，比记住答案更重要。",
+      activity: "孩子先猜答案，再让 AI 回答，最后一起查一个可靠资料，看谁猜得更接近。",
+      example: "孩子问：为什么天空是蓝色的，而日落是红色的？\n先猜：可能是太阳的颜色变了？\n查证：瑞利散射——蓝光波长短，更容易被空气分子散射。\n再问：为什么海水看起来也是蓝色的？",
+      parent_tip: "AI 的回答只当线索，最后一起查一个可信来源。",
+      minutes: 10,
+    },
   ],
   deep_questions: [
     { subject: "数学", question: "为什么 0 不能做除数？你能用分东西的例子解释吗？", hint: "先想「把 6 个苹果分给 0 个人」是什么意思。" },
@@ -37,13 +80,26 @@ const CATEGORY_TONE = {
   国际视野: "indigo", 编程思维: "emerald", 编程辅导: "emerald", AI互动: "amber", 自我学习: "emerald",
 };
 
+const categoryKey = (value) => String(value || "").replace(/\s+/g, "");
+
+function exampleLabel(card) {
+  const category = categoryKey(card.category);
+  if (category === "双语练习") return "对话示例";
+  if (/编程/.test(category)) return "代码 / 步骤案例";
+  if (category === "AI互动") return "提问示例";
+  if (category === "阅读拓展") return "共读示例";
+  if (/亲子|感知爱/.test(category)) return "对话话术";
+  return "具体示例";
+}
+
 export default function TutorGrowthPanel({ buddy, profile, tint }) {
   const { tutor, update, loaded } = useTutorState(buddy.id);
   const grade = tutor.grade || profile?.answers?.grade || "三年级";
   const accent = tint?.[2] || "#356456";
   const dateKey = tutorDayKey();
   const cachedToday = tutor.growth_daily?.[dateKey];
-  const hasCache = Boolean(cachedToday?.cards?.length);
+  // 旧缓存没有具体案例；发现时自动换一组，让升级当天就能看到对话/代码样例。
+  const hasCache = Boolean(cachedToday?.cards?.length && cachedToday.cards.some((card) => card?.example));
   const [interest, setInterest] = useState("");
   const [explore, setExplore] = useState(hasCache ? cachedToday : PREVIEW);
   const [loading, setLoading] = useState(false);
@@ -74,7 +130,7 @@ export default function TutorGrowthPanel({ buddy, profile, tint }) {
   };
 
   useEffect(() => {
-    if (cachedToday?.cards?.length) setExplore(cachedToday);
+    if (cachedToday?.cards?.length && cachedToday.cards.some((card) => card?.example)) setExplore(cachedToday);
   }, [dateKey, cachedToday]);
 
   useEffect(() => {
@@ -110,7 +166,7 @@ export default function TutorGrowthPanel({ buddy, profile, tint }) {
     <div className="space-y-3">
       <PanelCard>
         <SectionTitle icon={Compass} extra={<Badge tone="emerald">{dateKey} · 每天换一批</Badge>}>互动拓展</SectionTitle>
-        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">自然、阅读、双语、编程、AI、亲子互动。今天选一张做，完成就积累积分；累计完成 {growthCount} 次。</p>
+        <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">自然、阅读、双语、编程、AI、亲子互动。每张卡片都附带可以直接照着做的对话、代码或步骤案例；今天选一张做，完成就积累积分，累计完成 {growthCount} 次。</p>
         <div className="mt-2 flex flex-wrap gap-1">
           {["自然", "阅读", "双语", "编程", "AI", "亲子互动", "感知爱", "国际视野"].map((item) => (
             <button key={item} type="button" onClick={() => { setInterest(item); refresh(item); }} disabled={loading} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500 disabled:opacity-40">{item}</button>
@@ -134,12 +190,18 @@ export default function TutorGrowthPanel({ buddy, profile, tint }) {
             return (
               <div key={key} className="rounded-xl border border-stone-100 bg-white px-2.5 py-2">
                 <div className="flex flex-wrap items-center gap-1">
-                  <Badge tone={CATEGORY_TONE[card.category] || "stone"}>{card.category}</Badge>
+                  <Badge tone={CATEGORY_TONE[categoryKey(card.category)] || "stone"}>{card.category}</Badge>
                   <span className="text-[8px] text-stone-400">{card.minutes} 分钟</span>
                 </div>
                 <div className="mt-1 text-[11px] font-semibold text-stone-800">{card.title}</div>
                 <p className="mt-0.5 text-[9px] leading-4 text-stone-500">{card.why}</p>
                 <p className="mt-1 text-[9px] leading-5 text-stone-600">{card.activity}</p>
+                {card.example && (
+                  <div className="mt-1 rounded-lg border border-stone-100 bg-[#faf9f7] px-2 py-1.5">
+                    <div className="text-[7px] tracking-widest text-stone-400">{exampleLabel(card)}</div>
+                    <pre className="mt-0.5 whitespace-pre-wrap break-words font-sans text-[9px] leading-5 text-stone-600">{card.example}</pre>
+                  </div>
+                )}
                 {card.parent_tip && <p className="mt-1 rounded-lg bg-[#faf9f7] px-2 py-1 text-[8px] leading-4 text-stone-500">家长提示：{card.parent_tip}</p>}
                 <button type="button" onClick={() => finishCard(card)} disabled={finished} className={`mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[8px] ${finished ? "bg-emerald-50 text-emerald-700" : "border border-stone-200 text-stone-500"}`}>
                   {finished ? <CheckCircle2 className="h-2.5 w-2.5" /> : <Sparkles className="h-2.5 w-2.5" />}

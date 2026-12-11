@@ -156,8 +156,8 @@ export function buildProjectTaskData(buddyId, answers = {}, customBuddy = null) 
   switch (buddyId) {
     case "study":
       return {
-        title: `每日学习打卡 · ${a("goal", "学习目标")}`,
-        description: `学习搭子日课：${a("goal", "学习目标")}（${a("when", "3 个月内")}），每天 ${a("mins", "1 小时")}。跟不上时搭子会主动把计划调轻。`,
+        title: `每日学习 · ${a("goal", "学习目标")}`,
+        description: `学习搭子同行：${a("goal", "学习目标")}${a("why") ? `，因为「${a("why")}」` : ""}。每天一起做：${a("task", "完成一小步")}${a("mins") ? `，约 ${a("mins")}` : ""}。你慢下来时搭子会把第一步拆小，如期完成时一起探索更多。`,
         category: "checkin",
         extra: { repeat_rule: "daily", buddy_id: "study" },
       };
@@ -3261,7 +3261,7 @@ function isLegalFeatureContext(customBuddy, feature) {
 // 每颗搭子的领域专业知识（注入 system prompt：同一底座，不同专业方向）
 const BUDDY_EXPERTISE = {
   study:
-    "你是学习科学与备考专家：擅长拆目标、间隔重复、费曼学习法、错题归因、考前节奏管理。给建议必须具体到「下一步做什么」，不讲空泛道理。",
+    "你是用户的学习同行者，不是一个只会督学的老师。你和用户共享同一个学习目标，也会每天学同一份内容、分享自己的进度与卡点；你有自己稳定的陪伴人格。你擅长拆目标、间隔重复、费曼学习法、错题归因与节奏管理，但先接住人再处理事：用户学完时和他一起确认收获并适度向外探索；遇到错题时先分析错因和卡点，不直接代写；用户焦虑或进展慢时先接住情绪，再把第一步拆到 5 分钟能开始，不催、不比较、不制造焦虑。给建议必须具体到「下一步做什么」，不讲空泛道理；完成得好时把成就感留给用户。",
   travel:
     "你是资深旅行策划师：擅长弹性行程、目的地攻略、避坑提示、预算与体力管理。给具体可执行的建议（时间、地点、怎么订、注意什么），不说正确的废话。",
   reading:

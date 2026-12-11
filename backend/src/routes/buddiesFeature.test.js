@@ -275,6 +275,21 @@ test("模型自造的、不在本次检索来源里的具体链接也会被清�
   assert.equal(artifact.cards[0].source_url, null);
 });
 
+test("学习搭子认领会按考试或生活目标创建每日共同学习约定", () => {
+  const task = buildProjectTaskData("study", {
+    goal: "减脂",
+    why: "想更健康",
+    task: "练 1 组动作",
+    mins: "30 分钟",
+  });
+  assert.equal(task.category, "checkin");
+  assert.match(task.title, /每日学习 · 减脂/);
+  assert.match(task.description, /练 1 组动作/);
+  assert.match(task.description, /想更健康/);
+  assert.equal(task.extra.buddy_id, "study");
+  assert.equal(task.extra.repeat_rule, "daily");
+});
+
 test("论文搭子即使没显式声明打卡，也会创建每日学习打卡约定", () => {
   const paper = {
     name: "论文搭子",

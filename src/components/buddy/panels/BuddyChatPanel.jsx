@@ -291,6 +291,23 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         bits.push(`最近一次讲书：${String(lastTalk.text || "").slice(0, 60)}；搭子问：${String(lastTalk.question || "").slice(0, 60)}`);
       }
     }
+    if (buddy.id === "study") {
+      const goal = state.study_goal && typeof state.study_goal === "object" ? state.study_goal : null;
+      if (goal) {
+        bits.push(`共同学习目标：${goal.title || ""}（${goal.category || "学习"}）；为什么：${goal.why || ""}；今天的小事：${goal.task || ""}；每天约定：${goal.target || 1}${goal.unit || "次"}`);
+      }
+      const todayJournal = (Array.isArray(state.study_journal) ? state.study_journal : [])
+        .filter((entry) => entry?.date === today)
+        .slice(0, 3);
+      if (todayJournal.length > 0) {
+        bits.push(`今天用户留下的学习记录：${todayJournal.map((entry) => entry.text).filter(Boolean).join("；").slice(0, 300)}`);
+      }
+      const feedback = (Array.isArray(state.study_feedback) ? state.study_feedback : [])
+        .find((item) => item?.date === today && (!item.goal || item.goal === (goal?.title || "")));
+      if (feedback) {
+        bits.push(`今日复盘：${feedback.review || ""}；明日计划：${feedback.tomorrow || ""}${feedback.helpBuddy ? `；给搭子的建议：${feedback.helpBuddy}` : ""}`);
+      }
+    }
     if (buddy.id === "travel" && state.itinerary?.days) {
       // 让聊天本身也知道当前完整行程，用户问「第三天是什么/交通是什么」时不会答不上来
       const itinerary = state.itinerary;
@@ -1449,7 +1466,7 @@ const CAPTURE_PLACEHOLDERS = {
 };
 
 const QUICK_ASKS = {
-  study: ["这道题怎么入手？", "背了就忘怎么办？", "帮我拆一下这周的目标"],
+  study: ["我学完了", "我有错题", "有点焦虑"],
   travel: ["当地有什么坑要避？", "帮我看看行程合理吗", "预算大概要多少？"],
   reading: ["这本书值不值得读？", "读不进去怎么办？", "给我抛个问题吧"],
   morning: ["总是赖床怎么办？", "几点睡才够？", "周末要不要补觉？"],

@@ -141,9 +141,11 @@ export function buildAutoReview({ entries = [], feedback = null, study, goal }) 
   const combined = list.map((entry) => `${entry?.text || ""} ${entry?.buddy || ""}`).join(" ");
   const stuck = /错|难|卡|不会|焦虑|没懂|没弄明白/.test(combined);
   const completed = /完成|学完|做完|学会|解决|弄懂/.test(combined);
-  const action = list.length > 0
-    ? `留下 ${list.length} 条记录${modes.length ? `（${modes.join("、")}）` : ""}${latest?.text ? `。最近一条：“${shortText(latest.text, 50)}”` : "。"}`
-    : "这一天没有打卡记录。";
+  const action = feedback?.activity
+    ? `你写下：“${shortText(feedback.activity, 80)}”`
+    : list.length > 0
+      ? `留下 ${list.length} 条记录${modes.length ? `（${modes.join("、")}）` : ""}${latest?.text ? `。最近一条：“${shortText(latest.text, 50)}”` : "。"}`
+      : "这一天没有打卡记录。";
   const insight = feedback?.learned
     ? `你写下：“${shortText(feedback.learned, 50)}”`
     : stuck

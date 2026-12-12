@@ -105,52 +105,65 @@ function GoalEditor({ goal, tint, onSave, onClose }) {
   );
 }
 
-function GrowthForm({ feedback, onSave }) {
+function GrowthComparison({ buddy, rows, feedback, onSave }) {
+  const activityRow = rows.find((row) => row.key === "activity");
+  const derivedActivity = activityRow?.user && !activityRow.user.startsWith("还没有") ? activityRow.user : "";
+  const [activity, setActivity] = useState(feedback?.activity || derivedActivity);
   const [learned, setLearned] = useState(feedback?.learned || "");
   const [tomorrow, setTomorrow] = useState(feedback?.tomorrow || "");
   useEffect(() => {
+    setActivity(feedback?.activity || derivedActivity);
     setLearned(feedback?.learned || "");
     setTomorrow(feedback?.tomorrow || "");
-  }, [feedback?.learned, feedback?.tomorrow, feedback?.at]);
+  }, [feedback?.activity, feedback?.learned, feedback?.tomorrow, feedback?.at, derivedActivity]);
+
+  const values = { activity, learned, tomorrow };
+  const setters = { activity: setActivity, learned: setLearned, tomorrow: setTomorrow };
 
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
         if (!learned.trim() && !tomorrow.trim()) {
-          toast.info("写下一句收获或一个方向，就可以保存");
+          toast.info("在对照里写下你的收获或方向，就可以保存");
           return;
         }
         onSave({
+          activity: activity.trim().slice(0, 300),
           learned: learned.trim().slice(0, 300),
           tomorrow: tomorrow.trim().slice(0, 200),
         });
       }}
-      className="rounded-2xl border border-stone-100 bg-white p-3"
+      className="rounded-2xl border border-stone-100 bg-white p-2.5"
     >
-      <div className="text-[9px] font-medium text-stone-700">留下两句</div>
-      <label className="mt-1.5 block text-[8px] text-stone-400">
-        我的收获
-        <textarea
-          rows={2}
-          maxLength={300}
-          value={learned}
-          onChange={(event) => setLearned(event.target.value)}
-          placeholder="今天，我学到或感受到……"
-          className="mt-0.5 w-full resize-none rounded-lg border border-stone-200 px-2 py-1.5 text-[10px] leading-4 text-stone-700 outline-none focus:border-[#384877]"
-        />
-      </label>
-      <label className="mt-1.5 block text-[8px] text-stone-400">
-        接下来，我想
-        <textarea
-          rows={2}
-          maxLength={200}
-          value={tomorrow}
-          onChange={(event) => setTomorrow(event.target.value)}
-          placeholder="接下来，我想试着……"
-          className="mt-0.5 w-full resize-none rounded-lg border border-stone-200 px-2 py-1.5 text-[10px] leading-4 text-stone-700 outline-none focus:border-[#384877]"
-        />
-      </label>
+      <div className="flex items-center justify-between">
+        <div className="text-[8px] tracking-widest text-stone-400">今天 · 我们的对照</div>
+        {feedback?.at && <span className="text-[8px] text-stone-300">已保存</span>}
+      </div>
+      <div className="mt-1.5 space-y-1.5">
+        {rows.map((row) => (
+          <div key={row.key} className="rounded-xl border border-stone-100 p-1.5">
+            <div className="text-[8px] text-stone-400">{row.label}</div>
+            <div className="mt-1 grid gap-1 sm:grid-cols-2">
+              <div className="rounded-lg bg-[#f7f9fd] px-2 py-1">
+                <div className="text-[8px] text-[#4d6180]">{buddy.name}</div>
+                <p className="mt-0.5 text-[9px] leading-4 text-stone-600">{row.buddy}</p>
+              </div>
+              <div className="rounded-lg bg-[#FAF9F7] px-2 py-1">
+                <div className="text-[8px] text-stone-400">你</div>
+                <textarea
+                  rows={2}
+                  maxLength={row.key === "tomorrow" ? 200 : 300}
+                  value={values[row.key] || ""}
+                  onChange={(event) => setters[row.key]?.(event.target.value)}
+                  placeholder={row.placeholder}
+                  className="mt-0.5 w-full resize-none rounded-lg border border-stone-200 bg-white px-1.5 py-1 text-[9px] leading-4 text-stone-700 outline-none focus:border-[#384877]"
+                />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
       <button type="submit" className="mt-2 w-full rounded-full bg-[#384877] py-1.5 text-[10px] font-medium text-white">
         保存我的对照
       </button>
@@ -318,21 +331,25 @@ export default function StudyCompanionPanel({ buddy, profile, tint, projectTask,
 
   const comparisonRows = [
     {
+      key: "activity",
       label: "今天做了什么",
       buddy: study.activity,
       user: todayAll.length > 0
         ? shortText(todayAll.map((entry) => `${entry.mode || "记录"}：${entry.text || "照片"}`).join("；"), 180)
         : "还没有打卡",
+      placeholder: "写下你今天做了什么…",
     },
     {
+      key: "learned",
       label: "各自学到什么",
       buddy: study.learned,
-      user: feedback?.learned || "等你写下一句收获",
+      placeholder: "写下你的收获…",
     },
     {
+      key: "tomorrow",
       label: "明天再做什么",
       buddy: study.tomorrow,
-      user: feedback?.tomorrow || "等你写下一个方向",
+      placeholder: "写下一个方向…",
     },
   ];
 
@@ -506,29 +523,7 @@ export default function StudyCompanionPanel({ buddy, profile, tint, projectTask,
             </div>
           </div>
 
-          <div className="rounded-2xl border border-stone-100 bg-white p-2.5">
-            <div className="text-[8px] tracking-widest text-stone-400">今天 · 我们的对照</div>
-            <table className="mt-1.5 w-full table-fixed border-collapse text-[9px]">
-              <thead>
-                <tr className="text-left text-[8px] text-stone-400">
-                  <th className="w-[20%] py-1 font-normal">项目</th>
-                  <th className="w-[40%] py-1 font-normal">{buddy.name}</th>
-                  <th className="w-[40%] py-1 font-normal">你</th>
-                </tr>
-              </thead>
-              <tbody>
-                {comparisonRows.map((row) => (
-                  <tr key={row.label} className="align-top">
-                    <th className="border-t border-stone-100 py-1.5 text-left font-normal text-stone-400">{row.label}</th>
-                    <td className="border-t border-stone-100 py-1.5 pl-1.5 text-stone-600">{row.buddy}</td>
-                    <td className={cn("border-t border-stone-100 py-1.5 pl-1.5", row.user.startsWith("还没有") || row.user.startsWith("等你") ? "text-stone-300" : "text-stone-700")}>{row.user}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <GrowthForm feedback={feedback} onSave={saveGrowth} />
+          <GrowthComparison buddy={buddy} rows={comparisonRows} feedback={feedback} onSave={saveGrowth} />
 
           {(feedback?.learned || feedback?.tomorrow) && (
             <div className="rounded-2xl border border-[#e3e9f4] bg-[#f7f9fd] px-2.5 py-2">

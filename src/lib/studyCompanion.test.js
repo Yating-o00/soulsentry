@@ -47,6 +47,18 @@ test("自动复盘同时对照用户真实记录与搭子的复盘", () => {
   assert.match(review.nextPrompt, /提前准备什么/);
 });
 
+test("用户可以直接填写今天做了什么并进入自动复盘", () => {
+  const study = buddyStudyFor({ title: "雅思", task: "练口语", category: "考试" }, "gentle", "2026-12-12");
+  const review = buildAutoReview({
+    entries: [],
+    feedback: { activity: "自己练了两段口语", learned: "先录音再回听", tomorrow: "练第三段" },
+    study,
+    goal: { task: "练口语" },
+  });
+  assert.match(review.user.action, /自己练了两段口语/);
+  assert.match(review.user.insight, /先录音再回听/);
+});
+
 test("没有记录时复盘也不虚构收获", () => {
   const study = buddyStudyFor({ title: "读书", task: "读 10 页", category: "阅读" }, "gentle", "2026-12-12");
   const review = buildAutoReview({ entries: [], feedback: null, study, goal: { task: "读 10 页" } });

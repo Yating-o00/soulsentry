@@ -187,10 +187,14 @@ export default function InviteLanding() {
         },
       }));
       if (action === "accept") {
-        // 有共享搭子时，接受后直接进入搭子空间预览；认领动作在预览页完成。
+        // 有共享搭子时，接受后直接认领并进入搭子空间，在首聊里补充画像。
         if (shared) {
           if (shared.status === "limit") {
             toast.warning("你的搭子 Store 已有 20 颗，整理后可让邀请人重新分享");
+            return;
+          }
+          if (shared.buddy_id) {
+            window.location.href = `${createPageUrl("BuddyClaim")}?buddy=${encodeURIComponent(shared.buddy_id)}&from=invite`;
             return;
           }
           openBuddyPreview(true);

@@ -563,7 +563,7 @@ export default function BuddyPreview({ mode = "builtin" }) {
               style={{ backgroundColor: "#384877" }}
             >
               {claiming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRight className="h-3.5 w-3.5" />}
-              {claiming ? "准备认领…" : "认领这颗搭子"}
+              {claiming ? "正在进入空间…" : "认领并进入空间"}
             </button>
           ) : (
             <a

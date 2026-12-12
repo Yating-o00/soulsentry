@@ -18,6 +18,7 @@ import CollabCreateDialog from "@/components/tasks/CollabCreateDialog";
 import BuddyCollabPanel from "@/components/collab/BuddyCollabPanel";
 import CustomBuddyDesigner from "@/components/buddy/CustomBuddyDesigner";
 import BuddyShareDialog from "@/components/buddy/BuddyShareDialog";
+import BuddyOnboardingCard from "@/components/buddy/BuddyOnboardingCard";
 import SolvePanel from "@/components/buddy/panels/SolvePanel";
 import CustomMaterialsPanel from "@/components/buddy/panels/CustomMaterialsPanel";
 import WeekPanel from "@/components/buddy/panels/WeekPanel";
@@ -89,6 +90,19 @@ export default function BuddySpace() {
   const persona = profile?.persona || buddy?.defaultPersona || mine?.persona || DEFAULT_PERSONA;
   // 页面模块由用户在该搭子下保存的布局决定；首页聊天和协同始终固定在前面。
   const modules = useMemo(() => resolveBuddyModules(buddy, profile), [buddy, profile]);
+  // 认领后先进空间，再用首聊补画像；已有回答的老搭子不会被打扰。
+  // 只决定一次：方案生成后档案会标记完成，但卡片要继续留着让用户看到方案。
+  useEffect(() => {
+    if (onboardingDecidedRef.current || profile?.status !== "active") return;
+    onboardingDecidedRef.current = true;
+    const requested = new URLSearchParams(location.search).get("onboarding") === "1";
+    const answerCount = profile.answers && typeof profile.answers === "object"
+      ? Object.keys(profile.answers).length
+      : 0;
+    if (!profile.onboarding_completed && (requested || answerCount === 0)) {
+      setOnboardingOpen(true);
+    }
+  }, [profile, location.search]);
 
   const { data: allTasks = [], isLoading: tasksLoading, isFetching: tasksFetching } = useQuery({
     queryKey: ["tasks", "with-subs"],
@@ -158,6 +172,8 @@ export default function BuddySpace() {
   const [designBuddy, setDesignBuddy] = useState(null);
   const [modulesOpen, setModulesOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const onboardingDecidedRef = useRef(false);
 
   // 用户收起当前板块或保存布局后，回到首页，避免停在一个已经不存在的标签上。
   // tab 既可能是模块 id，也可能是旧链接里的中文标签（协同/命盘…）。
@@ -434,6 +450,24 @@ export default function BuddySpace() {
 
       {/* 板块内容：按用户在该搭子下保存的模块配置渲染 */}
       <div className="mt-3 md:mt-5">
+        {onboardingOpen && (
+          <div className="mb-3">
+            <BuddyOnboardingCard
+              buddy={buddy}
+              profile={profile}
+              tint={tint}
+              onComplete={() => {
+                setOnboardingOpen(false);
+                const params = new URLSearchParams(location.search);
+                params.delete("onboarding");
+                const query = params.toString();
+                navigate(`${location.pathname}${query ? `?${query}` : ""}`, { replace: true });
+                queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+                queryClient.invalidateQueries({ queryKey: ["tasks"] });
+              }}
+            />
+          </div>
+        )}
         {activeModule?.type === "chat" && buddy?.custom && (
           <div className="space-y-3">
             {/* 自定义搭子第一栏只留聊天：关键信息由对话生成，整理进聊天里的手记卡 */}

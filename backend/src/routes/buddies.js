@@ -1055,14 +1055,20 @@ buddiesRouter.post("/:id/claim", async (req, res) => {
     }
   }
 
+  // 再认领（或重新上架）时保留原来的档案和空间状态，只把关系恢复为陪伴中。
+  // 新的回答与旧回答合并，免得一次空认领把用户此前说过的偏好清空。
+  const previous = existing && typeof existing === "object" ? existing : null;
   profiles[buddyId] = {
+    ...(previous || {}),
     status: "active",
-    answers: parsed.data.answers,
-    plan_title: parsed.data.plan_title || null,
-    plan_lines: Array.isArray(parsed.data.plan_lines) ? parsed.data.plan_lines : [],
-    // 每颗搭子独立人格：认领时选定的 > 搭子类型默认 > 全局人格
-    persona: parsed.data.persona || customBuddy?.defaultPersona || BUDDY_DEFAULT_PERSONA[buddyId] || extra.persona || "gentle",
-    buddy_name: customBuddy?.name || BUDDY_NAMES[buddyId] || null,
+    answers: { ...(previous?.answers || {}), ...parsed.data.answers },
+    plan_title: parsed.data.plan_title || previous?.plan_title || null,
+    plan_lines: Array.isArray(parsed.data.plan_lines) && parsed.data.plan_lines.length > 0
+      ? parsed.data.plan_lines
+      : (Array.isArray(previous?.plan_lines) ? previous.plan_lines : []),
+    // 每颗搭子独立人格：认领时选定的 > 已有设定 > 搭子类型默认 > 全局人格
+    persona: parsed.data.persona || previous?.persona || customBuddy?.defaultPersona || BUDDY_DEFAULT_PERSONA[buddyId] || extra.persona || "gentle",
+    buddy_name: customBuddy?.name || BUDDY_NAMES[buddyId] || previous?.buddy_name || null,
     custom: Boolean(customBuddy),
     project_task_id: task.id,
     claimed_at: new Date().toISOString(),
@@ -1071,6 +1077,70 @@ buddiesRouter.post("/:id/claim", async (req, res) => {
   await writeExtraFields(req.user.id, pref, { buddy_profiles: profiles });
 
   return res.status(201).json({ profile: profiles[buddyId], task_id: task.id });
+});
+
+const onboardingProfileSchema = z.object({
+  answers: z.record(z.string().trim().max(200)).optional().default({}),
+  plan_title: z.string().trim().max(80).optional().default(""),
+  plan_lines: z.array(z.string().trim().max(120)).max(8).optional().default([]),
+});
+
+// POST /api/buddies/:id/profile-answers —— 搭子空间首聊中完成画像与目标，
+// 更新领域档案和计划；允许跳过问题，所以 answers 可以是部分字段。
+buddiesRouter.post("/:id/profile-answers", async (req, res) => {
+  const buddyId = req.params.id;
+  const { pref, profiles, profile, extra } = await getActiveProfile(req.user.id, buddyId);
+  if (!isKnownBuddyId(BUDDY_IDS, extra, buddyId)) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "这颗搭子还没有来到货架" });
+  }
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+  }
+  const parsed = onboardingProfileSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "画像信息格式不正确" });
+  }
+  const answers = profile.answers && typeof profile.answers === "object" ? { ...profile.answers } : {};
+  for (const [key, value] of Object.entries(parsed.data.answers)) {
+    if (!/^[a-zA-Z0-9_]{1,32}$/.test(key)) continue;
+    answers[key] = String(value).slice(0, 200);
+  }
+  // 画像只保留最近的 20 个字段，避免长期对话把档案撑得过大
+  const limitedAnswers = Object.fromEntries(Object.entries(answers).slice(-20));
+  const next = {
+    ...profile,
+    answers: limitedAnswers,
+    onboarding_completed: true,
+    onboarding_at: new Date().toISOString(),
+  };
+  if (parsed.data.plan_title) next.plan_title = parsed.data.plan_title;
+  if (parsed.data.plan_lines.length > 0) next.plan_lines = parsed.data.plan_lines;
+  profiles[buddyId] = next;
+  await writeExtraFields(req.user.id, pref, { buddy_profiles: profiles });
+
+  // 认领时创建的项目约定也跟着新画像更新标题和说明，空间与约定页保持一致
+  if (parsed.data.plan_title && profile.project_task_id) {
+    try {
+      const task = await prisma.task.findUnique({
+        where: { id: profile.project_task_id },
+        select: { id: true, userId: true },
+      });
+      if (task && task.userId === req.user.id) {
+        await prisma.task.update({
+          where: { id: task.id },
+          data: {
+            title: parsed.data.plan_title.slice(0, 60),
+            ...(parsed.data.plan_lines.length > 0
+              ? { description: parsed.data.plan_lines.join("；").slice(0, 500) }
+              : {}),
+          },
+        });
+      }
+    } catch (error) {
+      console.warn("[buddies/profile-answers] 同步项目约定失败:", error?.message || error);
+    }
+  }
+  return res.json({ profile: next });
 });
 
 // POST /api/buddies/:id/graduate —— 毕业：关系归档，约定保留，搭子回货架

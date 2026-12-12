@@ -80,7 +80,7 @@ export default function BuddyStore() {
     <div className="max-w-3xl lg:max-w-5xl mx-auto px-4 py-6 md:py-10">
       <h1 className="hidden text-xl font-bold text-stone-900 lg:block lg:text-2xl">搭子Store</h1>
       <p className="text-[13px] leading-relaxed text-stone-500 md:mt-1.5 md:text-sm">
-        每颗搭子都有自己的专业、记忆和陪伴时长，认领后常驻首页。
+        每颗搭子都有自己的专业、记忆和陪伴时长，认领后直接进入空间。在首页对话里告诉它你的情况和目的，方案会按你的目标定制；不想回答的问题可以跳过。
       </p>
 
       {/* 扫码添加：朋友分享的搭子会生成二维码，扫码后进入邀请或认领流程 */}
@@ -239,7 +239,7 @@ export default function BuddyStore() {
                     onClick={() => navigate(`${createPageUrl("BuddyClaim")}?buddy=${buddy.id}`)}
                     className="min-h-[46px] w-full rounded-full border border-stone-900 text-sm font-medium text-stone-900 transition-colors hover:bg-[#384877] hover:text-[#FAF9F7] active:scale-[0.98]"
                   >
-                    {profile?.status === "graduated" ? "再认领一次" : "认领这颗搭子"}
+                    {profile?.status === "graduated" ? "再认领一次" : "认领并进入空间"}
                   </button>
                 )}
               </div>
@@ -292,11 +292,8 @@ export default function BuddyStore() {
         onClose={() => setScannerOpen(false)}
         onScan={(target) => {
           setScannerOpen(false);
-          if (target.type === "preview") {
-            navigate(`/buddy-preview/${encodeURIComponent(target.buddyId)}`);
-            return;
-          }
-          if (target.type === "claim") {
+          if (target.type === "preview" || target.type === "claim") {
+            // 扫码认领直接进空间首聊，不再停在预览/问卷页
             navigate(`${createPageUrl("BuddyClaim")}?buddy=${encodeURIComponent(target.buddyId)}`);
             return;
           }

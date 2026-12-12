@@ -1,12 +1,13 @@
 // 搭子空间首聊画像：认领后不填问卷，先在首页和搭子聊几句。
 // 不想回答的问题可以跳过；回答会写回领域档案，并按搭子类型落到具体面板状态。
 import React, { useMemo, useState } from "react";
-import { ArrowRight, Check, Loader2, SkipForward, Sparkles } from "lucide-react";
+import { Check, Loader2, SkipForward, Sparkles } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import Orb from "@/components/buddy/Orb";
 import {
+  buddyDesignFocus,
   buildOnboardingPlan,
   buildOnboardingStatePatch,
   isSkipAnswer,
@@ -28,6 +29,7 @@ export default function BuddyOnboardingCard({ buddy, profile, tint, onComplete }
   const current = step < questions.length ? questions[step] : null;
   const gender = profile?.persona || buddy.defaultPersona || "gentle";
   const intro = buddy.greeting?.[gender] || buddy.greeting?.gentle || "先聊聊你的情况，我会按你的目标安排方案。";
+  const designFocus = useMemo(() => buddyDesignFocus(buddy), [buddy]);
 
   const advance = () => {
     setInput("");
@@ -81,23 +83,32 @@ export default function BuddyOnboardingCard({ buddy, profile, tint, onComplete }
 
   return (
     <section className="rounded-2xl border border-[#dbe4f3] bg-white p-3.5 shadow-[0_1px_2px_rgba(36,36,36,0.04)]">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <div className="text-[10px] tracking-widest text-[#4d6180]">先认识一下 · 可跳过</div>
-          <h2 className="mt-0.5 text-[15px] font-semibold text-stone-900">让{buddy.name}按你的情况来</h2>
-        </div>
-        <span className="shrink-0 rounded-full bg-[#eef2ff] px-2 py-0.5 text-[9px] text-[#384877]">
-          {plan ? "已完成" : `${progress}/${questions.length}`}
-        </span>
-      </div>
+      {!plan && (
+        <>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[10px] tracking-widest text-[#4d6180]">先认识一下 · 可跳过</div>
+              <h2 className="mt-0.5 text-[15px] font-semibold text-stone-900">让{buddy.name}按你的情况来</h2>
+            </div>
+            <span className="shrink-0 rounded-full bg-[#eef2ff] px-2 py-0.5 text-[9px] text-[#384877]">
+              {progress}/{questions.length}
+            </span>
+          </div>
 
-      <div className="mt-2.5 flex items-start gap-2">
-        <Orb size={32} tint={tint} />
-        <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-[#f7f9fd] px-3 py-2">
-          <p className="text-[10px] leading-5 text-stone-600">{intro}</p>
-          <p className="mt-1 text-[9px] leading-4 text-stone-400">不想回答的问题可以直接跳过，之后也能在对话里慢慢补充。</p>
-        </div>
-      </div>
+          <div className="mt-2.5 flex items-start gap-2">
+            <Orb size={32} tint={tint} />
+            <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-[#f7f9fd] px-3 py-2">
+              <p className="text-[10px] leading-5 text-stone-600">{intro}</p>
+              {designFocus && (
+                <p className="mt-1 text-[9px] leading-4 text-[#4d6180]">
+                  会结合你的回答，用「{designFocus}」来安排。
+                </p>
+              )}
+              <p className="mt-1 text-[9px] leading-4 text-stone-400">不想回答的问题可以直接跳过，之后也能在对话里慢慢补充。</p>
+            </div>
+          </div>
+        </>
+      )}
 
       {!plan && current && (
         <>
@@ -189,7 +200,7 @@ export default function BuddyOnboardingCard({ buddy, profile, tint, onComplete }
             onClick={onComplete}
             className="mt-2.5 inline-flex min-h-[32px] w-full items-center justify-center gap-1 rounded-full bg-[#FAF9F7] text-[10px] font-medium text-stone-900"
           >
-            进入搭子空间 <ArrowRight className="h-3 w-3" />
+            <Check className="h-3 w-3" /> 开启陪伴
           </button>
         </div>
       )}

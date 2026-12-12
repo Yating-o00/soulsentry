@@ -185,9 +185,8 @@ export default function BuddySpace() {
 
   if (!buddy && isLoading) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16 text-center text-stone-400">
-        <Loader2 className="mx-auto h-5 w-5 animate-spin" />
-        <p className="mt-2 text-sm">正在打开搭子空间…</p>
+      <div className="max-w-xl mx-auto px-4 py-16 text-center text-sm text-stone-400">
+        正在打开搭子空间…
       </div>
     );
   }
@@ -450,8 +449,10 @@ export default function BuddySpace() {
 
       {/* 板块内容：按用户在该搭子下保存的模块配置渲染 */}
       <div className="mt-3 md:mt-5">
+        {/* 首聊画像卡只出现在第一个页面；切走时用 hidden 保留输入/方案状态，
+            生成方案后收成方案卡，点「开启陪伴」即收起 */}
         {onboardingOpen && (
-          <div className="mb-3">
+          <div className={cn("mb-3", activeModule?.id === modules[0]?.id ? "" : "hidden")}>
             <BuddyOnboardingCard
               buddy={buddy}
               profile={profile}

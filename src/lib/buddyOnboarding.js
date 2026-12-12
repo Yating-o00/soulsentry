@@ -6,6 +6,20 @@ import { isTutorBuddy } from "./tutorBuddy.js";
 
 const SKIP_ANSWERS = new Set(["先不填", "不想回答", "跳过", "暂时不填", "不回答"]);
 const CHINESE_NUMBERS = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+// 自定义搭子没有写问题时会落到这三句默认问法；它们由搭子自己的能力重新生成，避免所有搭子问得一样。
+const GENERIC_ASKS = new Set([
+  "你最想先解决什么？",
+  "你希望它怎么陪你？",
+  "一周大概能投入多少时间？",
+]);
+// 自定义搭子没有写计划模板时，后端会补这两套通用计划；它们不代表用户的真实目标。
+const GENERIC_PLAN_LINES = new Set([
+  "先按「{time}」的节奏来，不把计划排满",
+  "每次只推进一个最小动作，做完就算数",
+  "状态不好就降级，不催你",
+  "先按自己的节奏来，不把计划排满",
+  "每次只推进一个最小动作",
+]);
 
 export function isSkipAnswer(value) {
   return SKIP_ANSWERS.has(String(value || "").trim());
@@ -58,6 +72,77 @@ function configuredQuestions(buddy) {
     .slice(0, 5);
 }
 
+function compactChip(value, max = 12) {
+  const text = String(value || "").replace(/[《》]/g, "").trim();
+  if (!text) return "";
+  const clause = text.split(/[，,。；;、\n]/)[0].trim() || text;
+  return clause.slice(0, max);
+}
+
+/** 从搭子的真实能力、场景和动作里取选项，而不是套一句所有搭子通用的话。 */
+function buddyChips(buddy, limit = 6) {
+  const sources = [
+    ...(Array.isArray(buddy?.abilities) ? buddy.abilities : []),
+    ...(Array.isArray(buddy?.home?.scenarios) ? buddy.home.scenarios.map((item) => item?.title) : []),
+    ...(Array.isArray(buddy?.actions) ? buddy.actions : []),
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const source of sources) {
+    const chip = compactChip(source);
+    if (!chip || seen.has(chip)) continue;
+    seen.add(chip);
+    out.push(chip);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function derivedQuestions(buddy) {
+  const chips = buddyChips(buddy);
+  const scenarios = (Array.isArray(buddy?.home?.scenarios) ? buddy.home.scenarios : [])
+    .map((item) => compactChip(item?.title))
+    .filter(Boolean)
+    .slice(0, 4);
+  return [
+    {
+      key: "goal",
+      ask: "这段时间最想让它帮你做到什么？",
+      chips: chips.length > 0 ? chips : ["先试试", "养成习惯", "做出成果"],
+      allowInput: true,
+    },
+    ...(scenarios.length > 0
+      ? [{ key: "focus", ask: "先从哪个场景开始？", chips: scenarios, allowInput: true }]
+      : []),
+    { key: "style", ask: "你希望它以什么节奏陪你？", chips: ["先轻一点", "按计划推进", "一起冲一下"], allowInput: true },
+  ];
+}
+
+function isGenericCustomPlan(buddy) {
+  if (!buddy?.custom) return false;
+  const title = String(buddy?.plan?.title || "").trim();
+  const lines = (Array.isArray(buddy?.plan?.lines) ? buddy.plan.lines : [])
+    .map((line) => String(line || "").trim())
+    .filter(Boolean);
+  const genericTitle = !title || title === "「{goal}」陪伴计划";
+  const genericLines = lines.length === 0 || lines.every((line) => GENERIC_PLAN_LINES.has(line));
+  return genericTitle && genericLines;
+}
+
+/** 首聊卡上展示这颗搭子真正会调用的能力，让用户知道方案不是套模板。 */
+export function buddyDesignFocus(buddy) {
+  const candidates = [
+    buddy?.home?.focus,
+    ...(Array.isArray(buddy?.abilities) ? buddy.abilities : []),
+    ...(Array.isArray(buddy?.actions) ? buddy.actions : []),
+  ];
+  return candidates
+    .map((item) => compactChip(item, 18))
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("、");
+}
+
 /** 首聊问题：育儿/家庭/教陪用领域问题，其他搭子沿用认领问题。 */
 export function onboardingQuestions(buddy) {
   if (isParentingBuddy(buddy)) {
@@ -82,11 +167,15 @@ export function onboardingQuestions(buddy) {
     ];
   }
   const configured = configuredQuestions(buddy);
-  if (configured.length > 0) return configured;
-  return [
-    { key: "goal", ask: "这段时间最想解决什么？", chips: ["先试试", "养成习惯", "做出成果"], allowInput: true },
-    { key: "style", ask: "你希望搭子怎么陪你？", chips: ["温柔提醒", "严格推进", "并肩一起做"], allowInput: true },
-  ];
+  // 有真正的领域问题时只用这些；系统补的默认问法会混在末尾，按这颗搭子的
+  // 能力、场景和动作重新生成，让每颗搭子问的和用户真正要解决的事对得上。
+  const specific = configured.filter((question) => !GENERIC_ASKS.has(question.ask));
+  if (specific.length > 0) {
+    if (specific.length >= 2) return specific.slice(0, 5);
+    const paceQuestion = derivedQuestions(buddy).find((question) => question.key === "style");
+    return [...specific, ...(paceQuestion ? [paceQuestion] : [])].slice(0, 5);
+  }
+  return derivedQuestions(buddy);
 }
 
 /** 根据已回答的部分生成计划；跳过的字段使用默认方案。 */
@@ -124,6 +213,26 @@ export function buildOnboardingPlan(buddy, answers = {}) {
         "先把成员档案、在服药物和最近指标放在一处",
         "按年龄和慢病情况整理观察重点与复查提醒",
         "出现急症信号先按就医红线处理，不替代医生诊断",
+      ],
+    };
+  }
+  // 没有任何领域计划模板的自定义搭子：直接用用户这次说的目标、场景和节奏生成，
+  // 不把「先按自己的节奏来」这种通用话当成个性化方案。
+  if (isGenericCustomPlan(buddy)) {
+    const primary = String(answers.goal || answers.focus || answers.topic || "").slice(0, 30);
+    const focus = String(answers.focus || answers.task || "").slice(0, 30);
+    const style = String(answers.style || "").slice(0, 20);
+    const ability = (buddy.abilities || [])
+      .map((item) => compactChip(item, 18))
+      .find((item) => item && item !== primary) || "";
+    return {
+      title: primary ? `「${primary}」 · 专属陪伴计划` : `${buddy.name || "我的搭子"} · 专属陪伴计划`,
+      lines: [
+        primary
+          ? `先围绕「${primary}」开始${ability ? `，用「${ability}」帮你` : ""}`
+          : (ability ? `先按你的节奏，用「${ability}」帮你` : "先按你的节奏，不把计划排满"),
+        focus ? `先解决「${focus}」，每次只推进一件小事` : "每次只推进一件最小的事，做完就记下来",
+        style ? `按「${style}」的方式陪你，不催你、也不替你决定` : "按你的节奏调整，状态不好就降级",
       ],
     };
   }

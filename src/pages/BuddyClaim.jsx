@@ -31,16 +31,24 @@ export default function BuddyClaim() {
     }
     (async () => {
       try {
-        await httpRequest(`/api/buddies/${buddy.id}/claim`, {
+        const claimed = await httpRequest(`/api/buddies/${buddy.id}/claim`, {
           method: "POST",
           body: { answers: {} },
         });
+        // 先把认领结果写回缓存，再跳空间；否则空间会先读到旧的「已毕业」档案，
+        // 闪一下毕业提示才刷新成陪伴中。
+        if (claimed?.profile) {
+          queryClient.setQueryData(["buddies", "mine"], (old) => (old
+            ? { ...old, buddies: { ...(old.buddies || {}), [buddy.id]: claimed.profile } }
+            : old));
+        }
         queryClient.invalidateQueries({ queryKey: ["buddies"] });
         queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
         queryClient.invalidateQueries({ queryKey: ["tasks"] });
         navigate(`${spaceUrl}&onboarding=1`, { replace: true });
       } catch (requestError) {
         if (requestError?.status === 409 || requestError?.data?.error === "ALREADY_CLAIMED") {
+          queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
           navigate(spaceUrl, { replace: true });
           return;
         }

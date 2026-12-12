@@ -79,7 +79,7 @@ export default function BuddySpace() {
   const guestBuddyName = (searchParams.get("buddyName") || "").slice(0, 20);
   const requestedCollabId = searchParams.get("collab") || "";
 
-  const { data: mine, isLoading } = useQuery({
+  const { data: mine, isLoading, isFetching } = useQuery({
     queryKey: ["buddies", "mine"],
     queryFn: () => httpRequest("/api/buddies/mine"),
   });
@@ -257,6 +257,15 @@ export default function BuddySpace() {
   }
 
   if (!isLoading && profile?.status !== "active") {
+    // 刚认领完跳进来时，旧缓存可能还停在「已毕业」；等档案刷新成 active 再决定，
+    // 不要先闪一下毕业提示。
+    if (isFetching) {
+      return (
+        <div className="max-w-xl mx-auto px-4 py-16 text-center text-sm text-stone-400">
+          正在打开搭子空间…
+        </div>
+      );
+    }
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center">
         <Orb size={72} tint={tint} />

@@ -10,13 +10,15 @@ export function StudyChatPanel({ buddy, profile, tint, projectTask = null }) {
       profile={profile}
       tint={tint}
       projectTask={projectTask}
-      artifacts={({ prefill }) => (
+      artifacts={({ prefill, send, focusChat }) => (
         <StudyCompanionPanel
           buddy={buddy}
           profile={profile}
           tint={tint}
           projectTask={projectTask}
           prefill={prefill}
+          send={send}
+          focusChat={focusChat}
         />
       )}
     />

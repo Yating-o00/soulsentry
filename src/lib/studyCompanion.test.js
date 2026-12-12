@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buddyReplyFor,
+  buddyStudyFor,
+  buildAutoReview,
+  resolveStudyGoal,
+} from "./studyCompanion.js";
+
+test("学习目标优先使用用户后来调整的 study_goal", () => {
+  const goal = resolveStudyGoal(
+    { study_goal: { title: "雅思 7 分", task: "每天练 20 分钟口语" } },
+    { answers: { goal: "学英语", task: "背单词" } }
+  );
+  assert.equal(goal.title, "雅思 7 分");
+  assert.equal(goal.task, "每天练 20 分钟口语");
+  assert.equal(goal.category, "考试");
+});
+
+test("搭子按人格给出自己的同修记录", () => {
+  const goal = { title: "雅思 7 分", task: "练 20 分钟口语", category: "考试" };
+  const strict = buddyStudyFor(goal, "strict", "2026-12-12");
+  const gentle = buddyStudyFor(goal, "gentle", "2026-12-12");
+  assert.match(strict.activity, /练 20 分钟口语/);
+  assert.match(strict.learned, /拆成步骤/);
+  assert.match(gentle.learned, /不急着做好/);
+  assert.ok(strict.question);
+});
+
+test("自动复盘同时对照用户真实记录与搭子的复盘", () => {
+  const study = buddyStudyFor({ title: "雅思 7 分", task: "练口语", category: "考试" }, "gentle", "2026-12-12");
+  const review = buildAutoReview({
+    entries: [
+      { mode: "一句话", text: "今天练完了口语，但长难句还是卡住" },
+      { mode: "照片", text: "" },
+    ],
+    feedback: { learned: "先拆句子再跟读", tomorrow: "重做一篇长难句" },
+    study,
+    goal: { task: "练口语" },
+  });
+  assert.match(review.user.action, /2 条记录/);
+  assert.match(review.user.insight, /先拆句子再跟读/);
+  assert.match(review.user.direction, /重做一篇长难句/);
+  assert.match(review.buddy.insight, /长难句还是卡住/);
+  assert.match(review.buddy.direction, /练口语/);
+  assert.match(review.gainPrompt, /这个收获是怎么发生的/);
+  assert.match(review.nextPrompt, /提前准备什么/);
+});
+
+test("没有记录时复盘也不虚构收获", () => {
+  const study = buddyStudyFor({ title: "读书", task: "读 10 页", category: "阅读" }, "gentle", "2026-12-12");
+  const review = buildAutoReview({ entries: [], feedback: null, study, goal: { task: "读 10 页" } });
+  assert.match(review.user.action, /没有打卡记录/);
+  assert.match(review.user.insight, /由你确认/);
+  assert.match(review.user.direction, /最真实的一条记录/);
+});
+
+test("不同打卡方式得到对应的搭子回应", () => {
+  const goal = { task: "读 10 页" };
+  assert.match(buddyReplyFor({ mode: "语音", goal }), /声音/);
+  assert.match(buddyReplyFor({ mode: "照片", goal }), /照片/);
+  assert.match(buddyReplyFor({ mode: "讲题", goal }), /讲出来/);
+  assert.match(buddyReplyFor({ mode: "一句话", goal, text: "今天读完了" }), /今天读完了/);
+});

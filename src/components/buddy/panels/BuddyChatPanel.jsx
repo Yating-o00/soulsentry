@@ -888,6 +888,10 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                 send,
                 prefill: prefillInput,
                 focus: () => composerRef.current?.focus(),
+                focusChat: () => {
+                  scrollRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  composerRef.current?.focus();
+                },
                 attach: () => fileRef.current?.click(),
               })
             : artifacts}

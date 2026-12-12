@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildReadingPatch } from "./buddyCapturePatch.js";
+import { buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch } from "./buddyCapturePatch.js";
 
 test("读书书单会去重后排进书架想读", () => {
   const result = buildReadingPatch(
@@ -32,4 +32,48 @@ test("书单里的书都已在书架时不改动画架", () => {
     "2026-12-03"
   );
   assert.equal(result.patch.shelf_want, undefined);
+});
+
+test("育儿身高体重写进成长曲线，同一天覆盖而不是重复", () => {
+  const result = buildParentingGrowthPatch(
+    {
+      parenting: {
+        child: { name: "小满", birth_date: "2023-12-12" },
+        growth: [{ id: "old", date: "2026-12-01", height_cm: 100, weight_kg: 16 }],
+      },
+    },
+    { date: "2026-12-12", height_cm: 105.26, weight_kg: 17.54, note: "今天量的" },
+    "2026-12-12"
+  );
+  assert.equal(result.record.height_cm, 105.3);
+  assert.equal(result.record.weight_kg, 17.5);
+  assert.deepEqual(result.patch.parenting.growth.map((item) => item.date), ["2026-12-01", "2026-12-12"]);
+  assert.match(result.detail, /身高 105.3 cm/);
+  assert.equal(result.patch.parenting.child, undefined);
+
+  const again = buildParentingGrowthPatch(
+    { parenting: { growth: result.patch.parenting.growth } },
+    { date: "2026-12-12", height_cm: 106, weight_kg: null },
+    "2026-12-12"
+  );
+  assert.equal(again.patch.parenting.growth.filter((item) => item.date === "2026-12-12").length, 1);
+  assert.equal(again.patch.parenting.growth.at(-1).height_cm, 106);
+});
+
+test("育儿没有有效测量值时不写成长曲线", () => {
+  assert.equal(buildParentingGrowthPatch({}, { height_cm: null, weight_kg: "" }, "2026-12-12"), null);
+});
+
+test("自定义搭子数值追踪模块只追加到指定模块", () => {
+  const result = buildModuleEntryPatch(
+    { module_data: { weight: { title: "体重", entries: [{ id: "old", value: 70 }] } } },
+    { id: "weight", type: "tracker", label: "体重记录", unit: "kg" },
+    { value: "69.45", note: "早上空腹" }
+  );
+  assert.equal(result.entry.value, 69.45);
+  assert.match(result.detail, /体重记录 69.45 kg/);
+  assert.equal(result.patch.module_data.weight.entries.length, 2);
+  assert.equal(result.patch.module_data.weight.title, "体重");
+  assert.equal(buildModuleEntryPatch({}, { id: "weight", type: "notes" }, { value: 1 }), null);
+  assert.equal(buildModuleEntryPatch({}, { id: "weight", type: "tracker" }, { value: "" }), null);
 });

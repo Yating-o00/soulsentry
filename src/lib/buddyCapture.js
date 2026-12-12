@@ -1,13 +1,15 @@
 import { httpRequest } from "@/api/httpClient";
 import { buildRunningLogPatch, buildRunnerProfile, formatPace, todayKeyBJ } from "@/lib/running";
-import { buildReadingPatch, cleanText, toNumber } from "./buddyCapturePatch.js";
+import { buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch, cleanText, toNumber } from "./buddyCapturePatch.js";
 
 /**
  * 搭子对话里的「随口记录」落到真实数据：
  * - 跑步：识别出的跑量写进 state.logs（与手动记录、截图识别同一条数据链）
+ * - 育儿：身高体重写进 state.parenting.growth，和手动记录共用同一条成长曲线
+ * - 自定义搭子：明确指定数值追踪模块时写进 state.module_data，否则进 state.captures
  * - 读书：今日分钟数、读书笔记、读完状态、想读队列，并在每天的读书打卡约定上自动打卡
  * - 学习 / 早起：写进 state.captures，并在对应打卡约定上自动打卡
- * - 旅行 / 自定义搭子：写进 state.captures，保留可回看的日常记录
+ * - 旅行：写进 state.captures，保留可回看的日常记录
  *
  * 后端只负责从对话里提取 capture（见 buildCaptureSpec），这里统一做校验和落库，
  * 返回 { patch, receipt }：patch 交给 useBuddyState 一次性合并，receipt 作为对话里的回执卡片。
@@ -100,6 +102,7 @@ function buildRunningPatch(state, profile, data, today) {
  */
 export async function applyBuddyCapture({
   buddyId,
+  buddy = null,
   capture,
   state = {},
   profile,
@@ -116,8 +119,25 @@ export async function applyBuddyCapture({
   let title = "已记入日常记录";
   let detail = parsed.summary;
   let runningLog = null;
+  // 自定义搭子的数值追踪：只在模块确实存在且是 tracker 时写入，防止模型编造模块 id。
+  const trackerModule = parsed.kind === "module_entry"
+    ? (Array.isArray(buddy?.modules) ? buddy.modules : []).find(
+        (module) => module?.id === data.module_id && module.type === "tracker"
+      )
+    : null;
+  const moduleEntry = trackerModule ? buildModuleEntryPatch(state, trackerModule, data) : null;
 
-  if (buddyId === "running") {
+  if (parsed.kind === "parenting_growth") {
+    const applied = buildParentingGrowthPatch(state, data, today);
+    if (!applied) return null;
+    patch = applied.patch;
+    title = "已同步到成长曲线";
+    detail = applied.detail;
+  } else if (moduleEntry) {
+    patch = moduleEntry.patch;
+    title = `已记入${trackerModule.label || "数值记录"}`;
+    detail = moduleEntry.detail;
+  } else if (buddyId === "running") {
     const applied = buildRunningPatch(state, profile, data, today);
     if (!applied) return null;
     patch = applied.patch;

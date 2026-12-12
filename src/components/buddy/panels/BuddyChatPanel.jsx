@@ -514,6 +514,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           try {
             return await applyBuddyCapture({
               buddyId: buddy.id,
+              buddy,
               capture,
               state,
               profile,

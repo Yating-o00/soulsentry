@@ -123,7 +123,7 @@ companionRouter.post("/messages", aiRequestContext, async (req, res) => {
   // @搭子（或正文直接点名）：这条消息交给对应搭子人格处理，主聊天只负责路由和回执
   const routedBuddyId = memoryText
     ? null
-    : await resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id);
+    : await resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id, attachments);
   if (routedBuddyId) {
     // 同一颗搭子在主聊天里的上一段对话，接着聊不丢上下文
     const recentRows = await prisma.companionMessage.findMany({

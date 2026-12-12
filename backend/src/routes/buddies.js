@@ -34,6 +34,7 @@ import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../se
 import { enrichPaperResult } from "../services/paperMetadata.js";
 import {
   PARENTING_PHOTO_SYSTEM_PROMPT,
+  looksLikeParentingBuddy,
   parentingSourcesPrompt,
   sanitizeParentingArchiveReply,
   sanitizeParentingGuidance,
@@ -3383,15 +3384,103 @@ function detectBuddyGroupIntent(text) {
  * 搭子对话里的「随口记录」：用户报的跑量、读到的书、学的内容，直接从对话里结构化提取。
  * 只认用户亲历、可核对的事实；提问、计划、建议一律不记，避免把聊天污染成假数据。
  */
-function buildCaptureSpec(buddyId, custom = false, capabilities = []) {
+/** 从用户消息里兜底提取育儿身高体重；只认明确的测量值，问标准/正常范围不算。 */
+export function parseParentingMeasurement(rawText) {
+  const text = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  // 「身高多少算正常」「体重达标吗」是提问，不是本次测量记录；
+  // 但用户明确说「记录/记到」时仍按数据处理。
+  if (/(多少|多高|多重|正常|标准|达标|参考|应该|怎么长|怎么办|吗)[？?]?/.test(text)
+    && !/(记录|记一下|记到|记进|录入|同步|更新)/.test(text)) return null;
+  let height = null;
+  let weight = null;
+  const heightUnit = text.match(/(?:身高|身长)[^0-9]{0,8}(\d{1,3}(?:\.\d+)?)\s*(?:cm|厘米|公分)/i);
+  if (heightUnit) height = Number(heightUnit[1]);
+  if (!(height > 0)) {
+    const meterDecimal = text.match(/(?:身高|身长)[^0-9]{0,8}(\d\.\d+)\s*(?:米|m)/i);
+    if (meterDecimal) height = Number(meterDecimal[1]) * 100;
+  }
+  if (!(height > 0)) {
+    const meters = text.match(/(?:身高|身长)[^0-9]{0,8}(\d)\s*(?:米|m)\s*(\d{1,2})?/i);
+    if (meters) {
+      const rest = meters[2] || "";
+      const restCm = rest ? (rest.length === 1 ? Number(rest) * 10 : Number(rest)) : 0;
+      height = Number(meters[1]) * 100 + restCm;
+    }
+  }
+  if (!(height > 0)) {
+    const bare = text.match(/(?:身高|身长)[^0-9]{0,8}(\d{2,3}(?:\.\d+)?)(?!\s*(?:kg|公斤|千克|斤|岁|个月|天))/i);
+    if (bare) height = Number(bare[1]);
+  }
+  const weightUnit = text.match(/体重[^0-9]{0,8}(\d{1,3}(?:\.\d+)?)\s*(kg|公斤|千克|斤)/i);
+  if (weightUnit) {
+    weight = Number(weightUnit[1]);
+    if (/斤/.test(weightUnit[2])) weight /= 2;
+  }
+  if (!(weight > 0)) {
+    const bare = text.match(/体重[^0-9]{0,8}(\d{1,3}(?:\.\d+)?)(?!\s*(?:cm|厘米|公分|岁|个月|天))/i);
+    if (bare) weight = Number(bare[1]);
+  }
+  if (!(height > 0) && !(weight > 0)) return null;
+  const dateMatch = text.match(/(20\d{2}-\d{2}-\d{2})/);
+  return {
+    date: dateMatch ? dateMatch[1] : null,
+    height_cm: height > 0 ? Math.min(250, Math.round(height * 10) / 10) : null,
+    weight_kg: weight > 0 ? Math.min(200, Math.round(weight * 10) / 10) : null,
+    note: "",
+  };
+}
+
+/** 从用户消息里兜底提取跑步数据；只认明确的距离/用时，不把配速当用时。 */
+export function parseRunningMeasurement(rawText) {
+  const text = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  // 「跑5公里要多久」「怎么跑」是在问计划，不是报告已完成数据；明确要求记录时除外。
+  if (/(多少|多久|怎么|如何|吗|呢|计划|打算|想跑|准备|适合|应该)/.test(text)
+    && !/(记录|记一下|记到|记进|录入|同步|打卡|已经|刚跑|今天.*(跑|完成))/.test(text)) return null;
+  const distanceMatch = text.match(/(\d{1,3}(?:\.\d+)?)\s*(?:公里|km|千米)/i);
+  let duration = 0;
+  const hours = text.match(/(?:用时|耗时|跑了|完成|用了|总共)?\s*(\d{1,2}(?:\.\d+)?)\s*(?:小时|h)\s*(\d{1,2})?\s*(?:分钟|分)?/i);
+  if (hours) duration += Number(hours[1]) * 60 + (Number(hours[2]) || 0);
+  if (!(duration > 0)) {
+    const mins = text.match(/(?:用时|耗时|跑了|完成|用了|总共)\s*(\d{1,3})\s*(?:分钟|分)/)
+      || text.match(/(\d{1,3})\s*分钟/);
+    if (mins) duration = Number(mins[1]);
+  }
+  const distance = distanceMatch ? Number(distanceMatch[1]) : 0;
+  if (!(distance > 0) && !(duration > 0)) return null;
+  const hr = text.match(/心率\s*(\d{2,3})/);
+  const dateMatch = text.match(/(20\d{2}-\d{2}-\d{2})/);
+  return {
+    distance_km: distance > 0 ? Math.min(200, Math.round(distance * 100) / 100) : null,
+    duration_min: duration > 0 ? Math.min(1440, Math.round(duration)) : null,
+    avg_hr: hr ? Number(hr[1]) : null,
+    date: dateMatch ? dateMatch[1] : null,
+    note: "",
+  };
+}
+
+function buildCaptureSpec(buddyId, custom = false, capabilities = [], parenting = false, modules = []) {
   const head =
     `同时判断这条消息是否带来了用户亲历的真实数据，需要同步进这个搭子空间的日常记录。只提取用户明确自述或附件里可核对的事实，绝不把提问、假设、计划、建议当成数据；拿不准就 kind="none"。capture 通用格式：{"kind":"...","confidence":0到1,"checkin":true/false,"summary":"给用户看的回执（16字内）","data":{...}}；checkin 表示这件事今天已完成、应记为今日打卡；confidence 低于 0.6 时 kind 必须是 "none"。`;
+  if (parenting) {
+    return `${head}育儿成长：kind="parenting_growth"，data={"date":"YYYY-MM-DD"或null,"height_cm":孩子身高厘米数或null,"weight_kg":孩子体重公斤数或null,"note":"测量情境或孩子状态（30字内）"}。用户明确报告孩子本次的身高/体重测量值时记录；只是问标准、正常范围、怎么长高，或没有具体数值时 kind="none"；斤要换算成公斤。`;
+  }
   if (custom) {
     const keys = new Set((Array.isArray(capabilities) ? capabilities : []).map((item) => (typeof item === "string" ? item : item?.key)));
     const checkinRule = keys.has("checkin")
       ? "这颗搭子有每日打卡能力：用户说今天已完成/做完/打卡时 checkin=true；只是计划、提问或建议时 checkin=false。"
       : "";
-    return `${head}这颗搭子由用户自己设计：kind="daily_note"，data={"topic":"一句话主题（16字内）","note":"用户提供的可记录信息（80字内）","metrics":{用户明确说出的数值字段}}。${checkinRule}`;
+    // 自定义搭子的数值追踪模块：让用户报的体重/次数等直接写进对应模块，而不是只留一条日常记录。
+    const trackers = (Array.isArray(modules) ? modules : [])
+      .filter((module) => module && module.type === "tracker" && module.id && module.label)
+      .slice(0, 6);
+    const trackerRule = trackers.length > 0
+      ? `这颗搭子有数值追踪模块：${trackers
+          .map((module) => `"${String(module.id).slice(0, 48)}"=${String(module.label).slice(0, 16)}${module.unit ? `（${String(module.unit).slice(0, 8)}）` : ""}`)
+          .join("；")}。用户明确说要把某个数值记进某个模块时优先 kind="module_entry"，data={"module_id":"上面的模块 id","value":数值,"note":"备注（30字内）"}；数值必须来自用户消息，没说记哪个模块时不要猜，改用 daily_note。`
+      : "";
+    return `${head}这颗搭子由用户自己设计：kind="daily_note"，data={"topic":"一句话主题（16字内）","note":"用户提供的可记录信息（80字内）","metrics":{用户明确说出的数值字段}}。${trackerRule}${checkinRule}`;
   }
   switch (buddyId) {
     case "running":
@@ -3960,7 +4049,7 @@ ${parentingSourcesPrompt()}
         : "";
       return {
         systemPrompt: `${base}${expertise}${familyDoctorRule}${destinyRule}${psychologyRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
-        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进展，肯定用户已经做过的一件具体事情，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
+        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进展，肯定用户已经做过的一件具体事情，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [], Boolean(buddyMeta.parenting), buddyMeta.modules || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
     default:
@@ -4838,26 +4927,72 @@ function isWakeIntent(rawText) {
   return (hasSelf && hasWake) || shortWake;
 }
 
-/** 解析主聊天要接手的搭子：显式 @ 选择优先，其次是正文里的搭子名/明显领域动作 */
-export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId = null) {
+function hasParentingMeasurementIntent(text, fileText = "") {
+  const source = `${text || ""} ${fileText || ""}`.trim();
+  if (!source || !/(身高|体重|生长曲线|成长曲线|生长发育|身长)/.test(source)) return false;
+  const hasMeasurement = /(\d+(?:\.\d+)?\s*(?:cm|厘米|公分|kg|公斤|千克|斤))|((?:身高|体重|身长)[^0-9]{0,8}\d+)/i.test(source);
+  if (hasMeasurement) return true;
+  // 明确说要记到成长曲线，或上传了生长记录文件，都交给育儿搭子继续识别。
+  if (/(记录|记到|记进|录入|同步|更新)/.test(source) && /(成长曲线|生长曲线)/.test(source)) return true;
+  return Boolean(fileText) && /(记录|记到|记进|录入|同步|更新|成长|生长)/.test(source);
+}
+
+function hasRunningDataIntent(text, fileText = "") {
+  const source = `${text || ""} ${fileText || ""}`.trim();
+  if (!source || !/(跑步|晨跑|夜跑|跑量|配速|公里|km|马拉松|半马|全马)/i.test(source)) return false;
+  const hasData = /(\d+(?:\.\d+)?\s*(?:公里|km|千米))|(\d+(?:\.\d+)?\s*(?:分钟|小时|分))|(配速|心率|步频|千卡|kcal)/i.test(source);
+  const hasRecordIntent = /(记录|录入|截图|图片|文件|上传|数据|同步|打卡)/.test(source);
+  return hasData || hasRecordIntent;
+}
+
+function hasStudyDataIntent(text) {
+  const source = String(text || "");
+  if (!/(学习|复习|刷题|背单词|做题|上网课|看网课)/.test(source)) return false;
+  if (!/(\d+\s*(分钟|小时|道题|页|个单词|节))/.test(source)) return false;
+  return /(今天|刚刚|已经|完成|学了|学完|复习了|做了|打卡|记录)/.test(source);
+}
+
+/** 解析主聊天要接手的搭子：显式 @ 选择优先，其次是正文里的搭子名/明显领域数据 */
+export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId = null, attachments = []) {
   try {
     const { extra } = await readExtraFields(userId);
     const profiles = extra.buddy_profiles && typeof extra.buddy_profiles === "object" ? extra.buddy_profiles : {};
     const activeIds = Object.keys(profiles).filter((id) => profiles[id]?.status === "active");
     if (explicitBuddyId && activeIds.includes(explicitBuddyId)) return explicitBuddyId;
     const text = String(rawText || "");
+    const fileText = (Array.isArray(attachments) ? attachments : [])
+      .map((att) => `${att?.name || ""} ${att?.type || ""}`)
+      .join(" ");
     for (const id of activeIds) {
       const custom = getCustomBuddy(extra, id);
       const name = custom?.name || BUDDY_NAMES[id];
       if (name && text.includes(name)) return id;
     }
+    // 育儿成长：家长报出身高体重，或上传生长记录并说要记录，直接交给育儿搭子。
+    if (hasParentingMeasurementIntent(text, fileText)) {
+      const parentingId = activeIds.find((id) => {
+        const custom = getCustomBuddy(extra, id);
+        return Boolean(
+          (custom && looksLikeParentingBuddy(custom))
+          || (profiles[id]?.state && typeof profiles[id].state === "object" && profiles[id].state.parenting)
+        );
+      });
+      if (parentingId) return parentingId;
+    }
     if (activeIds.includes("morning") && isWakeIntent(text)) {
       return "morning";
     }
-    if (activeIds.includes("running") && /(跑步|跑量|配速|公里|km)/i.test(text) && /(录入|记录|截图|图片|数据)/.test(text)) {
+    if (activeIds.includes("running") && hasRunningDataIntent(text, fileText)) {
       return "running";
     }
-    if (activeIds.includes("reading") && /(读了|读到|读完|书页|读书)/.test(text) && /(录入|记录|打卡|截图|图片)/.test(text)) {
+    if (activeIds.includes("study") && hasStudyDataIntent(text)) {
+      return "study";
+    }
+    if (
+      activeIds.includes("reading")
+      && /(读了|读到|读完|书页|读书|阅读)/.test(text)
+      && (/(\d+\s*(分钟|页|章|本))/.test(text) || /(录入|记录|打卡|截图|图片)/.test(text))
+    ) {
       return "reading";
     }
     return null;
@@ -4879,6 +5014,10 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
 
   const customBuddy = getCustomBuddy(extra, buddyId);
   const buddyName = customBuddy?.name || BUDDY_NAMES[buddyId] || "搭子";
+  const parentingBuddy = Boolean(
+    (customBuddy && looksLikeParentingBuddy(customBuddy))
+    || (profile.state && typeof profile.state === "object" && profile.state.parenting)
+  );
   const buddyPersona = pickBuddyPersona(profile, extra.persona, buddyId);
   const personaTone = PERSONA_TONES[buddyPersona] || PERSONA_TONES.gentle;
 
@@ -4909,8 +5048,10 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
         actions: customBuddy.actions,
         capabilities: customBuddy.capabilities,
         memory: customBuddy.memory,
+        modules: customBuddy.modules,
         materialContext,
         knowledgeSources,
+        parenting: parentingBuddy,
       }
     : {};
   const handoffTargets = listHandoffTargets(extra, buddyId);
@@ -5030,7 +5171,32 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
 
   // 对话模型漏提取时，用专注解析再兜一层（附件文本已识别，不重复 OCR）
   if (!capture || capture.kind === "none") {
-    const wantsRunningParse =
+    // 育儿身高体重有明确数字时，不依赖模型也能直接落进成长曲线。
+    if (parentingBuddy) {
+      const measured = parseParentingMeasurement(`${userText}\n${attachmentText}`);
+      if (measured) {
+        capture = {
+          kind: "parenting_growth",
+          confidence: 0.9,
+          checkin: false,
+          summary: "已记录孩子的身高体重",
+          data: measured,
+        };
+      }
+    }
+    if ((!capture || capture.kind === "none") && buddyId === "running") {
+      const measured = parseRunningMeasurement(`${userText}\n${attachmentText}`);
+      if (measured) {
+        capture = {
+          kind: "running_log",
+          confidence: 0.9,
+          checkin: false,
+          summary: "已记录本次跑步",
+          data: measured,
+        };
+      }
+    }
+    const wantsRunningParse = (!capture || capture.kind === "none") &&
       buddyId === "running" &&
       (Boolean(attachmentText) ||
         /(跑了|跑完|跑步记录|记录一下|录入).{0,16}\d/i.test(userText) ||

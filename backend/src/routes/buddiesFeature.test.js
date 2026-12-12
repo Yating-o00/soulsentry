@@ -10,6 +10,8 @@ import {
   isTraceableReferenceUrl,
   layoutModuleSchema,
   looksLikePaperBuddy,
+  parseParentingMeasurement,
+  parseRunningMeasurement,
   sanitizeFeatureArtifact,
   sanitizeFeatureUpdate,
   sanitizeVoiceCalibration,
@@ -427,4 +429,35 @@ test("心理搭子删除默认模块后保存自定义布局，不会因为专�
   });
   assert.equal(parsed.success, true);
   assert.deepEqual(parsed.data.modules.map((item) => item.type), ["notes", "checklist", "psych_test", "psych_reading", "psych_listen"]);
+});
+
+test("育儿身高体重可以从主对话原文兜底提取", () => {
+  assert.deepEqual(parseParentingMeasurement("孩子今天身高 105.5cm，体重 17.5kg，记到成长曲线"), {
+    date: null,
+    height_cm: 105.5,
+    weight_kg: 17.5,
+    note: "",
+  });
+  const half = parseParentingMeasurement("宝宝身高1米05，体重35斤");
+  assert.equal(half.height_cm, 105);
+  assert.equal(half.weight_kg, 17.5);
+  assert.equal(parseParentingMeasurement("孩子身高多少算正常？"), null);
+  assert.equal(parseParentingMeasurement("今天学了30分钟"), null);
+});
+
+test("跑步距离和用时可以从主对话原文兜底提取", () => {
+  assert.deepEqual(parseRunningMeasurement("今天跑步5.2公里，用时32分钟，心率148"), {
+    distance_km: 5.2,
+    duration_min: 32,
+    avg_hr: 148,
+    date: null,
+    note: "",
+  });
+  assert.equal(parseRunningMeasurement("跑了1小时5分钟").duration_min, 65);
+  assert.equal(parseRunningMeasurement("今天配速5分30，状态不错"), null);
+});
+
+test("跑步问题不会被当成已完成数据", () => {
+  assert.equal(parseRunningMeasurement("跑5公里要多久"), null);
+  assert.equal(parseRunningMeasurement("我今天跑了5公里，记一下").distance_km, 5);
 });

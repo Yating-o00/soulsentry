@@ -115,3 +115,59 @@ export function buildReadingPatch(state, data, today) {
 
   return { patch, details };
 }
+
+/** 育儿：把对话里的身高体重写进成长曲线；同一天再次记录时覆盖当天，避免重复点。 */
+export function buildParentingGrowthPatch(state, data, today) {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(data?.date || "")) ? String(data.date) : today;
+  const height = Math.max(0, Math.min(250, toNumber(data?.height_cm) ?? 0));
+  const weight = Math.max(0, Math.min(200, toNumber(data?.weight_kg) ?? 0));
+  if (!height && !weight) return null;
+  const parenting = state?.parenting && typeof state.parenting === "object" ? state.parenting : {};
+  const records = Array.isArray(parenting.growth) ? parenting.growth : [];
+  const record = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    date,
+    height_cm: height > 0 ? Math.round(height * 10) / 10 : null,
+    weight_kg: weight > 0 ? Math.round(weight * 10) / 10 : null,
+    note: cleanText(data?.note, 120),
+    created_at: new Date().toISOString(),
+  };
+  const growth = [...records.filter((item) => item && item.date !== date), record]
+    .sort((a, b) => String(a?.date || "").localeCompare(String(b?.date || "")))
+    .slice(-200);
+  const detail = [
+    date,
+    record.height_cm ? `身高 ${record.height_cm} cm` : "",
+    record.weight_kg ? `体重 ${record.weight_kg} kg` : "",
+  ].filter(Boolean).join(" · ");
+  // 只回传 growth，state 端会与 child 等其它育儿字段深合并。
+  return { patch: { parenting: { growth } }, detail, record };
+}
+
+/** 自定义搭子的数值追踪模块：把对话里明确报出的数值追加成一条记录。 */
+export function buildModuleEntryPatch(state, module, data) {
+  if (!module || module.type !== "tracker" || !module.id) return null;
+  let value = toNumber(data?.value);
+  // 模型偶尔会把单位一起写进 value（如「69.5kg」），只取前面的数字。
+  if (value == null && typeof data?.value === "string") {
+    const match = data.value.match(/-?\d+(?:\.\d+)?/);
+    if (match) value = Number(match[0]);
+  }
+  if (value == null || !Number.isFinite(value)) return null;
+  const moduleData = state?.module_data?.[module.id] && typeof state.module_data[module.id] === "object"
+    ? state.module_data[module.id]
+    : {};
+  const entries = Array.isArray(moduleData.entries) ? moduleData.entries : [];
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    value: Math.round(value * 100) / 100,
+    note: cleanText(data?.note, 80),
+    created_at: new Date().toISOString(),
+  };
+  return {
+    // 只回传这个模块的数据，state 端会与模块里的其它字段深合并。
+    patch: { module_data: { [module.id]: { ...moduleData, entries: [...entries, entry].slice(-500) } } },
+    detail: `${module.label || module.metric || "数值"} ${entry.value}${module.unit ? ` ${module.unit}` : ""}`,
+    entry,
+  };
+}

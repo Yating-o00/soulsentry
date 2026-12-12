@@ -658,8 +658,10 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     try {
       const mine = await httpRequest("/api/buddies/mine");
       const profile = mine?.buddies?.[res.buddy.id];
+      const buddy = getAllBuddies(mine).find((item) => item.id === res.buddy.id) || null;
       const applied = await applyBuddyCapture({
         buddyId: res.buddy.id,
+        buddy,
         capture: res.capture,
         state: profile?.state || {},
         profile,

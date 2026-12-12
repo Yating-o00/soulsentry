@@ -62,6 +62,15 @@ const AuthenticatedApp = () => {
       "/pricing",
     ].includes(normalizedPath);
 
+  // 公开分享页依赖页面级纵向滚动。全局给 body 关掉了 overscroll，
+  // 在移动端会和 html/body/#root 的 overflow-x: hidden 一起锁住页面滚动，
+  // 所以只在公开落地页恢复纵向滚动，不影响应用内的滚动容器。
+  useEffect(() => {
+    const isPublic = isPublicSharePage();
+    document.body.classList.toggle("public-share-page", isPublic);
+    return () => document.body.classList.remove("public-share-page");
+  }, [location.pathname]);
+
   // 行为埋点：每个浏览器会话上报一次应用打开（驱动 admin 看板的活跃口径）
   useEffect(() => {
     if (!isAuthenticated) return;

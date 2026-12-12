@@ -190,6 +190,14 @@ button:focus-visible {
     min-height: 100dvh;
   }
 
+  /* 公开分享/邀请落地页靠 document 滚动。
+     html/body/#root 的 overflow-x: hidden 会让它们成为滚动容器，
+     再叠加 body 的 overscroll-behavior-y: none 会锁死纵向滑动；
+     这里只对公开页恢复纵向滚动，不影响应用壳内部的滚动容器。 */
+  body.public-share-page {
+    overscroll-behavior-y: auto;
+  }
+
   /* 全局禁止 UI 元素被选中（按钮、导航、图标等），避免移动端长按弹出"复制"菜单；
      正文内容通过现有规则显式开启选中。 */
   button, a, [role="button"], nav, header, aside,

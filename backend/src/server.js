@@ -24,7 +24,7 @@ process.on("unhandledRejection", (reason) => {
 });
 
 const demoUser = await ensureDemoUser();
-// Demo 货架：补齐心理/命理搭子，并清空认领关系，所有搭子都由访客自行认领
+// Demo 货架：只补齐缺失的心理/命理搭子，已有搭子、认领关系和数据全部保留
 await ensureDemoBuddies(demoUser?.id);
 // 冒烟/测试环境可用 DISABLE_REMINDER_CRON=1 关闭定时提醒，避免与手动验证互相干扰
 if (process.env.DISABLE_REMINDER_CRON !== "1") startReminderCron();

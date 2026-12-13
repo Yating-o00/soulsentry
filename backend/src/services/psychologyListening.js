@@ -76,6 +76,81 @@ function cleanList(value, maxItems, maxLen) {
   return (Array.isArray(value) ? value : []).map((item) => cleanText(item, maxLen)).filter(Boolean).slice(0, maxItems);
 }
 
+function cleanGuidance(value) {
+  return (Array.isArray(value) ? value : [])
+    .map((item) => {
+      if (typeof item === "string") return { title: "", detail: cleanText(item, 180) };
+      return {
+        title: cleanText(item?.title, 24),
+        detail: cleanText(item?.detail, 180),
+      };
+    })
+    .filter((item) => item.title || item.detail)
+    .slice(0, 4);
+}
+
+function cleanTechnique(value) {
+  const data = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const name = cleanText(data.name, 40);
+  const steps = cleanList(data.steps, 5, 120);
+  return name && steps.length > 0 ? { name, steps } : null;
+}
+
+/** 每个陪伴阶段的专业视角、建议和一个可练习的小技术；AI 失败时也能给出有依据的回应。 */
+export function professionalFields(stageKey) {
+  const fields = {
+    see: {
+      professional_view: "从情绪调节的角度看，情绪强度很高时，大脑负责理性分析的部分会更难工作。这不是你不够冷静，而是身体先进入了保护状态；先把节奏放慢，比马上想通更有用。",
+      guidance: [
+        { title: "先稳定身体", detail: "用冷水洗脸、缓慢呼气或双脚踩地 1 分钟，让身体先收到“此刻安全”的信号。" },
+        { title: "给情绪命名", detail: "写下“我现在感到___，因为___”。给情绪一个名字，能降低它的模糊和压迫感。" },
+        { title: "暂缓决定", detail: "强度在 4/5 以上时先不做重大决定，把想说的话记下来，等身体降下来再看。" },
+      ],
+      technique: {
+        name: "5-4-3-2-1 着陆",
+        steps: ["说出眼前看到的 5 样东西", "注意能摸到或听到的 4 样", "找到身体的 3 个感觉", "辨认 2 个气味", "做 1 次缓慢深呼吸"],
+      },
+    },
+    understand: {
+      professional_view: "从认知行为的视角看，让我们难受的往往不只是事件本身，而是事件发生时自动冒出的解释。这些解释不一定是事实，却会直接带动情绪和反应；先把“发生了什么”和“我怎么解释”分开，空间就出来了。",
+      guidance: [
+        { title: "三栏记录", detail: "把“发生了什么 / 我当时的解释 / 我的感受和反应”分三栏写下，先看解释是否等于事实。" },
+        { title: "找核心需要", detail: "问自己：这件事里最没有被满足的需要是什么？被看见、被尊重、确定感，还是自主？" },
+        { title: "找重复模式", detail: "回忆一个相似场景，看看触发点和你的应对是否在重复；模式一旦被看见，就有了调整空间。" },
+      ],
+      technique: {
+        name: "想法记录三栏",
+        steps: ["写下事件，只写可核对的事实", "写下自动想法和当时的相信程度", "列出支持与反对证据，再写一个更平衡的想法"],
+      },
+    },
+    accept: {
+      professional_view: "从自我关怀的角度看，自责往往不是“你有问题”，而是你在用苛责保护自己，害怕再次受伤或失败。把“我不够好”改成“我现在很难受”，不会让你变差，反而更有力量调整。",
+      guidance: [
+        { title: "区分行为和自我", detail: "把“我真没用”改成“这件事我没做好，我现在很难受”，把一次结果和自我价值分开。" },
+        { title: "像朋友一样说话", detail: "写下你会对同样处境的朋友说的一句话，再原样对自己说一遍。" },
+        { title: "允许一小步", detail: "今天只选一个最小动作，不要求自己立刻振作；完成后记录一次“我做到了”。" },
+      ],
+      technique: {
+        name: "自我关怀三句话",
+        steps: ["承认：“这真的很难。”", "共通人性：“很多人也会这样。”", "善意：“我愿意对自己温和一点。”"],
+      },
+    },
+    grow: {
+      professional_view: "从行为激活和沟通边界的角度看，改变不需要一次做完。先选一个最小、可回退的动作，让现实给出新反馈，比在脑子里反复推演更有效。",
+      guidance: [
+        { title: "缩小动作", detail: "把目标改成 5-10 分钟能完成的一步，先打破“一直没开始”的循环。" },
+        { title: "表达边界", detail: "用“当…发生时，我感到…，我希望…”表达，不指责对方，也不委屈自己。" },
+        { title: "预设阻力", detail: "写下“如果我卡住了，我就…”的备选动作，降低一次失败就放弃的概率。" },
+      ],
+      technique: {
+        name: "如果-那么计划",
+        steps: ["写下具体情境：“如果我…”", "写下一个最小行动：“那么我就…”", "完成后记录结果和感受"],
+      },
+    },
+  };
+  return fields[stageKey] || fields.understand;
+}
+
 export function detectPsychologyRisk(text) {
   const content = String(text || "");
   if (CRISIS_RE.test(content)) return "high";
@@ -104,6 +179,7 @@ export function crisisResponse() {
 
 function fallbackListening({ text, emotion }) {
   const selected = EMOTIONS.includes(emotion) ? emotion : "复杂";
+  const stageKey = detectPsychologyStage(text);
   const reflections = {
     焦虑: "听起来你现在被很多“万一”推着走，身体和脑子都没有真正停下来。焦虑常常不是你想太多，而是你在试图提前控制不确定。",
     难过: "听起来你正在经历一段不容易的失落。难过不需要马上被修好，它更像是在提醒你：有些东西对你很重要。",
@@ -116,7 +192,8 @@ function fallbackListening({ text, emotion }) {
   };
   return {
     risk: "none",
-    ...stageFields(detectPsychologyStage(text)),
+    ...stageFields(stageKey),
+    ...professionalFields(stageKey),
     title: "先陪你把这一刻看清楚",
     reflection: reflections[selected],
     validation: "你愿意说出来，本身就是在照顾自己。你不需要先想明白，才有资格被听见。",
@@ -146,6 +223,9 @@ function sanitizeListening(raw, fallback) {
     reflection: cleanMultiline(data.reflection, 1000) || fallback.reflection,
     validation: cleanMultiline(data.validation, 600) || fallback.validation,
     strength: cleanMultiline(data.strength, 500) || fallback.strength,
+    professional_view: cleanMultiline(data.professional_view, 600) || fallback.professional_view,
+    guidance: cleanGuidance(data.guidance).length > 0 ? cleanGuidance(data.guidance) : fallback.guidance,
+    technique: cleanTechnique(data.technique) || fallback.technique,
     needs: cleanList(data.needs, 5, 60).length > 0 ? cleanList(data.needs, 5, 60) : fallback.needs,
     questions: cleanList(data.questions, 5, 120).length > 0 ? cleanList(data.questions, 5, 120) : fallback.questions,
     actions: cleanList(data.actions, 5, 160).length > 0 ? cleanList(data.actions, 5, 160) : fallback.actions,
@@ -168,27 +248,27 @@ ${content}
 主观强度：${Math.max(1, Math.min(5, Number(intensity) || 3))}/5
 
 请用简体中文输出严格 JSON：
-{"stage":"see|understand|accept|grow","stage_reason":"为什么判断用户在这个阶段（50字内）","title":"回应标题（24字内）","reflection":"先复述你听到的核心感受与处境，让用户感到被理解（200-400字，不急着给建议）","validation":"一句温和的确认，承认这份感受有它的来处（80字内）","strength":"正向反馈：具体指出用户已经做过的努力、资源或力量（80字内）","needs":["可能没有被满足的 3 个需要"],"questions":["3 个开放式问题，帮助用户继续探索，不要盘问"],"actions":["2-4 个今天能做的小动作，不要空泛"],"safety":"none|watch"}
+{"stage":"see|understand|accept|grow","stage_reason":"为什么判断用户在这个阶段（50字内）","title":"回应标题（24字内）","reflection":"先用一两句话复述你听到的核心感受与处境，让用户感到被理解（120-220字，不急着解决）","validation":"一句温和的确认，承认这份感受有它的来处（80字内）","strength":"正向反馈：具体指出用户已经做过的努力、资源或力量（80字内）","professional_view":"心理学专业视角：借用 1-2 个合适的框架（情绪调节/CBT/依恋/非暴力沟通/行为激活/自我关怀等），解释这件事可能在怎样影响用户、什么在维持困扰；用假设语气，不诊断、不贴标签（160-320字）","guidance":[{"title":"建议标题（8字内）","detail":"针对用户这件事的具体建议：为什么有用、今天可以怎么做（80-140字）"}],"technique":{"name":"一个今天能练习的心理学小技术（12字内）","steps":["步骤1","步骤2","步骤3"]},"needs":["可能没有被满足的 3 个需要"],"questions":["2-3 个开放式问题，帮助用户继续探索，不要盘问"],"actions":["2-3 个今天能做的最小动作，不要和 technique 重复"],"safety":"none|watch"}
 阶段判断与回应方式：
-- see（照见此刻）：情绪很满、事情刚发生、暂时难以思考。先稳定和命名感受，少分析。
-- understand（看见模式）：能叙述事情，但困惑、反复想。帮用户分清事实、猜测与需要。
-- accept（练习接纳）：出现自责、羞耻、“我不够好”等自我攻击。先停止评判，再谈改变。
-- grow（走向提升）：用户已经看见问题，想要改变、练习边界或沟通。给一个最小可执行动作。
-reflection、questions、actions 必须匹配你判断的阶段，不要四个阶段用同一套话术。
+- see（照见此刻）：情绪很满、事情刚发生、暂时难以思考。先稳定和命名感受，少分析；专业建议以着陆、呼吸、身体调节为主。
+- understand（看见模式）：能叙述事情，但困惑、反复想。帮用户分清事实、猜测与需要；专业建议可用认知行为或依恋视角。
+- accept（练习接纳）：出现自责、羞耻、“我不够好”等自我攻击。先停止评判，再谈改变；专业建议以自我关怀、认知解离为主。
+- grow（走向提升）：用户已经看见问题，想要改变、练习边界或沟通。给一个最小可执行动作；专业建议可用行为激活、非暴力沟通或边界练习。
+reflection、professional_view、guidance、technique、questions、actions 必须匹配你判断的阶段，不要四个阶段用同一套话术。
 要求：
-1. 先共情、再提问；必须包含一段具体的正向反馈，让用户看见自己的资源和力量，但不要空泛夸奖。除非用户明确要建议，不要长篇指导。
-2. 不做诊断、不贴人格标签、不承诺治疗效果，不替代专业帮助。
-3. 不评判、不比较、不强行积极；允许矛盾和说不清。
+1. 先共情，再给专业视角；即使用户没有明确要建议，也要给出 2-3 条具体、有心理学依据的建议，用“可以试试”而不是命令。建议必须能对应用户刚说的具体内容，不要泛泛而谈。
+2. 专业视角只作为理解和行动假设，不做诊断、不贴人格标签、不承诺治疗效果，不替代专业帮助；不堆术语，第一次出现时用日常语言解释。
+3. 不评判、不比较、不强行积极；允许矛盾和说不清。文字简洁、有条理，避免大段重复。
 4. 如果用户提到自伤、自杀或伤害他人，safety 必须是 watch，并明确建议联系身边人和专业帮助；严重风险应直接建议 120/110/12356。
 5. 语言温和、具体、像一个人，而不是客服话术。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是心理搭子的倾听者，擅长反映感受、确认需要、提出开放式问题。你不做诊断、不提供医疗或用药建议，不替用户做人生决定。遇到自伤、自杀或伤害他人的风险，优先引导用户联系现实中的支持与专业帮助。输出严格 JSON。",
+      systemPrompt: "你是心理搭子的倾听者，擅长反映感受、确认需要，并能借用情绪调节、认知行为、依恋、非暴力沟通、行为激活和自我关怀等心理学框架，给出具体、可执行的陪伴建议。你不做诊断、不提供医疗或用药建议，不替用户做人生决定；专业视角只作为理解和行动的假设。遇到自伤、自杀或伤害他人的风险，优先引导用户联系现实中的支持与专业帮助。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,
       models: FAST_TEXT_MODELS,
-      maxTokens: 2600,
+      maxTokens: 3200,
       fetchTimeout: 35000,
       preferDeepSeek: true,
     });

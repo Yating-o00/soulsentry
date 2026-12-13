@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { crisisResponse, detectPsychologyRisk, detectPsychologyStage } from "./psychologyListening.js";
+import { crisisResponse, detectPsychologyRisk, detectPsychologyStage, professionalFields } from "./psychologyListening.js";
 import { anonymousAlias } from "./psychologyWall.js";
 
 test("危机表达会优先进入安全支持，而不是普通解读", () => {
@@ -29,4 +29,16 @@ test("倾诉会按照见、理解、接纳、提升分级，危机优先安全",
   assert.equal(crisis.stage, "safety");
   assert.equal(crisis.stage_label, "安全优先");
   assert.ok(crisis.stage_guidance.join(" ").includes("12356"));
+});
+
+
+test("每个陪伴阶段都有专业视角、具体建议和可练习技术", () => {
+  for (const stage of ["see", "understand", "accept", "grow"]) {
+    const fields = professionalFields(stage);
+    assert.ok(fields.professional_view.length > 40, stage);
+    assert.ok(fields.guidance.length >= 3, stage);
+    assert.ok(fields.guidance.every((item) => item.title && item.detail), stage);
+    assert.ok(fields.technique?.name, stage);
+    assert.ok(fields.technique.steps.length >= 3, stage);
+  }
 });

@@ -1,6 +1,6 @@
 // 倾诉与回应：私密倾诉、匿名心事墙、回应练习。
 import React, { useEffect, useState } from "react";
-import { Bookmark, HeartHandshake, Loader2, MessageCircle, RefreshCw, Send, ShieldCheck, Sparkles, Users } from "lucide-react";
+import { Bookmark, Brain, HeartHandshake, Lightbulb, ListChecks, Loader2, MessageCircle, RefreshCw, Send, ShieldCheck, Sparkles, Users } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard, TintButton, useBuddyState } from "./shared";
@@ -37,53 +37,87 @@ function ListeningResponse({ response }) {
   if (!response) return null;
   if (response.risk === "high") return <CrisisCard crisis={response} />;
   return (
-    <div className="space-y-2">
-      <PanelCard>
+    <div className="space-y-2.5">
+      <div className="rounded-2xl border border-[#e6dcec] bg-white p-4">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone="indigo">回应</Badge>
+          {response.stage_label && <Badge tone="indigo">{response.stage_label}</Badge>}
           {response.safety === "watch" && <Badge tone="rose">先照顾安全</Badge>}
         </div>
-        {response.stage_label && (
-          <div className="mt-1 rounded-lg border border-[#e6dcec] bg-[#faf7fc] px-2.5 py-2">
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[8px] tracking-widest text-stone-400">当前阶段</span>
-              <Badge tone="indigo">{response.stage_label}</Badge>
-            </div>
-            {response.stage_focus && <p className="mt-0.5 text-[10px] leading-5 text-stone-600">{response.stage_focus}</p>}
-            {response.stage_guidance?.length > 0 && (
-              <ul className="mt-1 space-y-0.5">{response.stage_guidance.map((item, index) => <li key={index} className="text-[9px] leading-4 text-stone-500">· {item}</li>)}</ul>
-            )}
-          </div>
-        )}
-        <div className="mt-1 text-[13px] font-semibold text-stone-900">{response.title}</div>
-        <p className="mt-1 text-[11px] leading-6 text-stone-700">{response.reflection}</p>
-        {response.validation && <p className="mt-1 text-[10px] leading-5 text-[#6b5a77]">{response.validation}</p>}
+        {response.stage_focus && <p className="mt-1.5 text-[10px] leading-5 text-stone-400">{response.stage_focus}</p>}
+        <h3 className="mt-2 text-[15px] font-semibold tracking-[-0.01em] text-stone-900">{response.title}</h3>
+        <p className="mt-1.5 whitespace-pre-wrap text-[11.5px] leading-6 text-stone-700">{response.reflection}</p>
+        {response.validation && <p className="mt-2 text-[10.5px] leading-5 text-[#6b5a77]">{response.validation}</p>}
         {response.strength && (
-          <div className="mt-1 rounded-lg bg-[#eef7f1] px-2.5 py-1.5">
-            <div className="text-[8px] tracking-widest text-emerald-700">你身上的力量</div>
-            <p className="mt-0.5 text-[10px] leading-5 text-emerald-800">{response.strength}</p>
+          <div className="mt-2.5 flex items-start gap-2 rounded-xl bg-[#eef7f1] px-3 py-2">
+            <HeartHandshake className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+            <div>
+              <div className="text-[9px] font-medium tracking-widest text-emerald-700">你身上的力量</div>
+              <p className="mt-0.5 text-[10.5px] leading-5 text-emerald-800">{response.strength}</p>
+            </div>
           </div>
         )}
-      </PanelCard>
+      </div>
+
+      {response.professional_view && (
+        <div className="rounded-2xl border border-[#e6dcec] bg-[#faf7fc] p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#6b5a77]">
+            <Brain className="h-4 w-4" /> 专业视角
+          </div>
+          <p className="mt-1.5 text-[11px] leading-6 text-stone-700">{response.professional_view}</p>
+          {response.guidance?.length > 0 && (
+            <div className="mt-2.5 space-y-2">
+              {response.guidance.map((item, index) => (
+                <div key={`${item.title}-${index}`} className="rounded-xl bg-white px-3 py-2">
+                  <div className="text-[10.5px] font-medium text-stone-800">{item.title || `建议 ${index + 1}`}</div>
+                  {item.detail && <p className="mt-0.5 text-[10.5px] leading-5 text-stone-600">{item.detail}</p>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {response.technique?.name && (
+        <div className="rounded-2xl border border-[#dbe4f3] bg-[#f7f9fd] p-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#4d6180]">
+            <Lightbulb className="h-4 w-4" /> 可以练习
+          </div>
+          <div className="mt-1 text-[12px] font-semibold text-stone-800">{response.technique.name}</div>
+          {response.technique.steps?.length > 0 && (
+            <ol className="mt-1.5 space-y-1">
+              {response.technique.steps.map((step, index) => (
+                <li key={index} className="flex items-start gap-2 text-[10.5px] leading-5 text-stone-600">
+                  <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white text-[8px] text-[#4d6180]">{index + 1}</span>
+                  <span>{step}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+
       {response.needs?.length > 0 && (
-        <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
+        <div className="rounded-2xl border border-stone-100 bg-white px-3.5 py-3">
           <div className="text-[9px] tracking-widest text-stone-400">可能没有被满足的需要</div>
-          <div className="mt-1 flex flex-wrap gap-1">{response.needs.map((item) => <Badge key={item}>{item}</Badge>)}</div>
+          <div className="mt-1.5 flex flex-wrap gap-1">{response.needs.map((item) => <Badge key={item}>{item}</Badge>)}</div>
         </div>
       )}
+
       {response.questions?.length > 0 && (
-        <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
-          <div className="text-[9px] tracking-widest text-stone-400">可以继续问自己</div>
-          <ul className="mt-1 space-y-0.5">{response.questions.map((item, index) => <li key={index} className="text-[10px] leading-5 text-stone-600">· {item}</li>)}</ul>
+        <div className="rounded-2xl border border-stone-100 bg-white px-3.5 py-3">
+          <div className="flex items-center gap-1.5 text-[9px] tracking-widest text-stone-400"><MessageCircle className="h-3 w-3" /> 可以继续问自己</div>
+          <ul className="mt-1.5 space-y-1">{response.questions.map((item, index) => <li key={index} className="text-[10.5px] leading-5 text-stone-600">· {item}</li>)}</ul>
         </div>
       )}
+
       {response.actions?.length > 0 && (
-        <div className="rounded-xl border border-[#dbe4f3] bg-[#f7f9fd] px-3 py-2">
-          <div className="text-[9px] tracking-widest text-[#4d6180]">现在可以做</div>
-          <ul className="mt-1 space-y-0.5">{response.actions.map((item, index) => <li key={index} className="text-[10px] leading-5 text-stone-600">· {item}</li>)}</ul>
+        <div className="rounded-2xl border border-[#dbe4f3] bg-[#f7f9fd] px-3.5 py-3">
+          <div className="flex items-center gap-1.5 text-[9px] tracking-widest text-[#4d6180]"><ListChecks className="h-3 w-3" /> 今天可以做</div>
+          <ul className="mt-1.5 space-y-1">{response.actions.map((item, index) => <li key={index} className="text-[10.5px] leading-5 text-stone-600">· {item}</li>)}</ul>
         </div>
       )}
-      <p className="rounded-xl bg-stone-50 px-3 py-2 text-[9px] leading-relaxed text-stone-400">{response.disclaimer}</p>
+
+      {response.disclaimer && <p className="rounded-xl bg-stone-50 px-3 py-2 text-[9px] leading-relaxed text-stone-400">{response.disclaimer}</p>}
     </div>
   );
 }
@@ -216,7 +250,13 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
   const saveListeningNote = async () => {
     if (!response) return;
     try {
-      const content = `阶段：${response.stage_label || "陪伴"}\n${response.stage_focus || ""}\n\n${response.title}\n\n${response.reflection}\n\n${response.strength ? `你身上的力量：${response.strength}\n\n` : ""}${response.validation || ""}\n\n需要：${(response.needs || []).join("、")}\n\n${(response.actions || []).map((item) => `· ${item}`).join("\n")}`;
+      const guidance = (response.guidance || [])
+        .map((item, index) => `${index + 1}. ${item.title ? `${item.title}：` : ""}${item.detail || ""}`)
+        .join("\n");
+      const technique = response.technique?.name
+        ? `${response.technique.name}\n${(response.technique.steps || []).map((step, index) => `  ${index + 1}. ${step}`).join("\n")}`
+        : "";
+      const content = `阶段：${response.stage_label || "陪伴"}\n${response.stage_focus || ""}\n\n${response.title}\n\n${response.reflection}\n\n${response.strength ? `你身上的力量：${response.strength}\n\n` : ""}${response.validation || ""}\n\n${response.professional_view ? `专业视角：${response.professional_view}\n\n` : ""}${guidance ? `建议：\n${guidance}\n\n` : ""}${technique ? `可以练习：\n${technique}\n\n` : ""}需要：${(response.needs || []).join("、")}\n\n${(response.actions || []).map((item) => `· ${item}`).join("\n")}`;
       await httpRequest("/api/notes", {
         method: "POST",
         body: {
@@ -313,7 +353,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
     <div className="space-y-3">
       <PanelCard>
         <SectionTitle icon={MessageCircle} extra={<Badge tone="amber">陪伴式倾听 · 不替代专业帮助</Badge>}>倾诉与回应</SectionTitle>
-        <p className="mt-1.5 text-[8px] leading-4 text-stone-400">每次回应会先判断你此刻更接近「照见、理解、接纳、提升」哪个阶段，再给对应的引导；危机表达会优先进入安全支持。</p>
+        <p className="mt-1.5 text-[10px] leading-5 text-stone-400">先接住情绪，再给你一个心理学视角和一个今天能练习的小方法。</p>
         <div className="mt-2 flex gap-1 rounded-full bg-stone-100 p-1">
           {TABS.map((item) => {
             const Icon = item.icon;
@@ -322,7 +362,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
                 key={item.key}
                 type="button"
                 onClick={() => setTab(item.key)}
-                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[10px] font-medium ${tab === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-2 py-2 text-[11px] font-medium ${tab === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}
               >
                 <Icon className="h-3 w-3" /> {item.label}
               </button>
@@ -334,17 +374,39 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
       {tab === "listen" && (
         <>
           <PanelCard>
-            <SectionTitle icon={MessageCircle}>我想被听见</SectionTitle>
-            <div className="mt-2 flex flex-wrap gap-1">
-              {EMOTIONS.map((item) => (
-                <button key={item} type="button" onClick={() => setEmotion(item)} className={`rounded-full border px-2.5 py-1 text-[9px] ${emotion === item ? "border-transparent text-white" : "border-stone-200 text-stone-500"}`} style={emotion === item ? { backgroundColor: accent } : undefined}>{item}</button>
-              ))}
+            <SectionTitle icon={MessageCircle} extra={<Badge tone="amber">私密 · 不评判</Badge>}>我想被听见</SectionTitle>
+            <p className="mt-1 text-[10px] leading-5 text-stone-400">
+              先写下此刻发生的事。搭子会先接住你，再从心理学角度给出具体建议。
+            </p>
+            <div className="mt-3">
+              <div className="text-[9px] tracking-widest text-stone-400">此刻最接近的情绪</div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {EMOTIONS.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => setEmotion(item)}
+                    className={`rounded-full border px-3 py-1.5 text-[10px] transition-colors ${emotion === item ? "border-transparent text-white" : "border-stone-200 bg-white text-stone-500 hover:border-[#cbbfd6]"}`}
+                    style={emotion === item ? { backgroundColor: accent } : undefined}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="mt-2 flex items-center gap-2 text-[9px] text-stone-400">
-              强度
+            <div className="mt-3 flex items-center gap-2 text-[10px] text-stone-400">
+              <span>强度</span>
               {[1, 2, 3, 4, 5].map((value) => (
-                <button key={value} type="button" onClick={() => setIntensity(value)} className={`h-6 w-6 rounded-full border text-[9px] ${intensity === value ? "border-transparent bg-stone-800 text-white" : "border-stone-200 text-stone-500"}`}>{value}</button>
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setIntensity(value)}
+                  className={`h-7 w-7 rounded-full border text-[10px] transition-colors ${intensity === value ? "border-transparent bg-stone-800 text-white" : "border-stone-200 bg-white text-stone-500"}`}
+                >
+                  {value}
+                </button>
               ))}
+              <span className="ml-auto text-[9px] text-stone-300">{intensity}/5</span>
             </div>
             <VoiceTextarea
               value={text}
@@ -352,19 +414,17 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
               onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); submitListening(); } }}
               rows={5}
               maxLength={1500}
-              placeholder="发生了什么，你此刻最难受/最在意的是什么？不用组织得很完整。回车直接发送。"
-              inputClassName="text-[11px] leading-6"
+              placeholder="发生了什么？你此刻最难受或最在意的是什么？不用组织得很完整。"
+              inputClassName="text-[11.5px] leading-6"
               voiceSize="sm"
-              className="mt-2"
+              className="mt-3"
             />
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <span className="text-[8px] text-stone-400">私密内容，不会进入心事墙</span>
-              <div className="flex items-center gap-1.5">
-                <TintButton tint={tint} onClick={submitListening} disabled={listening} className="!min-h-[34px] !px-3 text-[10px]">
-                  {listening ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Send className="mr-1 h-3 w-3" />}
-                  {listening ? "在听…" : "说给它听"}
-                </TintButton>
-              </div>
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <span className="text-[9px] text-stone-400">仅你可见</span>
+              <TintButton tint={tint} onClick={submitListening} disabled={listening} className="!min-h-[38px] !px-4 text-[11px]">
+                {listening ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
+                {listening ? "在听…" : "说给它听"}
+              </TintButton>
             </div>
             {error && <p className="mt-2 rounded-xl bg-rose-50 px-3 py-2 text-[10px] text-rose-600">{error}</p>}
           </PanelCard>

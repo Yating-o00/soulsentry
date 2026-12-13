@@ -4,7 +4,6 @@ import React, { useState } from "react";
 import { Check, Heart, MessageCircle, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Orb from "@/components/buddy/Orb";
-import { useBuddyState, todayKey } from "./shared";
 
 const CATEGORIES = {
   work: {
@@ -57,33 +56,19 @@ function Chip({ active, children, onClick }) {
 }
 
 export default function PsychologyCompanionCard({ buddy, tint, send, prefill, focusChat }) {
-  const { state, patch } = useBuddyState(buddy.id);
-  const today = todayKey();
-  const saved = state?.psychology?.companion?.[today] || {};
-  const [stage, setStage] = useState(saved.stage || "start");
-  const [categoryKey, setCategoryKey] = useState(saved.categoryKey || "");
-  const [topic, setTopic] = useState(saved.topic || "");
-  const [problem, setProblem] = useState(saved.problem || "");
-  const [customText, setCustomText] = useState(saved.customText || "");
-  const [sent, setSent] = useState(Boolean(saved.sent));
+  // 隐私模式：选择过程只留在当前页面内存，不自动写入心理档案；
+  // 用户点聊天区的「保存这次对话」时，对话内容才会落库。
+  const persist = () => {};
+  const [stage, setStage] = useState("start");
+  const [categoryKey, setCategoryKey] = useState("");
+  const [topic, setTopic] = useState("");
+  const [problem, setProblem] = useState("");
+  const [customText, setCustomText] = useState("");
+  const [sent, setSent] = useState(false);
   const accent = tint?.[2] || "#5b4868";
 
   const category = CATEGORIES[categoryKey] || null;
   const categoryLabel = category?.label || (categoryKey === "custom" ? "我自己说" : "");
-
-  const persist = (next = {}) => {
-    const entry = {
-      stage,
-      categoryKey,
-      topic,
-      problem,
-      customText,
-      sent,
-      ...next,
-      at: new Date().toISOString(),
-    };
-    patch({ psychology: { companion: { [today]: entry } } });
-  };
 
   const reset = () => {
     setStage("start");

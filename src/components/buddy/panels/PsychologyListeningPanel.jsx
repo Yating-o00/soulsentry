@@ -176,6 +176,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
   const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
   const [response, setResponse] = useState(null);
+  const [savedCurrent, setSavedCurrent] = useState(false);
   const [error, setError] = useState("");
   const [wallPosts, setWallPosts] = useState([]);
   const [wallLoading, setWallLoading] = useState(false);
@@ -232,19 +233,26 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
         body: { text: text.trim(), emotion, intensity },
       });
       setResponse(data.response);
-      const entry = {
-        id: `listen_${Date.now().toString(36)}`,
-        at: new Date().toISOString(),
-        text: text.trim().slice(0, 500),
-        emotion,
-        response: data.response,
-      };
-      patch({ psychology: { listening_entries: [entry, ...savedEntries].slice(0, 8) } });
+      setSavedCurrent(false);
     } catch (requestError) {
       setError(requestError?.data?.message || requestError?.message || "回应暂时没有准备好");
     } finally {
       setListening(false);
     }
+  };
+
+  const saveListeningEntry = () => {
+    if (!response || savedCurrent) return;
+    const entry = {
+      id: `listen_${Date.now().toString(36)}`,
+      at: new Date().toISOString(),
+      text: text.trim().slice(0, 500),
+      emotion,
+      response,
+    };
+    patch({ psychology: { listening_entries: [entry, ...savedEntries].slice(0, 8) } });
+    setSavedCurrent(true);
+    toast.success("这次倾诉已保存");
   };
 
   const saveListeningNote = async () => {
@@ -420,7 +428,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
               className="mt-3"
             />
             <div className="mt-3 flex items-center justify-between gap-2">
-              <span className="text-[9px] text-stone-400">仅你可见</span>
+              <span className="text-[9px] text-stone-400">仅你可见 · 默认不保存</span>
               <TintButton tint={tint} onClick={submitListening} disabled={listening} className="!min-h-[38px] !px-4 text-[11px]">
                 {listening ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
                 {listening ? "在听…" : "说给它听"}
@@ -432,7 +440,12 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
             <>
               <ListeningResponse response={response} />
               {response.risk !== "high" && (
-                <button type="button" onClick={saveListeningNote} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-3 py-1.5 text-[10px] text-stone-500"><Bookmark className="h-3 w-3" /> 存为心签</button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <TintButton tint={tint} onClick={saveListeningEntry} disabled={savedCurrent} className="!min-h-[34px] !px-3 text-[10px]">
+                    {savedCurrent ? "这次倾诉已保存" : "保存这次倾诉"}
+                  </TintButton>
+                  <button type="button" onClick={saveListeningNote} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-3 py-1.5 text-[10px] text-stone-500"><Bookmark className="h-3 w-3" /> 存为心签</button>
+                </div>
               )}
             </>
           )}
@@ -441,7 +454,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
               <SectionTitle icon={Sparkles} extra={<span className="text-[9px] text-stone-400">{savedEntries.length} 次</span>}>最近倾诉</SectionTitle>
               <div className="mt-2 space-y-1.5">
                 {savedEntries.slice(0, 5).map((entry) => (
-                  <button key={entry.id} type="button" onClick={() => { setResponse(entry.response); setText(entry.text); setEmotion(entry.emotion || ""); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="w-full rounded-xl border border-stone-100 px-2.5 py-2 text-left">
+                  <button key={entry.id} type="button" onClick={() => { setResponse(entry.response); setSavedCurrent(true); setText(entry.text); setEmotion(entry.emotion || ""); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="w-full rounded-xl border border-stone-100 px-2.5 py-2 text-left">
                     <div className="flex items-center justify-between gap-2"><span className="text-[9px] text-stone-500">{entry.emotion || "倾诉"}</span><span className="text-[8px] text-stone-300">{timeLabel(entry.at)}</span></div>
                     <p className="mt-0.5 line-clamp-2 text-[10px] leading-5 text-stone-600">{entry.text}</p>
                   </button>

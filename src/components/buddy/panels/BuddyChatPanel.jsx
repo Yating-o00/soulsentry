@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { AlertCircle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Sparkles, Users2, Volume2, X } from "lucide-react";
@@ -70,7 +70,7 @@ function voiceLanguageForBuddy(buddy) {
  * 自由提问由搭子的人格 + 领域专业知识 + 领域档案 + 实时上下文回答。
  * 对话历史持久化在搭子板块状态里（本搭子可见，跨搭子隔离）。
  */
-export default function BuddyChatPanel({ buddy, profile, tint, projectTask, artifacts = null, onAfterSend = null, onBeforeSend = null, onChatStored = null }) {
+export default function BuddyChatPanel({ buddy, profile, tint, projectTask, artifacts = null, onAfterSend = null, onBeforeSend = null, onChatStored = null, ephemeral = false }) {
   const { call } = useBuddyAgent(buddy.id);
   const { state, patch, patchAsync } = useBuddyState(buddy.id);
   const queryClient = useQueryClient();
@@ -258,7 +258,39 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [input]);
 
-  const chat = useMemo(() => (Array.isArray(state.chat) ? state.chat : []), [state.chat]);
+  const persistedChat = useMemo(() => (Array.isArray(state.chat) ? state.chat : []), [state.chat]);
+  // 心理搭子等隐私对话：消息只留在当前页面内存，用户点「保存这次对话」才写入档案。
+  const privateChat = Boolean(ephemeral);
+  const [localChat, setLocalChat] = useState([]);
+  const [savingChat, setSavingChat] = useState(false);
+  const [chatSaved, setChatSaved] = useState(false);
+  const chat = privateChat ? (localChat.length > 0 ? localChat : persistedChat) : persistedChat;
+  useEffect(() => {
+    if (!privateChat) return;
+    setLocalChat((current) => (current.length > 0 ? current : persistedChat));
+  }, [privateChat, persistedChat]);
+  const persistChat = useCallback(async (payload) => {
+    if (!privateChat) return patchAsync(payload);
+    if (!Array.isArray(payload?.chat)) return undefined;
+    setLocalChat(payload.chat);
+    setChatSaved(false);
+    // 隐私模式下，聊天里自动识别出的记录也不落库；只允许保留搭子的问候状态。
+    if (payload.greeting) return patchAsync({ greeting: payload.greeting });
+    return undefined;
+  }, [privateChat, patchAsync]);
+  const saveChat = useCallback(async () => {
+    if (!privateChat || savingChat || chat.length === 0) return;
+    setSavingChat(true);
+    try {
+      await patchAsync({ chat: chat.slice(-40) });
+      setChatSaved(true);
+      toast.success("这次对话已保存");
+    } catch (error) {
+      toast.error(error?.message || "对话保存失败，再试一次");
+    } finally {
+      setSavingChat(false);
+    }
+  }, [privateChat, savingChat, chat, patchAsync]);
   // 钢琴弹奏动画较高：出现时给对话区更多高度，保证琴键和动画能完整看到。
   const hasPianoMedia = useMemo(() => chat.some((message) => message?.media?.type === "piano"), [chat]);
   // 别的搭子交来、还没点「知道了」的接力卡
@@ -366,7 +398,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         const text = String(data?.text || "").trim();
         if (!text) return;
         const msg = { role: "buddy", content: text, at: new Date().toISOString() };
-        patch({ greeting: { date: today, text }, chat: [...chat.slice(-39), msg] });
+        persistChat({ greeting: { date: today, text }, chat: [...chat.slice(-39), msg] });
       } catch (_e) {
         // 问候失败不打扰，静态问候仍在页头
       }
@@ -439,7 +471,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
     };
     const base = [...chat, userMsg].slice(-40);
-    await patchAsync({ chat: base }).catch(() => {});
+    await persistChat({ chat: base }).catch(() => {});
     onChatStored?.({ messages: [userMsg] });
     // 本地能力优先：例如音乐搭子的「给我《欢乐颂》的弹奏动画」直接返回可播放动画，
     // 不再绕一圈让模型解释自己不会弹琴。
@@ -454,7 +486,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             at: new Date().toISOString(),
             ...(intercepted.media ? { media: intercepted.media } : {}),
           };
-          await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
+          await persistChat({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
           if (usedVoice && replyText) speak(replyText, speakLanguage, { silent: true });
           setSending(false);
           return;
@@ -504,7 +536,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ...(ledger ? { ledger } : {}),
           ...(data?.full_text_ref ? { full_text_ref: data.full_text_ref } : {}),
         };
-        await patchAsync({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
+        await persistChat({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
         onChatStored?.({ messages: [replyMsg] });
         // 用户刚用语音说话：AI 回复自动朗读，形成真正的语音往返。
         if (usedVoice) speak(replyText, speakLanguage, { silent: true });
@@ -615,11 +647,11 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         // 回执和真实数据一起落库：跑步进 logs、读书进 mins/notes、其他搭子进 captures
         if (captureReceipt) {
           const withReceipt = [...base, { ...replyMsg, capture: captureReceipt }].slice(-40);
-          await patchAsync({ ...(applied?.patch || {}), chat: withReceipt }).catch(() => {});
+          await persistChat({ ...(applied?.patch || {}), chat: withReceipt }).catch(() => {});
         }
       }
     } catch (_e) {
-      await patchAsync({
+      await persistChat({
         chat: [...base, { role: "buddy", content: "我走神了一下…再说一次好吗？", at: new Date().toISOString() }].slice(-40),
       }).catch(() => {});
     } finally {
@@ -688,7 +720,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             }
           : message
       );
-      await patchAsync({ chat: next }).catch(() => {});
+      await persistChat({ chat: next }).catch(() => {});
       queryClient.invalidateQueries({ queryKey: ["notes"] });
       toast.success(res?.already_saved ? "这张账单已经保存过了" : "账单已保存到心签账本");
     } catch (error) {
@@ -717,7 +749,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ? { ...message, handoff: { ...handoff, sent: true, applied: res?.applied || {} } }
           : message
       );
-      await patchAsync({ chat: next }).catch(() => {});
+      await persistChat({ chat: next }).catch(() => {});
       queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
       toast.success(
         res?.applied?.reading_books > 0
@@ -807,7 +839,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       const next = chat.map((m, i) =>
         i === index ? { ...m, proposal: { ...m.proposal, created: true } } : m
       );
-      patch({ chat: next });
+      persistChat({ chat: next });
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       toast.success(`协同小组「${proposal.title}」已创建，去协同页邀请伙伴`);
     } catch (error) {
@@ -839,7 +871,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       const next = chat.map((message, messageIndex) =>
         messageIndex === index ? { ...message, task: { ...message.task, created: true } } : message
       );
-      await patchAsync({ chat: next }).catch(() => {});
+      await persistChat({ chat: next }).catch(() => {});
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       toast.success(`约定「${task.title}」已创建，可以在约定页查看`);
     } catch (error) {
@@ -851,6 +883,24 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
 
   return (
     <section className="rounded-2xl border border-stone-200 bg-white p-3.5 md:p-4">
+      {privateChat && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#e6dcec] bg-[#faf7fc] px-3 py-2">
+          <div className="min-w-0 text-[10px] leading-4 text-[#6b5a77]">
+            <div className="font-medium">这次对话默认不保存</div>
+            <div className="text-[9px] text-stone-400">需要留存时再点保存</div>
+          </div>
+          <button
+            type="button"
+            onClick={saveChat}
+            disabled={savingChat || chat.length === 0}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-[9px] font-medium transition-colors disabled:opacity-40 ${
+              chatSaved ? "bg-[#eef7f1] text-emerald-700" : "bg-[#5a4868] text-white"
+            }`}
+          >
+            {savingChat ? "保存中…" : chatSaved ? "已保存" : "保存这次对话"}
+          </button>
+        </div>
+      )}
       {/* 陪伴人格：对话前先设定，后续对话与协同都按它来 */}
       <div className="rounded-xl bg-[#FAF9F7] px-2.5 py-2">
         <div className="flex flex-wrap items-center gap-1.5">

@@ -523,6 +523,7 @@ export default function BuddySpace() {
               profile={profile}
               tint={tint}
               projectTask={projectTask}
+              ephemeral
               artifacts={({ send, prefill, focusChat }) => (
                 <PsychologyCompanionCard
                   buddy={buddy}

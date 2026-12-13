@@ -472,6 +472,8 @@ test("所有搭子对话都注入领域专业知识和说人话的沟通要求",
   assert.match(psych.systemPrompt, /CBT/);
   assert.match(psych.systemPrompt, /依恋/);
   assert.match(psych.systemPrompt, /换成人话/);
+  assert.match(psych.systemPrompt, /复述用户的感受和处境/);
+  assert.match(psych.systemPrompt, /不评判/);
   assert.doesNotMatch(psych.systemPrompt, /run_parse/);
   assert.match(psych.prompt, /180-260 字/);
 

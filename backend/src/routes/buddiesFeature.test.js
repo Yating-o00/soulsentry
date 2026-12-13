@@ -478,10 +478,19 @@ test("所有搭子对话都注入领域专业知识和说人话的沟通要求",
   assert.match(psych.systemPrompt, /战友型/);
   assert.match(psych.systemPrompt, /接住感受/);
   assert.match(psych.systemPrompt, /不评判/);
+  assert.match(psych.systemPrompt, /情绪与诉求/);
+  assert.match(psych.systemPrompt, /不要每轮都进入辅导结构/);
   assert.doesNotMatch(psych.systemPrompt, /run_parse/);
   assert.match(psych.prompt, /像真实聊天一样/);
 
   const study = buildAgentPrompt("study", "chat", { messages: [], context: "" }, "strict", {}, {});
   assert.match(study.systemPrompt, /检索练习/);
   assert.match(study.systemPrompt, /费曼/);
+  assert.match(study.systemPrompt, /先判断用户此刻的情绪/);
+  assert.match(study.systemPrompt, /今天的最小动作/);
+  assert.match(study.systemPrompt, /不用每轮刻意鼓励/);
+  assert.match(study.prompt, /普通闲聊 80-150 字/);
+  assert.match(study.prompt, /180-320 字/);
+  assert.match(study.prompt, /先回应情绪和真实诉求/);
+  assert.match(study.prompt, /不要套模板/);
 });

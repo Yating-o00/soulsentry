@@ -361,7 +361,6 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
     <div className="space-y-3">
       <PanelCard>
         <SectionTitle icon={MessageCircle} extra={<Badge tone="amber">陪伴式倾听 · 不替代专业帮助</Badge>}>倾诉与回应</SectionTitle>
-        <p className="mt-1.5 text-[10px] leading-5 text-stone-400">先接住情绪，再给你一个心理学视角和一个今天能练习的小方法。</p>
         <div className="mt-2 flex gap-1 rounded-full bg-stone-100 p-1">
           {TABS.map((item) => {
             const Icon = item.icon;
@@ -383,9 +382,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
         <>
           <PanelCard>
             <SectionTitle icon={MessageCircle} extra={<Badge tone="amber">私密 · 不评判</Badge>}>我想被听见</SectionTitle>
-            <p className="mt-1 text-[10px] leading-5 text-stone-400">
-              先写下此刻发生的事。搭子会先接住你，再从心理学角度给出具体建议。
-            </p>
+            <p className="mt-1 text-[10px] leading-5 text-stone-400">想说什么都可以，不用组织完整。</p>
             <div className="mt-3">
               <div className="text-[9px] tracking-widest text-stone-400">此刻最接近的情绪</div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">

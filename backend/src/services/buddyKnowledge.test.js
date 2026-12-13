@@ -10,7 +10,8 @@ test("心理搭子会带上心理学框架和说人话的沟通要求", () => {
   assert.match(prompt, /依恋/);
   assert.match(prompt, /非暴力沟通/);
   assert.match(prompt, /不做诊断/);
-  assert.match(prompt, /换成人话/);
+  assert.match(prompt, /像朋友一样自然聊天/);
+  assert.match(prompt, /温柔型轻声慢一点/);
 });
 
 test("命理搭子会带上传统术数框架和现实边界", () => {

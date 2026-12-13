@@ -252,6 +252,7 @@ export async function findBuddyFullTextSource({
 // ---------- 搭子的专业能力层（领域知识 + 说人话的沟通方式） ----------
 
 const COMMON_STYLE = "先用用户自己的话复述具体处境和目标，不急着上课；一次只引入一个最相关的框架或方法，用「换成人话就是…」解释术语；配一个生活例子或今天能做的步骤；信息不足时先问一个最关键的问题；不堆名词、不说教、不制造焦虑；把不确定性和适用边界说清楚。";
+const PSYCHOLOGY_STYLE = "像朋友一样自然聊天：先回应对方刚说的具体内容，用自己的话接住感受；不用每轮都套框架、给建议或提问。需要时再轻轻区分事实和猜测，把专业判断藏在心里，不写成分析报告、不用标题或编号。语气跟着人格走：温柔型轻声慢一点，严格型简洁直接但不冷，战友型轻松并肩。";
 
 const PACKS = {
   psychology: {
@@ -430,5 +431,6 @@ export function buildProfessionalPrompt(buddyId, buddyMeta = {}) {
   const customLine = domain === "general" && (customExpertise || customAbilities)
     ? `这颗搭子的专业设定：${customExpertise || "未填写"}${customAbilities ? `；已落地能力：${customAbilities}` : ""}。`
     : "";
-  return `\n专业能力与沟通要求：${customLine}${pack.knowledge}\n沟通方式：${COMMON_STYLE}\n专业边界：${pack.boundary}\n不要为了显得专业而堆术语；用户要的是能理解、能执行的下一步。`;
+  const style = domain === "psychology" ? PSYCHOLOGY_STYLE : COMMON_STYLE;
+  return `\n专业能力与沟通要求：${customLine}${pack.knowledge}\n沟通方式：${style}\n专业边界：${pack.boundary}\n不要为了显得专业而堆术语；用户要的是能理解、能执行的下一步。`;
 }

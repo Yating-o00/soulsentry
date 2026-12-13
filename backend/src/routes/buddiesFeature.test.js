@@ -471,11 +471,15 @@ test("所有搭子对话都注入领域专业知识和说人话的沟通要求",
   });
   assert.match(psych.systemPrompt, /CBT/);
   assert.match(psych.systemPrompt, /依恋/);
-  assert.match(psych.systemPrompt, /换成人话/);
-  assert.match(psych.systemPrompt, /复述用户的感受和处境/);
+  assert.match(psych.systemPrompt, /像朋友一样自然聊天/);
+  assert.match(psych.systemPrompt, /不写成分析报告/);
+  assert.match(psych.systemPrompt, /温柔型/);
+  assert.match(psych.systemPrompt, /严格型/);
+  assert.match(psych.systemPrompt, /战友型/);
+  assert.match(psych.systemPrompt, /接住感受/);
   assert.match(psych.systemPrompt, /不评判/);
   assert.doesNotMatch(psych.systemPrompt, /run_parse/);
-  assert.match(psych.prompt, /180-260 字/);
+  assert.match(psych.prompt, /像真实聊天一样/);
 
   const study = buildAgentPrompt("study", "chat", { messages: [], context: "" }, "strict", {}, {});
   assert.match(study.systemPrompt, /检索练习/);

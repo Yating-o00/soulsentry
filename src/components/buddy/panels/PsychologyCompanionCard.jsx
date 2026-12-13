@@ -1,7 +1,7 @@
 // 心理搭子「今日」里的陪伴对话入口：
 // 先用选择式问答确认有没有具体想解决的问题，再带着问题和方向进入搭子人格对话。
 import React, { useState } from "react";
-import { Check, Heart, MessageCircle, RotateCcw } from "lucide-react";
+import { Check, MessageCircle, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Orb from "@/components/buddy/Orb";
 
@@ -126,18 +126,12 @@ export default function PsychologyCompanionCard({ buddy, tint, send, prefill, fo
 
   const sendProblem = () => {
     if (topic === AVOIDANCE_TOPIC) {
-      const prompt = `我想聊聊个人成长里的「避害能力」，具体是「${problem}」。请从心理学专业角度，用平易近人的方式分四部分回应：
-1. 先接住我的感受，再解释避害能力是什么：它和威胁探测、自我保护、回避、安全行为有什么关系；
-2. 帮我分清这件事里哪些是可核对的事实，哪些是我的情绪、解释或预判，最好让我各写一句；
-3. 说明避害能力在什么情况下是正常的、有保护作用的，在什么情况下会变成过度警觉、回避或内耗，给我几个可以自我判断的信号；
-4. 给我一个今天能做的处理步骤，比如事实核对、身体稳定、分级接近或设立边界。不要一次给很多建议；如果信息不足，先问我一个最关键的问题。`;
-      markSent(prompt, { stage: "ready" });
+      markSent(`我最近${problem}。想和你聊聊，这算是正常的自我保护，还是已经有点过度警觉了？`, { stage: "ready" });
       return;
     }
-    const subject = categoryKey === "custom"
+    const prompt = categoryKey === "custom"
       ? `我想聊一件自己的事：${problem || customText}`
-      : `我想聊聊「${categoryLabel}${topic ? ` · ${topic}` : ""}」里的「${problem}」`;
-    const prompt = `${subject}。请先接住我的感受，再围绕这件具体的事帮我看看：我最想解决的那一个点是什么；如果已经足够清楚，就给我一个今天能做的小步骤，不要一次给很多建议。如果需要更多信息，先问我一个最关键的问题。`;
+      : `想和你聊聊${categoryLabel}的事。最近在「${topic}」这块，${problem}。`;
     markSent(prompt, { stage: "ready" });
   };
 
@@ -193,7 +187,7 @@ export default function PsychologyCompanionCard({ buddy, tint, send, prefill, fo
   if (stage === "category" && category) {
     return wrap(
       <div className="mt-2">
-        <p className="text-[10px] leading-4 text-stone-700">{category.hint}。现在更接近哪一类？</p>
+        <p className="text-[10px] leading-4 text-stone-700">更接近哪一类？</p>
         <div className="mt-1.5 flex flex-wrap gap-1">
           {category.topics.map((item) => <Chip key={item} onClick={() => chooseTopic(item)}>{item}</Chip>)}
           <Chip onClick={() => chooseTopic("说不好，先聊聊")}>说不好，先聊聊</Chip>
@@ -266,7 +260,7 @@ export default function PsychologyCompanionCard({ buddy, tint, send, prefill, fo
   if (stage === "idle") {
     return wrap(
       <div className="mt-2">
-        <p className="text-[10px] leading-4 text-stone-700">今天没有问题也很好。想聊点什么都可以。</p>
+        <p className="text-[10px] leading-4 text-stone-700">今天想聊点什么？</p>
         <div className="mt-1.5 flex flex-wrap gap-1">
           {DAILY_PROMPTS.map((item) => <Chip key={item} onClick={() => { setCategoryKey("none"); sendDaily(item); }}>{item}</Chip>)}
         </div>
@@ -298,9 +292,6 @@ export default function PsychologyCompanionCard({ buddy, tint, send, prefill, fo
         ))}
         <Chip onClick={startCustom}>我自己说</Chip>
         <Chip onClick={() => { setStage("idle"); persist({ stage: "idle" }); }}>今天没有</Chip>
-      </div>
-      <div className="mt-2 flex items-center gap-1 text-[8px] text-stone-400">
-        <Heart className="h-3 w-3" /> 可以只选一个方向，也可以先不聊问题。
       </div>
     </div>
   );

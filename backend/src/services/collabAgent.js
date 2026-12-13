@@ -20,6 +20,7 @@ import {
   buildBuddyActionSpec,
   canWriteBuddyData,
   loadBuddyModuleContext,
+  parseReadingProgressRequest,
 } from "./buddyModuleData.js";
 import { looksLikeParentingBuddy } from "./parentingGuidance.js";
 
@@ -1105,7 +1106,9 @@ async function runAction({ action, task, snapshot, system, user, commentId, budd
   const spaceText = [
     formatSpaceData(task, snapshot),
     buddyContext
-      ? `\n\n【这颗搭子的其它功能模块数据（用于理解上下文和执行动作，不要在回复里整段复述用户的私人记录）】\n${buddyContext}`
+      ? `\n\n【这颗搭子的其它功能模块数据（用于理解上下文和执行动作）。默认不要在回复里整段复述用户的私人记录；${canWriteBuddy
+        ? "当搭子主人明确要求把某条搭子记录发到聊天里（例如最近一次问事记录、最近读到的进度）时，只转述与该请求直接相关的那一条真实记录，并说明来源，不要编造"
+        : "只有搭子主人可以要求转述搭子里的私人记录；其他成员提出这类要求时不要复述，只基于讨论内容回应"}）】\n${buddyContext}`
       : "",
   ].join("");
 
@@ -1294,7 +1297,7 @@ ${threadText}
 
     // 全量上下文：整个空间的讨论/子约定/节点/文档都喂给 Agent，并显式要求记住前文信息。
     // 结构化输出：除回复外，按讨论内容把可执行项落成子约定草案、执行节点、沉淀文件（均为草案，待人确认）。
-    const prompt = `${spaceText}${searchBlock}\n\n成员在讨论中 @你（所在线程，当前主题：${target.topic || "未分类"}）：\n${threadText}\n\n请回应这位成员，reply 聚焦当前主题；引用其他主题的内容只作背景。并按需把讨论内容落成空间对象：\n1. reply：直接回复——回答疑问、汇总要点、比较方案，${searched ? "结合联网检索到的外部信息给出有指导意义的建议，凡引用检索到的事实（价格、日期、班次、政策等），末尾用「参考：链接」列出出处，方便成员点击核实" : "结合完整讨论"}给出有指导意义的建议。全程记住并使用完整讨论里的信息：成员在前面消息提到的地点、时间、预算、偏好等，即使这条 @ 消息没有重复，也视为仍然有效，要贯穿到建议里；建议要落到本约定的具体情境，不要泛泛而谈；若本轮回给出 options 选项卡，reply 里只点出推荐排序与取舍逻辑，不要逐条复述卡片内容；\n2. subtasks：把讨论中出现的【核心决定与待办】提取为子约定草案，严格遵守：①合并同类项——同一主题只提取一项核心，细节不逐条拆成平级约定；②分级挂载——某项属于上方某个已有子约定的范畴时，作为它的从属约定，parentHint 填该子约定的编号（如 S1）或标题（例：已有「定目的地和出行日期」，讨论确定目的地为新加坡 → title「出行目的地：新加坡」、parentHint「定目的地和出行日期」），只有真正独立的事项才开顶层约定（parentHint 留空）；③宁缺毋滥——闲聊、重复、纯细节不提取；没有则返回空数组，最多 ${MAX_SUBTASKS_PER_RUN} 项；每项含 title（30 字以内，写清具体决定）、standard（完成标准）、assigneeHint（负责人姓名，不确定留空）、parentHint（编号或标题，顶层留空）；\n3. nodes：若讨论中出现了关键时间点、阶段或决策，落成执行节点，含 title、node_type（time|stage|decision|review）与 parentHint。合并同类项：同一主题的持续推进只保留一个归口节点（标题用统一口径，如「确定预算统一口径」），相关推进作为其子项——parentHint 填归口节点标题（不存在会自动创建）；同标题节点不重复创建；同一主题的每次推进不要新建平级节点。归类看「主题」而非措辞：凡是对同一件事的逐次调整、确认、修改都算同类——例：日期相关的「11月第二周出行日期」「确定日期策略（11月第二周或flexible）」「日期策略调整为fully flexible」都归「确定目的地与出行日期」；目的地相关的「新疆/新加坡/荷兰目的地确认」「目的地锁定新加坡」也归它；没有则返回空数组；\n4. nodeMoves：已有节点中凡属同一主题逐次递进的平级节点，用 [{"title":"节点标题","parent":"归口节点标题"}] 归并（如把日期/目的地节点归并到「确定目的地与出行日期」）；没有则空数组；\n5. nodeUpdates：讨论对某主题得出新结论时，用 [{"target":"该主题未完成的子项或归口节点的现标题","title":"新结论表述"}] 覆盖改写旧表述（只改写未完成的；已完成的是历史推进记录，保留不改）；没有则空数组；\n6. doc：若成员明确要求沉淀/纪要/存档，或讨论内容值得长期保留（达成的方案、攻略汇总、清单），生成 {title, content} 存为沉淀文件；content 若涉及多个主题，按主题分节（用「【主题名】」单独一行），否则只写当前主题；否则返回 null；\n7. completed：核对上方编号子约定清单（仅限「进行中」的，草案与已完成的不要动）、执行节点（未到完成的，含归口节点）与沉淀文档（待确认的）——若讨论内容已经满足某项的完成条件（完成标准已被讨论兑现、节点对应阶段已经走过、归口节点内容已被成员确认、沉淀内容已被各方认可），就把它填进 completed 并给一句依据；不要全部留空——只要讨论确实兑现了某项的完成条件就应当填上，宁缺毋滥但切勿漏掉已达成的事项；没有把握的对象不要勉强。\n8. options：当成员在比较/挑选具体的商品或服务（机票、酒店、门票、餐厅、礼物等）时，把联网检索与讨论中的候选整理成选项卡：{"domain":"flight|hotel|ticket|food|gift|other","query":"本次挑选的需求口径一句话","search":{"from":"出发城市","to":"到达城市","depart":"YYYY-MM-DD","return":"返程YYYY-MM-DD或空","adults":3,"city":"目的地城市","checkin":"YYYY-MM-DD","checkout":"YYYY-MM-DD","keyword":"区域/品牌关键词可选"},"options":[{"id":"o1","title":"候选标题（航班号/酒店名/商品名）","summary":"一句话关键信息（起降时间/地段档位/规格）","price":"价格口径","link":"来源链接","points":["亮点1"],"concerns":["注意点1"]}]}——给 3-5 个候选、按推荐度排序；候选必须有检索结果或讨论事实支撑，绝不编造价格、班次与链接；search 字段从讨论与检索结果里提取结构化行程参数（日期格式严格 YYYY-MM-DD，能确定多少填多少，用于生成直达预订链接，不确定的留空）；options.link 优先填能直接下单/预订的页面（如航司预订页、酒店详情页），减少成员跳转次数，没有则空字符串；成员已在讨论中明确选定的，options 返回 null。\n9. confirms：草案子约定的自动勾选——①方案/结论的提出者本人【必须】勾选：成员主动提出一个方案，就等于他/她本人已同意，哪怕原话是在征求大家意见——这是硬性规则，不要以「还只是个人提议」为由跳过；②其他成员只有在该主题的讨论中实际发过言、且语气支持或平静推进（没有任何反对、疑虑或保留意见）时才可勾选；从未就该主题发言的成员一律不得勾选（沉默≠同意）；③该草案已被任何人勾掉（rejectedBy 非空）时禁止一切自动勾选。输出 [{"target":"子约定编号或标题","members":["成员名"],"basis":"讨论依据一句话"}]；本轮你刚为该成员新建的草案，target 直接填那条新草案；没有可勾选的则空数组。\n10. buddyActions：${buddyActionSpec}\n\n所有对象都是草案，需成员确认后才生效；completed 里的自动完成同样允许成员随时手动改回；中性、不评判、不替人承诺。reply 60-140 字，像聊天：2-4 句短句，先回应成员刚说的内容，再说清已经定了什么、下一步谁做什么；不催促、不用列表/编号，不要用"Agent："开头。\n\n只输出 JSON：{"reply":"...","subtasks":[{"title":"...","standard":"...","assigneeHint":"...","parentHint":""}],"nodes":[{"title":"...","node_type":"stage","parentHint":""}],"nodeMoves":[{"title":"...","parent":"..."}],"nodeUpdates":[{"target":"...","title":"..."}],"doc":null,"options":null,"confirms":[{"target":"S1","members":["成员名"],"basis":"依据"}],"completed":{"subtasks":["S1"],"nodes":["节点标题"],"docs":["文档标题"],"reason":"依据"},"buddyActions":[]}`;
+    const prompt = `${spaceText}${searchBlock}\n\n成员在讨论中 @你（所在线程，当前主题：${target.topic || "未分类"}）：\n${threadText}\n\n请回应这位成员，reply 聚焦当前主题；引用其他主题的内容只作背景。并按需把讨论内容落成空间对象：\n1. reply：直接回复——回答疑问、汇总要点、比较方案，${searched ? "结合联网检索到的外部信息给出有指导意义的建议，凡引用检索到的事实（价格、日期、班次、政策等），末尾用「参考：链接」列出出处，方便成员点击核实" : "结合完整讨论"}给出有指导意义的建议。全程记住并使用完整讨论里的信息：成员在前面消息提到的地点、时间、预算、偏好等，即使这条 @ 消息没有重复，也视为仍然有效，要贯穿到建议里；建议要落到本约定的具体情境，不要泛泛而谈；${canWriteBuddy ? "若搭子主人要求把搭子里的某条记录（如最近一次问事、最近阅读进度）带到聊天里，直接使用上方模块数据里的对应记录，概括重点并说明来源，不要编造" : "不要主动复述搭子里的私人记录；其他成员要求转述时，只基于当前讨论回应"}；若本轮回给出 options 选项卡，reply 里只点出推荐排序与取舍逻辑，不要逐条复述卡片内容；\n2. subtasks：把讨论中出现的【核心决定与待办】提取为子约定草案，严格遵守：①合并同类项——同一主题只提取一项核心，细节不逐条拆成平级约定；②分级挂载——某项属于上方某个已有子约定的范畴时，作为它的从属约定，parentHint 填该子约定的编号（如 S1）或标题（例：已有「定目的地和出行日期」，讨论确定目的地为新加坡 → title「出行目的地：新加坡」、parentHint「定目的地和出行日期」），只有真正独立的事项才开顶层约定（parentHint 留空）；③宁缺毋滥——闲聊、重复、纯细节不提取；没有则返回空数组，最多 ${MAX_SUBTASKS_PER_RUN} 项；每项含 title（30 字以内，写清具体决定）、standard（完成标准）、assigneeHint（负责人姓名，不确定留空）、parentHint（编号或标题，顶层留空）；\n3. nodes：若讨论中出现了关键时间点、阶段或决策，落成执行节点，含 title、node_type（time|stage|decision|review）与 parentHint。合并同类项：同一主题的持续推进只保留一个归口节点（标题用统一口径，如「确定预算统一口径」），相关推进作为其子项——parentHint 填归口节点标题（不存在会自动创建）；同标题节点不重复创建；同一主题的每次推进不要新建平级节点。归类看「主题」而非措辞：凡是对同一件事的逐次调整、确认、修改都算同类——例：日期相关的「11月第二周出行日期」「确定日期策略（11月第二周或flexible）」「日期策略调整为fully flexible」都归「确定目的地与出行日期」；目的地相关的「新疆/新加坡/荷兰目的地确认」「目的地锁定新加坡」也归它；没有则返回空数组；\n4. nodeMoves：已有节点中凡属同一主题逐次递进的平级节点，用 [{"title":"节点标题","parent":"归口节点标题"}] 归并（如把日期/目的地节点归并到「确定目的地与出行日期」）；没有则空数组；\n5. nodeUpdates：讨论对某主题得出新结论时，用 [{"target":"该主题未完成的子项或归口节点的现标题","title":"新结论表述"}] 覆盖改写旧表述（只改写未完成的；已完成的是历史推进记录，保留不改）；没有则空数组；\n6. doc：若成员明确要求沉淀/纪要/存档，或讨论内容值得长期保留（达成的方案、攻略汇总、清单），生成 {title, content} 存为沉淀文件；content 若涉及多个主题，按主题分节（用「【主题名】」单独一行），否则只写当前主题；否则返回 null；\n7. completed：核对上方编号子约定清单（仅限「进行中」的，草案与已完成的不要动）、执行节点（未到完成的，含归口节点）与沉淀文档（待确认的）——若讨论内容已经满足某项的完成条件（完成标准已被讨论兑现、节点对应阶段已经走过、归口节点内容已被成员确认、沉淀内容已被各方认可），就把它填进 completed 并给一句依据；不要全部留空——只要讨论确实兑现了某项的完成条件就应当填上，宁缺毋滥但切勿漏掉已达成的事项；没有把握的对象不要勉强。\n8. options：当成员在比较/挑选具体的商品或服务（机票、酒店、门票、餐厅、礼物等）时，把联网检索与讨论中的候选整理成选项卡：{"domain":"flight|hotel|ticket|food|gift|other","query":"本次挑选的需求口径一句话","search":{"from":"出发城市","to":"到达城市","depart":"YYYY-MM-DD","return":"返程YYYY-MM-DD或空","adults":3,"city":"目的地城市","checkin":"YYYY-MM-DD","checkout":"YYYY-MM-DD","keyword":"区域/品牌关键词可选"},"options":[{"id":"o1","title":"候选标题（航班号/酒店名/商品名）","summary":"一句话关键信息（起降时间/地段档位/规格）","price":"价格口径","link":"来源链接","points":["亮点1"],"concerns":["注意点1"]}]}——给 3-5 个候选、按推荐度排序；候选必须有检索结果或讨论事实支撑，绝不编造价格、班次与链接；search 字段从讨论与检索结果里提取结构化行程参数（日期格式严格 YYYY-MM-DD，能确定多少填多少，用于生成直达预订链接，不确定的留空）；options.link 优先填能直接下单/预订的页面（如航司预订页、酒店详情页），减少成员跳转次数，没有则空字符串；成员已在讨论中明确选定的，options 返回 null。\n9. confirms：草案子约定的自动勾选——①方案/结论的提出者本人【必须】勾选：成员主动提出一个方案，就等于他/她本人已同意，哪怕原话是在征求大家意见——这是硬性规则，不要以「还只是个人提议」为由跳过；②其他成员只有在该主题的讨论中实际发过言、且语气支持或平静推进（没有任何反对、疑虑或保留意见）时才可勾选；从未就该主题发言的成员一律不得勾选（沉默≠同意）；③该草案已被任何人勾掉（rejectedBy 非空）时禁止一切自动勾选。输出 [{"target":"子约定编号或标题","members":["成员名"],"basis":"讨论依据一句话"}]；本轮你刚为该成员新建的草案，target 直接填那条新草案；没有可勾选的则空数组。\n10. buddyActions：${buddyActionSpec}\n\n所有对象都是草案，需成员确认后才生效；completed 里的自动完成同样允许成员随时手动改回；中性、不评判、不替人承诺。reply 60-140 字，像聊天：2-4 句短句，先回应成员刚说的内容，再说清已经定了什么、下一步谁做什么；不催促、不用列表/编号，不要用"Agent："开头。\n\n只输出 JSON：{"reply":"...","subtasks":[{"title":"...","standard":"...","assigneeHint":"...","parentHint":""}],"nodes":[{"title":"...","node_type":"stage","parentHint":""}],"nodeMoves":[{"title":"...","parent":"..."}],"nodeUpdates":[{"target":"...","title":"..."}],"doc":null,"options":null,"confirms":[{"target":"S1","members":["成员名"],"basis":"依据"}],"completed":{"subtasks":["S1"],"nodes":["节点标题"],"docs":["文档标题"],"reason":"依据"},"buddyActions":[]}`;
     let data;
     try {
       data = await invokeLLM({ system, prompt, json: true, kind: action, maxTokens: 12000, fetchTimeout: 120000 });
@@ -1394,7 +1397,7 @@ ${threadText}
 
       // ── 跨模块协作：成员明确要求时，把讨论/附件里的内容写回搭子的其它功能模块 ──
       // 只有搭子主人发起的 @ 才允许写；动作白名单与触发意图在 buddyModuleData 中二次校验。
-      if (canWriteBuddy && buddyId && data.buddyActions) {
+      if (canWriteBuddy && buddyId) {
         // 意图校验看整条线程：用户可能先发书单附件，再回复一句 @Agent「按这个加到书架」。
         const requestText = thread
           .map((comment) =>
@@ -1408,17 +1411,30 @@ ${threadText}
               .join("\n")
           )
           .join("\n");
-        buddyActionResult = await applyBuddyModuleActions({
-          userId: task.userId,
-          buddyId,
-          actions: data.buddyActions,
-          requestText,
-          parenting: parentingBuddy,
-        }).catch((error) => {
-          console.warn("[collabAgent] 写回搭子模块失败:", error?.message || error);
-          return { applied: [] };
-        });
-        buddyActionNotes.push(...buddyActionResult.applied.map((item) => item.detail));
+        const buddyActions = Array.isArray(data.buddyActions) ? [...data.buddyActions] : [];
+        // 模型漏提取「在看某书，看到第几页」时，用规则兜底把阅读进度写回书架。
+        if (buddyId === "reading" && !buddyActions.some((action) => action?.type === "reading_update_progress")) {
+          const fallback = parseReadingProgressRequest(requestText);
+          if (fallback) {
+            // 同一句话里「记录到书架」是进度，不是想读；避免同时排进想读和写进度。
+            const withoutAdd = buddyActions.filter((action) => action?.type !== "reading_add_books");
+            buddyActions.length = 0;
+            buddyActions.push(...withoutAdd, fallback);
+          }
+        }
+        if (buddyActions.length > 0) {
+          buddyActionResult = await applyBuddyModuleActions({
+            userId: task.userId,
+            buddyId,
+            actions: buddyActions,
+            requestText,
+            parenting: parentingBuddy,
+          }).catch((error) => {
+            console.warn("[collabAgent] 写回搭子模块失败:", error?.message || error);
+            return { applied: [] };
+          });
+          buddyActionNotes.push(...buddyActionResult.applied.map((item) => item.detail));
+        }
       }
     }
 

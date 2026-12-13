@@ -29,7 +29,7 @@ const CAPTURE_KIND = {
   tutor: "tutor_log",
 };
 const ALLOWED_ACTIONS = {
-  reading: ["reading_add_books", "buddy_add_capture"],
+  reading: ["reading_update_progress", "reading_add_books", "buddy_add_capture"],
   travel: ["travel_add_checklist_items", "buddy_add_capture"],
   running: ["running_log_run", "buddy_add_capture"],
   study: ["buddy_add_capture"],
@@ -39,6 +39,7 @@ const ALLOWED_ACTIONS = {
 
 const ADD_INTENT_RE = /(加|放|添加|加入|放进|加到|同步|记录|记一下|记下|记进|记到|记在|记入|登记|存进|存到|收录|整理|排进|排在|更新|上架|录入)/;
 const MODULE_WORD_RE = {
+  reading_update_progress: /(在读|正在读|在看|看到|读到|页|进度|书架)/,
   reading_add_books: /(书架|想读|书单|书目)/,
   travel_add_checklist_items: /(清单|行李|打包)/,
   running_log_run: /(跑步|跑量|公里|km|配速|记录)/i,
@@ -90,6 +91,35 @@ function resolveBuddy(buddyId, parenting = false) {
   return { isCustom: custom, actions: [...new Set(actions)] };
 }
 
+/** 命理搭子的问事记录摘要：让协同 Agent 能在成员要求时把最近一次推演重点带到聊天里。 */
+export function summarizeDestinyState(state) {
+  const destiny = asObject(state?.destiny);
+  const history = (Array.isArray(destiny.history) ? destiny.history : []).filter(Boolean);
+  if (history.length === 0) return "";
+  const latest = history[0];
+  const recent = history.slice(0, 3).map((entry) => {
+    const when = cleanText(entry.target_date || entry.at, 10);
+    const method = cleanText(entry.method_label || entry.method, 12);
+    const question = cleanText(entry.question, 40);
+    const conclusion = cleanText(entry.title || entry.summary, 50);
+    return [when, method, question ? `问「${question}」` : "", conclusion ? `→ ${conclusion}` : ""].filter(Boolean).join(" ");
+  });
+  const dimensions = Array.isArray(latest.dimensions)
+    ? latest.dimensions.map((item) => cleanText(item, 16)).filter(Boolean).slice(0, 6)
+    : [];
+  const detail = [
+    latest.question ? `问题「${cleanText(latest.question, 60)}」` : "",
+    latest.title ? `结论「${cleanText(latest.title, 40)}」` : "",
+    latest.summary ? `要点「${cleanText(latest.summary, 180)}」` : "",
+    dimensions.length > 0 ? `关注维度：${dimensions.join("、")}` : "",
+  ].filter(Boolean).join("；");
+  return [
+    `命理问事记录：共 ${history.length} 条`,
+    `最近问事：${recent.join("；")}`,
+    detail ? `最近一次问事详情：${detail}` : "",
+  ].filter(Boolean).join("\n");
+}
+
 /* ---------- 模块数据快照：让 Agent 看到搭子的全部数据 ---------- */
 
 /**
@@ -117,6 +147,9 @@ export async function loadBuddyModuleContext(userId, buddyId) {
     if (buddyId === "reading") {
       const current = cleanBook(state.current_book || answers.book);
       if (current) lines.push(`正在读：《${current}》`);
+      const progressMap = asObject(state.reading_progress);
+      const currentPage = Math.max(0, Number(progressMap[current]) || 0);
+      if (current && currentPage > 0) lines.push(`《${current}》当前读到第 ${currentPage} 页`);
       const want = (Array.isArray(state.shelf_want) ? state.shelf_want : []).map(cleanBook).filter(Boolean);
       if (want.length > 0) {
         lines.push(`书架·想读（${want.length} 本）：${want.slice(0, 20).map((book) => `《${book}》`).join("、")}${want.length > 20 ? "…" : ""}`);
@@ -184,6 +217,10 @@ export async function loadBuddyModuleContext(userId, buddyId) {
     // 家庭医生搭子：家庭成员、最近指标、在服药物与报告
     const familyHealthBits = summarizeFamilyHealthState(profile);
     if (familyHealthBits) lines.push(`家庭健康数据：${familyHealthBits}`);
+
+    // 命理搭子：问事记录与最近一次推演重点，成员可以让 Agent 带到聊天里讨论
+    const destinyBits = summarizeDestinyState(state);
+    if (destinyBits) lines.push(destinyBits);
 
     // 所有搭子通用的日常记录与接力收件箱
     const captures = captureRecords(state).slice(-5);
@@ -274,6 +311,9 @@ export function buildBuddyActionSpec(buddyId, { canWrite = false, parenting = fa
   if (actions.includes("parenting_add_archive_entry")) {
     lines.push('{"type":"parenting_add_archive_entry","date":"YYYY-MM-DD","title":"成长瞬间标题","text":"发生了什么"}：把讨论里真实的育儿成长瞬间收进成长档案；不要编造');
   }
+  if (actions.includes("reading_update_progress")) {
+    lines.push('{"type":"reading_update_progress","book":"书名","page":178,"note":"可选"}：成员说正在读某本书、看到第几页，或要求把阅读进度记到书架时使用；book 与 page 必须来自成员讨论/附件，优先于 reading_add_books');
+  }
   if (actions.includes("reading_add_books")) {
     lines.push('{"type":"reading_add_books","books":["书名1","书名2"]}：把成员明确要求加入书架的书排进「想读」；只收讨论/附件里真实出现的书名，不要编造，已在读、想读或读完的书不要重复加');
   }
@@ -317,7 +357,11 @@ export function sanitizeBuddyActions(rawActions, buddyId, parenting = false) {
     if (!raw || typeof raw !== "object") continue;
     const type = cleanText(raw.type, 40);
     if (!allowed.has(type)) continue;
-    if (type === "reading_add_books") {
+    if (type === "reading_update_progress") {
+      const book = cleanBook(raw.book);
+      const page = Math.round(toNumber(raw.page, 1, 100000) || 0);
+      if (book && page > 0) out.push({ type, book, page, note: cleanText(raw.note, 80) });
+    } else if (type === "reading_add_books") {
       const books = Array.from(
         new Set((Array.isArray(raw.books) ? raw.books : []).map(cleanBook).filter(Boolean))
       ).slice(0, 20);
@@ -367,6 +411,41 @@ export function sanitizeBuddyActions(rawActions, buddyId, parenting = false) {
     }
   }
   return out;
+}
+
+/** 规则兜底：成员明确说「在看某书，看到第几页，记到书架」时，不依赖模型也能写回。 */
+export function parseReadingProgressRequest(rawText) {
+  const text = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!text || !/(记录|记一下|记到|记进|记在|录入|更新|同步|书架)/.test(text)) return null;
+  const pageMatch = text.match(/(?:看到|读到|看到第|读到第|第)\s*(\d{1,5})\s*页/);
+  const page = pageMatch ? Number(pageMatch[1]) : 0;
+  if (!(page > 0)) return null;
+  const quoted = text.match(/《([^》]{1,40})》/);
+  const unquoted = text.match(/(?:正在|在)看(?:着)?\s*([^，。；,\s]{2,40})/);
+  const book = cleanBook(quoted?.[1] || unquoted?.[1] || "");
+  if (!book) return null;
+  return { type: "reading_update_progress", book, page: Math.min(100000, Math.round(page)), note: "" };
+}
+
+/** 读书：把「正在读 + 读到第几页」写回在读，并把这本书从想读队列移到在读。 */
+export function mergeReadingProgress(state, action, currentFallback = "") {
+  const book = cleanBook(action?.book) || cleanBook(state.current_book) || cleanBook(currentFallback);
+  const page = Math.round(toNumber(action?.page, 1, 100000) || 0);
+  if (!book || page <= 0) return null;
+  const want = (Array.isArray(state.shelf_want) ? state.shelf_want : [])
+    .map(cleanBook)
+    .filter(Boolean)
+    .filter((title) => title !== book);
+  const progress = { ...asObject(state.reading_progress), [book]: page };
+  return {
+    patch: {
+      current_book: book,
+      shelf_want: want,
+      reading_progress: progress,
+      daily_question: null,
+    },
+    detail: `已记录《${book}》读到第 ${page} 页，放进在读`,
+  };
 }
 
 /** 读书：加入书架「想读」，与在读（含认领档案里的那本）/想读/读完去重。 */
@@ -449,6 +528,12 @@ export function mergeCapture(state, buddyId, action) {
 }
 
 function applyAction(state, buddyId, action, { currentBook = "" } = {}) {
+  if (action.type === "reading_update_progress") {
+    const result = mergeReadingProgress(state, action, currentBook);
+    if (!result) return null;
+    Object.assign(state, result.patch);
+    return { type: action.type, detail: result.detail };
+  }
   if (action.type === "reading_add_books") {
     const result = mergeReadingBooks(state, action.books, currentBook);
     if (!result.patch) return null;

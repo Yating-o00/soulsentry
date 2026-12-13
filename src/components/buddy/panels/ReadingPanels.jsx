@@ -541,6 +541,8 @@ export function ShelfPanel({ profile, tint }) {
   const current = state.current_book || profile?.answers?.book || "人类简史";
   const want = state.shelf_want || [];
   const doneList = state.shelf_done || [];
+  const progressMap = state.reading_progress && typeof state.reading_progress === "object" ? state.reading_progress : {};
+  const currentPage = Math.max(0, Number(progressMap[current] ?? progressMap[String(current).replace(/[《》]/g, "")]) || 0);
 
   const addWant = () => {
     const t = wantInput.trim().replace(/[《》]/g, "");
@@ -572,9 +574,12 @@ export function ShelfPanel({ profile, tint }) {
       <div>
         <h3 className="px-1 text-[11px] tracking-widest text-stone-400">在读</h3>
         <PanelCard>
-          <div className="flex items-center justify-between">
-            <span className="font-medium text-stone-900">《{current}》</span>
-            <TintButton tint={tint} outline onClick={finishCurrent} className="!min-h-[36px] !px-3 text-xs">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-medium text-stone-900">《{current}》</div>
+              {currentPage > 0 && <div className="mt-0.5 text-[10px] text-stone-400">读到第 {currentPage} 页</div>}
+            </div>
+            <TintButton tint={tint} outline onClick={finishCurrent} className="!min-h-[36px] shrink-0 !px-3 text-xs">
               读完了
             </TintButton>
           </div>

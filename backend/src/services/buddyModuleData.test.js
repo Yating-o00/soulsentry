@@ -5,9 +5,12 @@ import {
   canWriteBuddyData,
   mergeCapture,
   mergeReadingBooks,
+  mergeReadingProgress,
   mergeRunningLog,
   mergeTravelChecklist,
+  parseReadingProgressRequest,
   sanitizeBuddyActions,
+  summarizeDestinyState,
 } from "./buddyModuleData.js";
 
 test("读书书单会去掉书名号、去重并排进想读队列", () => {
@@ -104,4 +107,61 @@ test("育儿搭子可以记生长曲线和成长档案，普通搭子不允许",
   assert.equal(cleaned[0].height_cm, 101.2);
   assert.equal(cleaned[1].title, "第一次走路");
   assert.match(buildBuddyActionSpec("custom_baby", { canWrite: true, parenting: true }), /parenting_add_growth_record/);
+});
+
+test("协同聊天可以把正在读的书和页码写回在读", () => {
+  const result = mergeReadingProgress(
+    { current_book: "人类简史", shelf_want: ["纳瓦尔宝典", "原则"], reading_progress: { 人类简史: 40 } },
+    { book: "《纳瓦尔宝典》", page: 178 },
+    ""
+  );
+  assert.equal(result.patch.current_book, "纳瓦尔宝典");
+  assert.deepEqual(result.patch.shelf_want, ["原则"]);
+  assert.equal(result.patch.reading_progress["纳瓦尔宝典"], 178);
+  assert.equal(result.patch.reading_progress["人类简史"], 40);
+  assert.match(result.detail, /读到第 178 页/);
+});
+
+test("阅读进度动作被白名单接受，缺少页码时丢弃", () => {
+  assert.deepEqual(
+    sanitizeBuddyActions([{ type: "reading_update_progress", book: "《纳瓦尔宝典》", page: "178" }], "reading"),
+    [{ type: "reading_update_progress", book: "纳瓦尔宝典", page: 178, note: "" }]
+  );
+  assert.deepEqual(sanitizeBuddyActions([{ type: "reading_update_progress", book: "纳瓦尔宝典" }], "reading"), []);
+  assert.match(buildBuddyActionSpec("reading", { canWrite: true }), /reading_update_progress/);
+});
+
+test("命理问事记录摘要包含最近一次问题、结论和要点", () => {
+  const summary = summarizeDestinyState({
+    destiny: {
+      history: [
+        {
+          target_date: "2026-12-12",
+          method_label: "梅花易数",
+          question: "这份工作要不要换",
+          title: "先稳住再动",
+          summary: "当前阻力来自信息不足，先补齐新机会的真实情况，再做决定。",
+          dimensions: ["事业", "时机"],
+        },
+        { target_date: "2026-12-01", method_label: "六爻", question: "旧问题", title: "旧结论" },
+      ],
+    },
+  });
+  assert.match(summary, /共 2 条/);
+  assert.match(summary, /最近一次问事详情/);
+  assert.match(summary, /这份工作要不要换/);
+  assert.match(summary, /先稳住再动/);
+  assert.match(summary, /事业、时机/);
+});
+
+test("模型漏提取时，规则兜底识别正在读的书和页码", () => {
+  assert.deepEqual(
+    parseReadingProgressRequest("我最近在看《纳瓦尔宝典》，看到178页，帮我记录到书架"),
+    { type: "reading_update_progress", book: "纳瓦尔宝典", page: 178, note: "" }
+  );
+  assert.deepEqual(
+    parseReadingProgressRequest("我在看纳瓦尔宝典，读到第 42 页，记到书架"),
+    { type: "reading_update_progress", book: "纳瓦尔宝典", page: 42, note: "" }
+  );
+  assert.equal(parseReadingProgressRequest("我想看《纳瓦尔宝典》"), null);
 });

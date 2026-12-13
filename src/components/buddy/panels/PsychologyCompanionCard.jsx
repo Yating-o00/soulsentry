@@ -21,13 +21,25 @@ const CATEGORIES = {
   },
   growth: {
     label: "个人成长",
-    hint: "自我怀疑、自我价值、拖延、完美主义",
-    topics: ["自我怀疑", "自我价值", "拖延", "完美主义"],
+    hint: "自我怀疑、自我价值、拖延、完美主义、避害能力",
+    topics: ["自我怀疑", "自我价值", "拖延", "完美主义", "避害能力"],
     problems: ["总在拖延", "总觉得自己不够好", "想停止内耗", "想开始行动"],
   },
 };
 
 const DAILY_PROMPTS = ["今天过得怎么样", "最近有什么小变化", "随便聊聊"];
+const AVOIDANCE_TOPIC = "避害能力";
+const AVOIDANCE_PROBLEMS = [
+  "总在预想最坏的结果",
+  "容易把情绪当成事实",
+  "遇到冲突就想躲开",
+  "想学会分辨事实和情绪",
+];
+
+function problemsForTopic(categoryKey, topic) {
+  if (topic === AVOIDANCE_TOPIC) return AVOIDANCE_PROBLEMS;
+  return CATEGORIES[categoryKey]?.problems || ["想理清下一步", "不知道怎么办", "只是想被听见"];
+}
 
 function Chip({ active, children, onClick }) {
   return (
@@ -128,6 +140,15 @@ export default function PsychologyCompanionCard({ buddy, tint, send, prefill, fo
   };
 
   const sendProblem = () => {
+    if (topic === AVOIDANCE_TOPIC) {
+      const prompt = `我想聊聊个人成长里的「避害能力」，具体是「${problem}」。请从心理学专业角度，用平易近人的方式分四部分回应：
+1. 先接住我的感受，再解释避害能力是什么：它和威胁探测、自我保护、回避、安全行为有什么关系；
+2. 帮我分清这件事里哪些是可核对的事实，哪些是我的情绪、解释或预判，最好让我各写一句；
+3. 说明避害能力在什么情况下是正常的、有保护作用的，在什么情况下会变成过度警觉、回避或内耗，给我几个可以自我判断的信号；
+4. 给我一个今天能做的处理步骤，比如事实核对、身体稳定、分级接近或设立边界。不要一次给很多建议；如果信息不足，先问我一个最关键的问题。`;
+      markSent(prompt, { stage: "ready" });
+      return;
+    }
     const subject = categoryKey === "custom"
       ? `我想聊一件自己的事：${problem || customText}`
       : `我想聊聊「${categoryLabel}${topic ? ` · ${topic}` : ""}」里的「${problem}」`;
@@ -212,7 +233,7 @@ export default function PsychologyCompanionCard({ buddy, tint, send, prefill, fo
   }
 
   if (stage === "detail") {
-    const problems = category?.problems || ["想理清下一步", "不知道怎么办", "只是想被听见"];
+    const problems = problemsForTopic(categoryKey, topic);
     return wrap(
       <div className="mt-2">
         <p className="text-[10px] leading-4 text-stone-700">

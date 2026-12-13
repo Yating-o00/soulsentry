@@ -30,6 +30,7 @@ import { analyzeDream, runDreamInterpret } from "../services/destinyDream.js";
 import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
 import { looksLikePsychologyBuddy } from "../services/psychologyBuddy.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
+import { buildProfessionalPrompt } from "../services/buddyKnowledge.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
 import {
@@ -3577,7 +3578,12 @@ export function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, b
   const webLine = buddyMeta.webContext
     ? `\n刚刚从公开网页检索到的背景资料如下。请用它补充专业细节和实际操作步骤，不要编造来源链接；如果网页信息与用户上传资料冲突，以用户资料为准：\n${buddyMeta.webContext}\n`
     : "";
-  const base = `你是心栈 SoulSentry 里的「${buddyName}」，人格：${personaTone}${profileLine}${customLine}${materialLine}${webLine}${positiveLine}默认用简体中文；如果用户用其他语言提问、练习或交流，就用同一种语言自然回应，不要先翻译成中文；当前技能明确要求双语或指定目标语言时，按技能要求执行。语气像朋友，不要列表式说教。`;
+  // 专业能力层：所有搭子都带自己的领域知识、评估角度和说人话的沟通方式；
+  // 纯解析模式（跑量/读书截图）不注入，避免干扰结构化提取。
+  const professionalLine = ["run_parse", "read_parse"].includes(mode)
+    ? ""
+    : buildProfessionalPrompt(buddyId, buddyMeta);
+  const base = `你是心栈 SoulSentry 里的「${buddyName}」，人格：${personaTone}${profileLine}${customLine}${materialLine}${webLine}${professionalLine}${positiveLine}默认用简体中文；如果用户用其他语言提问、练习或交流，就用同一种语言自然回应，不要先翻译成中文；当前技能明确要求双语或指定目标语言时，按技能要求执行。语气像朋友，不要列表式说教。`;
 
   switch (mode) {
     case "solve_locate": {
@@ -4049,7 +4055,7 @@ ${parentingSourcesPrompt()}
         : "";
       return {
         systemPrompt: `${base}${expertise}${familyDoctorRule}${destinyRule}${psychologyRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}回答前先判断用户处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；给一个专业框架 + 一个今天就能做的最小动作，拒绝空泛的正确话。如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
-        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（120字内）：先结合上下文里的真实进展，肯定用户已经做过的一件具体事情，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [], Boolean(buddyMeta.parenting), buddyMeta.modules || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
+        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（普通闲聊 80-120 字；用户提出具体问题、需要解释或方案时 180-260 字，给出一个专业框架、一个生活化解释和一个今天能做的下一步）：先结合上下文里的真实进展，肯定用户已经做过的一件具体事情，再给最实在的专业指导和下一步；涉及情绪先接住再引导。\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [], Boolean(buddyMeta.parenting), buddyMeta.modules || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
     default:

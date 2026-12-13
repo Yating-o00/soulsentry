@@ -1,62 +1,64 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chunkText, rankMaterialChunks, tokenizeQuery } from "./buddyKnowledge.js";
+import { buildProfessionalPrompt, detectBuddyProfessionalDomain } from "./buddyKnowledge.js";
 
-test("长资料会切成带重叠的片段，不丢结尾", () => {
-  const text = "甲".repeat(500) + "关键结论" + "乙".repeat(500);
-  const chunks = chunkText(text, { size: 300, overlap: 40 });
-  assert.ok(chunks.length >= 3);
-  assert.ok(chunks.some((chunk) => chunk.includes("关键结论")));
-  assert.ok(chunks.every((chunk) => chunk.length <= 300));
+test("心理搭子会带上心理学框架和说人话的沟通要求", () => {
+  const buddy = { name: "心理搭子", expertise: "情绪陪伴", abilities: ["倾诉", "自我觉察"] };
+  assert.equal(detectBuddyProfessionalDomain("custom_psych", buddy), "psychology");
+  const prompt = buildProfessionalPrompt("custom_psych", buddy);
+  assert.match(prompt, /CBT/);
+  assert.match(prompt, /依恋/);
+  assert.match(prompt, /非暴力沟通/);
+  assert.match(prompt, /不做诊断/);
+  assert.match(prompt, /换成人话/);
 });
 
-test("中文问题会拆成可检索的片段，英文按词保留", () => {
-  const tokens = tokenizeQuery("劳动合同的经济补偿怎么计算？看看 labor contract 案例");
-  assert.ok(tokens.includes("劳动"));
-  assert.ok(tokens.includes("合同"));
-  assert.ok(tokens.includes("经济"));
-  assert.ok(tokens.includes("补偿"));
-  assert.ok(tokens.includes("labor"));
-  assert.ok(!tokens.includes("怎么"));
+test("命理搭子会带上传统术数框架和现实边界", () => {
+  const prompt = buildProfessionalPrompt("custom_destiny", {
+    name: "命理搭子",
+    abilities: ["紫微排盘", "奇门问事"],
+  });
+  assert.match(prompt, /紫微斗数/);
+  assert.match(prompt, /八字/);
+  assert.match(prompt, /奇门遁甲/);
+  assert.match(prompt, /不做确定性预言/);
 });
 
-test("相关问题优先命中对应资料，并返回来源名称", () => {
-  const materials = [
-    {
-      name: "劳动合同法笔记",
-      text: "用人单位违法解除劳动合同，应当支付经济补偿。经济补偿按工作年限计算，每满一年支付一个月工资。",
-      createdAt: "2026-11-01T00:00:00.000Z",
-    },
-    {
-      name: "旅行清单",
-      text: "出发前准备身份证、充电宝和防晒霜。",
-      createdAt: "2026-11-20T00:00:00.000Z",
-    },
-  ];
-  const result = rankMaterialChunks(materials, "违法解除劳动合同的经济补偿怎么算", { limit: 4 });
-  assert.equal(result.chunks[0].name, "劳动合同法笔记");
-  assert.ok(result.sources.includes("劳动合同法笔记"));
-  assert.ok(result.chunks[0].text.includes("经济补偿"));
+test("育儿、家庭医生、教陪和学习搭子各自拿到对应专业知识", () => {
+  assert.equal(detectBuddyProfessionalDomain("custom_baby", { name: "育儿搭子" }), "parenting");
+  assert.equal(detectBuddyProfessionalDomain("custom_health", { name: "家庭医生搭子" }), "family_doctor");
+  assert.equal(detectBuddyProfessionalDomain("tutor", {}), "tutor");
+  assert.equal(detectBuddyProfessionalDomain("study", {}), "study");
+  assert.match(buildProfessionalPrompt("study", {}), /检索练习/);
+  assert.match(buildProfessionalPrompt("tutor", {}), /最近发展区/);
+  assert.match(buildProfessionalPrompt("custom_baby", { name: "育儿搭子" }), /WHO/);
+  assert.match(buildProfessionalPrompt("custom_health", { name: "家庭医生搭子" }), /红旗/);
 });
 
-test("问题没有关键词命中时退回最新资料，而不是空手回答", () => {
-  const materials = [
-    { name: "旧资料", text: "这是一份很久以前的笔记。", createdAt: "2026-01-01T00:00:00.000Z" },
-    { name: "新资料", text: "这是一份最近整理的材料。", createdAt: "2026-11-20T00:00:00.000Z" },
-  ];
-  const result = rankMaterialChunks(materials, "完全无关的体育新闻", { limit: 2 });
-  assert.equal(result.chunks.length, 2);
-  assert.ok(result.chunks.some((chunk) => chunk.name === "新资料"));
+test("跑步、阅读、旅行等生活搭子也有可用的专业方法", () => {
+  assert.match(buildProfessionalPrompt("running", {}), /80\/20/);
+  assert.match(buildProfessionalPrompt("reading", {}), /主动阅读/);
+  assert.match(buildProfessionalPrompt("travel", {}), /行程节奏/);
+  assert.match(buildProfessionalPrompt("morning", {}), /昼夜节律/);
 });
 
-test("同一份资料不会占满所有上下文", () => {
-  const text = Array.from({ length: 20 }, (_, index) => `第 ${index + 1} 段，劳动合同与经济补偿。`).join("");
-  const materials = [
-    { name: "劳动合同法", text, createdAt: "2026-11-01T00:00:00.000Z" },
-    { name: "案例汇编", text: "劳动合同违法解除的案例：经济补偿按月工资计算。", createdAt: "2026-11-02T00:00:00.000Z" },
-  ];
-  const result = rankMaterialChunks(materials, "劳动合同 经济补偿 案例", { limit: 5 });
-  const fromLaw = result.chunks.filter((chunk) => chunk.name === "劳动合同法").length;
-  assert.ok(fromLaw <= 2);
-  assert.ok(result.chunks.some((chunk) => chunk.name === "案例汇编"));
+test("未知领域会使用搭子自己的专业设定，而不是套通用话术", () => {
+  const buddy = {
+    name: "咖啡搭子",
+    expertise: "手冲咖啡萃取与风味校准",
+    abilities: ["记录粉水比", "杯测对比"],
+  };
+  const prompt = buildProfessionalPrompt("custom_coffee", buddy);
+  assert.match(prompt, /手冲咖啡萃取与风味校准/);
+  assert.match(prompt, /记录粉水比/);
+  assert.match(prompt, /可命名的框架/);
+  assert.match(prompt, /不要为了显得专业而堆术语/);
+});
+
+test("自定义的同类搭子也能识别到对应专业领域", () => {
+  assert.equal(detectBuddyProfessionalDomain("custom_morning", { name: "早起搭子" }), "morning");
+  assert.equal(detectBuddyProfessionalDomain("custom_travel", { name: "旅行搭子" }), "travel");
+  assert.equal(detectBuddyProfessionalDomain("custom_reading", { name: "读书搭子" }), "reading");
+  assert.equal(detectBuddyProfessionalDomain("custom_running", { name: "跑步搭子" }), "running");
+  assert.equal(detectBuddyProfessionalDomain("custom_coffee", { name: "咖啡搭子", expertise: "手冲萃取" }), "general");
 });

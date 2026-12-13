@@ -461,3 +461,21 @@ test("跑步问题不会被当成已完成数据", () => {
   assert.equal(parseRunningMeasurement("跑5公里要多久"), null);
   assert.equal(parseRunningMeasurement("我今天跑了5公里，记一下").distance_km, 5);
 });
+
+test("所有搭子对话都注入领域专业知识和说人话的沟通要求", () => {
+  const psych = buildAgentPrompt("custom_psych", "chat", { messages: [], context: "" }, "gentle", {}, {
+    name: "心理搭子",
+    custom: true,
+    expertise: "情绪陪伴与自我觉察",
+    abilities: ["倾诉", "认知行为练习"],
+  });
+  assert.match(psych.systemPrompt, /CBT/);
+  assert.match(psych.systemPrompt, /依恋/);
+  assert.match(psych.systemPrompt, /换成人话/);
+  assert.doesNotMatch(psych.systemPrompt, /run_parse/);
+  assert.match(psych.prompt, /180-260 字/);
+
+  const study = buildAgentPrompt("study", "chat", { messages: [], context: "" }, "strict", {}, {});
+  assert.match(study.systemPrompt, /检索练习/);
+  assert.match(study.systemPrompt, /费曼/);
+});

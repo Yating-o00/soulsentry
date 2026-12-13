@@ -30,6 +30,7 @@ import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
 import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import PsychologyTestPanel from "@/components/buddy/panels/PsychologyTestPanel";
 import PsychologyTodayPanel from "@/components/buddy/panels/PsychologyTodayPanel";
+import PsychologyCompanionCard from "@/components/buddy/panels/PsychologyCompanionCard";
 import TutorGoalPanel from "@/components/buddy/panels/TutorGoalPanel";
 import TutorMindPanel from "@/components/buddy/panels/TutorMindPanel";
 import TutorClubsPanel from "@/components/buddy/panels/TutorClubsPanel";
@@ -517,7 +518,21 @@ export default function BuddySpace() {
         {activeModule?.type === "psych_today" && (
           <div className="space-y-3">
             <PsychologyTodayPanel buddy={buddy} tint={tint} />
-            <BuddyChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
+            <BuddyChatPanel
+              buddy={buddy}
+              profile={profile}
+              tint={tint}
+              projectTask={projectTask}
+              artifacts={({ send, prefill, focusChat }) => (
+                <PsychologyCompanionCard
+                  buddy={buddy}
+                  tint={tint}
+                  send={send}
+                  prefill={prefill}
+                  focusChat={focusChat}
+                />
+              )}
+            />
           </div>
         )}
         {activeModule?.type === "tutor_goal" && <TutorGoalPanel buddy={buddy} profile={profile} tint={tint} onOpenModule={setTab} />}

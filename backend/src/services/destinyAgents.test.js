@@ -48,3 +48,24 @@ test("知识库回答没有条目时给出可用兜底而不是空白", () => {
   assert.deepEqual(answer.sources, []);
   assert.ok(answer.disclaimer.includes("不构成"));
 });
+
+test("问事解读会被收成有条理、不赘述的结构", () => {
+  const long = "这是一段很长的重复解释。".repeat(30);
+  const reading = sanitizeDestinyReading({
+    title: "长标题".repeat(20),
+    summary: long,
+    sections: Array.from({ length: 8 }, (_, index) => ({
+      title: `第${index + 1}节`,
+      content: long,
+      items: Array.from({ length: 8 }, () => long),
+    })),
+    actions: Array.from({ length: 8 }, () => long),
+  }, []);
+  assert.ok(reading.summary.length <= 300);
+  assert.ok(reading.sections.length <= 6);
+  assert.ok(reading.sections.every((section) => section.content.length <= 800));
+  assert.ok(reading.sections.every((section) => section.items.length <= 4));
+  assert.ok(reading.sections.every((section) => section.items.every((item) => item.length <= 100)));
+  assert.ok(reading.actions.length <= 5);
+  assert.ok(reading.actions.every((item) => item.length <= 100));
+});

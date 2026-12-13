@@ -17,7 +17,7 @@ export default function DestinyReadingView({ reading, entries = [] }) {
       </div>
       {(reading.sections || []).map((section, index) => (
         <div key={`${section.title}-${index}`} className="rounded-xl border border-stone-100 bg-white px-3 py-2">
-          <div className="text-[10px] font-semibold text-stone-800">{section.title}</div>
+          <div className="text-[10px] font-semibold text-stone-800">{index + 1}. {section.title}</div>
           {section.content && <p className="mt-1 whitespace-pre-wrap text-[11px] leading-6 text-stone-600">{section.content}</p>}
           {section.items?.length > 0 && (
             <ul className="mt-0.5 space-y-0.5">

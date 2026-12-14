@@ -22,26 +22,27 @@ export function useLongPressVoice({ onText, maxSeconds = 45 } = {}) {
   const [ripple, setRipple] = useState(false);
   const timerRef = useRef(null);
   const touchStartedRef = useRef(false);
+  const onTextRef = useRef(onText);
+  useEffect(() => { onTextRef.current = onText; }, [onText]);
 
-  const voice = useSpeechRecorder({
-    onText: (text) => {
-      const value = String(text || "").trim();
-      if (value) onText(value);
-      setRipple(false);
-    },
-    maxSeconds,
-  });
+  const onFinalText = useCallback((text) => {
+    const value = String(text || "").trim();
+    if (value) onTextRef.current(value);
+    setRipple(false);
+  }, []);
+
+  const voice = useSpeechRecorder({ onText: onFinalText, maxSeconds });
 
   const start = useCallback(() => {
     if (!voice.supported || voice.recording || voice.transcribing) return;
     setRipple(true);
     voice.start();
-  }, [voice]);
+  }, [voice.supported, voice.recording, voice.transcribing, voice.start]);
 
   const stop = useCallback(() => {
     setRipple(false);
     if (voice.recording) voice.stop();
-  }, [voice]);
+  }, [voice.recording, voice.stop]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -50,13 +51,13 @@ export function useLongPressVoice({ onText, maxSeconds = 45 } = {}) {
     }
   }, []);
 
-  const onTouchStart = useCallback((e) => {
-    if (!isMobile || !voice.supported) return;
+  const onTouchStart = useCallback(() => {
+    if (!isMobile || !voice.supported || voice.recording || voice.transcribing) return;
     touchStartedRef.current = true;
     timerRef.current = setTimeout(() => {
       if (touchStartedRef.current) start();
     }, LONG_PRESS_MS);
-  }, [isMobile, voice.supported, start]);
+  }, [isMobile, voice.supported, voice.recording, voice.transcribing, start]);
 
   const onTouchEnd = useCallback(() => {
     touchStartedRef.current = false;
@@ -65,7 +66,6 @@ export function useLongPressVoice({ onText, maxSeconds = 45 } = {}) {
   }, [clearTimer, stop]);
 
   const onTouchMove = useCallback(() => {
-    // 手指滑动即取消长按语音，避免和滚动冲突
     touchStartedRef.current = false;
     clearTimer();
     stop();
@@ -74,7 +74,7 @@ export function useLongPressVoice({ onText, maxSeconds = 45 } = {}) {
   useEffect(() => () => {
     clearTimer();
     voice.cancel();
-  }, [clearTimer, voice]);
+  }, [clearTimer, voice.cancel]);
 
   const voiceProps = isMobile
     ? {

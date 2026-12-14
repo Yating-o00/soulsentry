@@ -184,5 +184,5 @@ export function useSpeechRecorder({ onText, maxSeconds = 45 } = {}) {
     try { audio.ctx.close(); } catch (_error) { /* ignore */ }
   }, []);
 
-  return { recording, transcribing, toggle, stop, cancel, supported };
+  return { recording, transcribing, toggle, start, stop, cancel, supported };
 }

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
+import { BUDDY_STYLES } from "@/lib/buddies";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -30,7 +31,7 @@ const FEATURE_MODES = [
 
 function ModuleRow({ module, index, modules, tint, onMove, onRemove, onRefine }) {
   return (
-    <div className="flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-2.5 py-2">
+    <div className="flex items-center gap-2 rounded-xl border border-stone-100 bg-white px-2.5 py-2 shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
       <span
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
         style={{ backgroundColor: `${tint?.[2] || "#384877"}12`, color: tint?.[2] || "#384877" }}
@@ -102,7 +103,7 @@ function CatalogCard({ item, onAdd, tint }) {
     <button
       type="button"
       onClick={() => onAdd(item)}
-      className="flex min-h-[54px] items-start gap-2 rounded-xl border border-stone-200 bg-[#FAF9F7] px-2.5 py-2 text-left transition-colors hover:border-stone-300 hover:bg-white"
+      className="flex min-h-[54px] items-start gap-2 rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2 text-left transition-colors hover:border-stone-200 hover:bg-white"
     >
       <span
         className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white"
@@ -188,6 +189,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   }, [open, buddy?.id]);
 
   const catalog = useMemo(() => moduleCatalogFor(buddy), [buddy]);
+  const buddyStyle = BUDDY_STYLES[buddy?.id] || BUDDY_STYLES.study;
   const customTypes = buddy?.custom
     ? [...CUSTOM_TYPES, { value: "assistant", label: "智能功能", hint: "AI 回答" }]
     : CUSTOM_TYPES;
@@ -427,10 +429,14 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-[520px] overflow-y-auto rounded-2xl p-4 sm:p-5">
+      <DialogContent
+        data-buddy-id={buddy?.id}
+        className="buddy-room-bg max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-[520px] overflow-y-auto rounded-2xl p-4 sm:p-5"
+        style={{ "--buddy-accent": buddyStyle.accent, "--buddy-radius": buddyStyle.radius }}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[16px] text-stone-900">
-            <LayoutGrid className="h-4 w-4 text-[#384877]" /> 页面模块
+            <LayoutGrid className="h-4 w-4" style={{ color: buddyStyle.accent }} /> 页面模块
           </DialogTitle>
         </DialogHeader>
 
@@ -688,7 +694,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
             <RotateCcw className="h-3 w-3" /> 恢复默认
           </button>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" className="min-h-[36px] text-xs" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" className="buddy-btn-secondary min-h-[36px] text-xs" onClick={() => onOpenChange(false)}>
               取消
             </Button>
             <Button
@@ -696,6 +702,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
               onClick={save}
               disabled={saving}
               className="buddy-btn-primary min-h-[36px] text-xs"
+              style={{ background: buddyStyle.accent }}
             >
               {saving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               保存

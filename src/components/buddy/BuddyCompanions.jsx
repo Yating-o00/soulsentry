@@ -48,6 +48,7 @@ function BuddyCompanions() {
         )}
         {active.map((b) => {
           const tint = b.tint || BUDDY_TINTS[b.id] || BUDDY_TINTS.study;
+          const style = BUDDY_STYLES[b.id] || BUDDY_STYLES.study;
           const profile = profiles[b.id];
           const cardPersona = profile?.persona || b.defaultPersona || persona;
           const inboxCount = (Array.isArray(profile?.state?.inbox) ? profile.state.inbox : [])
@@ -57,7 +58,9 @@ function BuddyCompanions() {
             <Link
               key={b.id}
               to={`${createPageUrl("BuddySpace")}?buddy=${b.id}`}
-              className="buddy-card flex items-center gap-3.5 border-stone-100 p-4 shadow-[0_1px_2px_rgba(36,36,36,0.04)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
+              data-buddy-id={b.id}
+              className="buddy-room-soft flex items-center gap-3.5 rounded-2xl border border-stone-100 p-4 shadow-[0_1px_2px_rgba(28,25,23,0.03)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
+              style={{ borderRadius: style.radius }}
             >
               <Orb size={48} tint={tint} />
               <div className="min-w-0 flex-1">

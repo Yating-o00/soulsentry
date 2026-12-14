@@ -91,10 +91,15 @@ export function BuddyMsg({ tint, children }) {
 /** 面板区块卡 */
 export function PanelCard({ title, extra, children, dark = false }) {
   return (
-    <section className={dark ? "rounded-2xl bg-[#384877] p-5 text-[#FAF9F7]" : "rounded-2xl border border-stone-200 bg-white p-5"}>
+    <section
+      className={dark
+        ? "rounded-2xl p-5 text-[#FAF9F7] shadow-[0_1px_2px_rgba(28,25,23,0.05)]"
+        : "buddy-surface p-5"}
+      style={dark ? { background: "var(--buddy-accent, #384877)" } : undefined}
+    >
       {(title || extra) && (
         <div className="flex items-baseline justify-between">
-          {title && <div className={dark ? "text-[11px] tracking-widest opacity-70" : "text-[11px] tracking-widest text-stone-400"}>{title}</div>}
+          {title && <div className={dark ? "text-[11px] tracking-widest opacity-70" : "buddy-section-label"}>{title}</div>}
           {extra}
         </div>
       )}
@@ -108,10 +113,12 @@ export function TintButton({ tint, children, outline = false, className = "", ..
   return (
     <button
       {...rest}
-      className={`min-h-[44px] cursor-pointer rounded-full px-4 text-sm font-medium transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
-        outline ? "border" : "text-white"
+      className={`min-h-[44px] cursor-pointer whitespace-nowrap rounded-full px-4 text-sm font-medium transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
+        outline ? "border bg-transparent" : "text-white"
       } ${className}`}
-      style={outline ? { borderColor: tint[2], color: tint[2] } : { background: tint[2] }}
+      style={outline
+        ? { borderColor: "var(--buddy-accent, #384877)", color: "var(--buddy-accent, #384877)" }
+        : { background: "var(--buddy-accent, #384877)" }}
     >
       {children}
     </button>

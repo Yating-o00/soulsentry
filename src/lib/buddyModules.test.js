@@ -163,6 +163,42 @@ test("自建心理搭子会自动补上心理测试、自我照见与倾诉回�
   );
 });
 
+test("心理搭子的协同固定最后，倾诉与回应紧跟自我照见", () => {
+  const buddy = {
+    id: "custom_psych_order",
+    custom: true,
+    name: "心理搭子",
+    slogan: "陪我整理情绪",
+    abilities: ["心理测试", "倾诉与回应"],
+    sections: ["今天", "心理测试", "自我照见", "倾诉与回应", "资料", "画像", "协同"],
+    modules: [],
+  };
+  const defaults = resolveBuddyModules(buddy, null);
+  assert.equal(defaults[defaults.length - 1].label, "协同");
+  assert.equal(
+    defaults.findIndex((module) => module.label === "倾诉与回应"),
+    defaults.findIndex((module) => module.label === "自我照见") + 1
+  );
+
+  const saved = resolveBuddyModules(buddy, {
+    layout: {
+      modules: [
+        { id: "协同" },
+        { id: "今天" },
+        { id: "倾诉与回应" },
+        { id: "资料" },
+        { id: "心理测试" },
+        { id: "自我照见" },
+      ],
+    },
+  });
+  assert.equal(saved[saved.length - 1].label, "协同");
+  assert.equal(
+    saved.findIndex((module) => module.label === "倾诉与回应"),
+    saved.findIndex((module) => module.label === "自我照见") + 1
+  );
+});
+
 test("教陪搭子暂不进入内置搭子货架", () => {
   assert.equal(getBuddy("tutor"), null);
 });

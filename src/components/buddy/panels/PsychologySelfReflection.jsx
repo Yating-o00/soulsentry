@@ -1,7 +1,7 @@
 // 自我照见：五步认知更新练习（还原 → 区分 → 多视角 → 微实验 → 复盘）。
 // 参考心栈「照见」原型，数据保存在搭子状态里；不做诊断，不替用户定义自己。
 import React, { useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Check, Heart, Loader2, NotebookPen, Plus, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard, useBuddyState } from "./shared";
@@ -84,9 +84,8 @@ export default function PsychologySelfReflection({ buddy, tint }) {
   const { state, patch } = useBuddyState(buddy.id);
   const data = state?.psychology?.self_reflection && typeof state.psychology.self_reflection === "object"
     ? state.psychology.self_reflection
-    : { sessions: [], currentId: null, manual: [] };
+    : { sessions: [], currentId: null };
   const sessions = Array.isArray(data.sessions) ? data.sessions : [];
-  const manual = Array.isArray(data.manual) ? data.manual : [];
   const [session, setSession] = useState(null);
   const [energyIndex, setEnergyIndex] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -94,16 +93,32 @@ export default function PsychologySelfReflection({ buddy, tint }) {
   const [feedbackLoading, setFeedbackLoading] = useState(false);
   const accent = tint?.[2] || "#5b4868";
 
-  const persist = (next, extra = {}) => {
+  const persist = (next) => {
     const nextSessions = [next, ...sessions.filter((item) => item.id !== next.id)].slice(0, 20);
     const nextData = {
       sessions: nextSessions,
       currentId: next.id,
-      manual: extra.manual || manual,
     };
     setSaving(true);
     patch({ psychology: { self_reflection: nextData } });
     window.setTimeout(() => setSaving(false), 350);
+  };
+
+  const removeSession = (id) => {
+    const nextSessions = sessions.filter((item) => item.id !== id);
+    patch({
+      psychology: {
+        self_reflection: {
+          sessions: nextSessions,
+          currentId: data.currentId === id ? null : data.currentId,
+        },
+      },
+    });
+    if (session?.id === id) {
+      setSession(null);
+      setFeedback(null);
+    }
+    toast.success("已删除这次照见");
   };
 
   const start = () => {
@@ -205,37 +220,6 @@ export default function PsychologySelfReflection({ buddy, tint }) {
     toast.success("这次照见已完成");
   };
 
-  const addManual = (kind, text) => {
-    if (!text?.trim()) return;
-    const entry = { id: `manual_${Date.now().toString(36)}`, kind, text: text.trim().slice(0, 260), createdAt: new Date().toISOString() };
-    const nextManual = [entry, ...manual].slice(0, 30);
-    if (session) persist(session, { manual: nextManual });
-    else patch({ psychology: { self_reflection: { sessions, currentId: data.currentId || null, manual: nextManual } } });
-    toast.success("已写入个人说明书");
-  };
-
-  const writeSessionToManual = () => {
-    if (!session) return;
-    const entries = [
-      ["观察", session.event.fact],
-      ["新认识", session.review.newBelief],
-      ["责任", session.review.responsibility],
-      ["能量", ENERGY_CARDS[energyIndex]],
-    ].filter(([, text]) => text?.trim()).map(([kind, text], index) => ({
-      id: `manual_${Date.now().toString(36)}_${index}`,
-      kind,
-      text: text.trim().slice(0, 260),
-      createdAt: new Date().toISOString(),
-    }));
-    if (entries.length === 0) {
-      toast.info("先写下一点观察或新认识");
-      return;
-    }
-    const nextManual = [...entries, ...manual].slice(0, 30);
-    persist(session, { manual: nextManual });
-    toast.success("已写入个人说明书");
-  };
-
   if (!session) {
     return (
       <div className="space-y-3">
@@ -260,44 +244,37 @@ export default function PsychologySelfReflection({ buddy, tint }) {
             <SectionTitle icon={BookOpen} extra={<span className="text-[8px] text-stone-400">{sessions.length} 次</span>}>照见记录</SectionTitle>
             <div className="mt-2 space-y-1.5">
               {sessions.map((entry) => (
-                <button key={entry.id} type="button" onClick={() => open(entry)} className="w-full rounded-xl border border-stone-100 bg-white px-2.5 py-2 text-left transition-colors hover:border-[#cbbfd6]">
-                  <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span className="text-[10px] font-medium text-stone-700">{entry.title || "一次照见"}</span>
-                    <span className="text-[8px] text-stone-400">{timeLabel(entry.updatedAt)}</span>
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-1">
-                    <Badge tone={entry.status === "completed" ? "emerald" : "amber"}>{entry.status === "completed" ? "已完成" : `第 ${entry.step + 1} 步`}</Badge>
-                    <span className="line-clamp-1 text-[8px] text-stone-400">{entry.event.fact || entry.event.interpretation || "尚未填写"}</span>
-                  </div>
-                </button>
+                <div key={entry.id} className="flex items-start gap-1 rounded-xl border border-stone-100 bg-white transition-colors hover:border-[#cbbfd6]">
+                  <button type="button" onClick={() => open(entry)} className="min-w-0 flex-1 px-2.5 py-2 text-left">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-[10px] font-medium text-stone-700">{entry.title || "一次照见"}</span>
+                      <span className="text-[8px] text-stone-400">{timeLabel(entry.updatedAt)}</span>
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1">
+                      <Badge tone={entry.status === "completed" ? "emerald" : "amber"}>{entry.status === "completed" ? "已完成" : `第 ${entry.step + 1} 步`}</Badge>
+                      <span className="line-clamp-1 text-[8px] text-stone-400">{entry.event.fact || entry.event.interpretation || "尚未填写"}</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeSession(entry.id)}
+                    aria-label="删除这次照见"
+                    title="删除这次照见"
+                    className="mt-1.5 shrink-0 rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               ))}
             </div>
           </PanelCard>
         )}
 
         <PanelCard>
-          <SectionTitle icon={Heart} extra={<Badge tone="emerald">可以收藏</Badge>}>个人说明书</SectionTitle>
-          <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">把被验证的观察、例外和新认识留在这里，慢慢形成一份更准确的「关于我」的说明书。</p>
-          {manual.length === 0 ? (
-            <p className="mt-2 rounded-xl border border-dashed border-stone-200 px-3 py-4 text-center text-[9px] text-stone-400">完成一次照见，或收下一句能量卡，就会出现在这里。</p>
-          ) : (
-            <div className="mt-2 space-y-1.5">
-              {manual.slice(0, 12).map((entry) => (
-                <div key={entry.id} className="rounded-xl bg-[#faf9f7] px-2.5 py-2">
-                  <div className="flex items-center justify-between gap-1"><Badge tone="indigo">{entry.kind}</Badge><span className="text-[8px] text-stone-400">{timeLabel(entry.createdAt)}</span></div>
-                  <p className="mt-0.5 text-[10px] leading-5 text-stone-600">{entry.text}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </PanelCard>
-
-        <PanelCard>
           <SectionTitle icon={Sparkles}>今天的能量卡</SectionTitle>
           <p className="mt-2 rounded-xl bg-[#f7f2fa] px-3 py-2.5 text-[11px] leading-6 text-[#6b5a77]">{ENERGY_CARDS[energyIndex]}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             <button type="button" onClick={() => setEnergyIndex((current) => (current + 1) % ENERGY_CARDS.length)} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500">换一句</button>
-            <button type="button" onClick={() => addManual("能量", ENERGY_CARDS[energyIndex])} className="rounded-full border border-[#cbbfd6] px-2.5 py-1 text-[9px] text-[#6b5a77]">收进说明书</button>
           </div>
         </PanelCard>
       </div>
@@ -465,10 +442,7 @@ export default function PsychologySelfReflection({ buddy, tint }) {
           {session.step < 4 ? (
             <button type="button" onClick={nextStep} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}>存下这一步 <ArrowRight className="h-3 w-3" /></button>
           ) : (
-            <>
-              <button type="button" onClick={finish} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}><Check className="h-3 w-3" /> 完成这次照见</button>
-              <button type="button" onClick={writeSessionToManual} className="inline-flex items-center gap-1 rounded-full border border-[#cbbfd6] px-3 py-1.5 text-[9px] text-[#6b5a77]"><NotebookPen className="h-3 w-3" /> 写入个人说明书</button>
-            </>
+            <button type="button" onClick={finish} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}><Check className="h-3 w-3" /> 完成这次照见</button>
           )}
         </div>
       </PanelCard>

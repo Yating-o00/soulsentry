@@ -18,7 +18,7 @@ function timeLabel(value) {
   return String(value || "").replace("T", " ").slice(5, 16);
 }
 
-export default function PsychologyTodayPanel({ buddy, tint }) {
+export default function PsychologyTodayPanel({ buddy, tint, onRecord }) {
   const { state, patch } = useBuddyState(buddy.id);
   const today = todayKey();
   const savedStates = state?.psychology?.daily_states && typeof state.psychology.daily_states === "object" ? state.psychology.daily_states : {};
@@ -88,6 +88,11 @@ export default function PsychologyTodayPanel({ buddy, tint }) {
       },
     });
     toast.success("今天的状态已记下");
+    const emotions = form.emotions.length > 0 ? form.emotions.join("、") : "说不上来";
+    const note = form.note.trim();
+    onRecord?.(
+      `我刚更新了今天的「今日状态」：心情 ${form.mood}/5，精力 ${form.energy}/5，压力 ${form.stress}/5，睡眠 ${form.sleep} 小时，情绪是${emotions}${note ? `。今天发生的事：${note}` : ""}。请结合这些回应我，不用写分析报告。`
+    );
     window.setTimeout(() => setSaving(false), 350);
   };
 
@@ -106,6 +111,13 @@ export default function PsychologyTodayPanel({ buddy, tint }) {
       },
     });
     toast.success("今天的小复盘已保存");
+    const lines = [
+      review.drain.trim() ? `今天最消耗我的是：${review.drain.trim()}` : "",
+      review.nourish.trim() ? `今天滋养我的一个小瞬间：${review.nourish.trim()}` : "",
+      review.see.trim() ? `今天我看见了自己：${review.see.trim()}` : "",
+      review.next.trim() ? `明天想做的一小步：${review.next.trim()}` : "",
+    ].filter(Boolean);
+    onRecord?.(`我刚写完今晚的复盘。${lines.join("；")}。请回应我，不用写分析报告。`);
     window.setTimeout(() => setReviewSaving(false), 350);
   };
 

@@ -175,6 +175,9 @@ export default function BuddySpace() {
   const [shareOpen, setShareOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const onboardingDecidedRef = useRef(false);
+  // 心理搭子「今日」：状态和晚间复盘保存后，把记录作为一条消息送进上方陪伴对话，
+  // 让搭子基于用户刚写下的内容回应；对话仍然是默认不保存的隐私模式。
+  const psychChatRef = useRef(null);
 
   // 用户收起当前板块或保存布局后，回到首页，避免停在一个已经不存在的标签上。
   // tab 既可能是模块 id，也可能是旧链接里的中文标签（协同/命盘…）。
@@ -216,7 +219,7 @@ export default function BuddySpace() {
             type="button"
             onClick={() => navigate(createPageUrl("Tasks"))}
             aria-label="返回约定列表"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-stone-100"
+            className="buddy-btn-ghost"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -405,7 +408,7 @@ export default function BuddySpace() {
             }}
             aria-label="调整搭子"
             title="用自然语言调整这颗搭子"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877]"
+            className="buddy-btn-ghost"
           >
             <Pencil className="w-5 h-5" />
           </button>
@@ -415,7 +418,7 @@ export default function BuddySpace() {
             onClick={() => setShareOpen(true)}
             aria-label="分享搭子"
             title="分享这颗搭子给朋友"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877]"
+            className="buddy-btn-ghost"
           >
             <Share2 className="w-5 h-5" />
           </button>
@@ -424,14 +427,14 @@ export default function BuddySpace() {
           onClick={() => setModulesOpen(true)}
           aria-label="调整页面模块"
           title="按需要调整页面模块"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877]"
+          className="buddy-btn-ghost"
         >
           <LayoutGrid className="w-5 h-5" />
         </button>
         <button
           onClick={() => setGraduateOpen(true)}
-          title="结束陪伴：毕业或先收起（内容会沉淀）"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700"
+          title="结束陪伴"
+          className="buddy-btn-ghost hover:text-stone-700"
         >
           <GraduationCap className="w-5 h-5" />
         </button>
@@ -517,22 +520,32 @@ export default function BuddySpace() {
         )}
         {activeModule?.type === "psych_today" && (
           <div className="space-y-3">
-            <PsychologyTodayPanel buddy={buddy} tint={tint} />
             <BuddyChatPanel
               buddy={buddy}
               profile={profile}
               tint={tint}
               projectTask={projectTask}
               ephemeral
-              artifacts={({ send, prefill, focusChat }) => (
-                <PsychologyCompanionCard
-                  buddy={buddy}
-                  tint={tint}
-                  send={send}
-                  prefill={prefill}
-                  focusChat={focusChat}
-                />
-              )}
+              artifacts={({ send, prefill, focusChat, scrollChat }) => {
+                psychChatRef.current = { send, prefill, focusChat, scrollChat };
+                return (
+                  <PsychologyCompanionCard
+                    buddy={buddy}
+                    tint={tint}
+                    send={send}
+                    prefill={prefill}
+                    focusChat={focusChat}
+                  />
+                );
+              }}
+            />
+            <PsychologyTodayPanel
+              buddy={buddy}
+              tint={tint}
+              onRecord={(prompt) => {
+                psychChatRef.current?.send?.(prompt);
+                window.setTimeout(() => psychChatRef.current?.scrollChat?.(), 180);
+              }}
             />
           </div>
         )}
@@ -664,9 +677,6 @@ export default function BuddySpace() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-semibold text-stone-900">新建子项目</h3>
-            <p className="mt-1 text-xs leading-relaxed text-stone-400">
-              在{buddy.name}下并行推进另一条线，比如「数学」「英语」。
-            </p>
             <input
               value={newProjectTitle}
               onChange={(e) => setNewProjectTitle(e.target.value)}
@@ -685,14 +695,14 @@ export default function BuddySpace() {
             <div className="mt-4 flex gap-2">
               <button
                 onClick={() => setNewProjectOpen(false)}
-                className="flex-1 rounded-full border border-stone-200 py-2.5 text-sm text-stone-600"
+                className="buddy-btn-secondary flex-1"
               >
                 取消
               </button>
               <button
                 onClick={createProject}
                 disabled={!newProjectTitle.trim() || creatingProject}
-                className="flex-1 rounded-full bg-[#384877] py-2.5 text-sm text-white disabled:opacity-50"
+                className="buddy-btn-primary flex-1"
               >
                 {creatingProject ? "创建中…" : "创建"}
               </button>
@@ -715,13 +725,13 @@ export default function BuddySpace() {
           >
             <h3 className="text-lg font-semibold text-stone-900">删除协同小组？</h3>
             <p className="mt-1.5 text-[13px] leading-relaxed text-stone-500">
-              「{deleteCollabTarget.title}」的讨论、子约定、执行节点和沉淀会一起删除，且无法恢复。
+              「{deleteCollabTarget.title}」及其所有内容将被删除，无法恢复。
             </p>
             <div className="mt-5 flex gap-2">
               <button
                 onClick={() => setDeleteCollabTarget(null)}
                 disabled={deletingCollab}
-                className="flex-1 rounded-full border border-stone-200 py-2.5 text-sm text-stone-600 disabled:opacity-50"
+                className="buddy-btn-secondary flex-1"
               >
                 取消
               </button>
@@ -752,35 +762,30 @@ export default function BuddySpace() {
             </div>
             <p className="mt-4 text-[12px] tracking-[.3em] text-stone-400">毕 业 仪 式</p>
             <p className="mt-2 text-[15px] leading-relaxed text-stone-700">
-              这段「{profile?.plan_title || buddy.name}」的陪伴要走完了。
-              毕业后约定会保留，{buddy.name}回到货架，随时可以再认领。
+              「{buddy.name}」的陪伴要结束了。约定与心签会保留，随时可以再认领。
             </p>
             <div className="mt-6 flex items-center justify-center gap-3">
               <button
                 onClick={graduate}
                 disabled={graduating || stopping}
-                className="rounded-full px-6 py-3 text-sm text-white bg-[#384877] disabled:opacity-50"
+                className="buddy-btn-primary disabled:opacity-50"
               >
                 {graduating ? "珍重…" : "毕业快乐"}
               </button>
               <button
                 onClick={() => setGraduateOpen(false)}
-                className="text-[13px] text-stone-400 hover:text-stone-600 px-2 py-3"
+                className="buddy-btn-secondary border-transparent text-stone-400 hover:text-stone-600 hover:bg-transparent"
               >
                 再陪陪我
               </button>
             </div>
             <div className="mt-5 border-t border-stone-100 pt-4">
-              <p className="text-[11px] leading-relaxed text-stone-400">
-                还没走完也可以先收起：会把这段陪伴按主题沉淀成一条「陪伴小结」心签，
-                约定、子约定和心签全部保留，下次重新认领接着用。
-              </p>
               <button
                 onClick={stopCompanionship}
                 disabled={stopping || graduating}
-                className="mt-2.5 text-[13px] text-stone-500 underline underline-offset-4 hover:text-stone-700 disabled:opacity-50"
+                className="text-[13px] text-stone-500 underline underline-offset-4 hover:text-stone-700 disabled:opacity-50"
               >
-                {stopping ? "正在沉淀…" : "先收起搭子（沉淀为心签）"}
+                {stopping ? "正在沉淀…" : "先收起为心签"}
               </button>
             </div>
           </div>
@@ -876,9 +881,9 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
   };
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-5">
+    <section className="buddy-card">
       <div className="flex items-baseline justify-between gap-3">
-        <div className="text-[11px] tracking-widest text-stone-400">项目与小组</div>
+        <div className="buddy-section-label">项目与小组</div>
         <span className="shrink-0 text-xs text-stone-400">{tasks.length} 个</span>
       </div>
 
@@ -1171,8 +1176,8 @@ function CollabSection({
 
       {/* 本搭子的其他协同约定 */}
       {myCollabs.length > 0 && (
-        <section className="rounded-2xl border border-stone-200 bg-white p-5">
-          <div className="text-[11px] tracking-widest text-stone-400">本搭子的协同约定</div>
+        <section className="buddy-card">
+          <div className="buddy-section-label">本搭子的协同约定</div>
           <ul className="mt-3 space-y-2">
             {myCollabs.map((t) => (
               <li key={t.id}>
@@ -1195,7 +1200,7 @@ function CollabSection({
       )}
 
       {/* 新建协同 */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-5 text-center">
+      <section className="buddy-card text-center">
         <p className="text-[15px] font-medium text-stone-800">拉个伙伴，一起推进</p>
         <p className="mt-1.5 text-[13px] leading-relaxed text-stone-500">
           发邀请给朋友，大家和{buddy.name}在同一个讨论区聊，子约定和沉淀由 ta 维护。
@@ -1228,8 +1233,8 @@ function ProfileSection({ buddy, profile, tint, projectTask }) {
   return (
     <div className="space-y-4">
       {/* 陪伴统计（真实数据） */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-5">
-        <div className="text-[11px] tracking-widest text-stone-400">陪伴统计</div>
+      <section className="buddy-card">
+        <div className="buddy-section-label">陪伴统计</div>
         <div className="mt-3 grid grid-cols-3 gap-3 text-center">
           <div>
             <div className="text-xl font-bold" style={{ color: tint[2] }}>
@@ -1253,8 +1258,8 @@ function ProfileSection({ buddy, profile, tint, projectTask }) {
       </section>
 
       {/* 领域档案：这颗搭子记住的你（仅本搭子可见） */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-5">
-        <div className="text-[11px] tracking-widest text-stone-400">领域档案 · 仅{buddy.name}可见</div>
+      <section className="buddy-card">
+        <div className="buddy-section-label">领域档案 · 仅{buddy.name}可见</div>
         {profile?.answers && Object.keys(profile.answers).length > 0 ? (
           <div className="mt-2.5 flex flex-wrap gap-2">
             {Object.entries(profile.answers).map(([k, v]) => (
@@ -1312,9 +1317,9 @@ function ChecklistSection({ items, tint, projectTask = null }) {
   };
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-5">
+    <section className="buddy-card">
       <div className="flex items-baseline justify-between">
-        <div className="text-[11px] tracking-widest text-stone-400">行前清单</div>
+        <div className="buddy-section-label">行前清单</div>
         <span className="text-xs text-stone-400">{`${doneCount}/${all.length}`}</span>
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100">
@@ -1453,8 +1458,8 @@ function ProjectTaskCard({ task, tint }) {
   };
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-5">
-      <div className="text-[11px] tracking-widest text-stone-400">项目约定 · 同步在约定页</div>
+    <section className="buddy-card">
+      <div className="buddy-section-label">项目约定 · 同步在约定页</div>
       <div className="mt-3 flex items-center gap-3">
         <button
           type="button"

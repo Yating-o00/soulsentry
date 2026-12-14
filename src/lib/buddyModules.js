@@ -687,6 +687,20 @@ function padDestinyModule(buddy, modules) {
   return modules;
 }
 
+/** 心理搭子栏目顺序：倾诉与回应紧跟自我照见，协同固定放在最后。 */
+function orderPsychologyModules(modules) {
+  const collab = modules.find((module) => module.type === "collab" || module.id === "协同");
+  const rest = modules.filter((module) => module !== collab);
+  const reflectIndex = rest.findIndex((module) => module.type === "psych_reflect" || module.label === "自我照见");
+  const listenIndex = rest.findIndex((module) => module.type === "psych_listen" || module.label === "倾诉与回应");
+  if (reflectIndex >= 0 && listenIndex >= 0) {
+    const [listen] = rest.splice(listenIndex, 1);
+    const nextReflectIndex = rest.findIndex((module) => module.type === "psych_reflect" || module.label === "自我照见");
+    rest.splice(nextReflectIndex + 1, 0, listen);
+  }
+  return collab ? [...rest, collab] : rest;
+}
+
 /** 自建心理/情绪搭子补上三件套；用户已经保存过专业布局时不强行改回。 */
 function padPsychologyModules(buddy, modules, profile) {
   const deduped = modules
@@ -695,12 +709,12 @@ function padPsychologyModules(buddy, modules, profile) {
   if (!isPsychologyBuddy(buddy)) return deduped;
   modules = deduped;
   const missing = psychologyModuleTemplates().filter((module) => !modules.some((item) => item.type === module.type || item.label === module.label));
-  if (missing.length === 0) return modules;
+  if (missing.length === 0) return orderPsychologyModules(modules).slice(0, MAX_BUDDY_MODULES);
   const out = [...modules];
   const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
   const insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
   out.splice(insertAt, 0, ...missing);
-  return out.slice(0, MAX_BUDDY_MODULES);
+  return orderPsychologyModules(out).slice(0, MAX_BUDDY_MODULES);
 }
 
 export function resolveBuddyModules(buddy, profile) {

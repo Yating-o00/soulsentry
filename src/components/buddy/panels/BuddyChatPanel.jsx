@@ -942,6 +942,9 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                   scrollRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
                   composerRef.current?.focus();
                 },
+                scrollChat: () => {
+                  scrollRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                },
                 attach: () => fileRef.current?.click(),
               })
             : artifacts}

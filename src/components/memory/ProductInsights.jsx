@@ -33,7 +33,7 @@ function InsightCard({ icon: IconComp, iconColor, title, value, desc, action }) 
   );
 }
 
-export default function ProductInsights({ tasks, notes, behaviors, executions, relationships }) {
+export default function ProductInsights({ tasks, notes, behaviors, executions, relationships, compact = false }) {
   const insights = useMemo(() => {
     const last30Tasks = (tasks || []).filter(t => !t.deleted_at && moment().diff(moment(t.created_date), "days") <= 30);
     const completedTasks = last30Tasks.filter(t => t.status === "completed");
@@ -90,6 +90,39 @@ export default function ProductInsights({ tasks, notes, behaviors, executions, r
       execRate, execTotal: recentExec.length, totalTasks: last30Tasks.length
     };
   }, [tasks, notes, behaviors, executions]);
+
+  if (compact) {
+    const completed = Math.round((insights.totalTasks * insights.completionRate) / 100);
+    const summary = insights.totalTasks > 0
+      ? `近30天完成 ${completed} 个约定${insights.peakDay ? ` · ${insights.peakDay}状态最好` : ""}`
+      : "近30天 · 数据积累中";
+    return (
+      <div className="rounded-2xl border border-indigo-100/80 bg-gradient-to-br from-indigo-50/80 via-white to-purple-50/70 px-4 py-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+        <div className="flex items-center gap-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 shadow-sm">
+            <Brain className="h-3.5 w-3.5 text-white" />
+          </div>
+          <span className="text-xs font-semibold text-indigo-950">认知洞察</span>
+          <span className="ml-auto text-[10px] text-indigo-400">近30天</span>
+        </div>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <div>
+            <div className="text-lg font-semibold leading-tight text-indigo-950">{insights.completionRate}%</div>
+            <div className="text-[10px] text-indigo-500">执行效率</div>
+          </div>
+          <div>
+            <div className="text-lg font-semibold leading-tight text-indigo-950">{insights.streak > 0 ? `${insights.streak}天` : "—"}</div>
+            <div className="text-[10px] text-indigo-500">连续打卡</div>
+          </div>
+          <div>
+            <div className="truncate text-lg font-semibold leading-tight text-indigo-950">{insights.peakDay || "—"}</div>
+            <div className="text-[10px] text-indigo-500">高产日</div>
+          </div>
+        </div>
+        <p className="mt-2 truncate text-[11px] text-stone-500">{summary}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3">

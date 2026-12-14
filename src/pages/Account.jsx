@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { User, Mail, Shield, LogOut, Edit2, Check, X, Bot, Upload, Camera, Coins, History, ChevronRight, Brain, AlertCircle, Globe, Sparkles } from "lucide-react";
+import { User, Shield, LogOut, Edit2, Check, X, Camera, Coins, History, ChevronRight, AlertCircle, Globe, Sparkles } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
@@ -20,11 +20,8 @@ import Orb from "@/components/buddy/Orb";
 import { PERSONAS, DEFAULT_PERSONA, BUDDY_TINTS } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
 import ProductInsights from "@/components/memory/ProductInsights";
-import PersonalProfileCard from "@/components/insights/PersonalProfileCard";
-import AlertChannelSettings from "@/components/account/AlertChannelSettings";
 import PWAInstallGuide from "@/components/account/PWAInstallGuide";
 import EnableBackgroundPush from "@/components/account/EnableBackgroundPush";
-import ChatAiSettings from "@/components/account/ChatAiSettings";
 import DeleteAccountSection from "@/components/account/DeleteAccountSection";
 
 export default function Account() {
@@ -229,7 +226,6 @@ export default function Account() {
         <h1 className="mb-2 text-2xl font-bold tracking-tight text-stone-900 md:text-4xl">
           我的账户
         </h1>
-        <p className="hidden text-sm text-slate-600 sm:block md:text-base">管理您的个人信息和账户设置</p>
       </motion.div>
 
       {isDemo && (
@@ -266,179 +262,118 @@ export default function Account() {
         </div>
       )}
 
-      {/* 用户信息卡片 */}
+      {/* 个人信息 */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.1 }}
       >
         <Card className="border-stone-200/60 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-          <CardHeader className="bg-stone-50">
-            <div className="flex items-center justify-between">
-              <CardTitle className="flex items-center gap-2">
-                <User className="w-5 h-5 text-blue-600" />
-                个人信息
-              </CardTitle>
-              {!editing ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setEditing(true)}
-                  className="text-blue-600 hover:text-blue-700 hover:bg-blue-100"
-                >
-                  <Edit2 className="w-4 h-4 mr-1" />
-                  编辑
-                </Button>
-              ) : (
-                <div className="flex gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setEditing(false);
-                      setFormData({ full_name: user.full_name || "" });
-                    }}
-                    className="text-slate-600 hover:text-slate-700 hover:bg-slate-100"
-                  >
-                    <X className="w-4 h-4 mr-1" />
-                    取消
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={handleSave}
-                    className="bg-[#384877] hover:bg-[#2E3A60] text-white"
-                  >
-                    <Check className="w-4 h-4 mr-1" />
-                    保存
-                  </Button>
-                </div>
-              )}
-            </div>
-          </CardHeader>
-          <CardContent className="pt-6">
-            <div className="flex flex-col md:flex-row gap-6">
-              {/* 头像 */}
-              <div className="flex flex-col items-center gap-3">
-                <div className="relative group">
-                  <Avatar className="h-24 w-24 bg-[#384877] text-white text-2xl font-bold border-4 border-white shadow-sm">
-                    {(editing ? formData.avatar_url : user.avatar_url) ? (
-                      <img 
-                        src={editing ? formData.avatar_url : user.avatar_url} 
-                        alt="Avatar" 
-                        className="w-full h-full object-cover" 
-                      />
-                    ) : (
-                      <AvatarFallback className="bg-transparent">
-                        {getInitials(editing ? formData.full_name : user.full_name)}
-                      </AvatarFallback>
-                    )}
-                  </Avatar>
-                  
-                  {/* Upload Overlay */}
-                  <label 
-                    htmlFor="avatar-upload" 
-                    className={`absolute inset-0 flex items-center justify-center bg-black/40 rounded-full cursor-pointer transition-opacity duration-200 ${editing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-                  >
-                    <Camera className="w-8 h-8 text-white drop-shadow-md" />
-                    <input 
-                      id="avatar-upload" 
-                      type="file" 
-                      accept="image/*" 
-                      className="hidden" 
-                      onChange={handleAvatarUpload}
+          <CardContent className="p-4 md:p-5">
+            <div className="flex items-center gap-3">
+              <div className="relative group shrink-0">
+                <Avatar className="h-16 w-16 border-2 border-white bg-[#384877] text-xl font-bold text-white shadow-sm">
+                  {(editing ? formData.avatar_url : user.avatar_url) ? (
+                    <img
+                      src={editing ? formData.avatar_url : user.avatar_url}
+                      alt="Avatar"
+                      className="h-full w-full object-cover"
                     />
-                  </label>
-                </div>
-                
-                <Badge
-                  variant="outline"
-                  className={
-                    user.role === "admin"
-                      ? "bg-purple-50 text-purple-700 border-purple-200"
-                      : "bg-blue-50 text-blue-700 border-blue-200"
-                  }
+                  ) : (
+                    <AvatarFallback className="bg-transparent">
+                      {getInitials(editing ? formData.full_name : user.full_name)}
+                    </AvatarFallback>
+                  )}
+                </Avatar>
+                <label
+                  htmlFor="avatar-upload"
+                  className={`absolute inset-0 flex cursor-pointer items-center justify-center rounded-full bg-black/40 transition-opacity duration-200 ${editing ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
                 >
-                  <Shield className="w-3 h-3 mr-1" />
-                  {user.role === "admin" ? "管理员" : "用户"}
-                </Badge>
+                  <Camera className="h-6 w-6 text-white drop-shadow-md" />
+                  <input
+                    id="avatar-upload"
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleAvatarUpload}
+                  />
+                </label>
               </div>
 
-              {/* 信息表单 */}
-              <div className="flex-1 space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="full_name" className="flex items-center gap-2 text-slate-700">
-                    <User className="w-4 h-4" />
-                    姓名
-                  </Label>
-                  {editing ? (
+              <div className="min-w-0 flex-1">
+                {editing ? (
+                  <div className="space-y-2">
                     <Input
                       id="full_name"
                       value={formData.full_name}
-                      onChange={(e) =>
-                        setFormData({ ...formData, full_name: e.target.value })
-                      }
-                      placeholder="输入您的姓名"
-                      className="border-slate-200 focus-visible:ring-blue-500"
+                      onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
+                      placeholder="名字"
+                      className="h-9 border-stone-200 text-sm"
                     />
-                  ) : (
-                    <p className="text-lg font-semibold text-slate-800">
-                      {user.full_name || "未设置"}
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="assistant_name" className="flex items-center gap-2 text-slate-700">
-                    <Bot className="w-4 h-4" />
-                    助手昵称 (SoulSentry-...)
-                  </Label>
-                  {editing ? (
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-slate-500">SoulSentry-</span>
+                    <div className="flex items-center gap-1 text-[11px] text-stone-400">
+                      <span className="shrink-0">SoulSentry-</span>
                       <Input
                         id="assistant_name"
                         value={formData.assistant_name}
-                        onChange={(e) =>
-                          setFormData({ ...formData, assistant_name: e.target.value })
-                        }
-                        placeholder="小雅"
-                        className="border-slate-200 focus-visible:ring-blue-500"
+                        onChange={(e) => setFormData({ ...formData, assistant_name: e.target.value })}
+                        placeholder="助手昵称"
+                        className="h-8 border-stone-200 text-xs"
                       />
                     </div>
-                  ) : (
-                    <p className="text-lg font-semibold text-slate-800 flex items-center gap-1">
-                      <span className="text-slate-400 text-base font-normal">SoulSentry-</span>
-                      {user.assistant_name || "小雅"}
-                    </p>
-                  )}
-                  <p className="hidden text-xs text-slate-400 sm:block">您可以自定义助手的名字，例如：小雅、Jarvis 等</p>
-                </div>
-
-                <div className="space-y-2">
-                  <Label className="flex items-center gap-2 text-slate-700">
-                    <Mail className="w-4 h-4" />
-                    邮箱
-                  </Label>
-                  <p className="text-slate-600">{user.email}</p>
-                  <p className="text-xs text-slate-400">邮箱地址不可修改</p>
-                </div>
-
-                <Separator />
-
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <p className="text-slate-500 mb-1">账户创建时间</p>
-                    <p className="font-medium text-slate-800">
-                      {new Date(user.created_date).toLocaleDateString("zh-CN")}
-                    </p>
                   </div>
-                  <div>
-                    <p className="text-slate-500 mb-1">用户ID</p>
-                    <p className="font-mono text-xs text-slate-600 truncate">
-                      {user.id}
+                ) : (
+                  <>
+                    <p className="truncate text-base font-semibold text-stone-900">
+                      {user.full_name || "未设置"}
                     </p>
-                  </div>
-                </div>
+                    <p className="truncate text-xs text-stone-400">{user.email}</p>
+                    <p className="truncate text-[11px] text-stone-400">
+                      SoulSentry-{user.assistant_name || "小雅"}
+                    </p>
+                  </>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {editing ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={handleSave}
+                      aria-label="保存个人信息"
+                      className="h-8 w-8 text-[#384877] hover:bg-[#384877]/5"
+                    >
+                      <Check className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => {
+                        setEditing(false);
+                        setFormData({
+                          full_name: user.full_name || "",
+                          assistant_name: user.assistant_name || "小雅",
+                          avatar_url: user.avatar_url || "",
+                        });
+                      }}
+                      aria-label="取消编辑"
+                      className="h-8 w-8 text-stone-400"
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setEditing(true)}
+                    aria-label="编辑个人信息"
+                    className="h-8 w-8 text-stone-400 hover:bg-stone-100"
+                  >
+                    <Edit2 className="h-4 w-4" />
+                  </Button>
+                )}
               </div>
             </div>
           </CardContent>
@@ -454,51 +389,28 @@ export default function Account() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.15 }}
       >
-        <Card className="border-stone-200/60 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
-          <CardHeader className="bg-amber-50">
-            <CardTitle className="flex items-center gap-2">
-              <Coins className="w-5 h-5 text-amber-600" />
-              AI 点数与订阅
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-6">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
-              <div>
-                <p className="text-sm text-slate-500 mb-1">当前余额</p>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-bold text-slate-900">
-                    {user?.ai_credits ?? 200}
-                  </span>
-                  <span className="text-slate-500">AI 点数</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Badge className={`${
-                  (user?.subscription_plan || "free") === "free" 
-                    ? "bg-slate-100 text-slate-600" 
-                    : "bg-[#384877] text-white"
-                } border-0`}>
+        <Card className="border-stone-200/60 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+          <CardContent className="flex flex-wrap items-center gap-3 p-4 md:p-5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50">
+              <Coins className="h-4 w-4 text-amber-600" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="text-xl font-bold text-stone-900">{user?.ai_credits ?? 200}</span>
+                <span className="text-xs text-stone-400">AI 点数</span>
+                <Badge className={`${(user?.subscription_plan || "free") === "free" ? "bg-stone-100 text-stone-500" : "bg-[#384877] text-white"} border-0 text-[10px]`}>
                   {SUBSCRIPTION_PLANS[user?.subscription_plan || "free"]?.name || "免费版"}
                 </Badge>
               </div>
             </div>
-            <Separator className="my-4" />
-            <div className="flex flex-wrap gap-3">
-              <Link to={createPageUrl("Pricing")}>
-                <Button size="sm" className="bg-[#384877] hover:bg-[#2E3A60] text-white">
-                  <Coins className="w-4 h-4 mr-1" />
-                  购买点数
-                </Button>
-              </Link>
-              <Button size="sm" variant="outline" onClick={() => setHistoryOpen(true)} className="text-amber-700 border-amber-200 hover:bg-amber-50">
-                <History className="w-4 h-4 mr-1" />
-                消费明细
+            <div className="flex shrink-0 items-center gap-1">
+              <Button variant="ghost" size="sm" onClick={() => setHistoryOpen(true)} className="h-8 px-2 text-xs text-stone-500">
+                <History className="mr-1 h-3.5 w-3.5" />
+                明细
               </Button>
-              <Link to={createPageUrl("Pricing")}>
-                <Button size="sm" variant="outline" className="text-[#384877] border-[#384877]/20 hover:bg-[#384877]/5">
-                  管理订阅
-                  <ChevronRight className="w-4 h-4 ml-1" />
-                </Button>
+              <Link to={createPageUrl("Pricing")} className="inline-flex h-8 items-center gap-0.5 rounded-md px-2 text-xs text-[#384877] transition-colors hover:bg-[#384877]/5">
+                点数说明
+                <ChevronRight className="h-3.5 w-3.5" />
               </Link>
             </div>
           </CardContent>
@@ -506,8 +418,6 @@ export default function Account() {
       </motion.div>
 
       <CreditHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
-
-      <ChatAiSettings />
 
       {/* PWA 安装引导 */}
       <motion.div
@@ -527,39 +437,20 @@ export default function Account() {
         <EnableBackgroundPush />
       </motion.div>
 
-      {/* 预警通道设置 */}
+      {/* 认知洞察 */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.18 }}
       >
-        <AlertChannelSettings user={user} />
-      </motion.div>
-
-      {/* 认知洞察 */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.19 }}
-      >
-        <Card className="border-stone-200/60 shadow-[0_1px_3px_rgba(0,0,0,0.04)] overflow-hidden">
-          <CardHeader className="bg-stone-50">
-            <CardTitle className="flex items-center gap-2">
-              <Brain className="w-5 h-5 text-indigo-600" />
-              认知洞察
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-6 space-y-5">
-            <PersonalProfileCard />
-            <ProductInsights
-              tasks={tasks}
-              notes={notes}
-              behaviors={behaviors}
-              executions={executions}
-              relationships={relationships}
-            />
-          </CardContent>
-        </Card>
+        <ProductInsights
+          compact
+          tasks={tasks}
+          notes={notes}
+          behaviors={behaviors}
+          executions={executions}
+          relationships={relationships}
+        />
       </motion.div>
 
       {/* 产品入口 */}
@@ -714,9 +605,7 @@ export default function Account() {
   );
 }
 
-// 人格引擎 · 记忆分层（L1 搭子底座）：
-// 人格决定「心栈与所有搭子怎么说话」，切换后全域立即生效；
-// 主档案全局共享，领域档案相互隔离——学习搭子不需要知道你几点赖床。
+// 人格引擎 · 记忆：人格决定「心栈与所有搭子怎么说话」，记忆分为共享主档案与各搭子的隔离领域档案。
 function PersonaMemorySection() {
   const queryClient = useQueryClient();
   const [switching, setSwitching] = useState(null);
@@ -728,6 +617,10 @@ function PersonaMemorySection() {
   const persona = mine?.persona || DEFAULT_PERSONA;
   const profiles = mine?.buddies || {};
   const claimedBuddies = getAllBuddies(mine).filter((b) => profiles[b.id]?.status === "active");
+  const activePersona = PERSONAS.find((p) => p.key === persona) || PERSONAS[0];
+  const profileBits = mine?.id_profile
+    ? [mine.id_profile.age, ...(mine.id_profile.likes || [])].filter(Boolean).join(" · ")
+    : "";
 
   const switchPersona = async (key) => {
     if (switching || key === persona) return;
@@ -744,91 +637,69 @@ function PersonaMemorySection() {
   };
 
   return (
-    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}>
+    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }}>
       <Card className="border-stone-200/60 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-        <CardHeader className="bg-stone-50">
-          <CardTitle className="flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-[#384877]" />
-            人格 · 记忆分层
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="pt-6 space-y-6">
-          {/* 人格切换 */}
-          <div>
-            <p className="mb-3 text-xs text-slate-500 md:text-sm">
-              切换后全局生效；每颗搭子也可以单独设置。
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {PERSONAS.map((p) => {
-                const active = persona === p.key;
-                return (
-                  <button
-                    key={p.key}
-                    type="button"
-                    onClick={() => switchPersona(p.key)}
-                    disabled={switching !== null}
-                    className={`text-left rounded-2xl border p-4 transition-all ${
-                      active
-                        ? "border-[#384877] bg-[#eef2ff] ring-1 ring-[#384877]"
-                        : "border-stone-200 bg-white hover:border-stone-300"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-stone-800">{p.name}</span>
-                      {active && <Check className="w-4 h-4 text-[#384877]" />}
-                    </div>
-                    <p className="mt-1 text-xs text-stone-500">{p.desc}</p>
-                    <p className="mt-2 text-[13px] leading-relaxed text-stone-600 italic">「{p.sample}」</p>
-                  </button>
-                );
-              })}
+        <CardContent className="space-y-3 p-4 md:p-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-semibold text-stone-800">
+              <Sparkles className="h-4 w-4 text-[#384877]" />
+              人格 · 记忆
             </div>
+            <span className="text-[11px] text-stone-400">{activePersona?.name}</span>
           </div>
 
-          <Separator />
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-hide">
+            {PERSONAS.map((p) => {
+              const active = persona === p.key;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => switchPersona(p.key)}
+                  disabled={switching !== null}
+                  className={`shrink-0 rounded-full border px-3 py-1.5 text-xs transition-colors disabled:opacity-60 ${
+                    active
+                      ? "border-[#384877] bg-[#384877] text-white"
+                      : "border-stone-200 bg-white text-stone-500 hover:border-stone-300"
+                  }`}
+                >
+                  {switching === p.key ? "切换中…" : p.name}
+                </button>
+              );
+            })}
+          </div>
 
-          {/* 记忆分层 */}
-          <div>
-            <p className="text-sm text-slate-500 mb-3">
-              记忆分层——主档案心栈与所有搭子共享；领域档案相互隔离，只属于对应搭子。
-            </p>
-            <div className="space-y-3">
-              <div className="rounded-2xl bg-[#f2efe9] p-4">
-                <div className="text-[11px] tracking-widest text-stone-400">主档案（共享）</div>
-                <p className="mt-1 text-[13px] text-stone-600">
-                  全局人格偏好：{PERSONAS.find((p) => p.key === persona)?.name || "温柔陪伴型"}（每颗搭子可在空间内单独调整）
-                  {mine?.id_profile ? ` · ${mine.id_profile.age || ""} · ${(mine.id_profile.likes || []).join("、")}` : " · 身份识别画像将在注册引导中完善"}
-                </p>
-              </div>
-              {claimedBuddies.length === 0 ? (
-                <p className="text-[13px] text-stone-400 px-1">
-                  还没有在岗搭子。去
-                  <Link to={createPageUrl("BuddyStore")} className="text-[#384877] hover:underline mx-1">
-                    搭子Store
-                  </Link>
-                  认领一颗，它的领域档案会出现在这里。
-                </p>
-              ) : (
-                claimedBuddies.map((b) => {
-                  const tint = b.tint || BUDDY_TINTS[b.id] || BUDDY_TINTS.study;
-                  return (
-                    <div key={b.id} className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white p-4">
-                      <Orb size={36} tint={tint} />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[11px] tracking-widest text-stone-400">领域档案（隔离） · {b.name}</div>
-                        <p className="mt-0.5 text-[13px] text-stone-600 truncate">{b.memory}</p>
-                      </div>
-                      <Link
-                        to={`${createPageUrl("BuddySpace")}?buddy=${b.id}`}
-                        className="text-xs text-[#384877] hover:underline flex-shrink-0"
-                      >
-                        进入空间
-                      </Link>
-                    </div>
-                  );
-                })
-              )}
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-hide">
+            <div className="w-[190px] shrink-0 rounded-xl bg-[#f2efe9] px-3 py-2.5">
+              <div className="text-[10px] tracking-widest text-stone-400">主档案</div>
+              <p className="mt-1 truncate text-xs text-stone-600">
+                {activePersona?.name}{profileBits ? ` · ${profileBits}` : ""}
+              </p>
             </div>
+            {claimedBuddies.map((b) => {
+              const tint = b.tint || BUDDY_TINTS[b.id] || BUDDY_TINTS.study;
+              return (
+                <Link
+                  key={b.id}
+                  to={`${createPageUrl("BuddySpace")}?buddy=${b.id}`}
+                  className="flex w-[190px] shrink-0 items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2.5 transition-colors hover:border-stone-300"
+                >
+                  <Orb size={24} tint={tint} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium text-stone-700">{b.name}</div>
+                    <p className="mt-0.5 truncate text-[10px] text-stone-400">{b.memory || "领域档案"}</p>
+                  </div>
+                </Link>
+              );
+            })}
+            {claimedBuddies.length === 0 && (
+              <Link
+                to={createPageUrl("BuddyStore")}
+                className="flex w-[190px] shrink-0 items-center justify-center rounded-xl border border-dashed border-stone-200 px-3 py-2.5 text-xs text-stone-400 hover:border-stone-300"
+              >
+                去搭子 Store
+              </Link>
+            )}
           </div>
         </CardContent>
       </Card>

@@ -7,7 +7,6 @@ import { Check, Sparkles, Zap, Crown, Coins, History, Package, Flag, ListTree, F
 import { SUBSCRIPTION_PLANS, CREDIT_PACKS, AI_FEATURES } from "@/components/credits/creditConfig";
 import { useAICredits } from "@/components/credits/useAICredits";
 import CreditHistoryDialog from "@/components/credits/CreditHistoryDialog";
-import PaymentMethodDialog from "@/components/credits/PaymentMethodDialog";
 import { toast } from "sonner";
 
 const PLAN_META = {
@@ -17,9 +16,8 @@ const PLAN_META = {
 };
 
 export default function Pricing() {
-  const { credits, plan, addCredits, refreshCredits, loading } = useAICredits();
+  const { credits, plan, refreshCredits, loading } = useAICredits();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [paymentPack, setPaymentPack] = useState(null);
 
   // Handle Stripe payment callback
   useEffect(() => {
@@ -38,22 +36,8 @@ export default function Pricing() {
     }
   }, [refreshCredits]);
 
-  const handleBuyCredits = (pack) => {
-    setPaymentPack(pack);
-  };
-
-  const handleSubscribe = (planKey) => {
-    if (planKey === "team") {
-      toast.info("团队版请联系销售团队定制方案");
-      return;
-    }
-    if (planKey === plan) return;
-    // 模拟订阅（实际需要接入支付系统）
-    toast.info("订阅功能即将上线，敬请期待！");
-  };
-
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white p-4 md:p-8">
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-gradient-to-b from-slate-50 to-white p-4 md:p-8">
       <div className="max-w-6xl mx-auto">
         {/* Header */}
         <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="text-center mb-8">
@@ -61,7 +45,7 @@ export default function Pricing() {
             🚀 智能增强 · AI驱动
           </Badge>
           <h1 className="text-3xl md:text-4xl font-bold text-slate-900 mb-3">选择适合你的计划</h1>
-          <p className="text-base text-slate-600 max-w-2xl mx-auto">订阅解锁高级功能，按需购买AI点数驱动智能服务</p>
+          <p className="text-base text-slate-600 max-w-2xl mx-auto">查看点数、订阅与功能消耗说明</p>
         </motion.div>
 
         {/* 当前余额卡片 */}
@@ -144,15 +128,11 @@ export default function Pricing() {
                       </ul>
                       <Button
                         className={`w-full h-10 font-semibold ${
-                          isCurrent ? "bg-slate-100 text-slate-500 cursor-default" :
-                          isHighlighted ? `bg-gradient-to-r ${meta.btnGradient} text-white hover:opacity-90` :
-                          key === "team" ? "bg-white border-2 border-slate-200 text-slate-700 hover:border-slate-300" :
-                          "bg-white border-2 border-slate-200 text-slate-700 hover:border-slate-300"
+                          isCurrent ? "bg-slate-100 text-slate-500 cursor-default" : "bg-white border-2 border-slate-200 text-slate-400"
                         }`}
-                        disabled={isCurrent}
-                        onClick={() => handleSubscribe(key)}
+                        disabled
                       >
-                        {isCurrent ? "当前计划" : key === "team" ? "联系销售" : "立即升级"}
+                        {isCurrent ? "当前计划" : "暂未开放"}
                       </Button>
                     </div>
                   </Card>
@@ -200,10 +180,10 @@ export default function Pricing() {
                      <p className="text-xs text-emerald-600 font-medium mb-2">节省 {pack.savings}</p>
                    )}
                    <Button
-                     className={`w-full bg-gradient-to-r ${c.btn} text-white h-9 text-sm font-semibold shadow-md border-0`}
-                     onClick={() => handleBuyCredits(pack)}
+                     className="w-full h-9 border border-stone-200 bg-stone-50 text-xs font-medium text-stone-400 shadow-none"
+                     disabled
                    >
-                     {pack.priceDisplay}
+                     暂未开放
                    </Button>
                  </div>
                </Card>
@@ -317,22 +297,16 @@ export default function Pricing() {
             </Card>
             <Card className="p-5">
               <h3 className="font-semibold text-slate-900 mb-1 text-sm">免费版可以使用AI功能吗？</h3>
-              <p className="text-slate-600 text-sm">可以！新用户赠送200AI点数，您可以体验所有AI功能。用完后可以直接购买点数包，无需订阅。</p>
+              <p className="text-slate-600 text-sm">可以！新用户赠送200AI点数，您可以体验所有AI功能。点数消耗会记录在消费明细中。</p>
             </Card>
             <Card className="p-5">
               <h3 className="font-semibold text-slate-900 mb-1 text-sm">订阅Pro和直接买点数有什么区别？</h3>
-              <p className="text-slate-600 text-sm">Pro订阅除了每月赠送500点数外，还解锁无限任务/笔记、高级提醒策略、团队协作等非AI功能。如果您只需AI服务，可以只买点数包。</p>
+              <p className="text-slate-600 text-sm">Pro订阅除了每月赠送500点数外，还解锁无限任务/笔记、高级提醒策略、团队协作等非AI功能。点数与订阅目前仅作展示，暂未开放购买。</p>
             </Card>
           </div>
         </motion.div>
 
         <CreditHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
-        <PaymentMethodDialog
-          open={!!paymentPack}
-          onOpenChange={(open) => { if (!open) setPaymentPack(null); }}
-          pack={paymentPack}
-          onPaymentSuccess={() => { setPaymentPack(null); refreshCredits(true); }}
-        />
       </div>
     </div>
   );

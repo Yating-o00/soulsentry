@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft, Check, Footprints, GraduationCap, Loader2, Users2, Sparkles, Trash2, Pencil,
@@ -389,7 +389,7 @@ export default function BuddySpace() {
         <button
           onClick={() => navigate(createPageUrl("Dashboard"))}
           aria-label="返回"
-          className="hidden h-9 w-9 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-stone-100 lg:flex"
+          className="buddy-btn-ghost hidden lg:flex"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
@@ -952,15 +952,15 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
         <button
           type="button"
           onClick={onCreateProject}
-          className="flex-1 rounded-full border border-stone-200 px-3 py-2 text-xs text-stone-600 transition-colors hover:bg-stone-50"
+          className="buddy-btn-secondary-sm flex-1"
         >
           ＋ 新建子项目
         </button>
         <button
           type="button"
           onClick={onCreateCollab}
-          className="flex-1 rounded-full px-3 py-2 text-xs font-medium text-white"
-          style={{ background: tint[2] }}
+          className="buddy-btn-primary-sm flex-1"
+          style={{ backgroundColor: tint[2] }}
         >
           ＋ 新建协同小组
         </button>
@@ -975,9 +975,6 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
             <h3 className="text-lg font-semibold text-stone-900">
               重命名{renameTarget.metadata?.collab ? "协同小组" : "项目"}
             </h3>
-            <p className="mt-1 text-xs leading-relaxed text-stone-400">
-              只改变显示名称，讨论、子约定和进度都会保留。
-            </p>
             <input
               autoFocus
               value={renameTitle}
@@ -995,14 +992,14 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
               <button
                 onClick={() => setRenameTarget(null)}
                 disabled={renaming}
-                className="flex-1 rounded-full border border-stone-200 py-2.5 text-sm text-stone-600 disabled:opacity-50"
+                className="buddy-btn-secondary flex-1"
               >
                 取消
               </button>
               <button
                 onClick={submitRename}
                 disabled={!renameTitle.trim() || renaming}
-                className="flex-1 rounded-full bg-[#384877] py-2.5 text-sm text-white disabled:opacity-50"
+                className="buddy-btn-primary flex-1"
               >
                 {renaming ? "保存中…" : "保存"}
               </button>
@@ -1201,24 +1198,21 @@ function CollabSection({
 
       {/* 新建协同 */}
       <section className="buddy-card text-center">
-        <p className="text-[15px] font-medium text-stone-800">拉个伙伴，一起推进</p>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-stone-500">
-          发邀请给朋友，大家和{buddy.name}在同一个讨论区聊，子约定和沉淀由 ta 维护。
-        </p>
+        <p className="text-[15px] font-medium text-stone-800">和伙伴一起推进</p>
         <button
           onClick={enableCollab}
           disabled={enabling}
-          className="mt-4 min-h-[44px] w-full rounded-full text-sm font-medium text-white disabled:opacity-50 inline-flex items-center justify-center gap-2"
-          style={{ background: tint[2] }}
+          className="buddy-btn-primary mt-4 w-full"
+          style={{ backgroundColor: tint[2] }}
         >
           {enabling && <Loader2 className="w-4 h-4 animate-spin" />}
-          {enabling ? "正在开启…" : "一键开启协同约定"}
+          {enabling ? "正在开启…" : "开启协同约定"}
         </button>
         <button
           onClick={onCreateCollab}
           className="mt-2.5 block w-full text-xs text-[#384877] hover:underline underline-offset-2"
         >
-          或者新建一个独立的协同小组 →
+          新建独立协同小组 →
         </button>
       </section>
     </div>
@@ -1360,46 +1354,32 @@ function ChecklistSection({ items, tint, projectTask = null }) {
           );
         })}
       </ul>
-      {projectTask ? (
+      {projectTask && (
         <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-stone-400">
           <span>
-            {autoError
-              ? "清单同步没完成，点右侧重试。"
-              : missingCount > 0 || syncing
-                ? "正在把清单逐项列为子约定…"
-                : "已全部列为子约定，勾选会同步到约定列表。"}
+            {autoError ? "同步未完成" : missingCount > 0 || syncing ? "同步到约定列表…" : "已同步到约定列表"}
           </span>
           {autoError && (
             <button
               onClick={() => syncNow({ notify: true }).catch(() => {})}
               className="shrink-0 underline underline-offset-2 hover:text-stone-600"
             >
-              重试同步
+              重试
             </button>
           )}
         </div>
-      ) : (
-        <p className="mt-3 text-xs text-stone-400">认领项目约定后，清单会自动逐项列为子约定，方便在约定列表勾选。</p>
       )}
-      <p className="mt-3 text-xs text-stone-400">
-        出发前一晚 21:00，我会逐项跟你核对——勾选云端同步，换设备也不丢。
-        {projectTask && (
-          <Link to={createPageUrl("Tasks")} className="ml-1 text-[#384877] hover:underline">
-            去约定列表勾选 →
-          </Link>
-        )}
-      </p>
     </section>
   );
 }
 
 /* ---------- 预告板块 ---------- */
 const UPCOMING_DESC = {
-  解题: "拍照解题：分层提示，直到你自己做出来——引导式，绝不直接给答案。",
-  周报: "每周一张学习小报：掌握度曲线、错因分布、下周建议。",
-  灵感: "目的地灵感库：体验、美食、景点，按你的风格筛选。",
-  书架: "在读 / 想读 / 读完，每一本的进度和弃书率都在这。",
-  笔记: "摘抄和讲书自动成笔记，月底生成你的读书小报。",
+  解题: "拍照解题，引导你自己做出来。",
+  周报: "每周学习小报：掌握度、错因、建议。",
+  灵感: "按你的风格筛选目的地体验。",
+  书架: "在读书目与进度追踪。",
+  笔记: "摘抄与讲书自动生成笔记。",
 };
 
 function UpcomingSection({ buddy, tab, tint }) {
@@ -1459,13 +1439,13 @@ function ProjectTaskCard({ task, tint }) {
 
   return (
     <section className="buddy-card">
-      <div className="buddy-section-label">项目约定 · 同步在约定页</div>
+      <div className="buddy-section-label">项目约定</div>
       <div className="mt-3 flex items-center gap-3">
         <button
           type="button"
           onClick={isCheckin ? doCheckin : toggleComplete}
           disabled={completing || (isCheckin && (todayDone || createCheckin.isPending))}
-          title={isCheckin ? (todayDone ? "今日已赴约" : "打卡：记录这次赴约") : taskDone ? "恢复为未完成" : "完成约定"}
+          title={isCheckin ? (todayDone ? "今日已赴约" : "打卡") : taskDone ? "恢复" : "完成"}
           className={cn(
             "w-11 h-11 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors",
             taskDone ? "border-transparent text-white" : "border-stone-300 text-stone-500 hover:border-stone-500"
@@ -1487,13 +1467,13 @@ function ProjectTaskCard({ task, tint }) {
           <p className="mt-0.5 text-xs text-stone-400">
             {isCheckin
               ? todayDone
-                ? `今日已赴约 · 累计 ${total} 次`
+                ? `已赴约 · 累计 ${total} 次`
                 : total > 0
-                  ? `已打卡 ${total} 次，今天继续`
-                  : "今天第一次赴约，点左边圆钮打卡"
+                  ? `累计 ${total} 次`
+                  : "今日待打卡"
               : taskDone
-                ? "已完成，点圆钮可恢复"
-                : "完成后点左边圆钮打勾"}
+                ? "已完成"
+                : "进行中"}
           </p>
         </div>
       </div>

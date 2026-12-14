@@ -29,7 +29,7 @@ function BuddyCompanions() {
     <section className="mt-6">
       <div className="flex items-baseline justify-between px-1">
         <h2 className="text-base font-semibold text-[#1c1917]">进行中的陪伴</h2>
-        <span className="text-xs text-[#a8a29e]">{active.length} 颗搭子在岗</span>
+        <span className="text-xs text-[#a8a29e]">{active.length}</span>
       </div>
       <div className="mt-3 px-1">
         <div
@@ -43,7 +43,7 @@ function BuddyCompanions() {
             to={createPageUrl("BuddyStore")}
             className="block rounded-2xl border border-dashed border-[#e7e5e4] p-5 text-center text-sm text-[#a8a29e] transition-colors hover:border-[#384877] hover:text-[#384877]"
           >
-            还没有认领搭子 —— 去搭子Store挑一颗
+            去搭子 Store 挑一颗
           </Link>
         )}
         {active.map((b) => {
@@ -57,7 +57,7 @@ function BuddyCompanions() {
             <Link
               key={b.id}
               to={`${createPageUrl("BuddySpace")}?buddy=${b.id}`}
-              className="flex items-center gap-3.5 rounded-2xl border border-stone-100 bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(36,36,36,0.04)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
+              className="buddy-card flex items-center gap-3.5 border-stone-100 p-4 shadow-[0_1px_2px_rgba(36,36,36,0.04)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
             >
               <Orb size={48} tint={tint} />
               <div className="min-w-0 flex-1">
@@ -65,7 +65,7 @@ function BuddyCompanions() {
                   {b.name}
                   {inboxCount > 0 && (
                     <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-normal text-emerald-700">
-                      {inboxCount} 条接力
+                      {inboxCount}
                     </span>
                   )}
                 </div>
@@ -79,11 +79,6 @@ function BuddyCompanions() {
           );
         })}
         </div>
-        {scrollOnPc && (
-          <p className="mt-2 hidden text-center text-[10px] text-[#a8a29e] lg:block">
-            上下滑动查看全部 {active.length} 颗搭子
-          </p>
-        )}
       </div>
     </section>
   );

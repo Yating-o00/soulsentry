@@ -293,17 +293,25 @@ button:focus-visible {
 
 /* 主操作按钮 */
 .buddy-btn-primary {
-  @apply inline-flex items-center justify-center gap-1.5 rounded-full bg-[#384877] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#2d3a5f] disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1.5 rounded-full !bg-[#384877] px-5 py-2.5 text-sm font-medium !text-white transition-colors hover:!bg-[#2d3a5f] disabled:opacity-50;
 }
 
 /* 次要按钮 */
 .buddy-btn-secondary {
-  @apply inline-flex items-center justify-center gap-1.5 rounded-full border border-stone-200 bg-white px-5 py-2.5 text-sm font-medium text-stone-700 transition-colors hover:bg-stone-50 disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-1.5 rounded-full border border-stone-200 !bg-white px-5 py-2.5 text-sm font-medium !text-stone-700 transition-colors hover:bg-stone-50 disabled:opacity-50;
 }
 
 /* 幽灵按钮 */
 .buddy-btn-ghost {
   @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877];
+}
+
+/* 小号按钮：卡片内操作 */
+.buddy-btn-primary-sm {
+  @apply inline-flex items-center justify-center gap-1 rounded-full px-3 py-2 text-xs font-medium !text-white transition-colors disabled:opacity-50;
+}
+.buddy-btn-secondary-sm {
+  @apply inline-flex items-center justify-center gap-1 rounded-full border border-stone-200 !bg-white px-3 py-2 text-xs font-medium !text-stone-600 transition-colors hover:bg-stone-50 disabled:opacity-50;
 }
 
 /* 页面分区标题：小字、大间距、弱化 */

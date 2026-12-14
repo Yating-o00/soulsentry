@@ -430,13 +430,13 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
       <DialogContent className="max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-[520px] overflow-y-auto rounded-2xl p-4 sm:p-5">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[16px] text-stone-900">
-            <LayoutGrid className="h-4 w-4 text-[#384877]" /> 调整页面模块
+            <LayoutGrid className="h-4 w-4 text-[#384877]" /> 页面模块
           </DialogTitle>
         </DialogHeader>
 
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-stone-600">当前页面</span>
+            <span className="text-[11px] font-medium text-stone-600">当前</span>
             <span className="text-[10px] text-stone-400">{modules.length}/{MAX_BUDDY_MODULES}</span>
           </div>
 
@@ -463,11 +463,8 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1 text-[11px] font-medium text-[#8a6f48]">
-                    <Sparkles className="h-3 w-3" /> AI 调整「{refineTarget.label}」
+                    <Sparkles className="h-3 w-3" /> 调整「{refineTarget.label}」
                   </div>
-                  <p className="mt-0.5 line-clamp-2 text-[9px] leading-relaxed text-stone-500">
-                    {refineTarget.hint || refineTarget.instructions || "描述你想改的地方，AI 会保留没要求改的部分"}
-                  </p>
                 </div>
                 <button
                   type="button"
@@ -488,32 +485,27 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
                 placeholder="例如：以后先问我膝盖有没有伤，再排训练；输出里加上每周动作清单和注意事项。"
                 className="mt-2 w-full resize-none rounded-lg border border-stone-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
               />
-              <div className="mt-1.5 flex items-center justify-between gap-2">
-                <span className="text-[8px] leading-relaxed text-stone-400">
-                  只改你描述的部分，原功能定义会保留
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRefineTarget(null);
-                      setRefineText("");
-                    }}
-                    className="rounded-full px-2 py-1 text-[9px] text-stone-500"
-                  >
-                    取消
-                  </button>
-                  <Button
-                    type="button"
-                    onClick={refineModule}
-                    disabled={refining || refineText.trim().length < 4}
-                    className="min-h-[30px] text-[10px] text-white"
-                    style={{ backgroundColor: "#8a6f48" }}
-                  >
-                    {refining ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
-                    {refining ? "正在调整…" : "让 AI 完善"}
-                  </Button>
-                </div>
+              <div className="mt-1.5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRefineTarget(null);
+                    setRefineText("");
+                  }}
+                  className="rounded-full px-2 py-1 text-[9px] text-stone-500"
+                >
+                  取消
+                </button>
+                <Button
+                  type="button"
+                  onClick={refineModule}
+                  disabled={refining || refineText.trim().length < 4}
+                  className="min-h-[30px] text-[10px] text-white"
+                  style={{ backgroundColor: "#8a6f48" }}
+                >
+                  {refining ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
+                  {refining ? "调整中…" : "让 AI 完善"}
+                </Button>
               </div>
             </div>
           )}
@@ -554,41 +546,25 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
           )}
 
           {!customOpen ? (
-            <div className={cn("grid gap-1.5", buddy?.custom ? "grid-cols-2" : "grid-cols-1")}>
-              <button
-                type="button"
-                onClick={() => {
-                  setCustomType("checklist");
-                  setCustomOpen(true);
-                }}
-                className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 text-[11px] text-stone-500 hover:border-stone-400 hover:text-stone-700"
-              >
-                <Plus className="h-3.5 w-3.5" /> 新建自定义模块
-              </button>
-              {buddy?.custom && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomType("assistant");
-                    setCustomOpen(true);
-                  }}
-                  className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#B89A6A]/60 bg-[#B89A6A]/5 text-[11px] text-[#8a6f48] hover:border-[#B89A6A]"
-                >
-                  <Sparkles className="h-3.5 w-3.5" /> 给搭子加功能
-                </button>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCustomType(buddy?.custom ? "assistant" : "checklist");
+                setCustomOpen(true);
+              }}
+              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-stone-300 text-[11px] text-stone-500 hover:border-stone-400 hover:text-stone-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> 添加模块
+            </button>
           ) : (
             <div className="rounded-xl border border-stone-200 bg-[#FAF9F7] p-3">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-stone-700">
-                  {customType === "assistant" ? "给搭子加一个智能功能" : "新建自定义模块"}
-                </span>
+                <span className="text-[11px] font-medium text-stone-700">新模块</span>
                 <button
                   type="button"
                   onClick={() => setCustomOpen(false)}
                   className="flex h-6 w-6 items-center justify-center rounded-full text-stone-400 hover:bg-white"
-                  aria-label="关闭自定义模块表单"
+                  aria-label="关闭"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -611,11 +587,6 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
                 ))}
               </div>
               {customType === "assistant" && (
-                <p className="mt-2 text-[9px] leading-relaxed text-stone-400">
-                  填写功能名称和描述，添加后即可在搭子里使用。
-                </p>
-              )}
-              {customType === "assistant" && (
                 <>
                   <div className="mt-2 text-[10px] text-stone-500">功能类型</div>
                   <div className="mt-1 flex gap-1.5">
@@ -635,44 +606,24 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
                       </button>
                     ))}
                   </div>
-                  {customFeatureMode === "language" && (
-                    <p className="mt-1.5 text-[9px] leading-relaxed text-stone-400">
-                      会提供英文对话、中文翻译、表达纠错和语音朗读。
-                    </p>
-                  )}
-                  {customFeatureMode === "paper" && (
-                    <p className="mt-1.5 text-[9px] leading-relaxed text-stone-400">
-                      左侧上传论文，右侧检索文献；逐句对应、标出依据、给改写与过渡框架。
-                    </p>
-                  )}
                 </>
-              )}
-              {customType === "assistant" && (
-                <div className="mt-2 text-[10px] text-stone-500">功能名称</div>
               )}
               <input
                 value={customLabel}
                 onChange={(event) => setCustomLabel(event.target.value.slice(0, 12))}
-                placeholder={customType === "assistant" ? (customFeatureMode === "language" ? "如「英语口语陪练」" : "如「个性化指导」「菜单」") : "模块名称，如「康复记录」"}
-                className={cn(
-                  "w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-[12px] text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none",
-                  customType === "assistant" ? "mt-1" : "mt-2"
-                )}
+                placeholder={customType === "assistant" ? (customFeatureMode === "language" ? "英语口语陪练" : "如菜单、训练计划") : "模块名称"}
+                className="mt-2 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-[12px] text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
               />
               {customType === "assistant" && (
                 <>
-                  <div className="mt-2 text-[10px] text-stone-500">功能描述</div>
                   <textarea
                     value={customInstructions}
                     onChange={(event) => setCustomInstructions(event.target.value.slice(0, 800))}
                     rows={3}
-                    placeholder={customFeatureMode === "language" ? "描述陪练方式，例如：围绕日常场景用英语对话，给中文翻译、纠错和更自然的说法。" : "描述这个功能怎么帮你，例如：结合我上传的健身方案和身体数据，排每周训练，并给动作要点。"}
-                    className="mt-1 w-full resize-none rounded-lg border border-stone-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
+                    placeholder={customFeatureMode === "language" ? "描述陪练方式…" : "描述这个功能怎么帮你…"}
+                    className="mt-2 w-full resize-none rounded-lg border border-stone-200 bg-white px-3 py-2 text-[11px] leading-relaxed text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
                   />
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="text-[8px] leading-relaxed text-stone-400">
-                      描述得越具体，AI 补全的功能说明越准确
-                    </span>
+                  <div className="mt-1 flex items-center justify-end gap-2">
                     <Button
                       type="button"
                       variant="outline"
@@ -681,20 +632,20 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
                       className="min-h-[28px] shrink-0 border-[#B89A6A]/50 bg-[#B89A6A]/5 text-[10px] text-[#8a6f48]"
                     >
                       {aiDesigning ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
-                      {aiDesigning ? "AI 正在设计…" : "AI 生成功能设计"}
+                      {aiDesigning ? "设计中…" : "AI 补全"}
                     </Button>
                   </div>
                   <input
                     value={customPlaceholder}
                     onChange={(event) => setCustomPlaceholder(event.target.value.slice(0, 60))}
-                    placeholder="输入框提示，如「说说目标和每周能训练的时间」"
+                    placeholder="输入框提示"
                     className="mt-2 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-[11px] text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
                   />
                   <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-white px-3 py-2">
                     <div className="min-w-0">
                       <div className="text-[11px] text-stone-700">联网参考</div>
                       <div className="mt-0.5 text-[9px] leading-relaxed text-stone-400">
-                        检索公开网页并附来源；有上传资料时以资料优先
+                        检索网页并附来源
                       </div>
                     </div>
                     <Switch
@@ -703,9 +654,6 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
                       className="shrink-0 data-[state=checked]:bg-[#384877]"
                     />
                   </div>
-                  <p className="mt-1.5 text-[9px] leading-relaxed text-stone-400">
-                    保存后进入功能页，可以上传健身方案、菜单等参考资料。
-                  </p>
                 </>
               )}
               {customType === "tracker" && (
@@ -747,8 +695,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
               type="button"
               onClick={save}
               disabled={saving}
-              className="min-h-[36px] text-xs text-white"
-              style={{ backgroundColor: "#384877" }}
+              className="buddy-btn-primary min-h-[36px] text-xs"
             >
               {saving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               保存

@@ -1,4 +1,5 @@
 import { runAiTaskContext } from "../lib/aiContext.js";
+import { chinaDate } from "../lib/chinaTime.js";
 // 协同约定 Agent：整理（tidy/minutes/disputes/extract_subtasks）+ 沟通（coordinate）双模式。
 // 信任边界：只用当前空间数据（子约定树/讨论/节点/文档）；绑定搭子的协同额外读取
 // 搭子主人的领域档案与各功能模块状态（书架/跑步记录/行前清单等），用于跨模块协作，
@@ -305,7 +306,7 @@ export function formatSpaceData(task, snapshot) {
     `共同目标：${collab.goal || "（未填写）"}`,
     `场景：${collab.scenario || "custom"}；确认规则：${collab.confirmRule === "owner" ? "发起人确认" : "全员确认"}`,
     `成员：${[...new Set(memberNames)].join("、")}`,
-    `今天：${new Date().toISOString().slice(0, 10)}（讨论里没写年份的日期，一律按最临近的未来日期理解；输出日期用 YYYY-MM-DD）`
+    `今天：${chinaDate()}（讨论里没写年份的日期，一律按最临近的未来日期理解；输出日期用 YYYY-MM-DD）`
   ];
   const savedTopics = Array.isArray(collab.topics)
     ? collab.topics.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean)
@@ -324,7 +325,7 @@ export function formatSpaceData(task, snapshot) {
   if (snapshot.nodes.length > 0) {
     lines.push("\n执行节点：");
     for (const node of snapshot.nodes.slice(0, 30)) {
-      const due = node.dueAt ? `（截止 ${new Date(node.dueAt).toISOString().slice(0, 10)}）` : "";
+      const due = node.dueAt ? `（截止 ${chinaDate(node.dueAt)}）` : "";
       lines.push(`- [${node.doneAt ? "已完成" : "待办"}] ${node.title}${due}`);
     }
   }

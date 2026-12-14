@@ -1,6 +1,7 @@
 // 育儿搭子识别与本地数据整理：
 // 只在明确的育儿 / 儿童生长发育语境下启用成长曲线、成长档案与专业指导，
 // 避免把普通「孩子」相关搭子误判成育儿搭子。
+import { shanghaiWeekStartKey } from "./timeCore.js";
 
 const PARENTING_TERMS = /(育儿|养育|宝宝|婴儿|幼儿|儿童|孩子|亲子|生长发育|身高体重|辅食|喂养|早教|儿科|托育|幼儿园|parenting|baby|toddler|infant|child|pediatric)/i;
 const PARENTING_STRONG_TERMS = /(育儿|养育|宝宝|婴儿|幼儿|儿童|亲子|生长发育|身高体重|辅食|喂养|早教|儿科|parenting|baby|toddler|infant|pediatric)/i;
@@ -115,10 +116,7 @@ export function buildGrowthSeries(records, key) {
 }
 
 export function startOfWeekKey(date = new Date()) {
-  const d = new Date(date.getTime());
-  const day = (d.getDay() + 6) % 7; // 周一为一周开始
-  d.setDate(d.getDate() - day);
-  return d.toISOString().slice(0, 10);
+  return shanghaiWeekStartKey(date);
 }
 
 export function isWeeklyPlanStale(plan) {

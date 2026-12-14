@@ -4,6 +4,7 @@
 // - qimen-dunjia 负责问事时刻的奇门时盘
 // 只产出结构化盘面，不做吉凶结论；解读交给后续 Agent。
 import { astro } from "iztro";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 import { Lunar, Solar } from "lunar-javascript";
 import { chartToObject, generateChartByDatetime } from "qimen-dunjia";
 import { buildBaziShensha, buildChengGu, buildDaYunDetails } from "./destinyBaziExtras.js";
@@ -193,9 +194,8 @@ function buildQimen(targetDate, targetTime) {
 
 /** 没有出生信息时，只取问事时刻的奇门时盘。 */
 export function buildQimenOnly(targetDate, targetTime) {
-  const now = new Date(Date.now() + 8 * 3600000);
-  const date = targetDate || now.toISOString().slice(0, 10);
-  const time = targetTime || now.toISOString().slice(11, 16);
+  const date = targetDate || chinaDate();
+  const time = targetTime || chinaTime();
   return buildQimen(date, time);
 }
 
@@ -206,9 +206,8 @@ export function buildDestinyChart({ birth, targetDate, targetTime } = {}) {
   const calendar = birth.calendar === "lunar" ? "lunar" : "solar";
   const time = clockParts(birth.time).text;
   const normalized = { ...birth, calendar, time };
-  const now = new Date(Date.now() + 8 * 3600000);
-  const fallbackDate = now.toISOString().slice(0, 10);
-  const fallbackTime = now.toISOString().slice(11, 16);
+  const fallbackDate = chinaDate();
+  const fallbackTime = chinaTime();
   const target = targetDate || fallbackDate;
   const targetClock = targetTime || fallbackTime;
   const { astrolabe, ...ziwei } = buildZiwei(normalized);

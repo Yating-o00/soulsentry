@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { CalendarDays, CheckCircle2, Heart, Loader2, Moon, Sun, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { PanelCard, useBuddyState } from "./shared";
+import { formatShanghai, shanghaiTodayKey } from "@/lib/timeCore";
 import { Badge, SectionTitle } from "./destinyUi";
 import { VoiceTextarea } from "./VoiceInput";
 
@@ -11,11 +12,11 @@ const MOOD_LABELS = ["很低", "偏低", "一般", "不错", "很好"];
 const ENERGY_LABELS = ["几乎没电", "偏低", "一般", "够用", "充足"];
 
 function todayKey() {
-  return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  return shanghaiTodayKey();
 }
 
 function timeLabel(value) {
-  return String(value || "").replace("T", " ").slice(5, 16);
+  return value ? formatShanghai(value, "MM-dd HH:mm") : "";
 }
 
 export default function PsychologyTodayPanel({ buddy, tint, onRecord }) {

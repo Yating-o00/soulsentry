@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { useBuddyState, todayKey } from "./shared";
+import { toShanghaiDateStr } from "@/lib/timeCore";
 import { buildMusicSlides, isMusicTeachingBuddy } from "@/lib/musicBuddy";
 import { detectPianoAnimationRequest } from "@/lib/pianoSongs";
 import MusicLessonStage from "./MusicLessonStage";
@@ -114,7 +115,7 @@ function CustomCheckinCard({ task, tint, paper = false }) {
       const raw = entry.created_at || entry.created_date || entry.createdAt;
       const time = new Date(raw);
       if (!raw || Number.isNaN(time.getTime())) return false;
-      return new Date(time.getTime() + 8 * 3600000).toISOString().slice(0, 10) === today;
+      return toShanghaiDateStr(time) === today;
     });
     return String(item?.note || "");
   }, [data]);
@@ -128,7 +129,7 @@ function CustomCheckinCard({ task, tint, paper = false }) {
           const raw = entry.created_at || entry.created_date || entry.createdAt;
           const time = new Date(raw);
           if (!raw || Number.isNaN(time.getTime())) return null;
-          const key = new Date(time.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+          const key = toShanghaiDateStr(time);
           const note = String(entry.note || "").trim().replace(/\s+/g, " ");
           return {
             id: entry.id || `${key}-${note}`,
@@ -149,7 +150,7 @@ function CustomCheckinCard({ task, tint, paper = false }) {
           const raw = item.created_at || item.created_date || item.createdAt;
           const time = new Date(raw);
           if (!raw || Number.isNaN(time.getTime())) return null;
-          return new Date(time.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+          return toShanghaiDateStr(time);
         })
         .filter(Boolean)
     );

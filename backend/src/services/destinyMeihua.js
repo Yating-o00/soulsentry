@@ -1,6 +1,7 @@
 // 梅花易数：以农历年支、月、日、时起上下卦与动爻，展示本卦、互卦、变卦与体用关系。
 // 排卦是确定性的；解读只作传统文化与自我反思参考。
 import fs from "node:fs";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 import { Solar } from "lunar-javascript";
 
 const HEXAGRAMS = JSON.parse(fs.readFileSync(new URL("../data/ichingHexagrams.json", import.meta.url), "utf8"));
@@ -30,9 +31,8 @@ function cleanText(value, max = 800) {
 }
 
 function parseMoment(date, time) {
-  const now = new Date(Date.now() + 8 * 3600000);
-  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : now.toISOString().slice(0, 10);
-  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : now.toISOString().slice(11, 16);
+  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : chinaDate();
+  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : chinaTime();
   const [year, month, day] = dateText.split("-").map(Number);
   const [hour, minute] = timeText.split(":").map(Number);
   return { dateText, timeText, year, month, day, hour: Math.min(23, hour), minute: Math.min(59, minute) };

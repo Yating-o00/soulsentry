@@ -1,4 +1,5 @@
 import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
+import { withChinaTimeContext } from "./chinaTime.js";
 
 const DEFAULT_BASE_URL = "https://api.moonshot.cn/v1";
 const DEFAULT_FALLBACK_BASE_URL = "https://api.moonshot.ai/v1";
@@ -200,8 +201,10 @@ async function callKimiChatInContext({
   preferDeepSeek = false
 }) {
   activateAiContext();
+  // 所有模型调用都带同一份北京时间上下文，生成计划/日期/提醒等不再错位。
+  const chatMessages = withChinaTimeContext(messages);
   let endpoints = getEndpointConfigs(allowDeepSeekFallback);
-  const hasImage = messages?.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url"));
+  const hasImage = chatMessages?.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url"));
   if (getAiContext()?.provider === "deepseek" && allowDeepSeekFallback && !tools?.length && !hasImage) {
     endpoints = endpoints.filter((endpoint) => endpoint.label === "deepseek");
     if (!endpoints.length) throw new Error("DEEPSEEK_API_KEY is not configured");
@@ -242,7 +245,7 @@ async function callKimiChatInContext({
   let lastErrorText = "";
   let lastError = null;
 
-  console.log(`[callKimiChat] start: models=${candidateModels.join(",")}, endpoints=${endpoints.map((e) => e.label).join(",")}, timeout=${fetchTimeout}ms, msgCount=${messages?.length || 0}`);
+  console.log(`[callKimiChat] start: models=${candidateModels.join(",")}, endpoints=${endpoints.map((e) => e.label).join(",")}, timeout=${fetchTimeout}ms, msgCount=${chatMessages?.length || 0}`);
 
   // singleAttempt 只限制每个端点只试一个模型（控制计划类请求的延迟），
   // 不能把后续端点一起砍掉——Kimi 欠费/故障时仍必须轮到 DeepSeek 兜底。
@@ -279,7 +282,7 @@ async function callKimiChatInContext({
         : maxTokens;
       const body = {
         model: candidateModel,
-        messages,
+        messages: chatMessages,
         temperature: normalizeTemperature(candidateModel, temperature),
         max_tokens: effectiveMaxTokens
       };

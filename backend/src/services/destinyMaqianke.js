@@ -1,6 +1,7 @@
 // 马前课（小六壬掌诀）：以农历月、日、时落六宫，给一条轻量的文化提示。
 // 只作日常自省与节奏参考，不预测具体事件，也不替代现实判断。
 import { Solar } from "lunar-javascript";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 
 const DISCLAIMER = "马前课属于传统掌诀文化，提示的是当下节奏与心态，不是对具体事件、健康、投资或关系的确定性预测。";
 
@@ -56,9 +57,8 @@ const PALACES = [
 ];
 
 function parseMoment(date, time) {
-  const now = new Date(Date.now() + 8 * 3600000);
-  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : now.toISOString().slice(0, 10);
-  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : now.toISOString().slice(11, 16);
+  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : chinaDate();
+  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : chinaTime();
   const [year, month, day] = dateText.split("-").map(Number);
   const [hour, minute] = timeText.split(":").map(Number);
   return { dateText, timeText, year, month, day, hour: Math.min(23, hour), minute: Math.min(59, minute) };

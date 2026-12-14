@@ -4,6 +4,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { callKimiChat, invokeKimiWebSearch } from "../lib/kimi.js";
 import { env } from "../config/env.js";
+import { chinaDateTime } from "../lib/chinaTime.js";
 
 // 浏览器 AI Agent：为自动执行提供"浏览网页、点击、填写、提取信息"的能力。
 // 设计要点：
@@ -266,8 +267,7 @@ const AGENT_SYSTEM = `你是 SoulSentry「心栈」内置的浏览器操作 Agen
 
 // 中国时区当前日期时间（注入 system，避免模型用训练数据里的旧日期）
 function chinaNowText() {
-  const cn = new Date(Date.now() + 8 * 3600 * 1000);
-  return cn.toISOString().slice(0, 16).replace("T", " ");
+  return chinaDateTime();
 }
 
 // 调用 Kimi 前校验消息历史（双向修复，保证序列对 Kimi 永远合法）：

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import { formatShanghai } from "@/lib/timeCore";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
@@ -312,7 +313,7 @@ function DeviceModal({ open, onClose, onReading, onConnected, devices, tint }) {
               {devices.slice(-4).reverse().map((device) => (
                 <div key={`${device.id}-${device.name}`} className="flex items-center justify-between rounded-lg bg-[#FAF9F7] px-2 py-1 text-[10px] text-stone-500">
                   <span className="truncate">{device.name}</span>
-                  <span className="shrink-0 text-[8px] text-stone-400">{device.last_sync ? `上次同步 ${String(device.last_sync).slice(5, 16)}` : "已连接"}</span>
+                  <span className="shrink-0 text-[8px] text-stone-400">{device.last_sync ? `上次同步 ${formatShanghai(device.last_sync, "MM-dd HH:mm")}` : "已连接"}</span>
                 </div>
               ))}
             </div>

@@ -7,6 +7,7 @@ import { countedCheckinsWhere, VISITOR_CHECKIN_SOURCE } from "../lib/checkinStat
 import { syncParentProgress } from "./tasks.js";
 import { isDemoUser } from "../lib/ensureDemoUser.js";
 import { beijingToday, beijingDayRange } from "../lib/behavior.js";
+import { chinaDate, chinaParts } from "../lib/chinaTime.js";
 
 /**
  * 约定打卡（Checkin）：同一个约定可多次打卡，每次可附带一句话或照片。
@@ -49,7 +50,7 @@ function buildRollForwardData(task, now = new Date()) {
   // 有停止时间的打卡约定 = 固定窗口挑战（如 21 天），不滚存，窗口语义保持不变
   if (!recurringRule || task.endTime) return null;
 
-  const chinaToday = new Date(now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const chinaToday = chinaDate(now);
   const data = {
     metadata: buildTaskMetadataWithExtra(task, {
       recurrence_last_done: chinaToday,
@@ -182,13 +183,14 @@ checkinsRouter.post("/:id/checkins", async (req, res) => {
 
   // 行为日志：驱动"全设备智能协同"等个性化分析
   try {
+    const nowParts = chinaParts(new Date());
     await prisma.userBehavior.create({
       data: {
         userId: req.user.id,
         eventType: "checkin_created",
         taskId: task.id,
-        hourOfDay: new Date().getHours(),
-        dayOfWeek: new Date().getDay(),
+        hourOfDay: Number(nowParts.hour),
+        dayOfWeek: nowParts.weekdayDow,
         category: task.category,
         metadata: { total, has_note: !!parsed.data.note, has_photo: !!parsed.data.photo_url },
       },

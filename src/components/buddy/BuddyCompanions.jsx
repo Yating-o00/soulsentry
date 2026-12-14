@@ -6,7 +6,7 @@ import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
 import Orb from "@/components/buddy/Orb";
-import { BUDDY_TINTS, DEFAULT_PERSONA } from "@/lib/buddies";
+import { BUDDY_STYLES, BUDDY_TINTS, DEFAULT_PERSONA } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
 
 // PC 端首屏高度有限：在岗搭子超过这个数量时，列表固定高度并直接上下滚动，

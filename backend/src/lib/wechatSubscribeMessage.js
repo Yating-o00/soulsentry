@@ -6,8 +6,8 @@ function isConfigured() {
 }
 
 function fmtWechatTime(iso) {
-  if (!iso) return new Date().toLocaleString("zh-CN", { hour12: false }).slice(0, 20);
-  return new Date(iso).toLocaleString("zh-CN", { hour12: false }).slice(0, 20);
+  if (!iso) return new Date().toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }).slice(0, 20);
+  return new Date(iso).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" }).slice(0, 20);
 }
 
 function priorityLabel(priority) {

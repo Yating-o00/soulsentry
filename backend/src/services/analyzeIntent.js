@@ -1,4 +1,5 @@
 import { invokeKimiText } from "../lib/kimi.js";
+import { chinaDate } from "../lib/chinaTime.js";
 
 const DEVICE_IDS = ["phone", "watch", "glasses", "car", "home", "pc"];
 
@@ -41,7 +42,7 @@ export async function analyzeIntentWithKimi({
   date,
   existingPlan
 }) {
-  const fallbackDate = date || new Date().toISOString().slice(0, 10);
+  const fallbackDate = date || chinaDate();
   const emptyResult = normalizeAnalyzeIntentResult({}, fallbackDate);
 
   if (!input?.trim()) {

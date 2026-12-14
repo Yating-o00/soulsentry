@@ -1,6 +1,7 @@
 // 大六壬：月将加时 → 天地盘 → 四课 → 三传（贼克/比用/遥克为主）→ 天将。
 // 这是面向命理搭子的“简化专业排盘”，保留传统结构，但不宣称覆盖九宗门全部细节。
 import { Solar } from "lunar-javascript";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 
 const DISCLAIMER = "大六壬属于传统术数文化，本页为简化排盘与文化解读，不构成对具体事件、医疗、法律、投资、婚姻或人身安全的确定性判断。";
 const ZHI = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"];
@@ -30,9 +31,8 @@ function cleanText(value, max = 800) {
 }
 
 function parseMoment(date, time) {
-  const now = new Date(Date.now() + 8 * 3600000);
-  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : now.toISOString().slice(0, 10);
-  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : now.toISOString().slice(11, 16);
+  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : chinaDate();
+  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : chinaTime();
   const [year, month, day] = dateText.split("-").map(Number);
   const [hour, minute] = timeText.split(":").map(Number);
   return { dateText, timeText, year, month, day, hour: Math.min(23, hour), minute: Math.min(59, minute) };

@@ -3,6 +3,7 @@
 import { isParentingBuddy } from "./parentingBuddy.js";
 import { isFamilyDoctorBuddy } from "./familyDoctor.js";
 import { isTutorBuddy } from "./tutorBuddy.js";
+import { shanghaiTodayKey } from "./timeCore.js";
 
 const SKIP_ANSWERS = new Set(["先不填", "不想回答", "跳过", "暂时不填", "不回答"]);
 const CHINESE_NUMBERS = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
@@ -54,8 +55,8 @@ export function birthDateFromAge(input) {
   if (monthsMatch) months += parseNumber(monthsMatch[1]) || 0;
   const totalMonths = years * 12 + months;
   if (!totalMonths || totalMonths < 0) return "";
-  const now = new Date();
-  const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const [year, month, day] = shanghaiTodayKey().split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
   date.setUTCMonth(date.getUTCMonth() - totalMonths);
   return date.toISOString().slice(0, 10);
 }

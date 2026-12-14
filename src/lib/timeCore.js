@@ -67,6 +67,25 @@ export function toShanghaiTimeStr(input) {
   });
 }
 
+/** 北京时间今日日期键（YYYY-MM-DD），与设备时区无关。 */
+export function shanghaiTodayKey(input = new Date()) {
+  return toShanghaiDateStr(input);
+}
+
+/** 北京时间所在自然周的周一（YYYY-MM-DD）。 */
+export function shanghaiWeekStartKey(input = new Date()) {
+  const key = toShanghaiDateStr(input);
+  if (!key) return "";
+  return shiftDateKey(key, -mondayIndexFromDow(weekdayDowOfKey(key)));
+}
+
+/** 供 <input type="datetime-local"> 默认值使用的北京时间 YYYY-MM-DDTHH:mm。 */
+export function toShanghaiDateTimeLocal(input = new Date()) {
+  const d = input instanceof Date ? input : parseAsShanghai(input);
+  if (!d) return "";
+  return `${toShanghaiDateStr(d)}T${toShanghaiTimeStr(d)}`;
+}
+
 /**
  * 把用户选择的日期（Date 对象，通常来自日历组件）和时间字符串（HH:mm，北京时间）
  * 组合成 UTC ISO 字符串。
@@ -102,9 +121,9 @@ export function formatShanghaiTime(isoString) {
   return formatShanghai(isoString, "HH:mm");
 }
 
-/** 获取当前时刻按北京时间解析的 Date 对象（推荐替代裸用 new Date()） */
+/** 获取当前时刻的 Date 对象（推荐替代裸用 new Date()） */
 export function getShanghaiNow() {
-  return parseAsShanghai(new Date().toISOString());
+  return new Date(Date.now());
 }
 
 /** 判断两个 ISO 时间是否在同一天（按北京时间） */
@@ -224,75 +243,53 @@ export function normalizeTimeRange(raw = {}, fallbackDate = null) {
   };
 }
 
-/**
- * 获取"今日在北京时间下的日期字符串"，同时返回该日期对应的 Date 对象（指向当地 00:00）。
- */
-function getShanghaiToday() {
-  const now = new Date();
-  const todayDate = now.toLocaleDateString("en-CA", { timeZone: USER_TIMEZONE }); // YYYY-MM-DD
-  // 以北京时间 00:00 构造 Date 对象用于日期计算
-  const baseDate = new Date(`${todayDate}T00:00:00+08:00`);
-  return { todayDate, baseDate };
+function pad2(n) {
+  return String(n).padStart(2, "0");
 }
 
-/** 把 Date 按北京时区格式化为 YYYY-MM-DD */
-function toDateStr(d) {
-  return d.toLocaleDateString("en-CA", { timeZone: USER_TIMEZONE });
+/** 把 YYYY-MM-DD 当作“纯日期”转成 UTC Date，只用于加减天和算星期，避免时区二次偏移。 */
+function dateKeyToUtcDate(dateStr) {
+  const [y, m, d] = String(dateStr).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
 }
 
-/** 在 baseDate 上加 n 天，返回 YYYY-MM-DD 字符串 */
-function addDaysStr(baseDate, n) {
-  const d = new Date(baseDate);
-  d.setUTCDate(d.getUTCDate() + n);
-  return toDateStr(d);
+function utcDateToDateKey(d) {
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
 }
 
-/** 计算：从 baseDate 起下一个指定星期几（0=周日, 1=周一 ... 6=周六）；includeToday=true 时若今日即该日则返回今日 */
-function nextWeekdayStr(baseDate, targetDow, includeToday = false) {
-  const d = new Date(baseDate);
-  const cur = d.getUTCDay();
-  let diff = (targetDow - cur + 7) % 7;
-  if (diff === 0 && !includeToday) diff = 7;
-  d.setUTCDate(d.getUTCDate() + diff);
-  return toDateStr(d);
+function shiftDateKey(dateStr, days) {
+  const d = dateKeyToUtcDate(dateStr);
+  d.setUTCDate(d.getUTCDate() + days);
+  return utcDateToDateKey(d);
 }
 
-/** 下周(下一个自然周，周一起算)的指定星期几 */
-function nextWeekWeekdayStr(baseDate, targetDow) {
-  // 先找到本周一
-  const d = new Date(baseDate);
-  const cur = d.getUTCDay() === 0 ? 7 : d.getUTCDay(); // 周日记为7
-  d.setUTCDate(d.getUTCDate() - (cur - 1)); // 本周一
-  d.setUTCDate(d.getUTCDate() + 7); // 下周一
-  const dow = d.getUTCDay();
-  const diff = (targetDow - dow + 7) % 7;
-  d.setUTCDate(d.getUTCDate() + diff);
-  return toDateStr(d);
+/** 0=周日, 1=周一 ... 6=周六（按日期字符串计算，与设备/服务器时区无关） */
+function weekdayDowOfKey(dateStr) {
+  return dateKeyToUtcDate(dateStr).getUTCDay();
 }
 
-/** 下个月第一个指定星期几 */
-function firstWeekdayOfNextMonthStr(baseDate, targetDow) {
-  const d = new Date(baseDate);
-  d.setUTCMonth(d.getUTCMonth() + 1, 1); // 下月1号
-  const dow = d.getUTCDay();
-  const diff = (targetDow - dow + 7) % 7;
-  d.setUTCDate(d.getUTCDate() + diff);
-  return toDateStr(d);
+/** 周一=0 ... 周日=6 */
+function mondayIndexFromDow(dow) {
+  return (dow + 6) % 7;
 }
 
-/** 下个月月末 */
-function lastDayOfNextMonthStr(baseDate) {
-  const d = new Date(baseDate);
-  d.setUTCMonth(d.getUTCMonth() + 2, 0); // 下下月的第0天 = 下月最后一天
-  return toDateStr(d);
+/** 用纯日期工具拼出 YYYY-MM-DD；非法日期按 JS 规则顺延后归一化。 */
+function makeDateKey(year, month, day) {
+  return utcDateToDateKey(new Date(Date.UTC(year, month - 1, day)));
+}
+
+/** 获取“今日在北京时间下的日期字符串”。 */
+function getShanghaiToday(input = new Date()) {
+  return { todayDate: toShanghaiDateStr(input) };
 }
 
 /**
  * 获取 AI prompt 中使用的"当前时间上下文"片段。
  * 包含预计算的关键相对日期锚点，减少 AI 推算错误。
  */
-export function getTimeContextForAI() {
-  const now = new Date();
+export function getTimeContextForAI(input = new Date()) {
+  const parsed = input instanceof Date ? input : new Date(input);
+  const now = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   const shanghaiStr = now.toLocaleString("zh-CN", {
     timeZone: USER_TIMEZONE,
     year: "numeric", month: "2-digit", day: "2-digit",
@@ -300,30 +297,42 @@ export function getTimeContextForAI() {
     weekday: "long", hour12: false,
   });
   const isoNow = now.toISOString();
-  const { todayDate, baseDate } = getShanghaiToday();
+  const { todayDate } = getShanghaiToday(now);
+  const todayDow = weekdayDowOfKey(todayDate);
+  const todayMonIdx = mondayIndexFromDow(todayDow);
 
-  // 预计算常用相对日期，作为 AI 的确定性锚点
-  const tomorrow = addDaysStr(baseDate, 1);
-  const dayAfterTomorrow = addDaysStr(baseDate, 2); // 后天
-  const threeDaysLater = addDaysStr(baseDate, 3);   // 大后天
-  const inSevenDays = addDaysStr(baseDate, 7);      // 一周后
+  // 预计算常用相对日期，作为 AI 的确定性锚点（全部按北京时间日期做纯日期加减）
+  const tomorrow = shiftDateKey(todayDate, 1);
+  const dayAfterTomorrow = shiftDateKey(todayDate, 2); // 后天
+  const threeDaysLater = shiftDateKey(todayDate, 3);   // 大后天
+  const inSevenDays = shiftDateKey(todayDate, 7);      // 一周后
 
-  const weekdayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  // 本周各日
+  const weekOrder = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  // 本周各日（周一为一周开始）
   const thisWeek = {};
-  for (let i = 1; i <= 6; i++) thisWeek[weekdayNames[i]] = nextWeekdayStr(baseDate, i, true);
-  thisWeek['周日'] = nextWeekdayStr(baseDate, 0, true);
-  // 下周各日
   const nextWeek = {};
-  for (let i = 1; i <= 6; i++) nextWeek[weekdayNames[i]] = nextWeekWeekdayStr(baseDate, i);
-  nextWeek['周日'] = nextWeekWeekdayStr(baseDate, 0);
+  for (let i = 0; i < 7; i++) {
+    thisWeek[weekOrder[i]] = shiftDateKey(todayDate, i - todayMonIdx);
+    nextWeek[weekOrder[i]] = shiftDateKey(todayDate, i - todayMonIdx + 7);
+  }
 
-  // 下个月第一个周X
+  // 下个月第一个周X / 下月月底
+  const [todayYear, todayMonth] = todayDate.split("-").map(Number);
+  let nextMonthYear = todayYear;
+  let nextMonth = todayMonth + 1;
+  if (nextMonth > 12) {
+    nextMonth = 1;
+    nextMonthYear += 1;
+  }
+  const nextMonthFirstKey = `${nextMonthYear}-${pad2(nextMonth)}-01`;
+  const nextMonthFirstDow = weekdayDowOfKey(nextMonthFirstKey);
   const firstOfNextMonth = {};
-  for (let i = 1; i <= 6; i++) firstOfNextMonth[weekdayNames[i]] = firstWeekdayOfNextMonthStr(baseDate, i);
-  firstOfNextMonth['周日'] = firstWeekdayOfNextMonthStr(baseDate, 0);
-
-  const nextMonthEnd = lastDayOfNextMonthStr(baseDate);
+  for (let i = 0; i < 7; i++) {
+    const targetDow = (i + 1) % 7; // 周一=1 ... 周日=0
+    const diff = (targetDow - nextMonthFirstDow + 7) % 7;
+    firstOfNextMonth[weekOrder[i]] = shiftDateKey(nextMonthFirstKey, diff);
+  }
+  const nextMonthEnd = utcDateToDateKey(new Date(Date.UTC(nextMonthYear, nextMonth, 0)));
 
   // 当前小时/分钟（北京时间）
   const hourStr = now.toLocaleString("en-GB", { timeZone: USER_TIMEZONE, hour: "2-digit", minute: "2-digit", hour12: false });
@@ -343,7 +352,8 @@ export function getTimeContextForAI() {
   const promptSnippet = `
 【时间上下文 - 严格按此计算】
 - 当前时间（北京时间）: ${shanghaiStr}
-- ISO 格式: ${isoNow}
+- 北京时间 ISO: ${todayDate}T${hourStr}:00+08:00
+- UTC ISO: ${isoNow}
 - 今日日期: ${todayDate}
 - 当前时刻: ${hourStr}
 - 用户时区: ${USER_TIMEZONE} (UTC+8)
@@ -366,7 +376,7 @@ export function getTimeContextForAI() {
 - "早上/上午" = 09:00；"中午" = 12:00；"下午" = 15:00；"傍晚" = 18:00；"晚上/今晚" = 20:00；"深夜/半夜" = 22:00；"凌晨" = 00:00
 
 【时间输出规则 - 严格遵守】
-1. 所有带时刻的时间字段必须输出为 ISO 8601 格式，带 +08:00 时区，例如："2025-04-22T15:00:00+08:00"
+1. 所有带时刻的时间字段必须输出为 ISO 8601 格式，带 +08:00 时区，例如："${todayDate}T15:00:00+08:00"
 2. 全天事件使用纯日期格式 "YYYY-MM-DD"，并设置 is_all_day: true
 3. 未指定具体时间的任务，默认为当天 09:00
 4. 未指定结束时间的非全天任务，end_time 可以省略（调用方默认 +1 小时）
@@ -586,36 +596,32 @@ export function parseHybridTime(text) {
     const weekMatch = t.match(/(本|下)(?:周|星期|礼拜)([一二三四五六日天])/);
     if (weekMatch) {
       const targetDow = weekdayMap[weekMatch[2]];
-      const base = new Date(`${today}T00:00:00+08:00`);
-      const curDow = base.getUTCDay();
-      let diff = (targetDow - curDow + 7) % 7;
-      if (weekMatch[1] === "下" || (diff === 0 && /下周|下星期|下礼拜/.test(t))) {
-        diff = diff === 0 ? 7 : diff;
-      }
-      if (weekMatch[1] === "下") diff += 7;
-      dateStr = addDaysToDateStr(today, diff);
+      const curDow = weekdayDowOfKey(today);
+      const curMonIdx = mondayIndexFromDow(curDow);
+      const targetMonIdx = mondayIndexFromDow(targetDow);
+      let diff = (weekMatch[1] === "下" ? 7 : 0) - curMonIdx + targetMonIdx;
+      // 本周已过去的星期几按未来最近一次处理，避免生成过去日期
+      if (weekMatch[1] !== "下" && diff < 0) diff += 7;
+      dateStr = shiftDateKey(today, diff);
     }
   }
 
   // 周末：周六；下周末：下周六
   if (!dateStr) {
+    const curDow = weekdayDowOfKey(today);
+    const curMonIdx = mondayIndexFromDow(curDow);
     if (/下周末/.test(t)) {
-      const base = new Date(`${today}T00:00:00+08:00`);
-      const curDow = base.getUTCDay();
-      const diff = ((6 - curDow + 7) % 7) + 7;
-      dateStr = addDaysToDateStr(today, diff || 7);
+      dateStr = shiftDateKey(today, 12 - curMonIdx);
     } else if (/这?周末/.test(t)) {
-      const base = new Date(`${today}T00:00:00+08:00`);
-      const curDow = base.getUTCDay();
-      const diff = (6 - curDow + 7) % 7;
-      dateStr = addDaysToDateStr(today, diff);
+      const satDiff = 5 - curMonIdx;
+      dateStr = shiftDateKey(today, satDiff >= 0 ? satDiff : 6);
     }
   }
 
   // 下个月/下月/下月X号/下个月底
   if (!dateStr) {
     if (/下个月|下月/.test(t)) {
-      const [y, m, d] = today.split("-").map(Number);
+      const [y, m] = today.split("-").map(Number);
       let year = y;
       let month = m + 1;
       let day = 1;
@@ -627,10 +633,9 @@ export function parseHybridTime(text) {
       if (dayMatch) {
         day = parseInt(dayMatch[1], 10);
       } else if (/月底|月末/.test(t)) {
-        day = new Date(year, month, 0).getDate();
+        day = new Date(Date.UTC(year, month, 0)).getUTCDate();
       }
-      const base = new Date(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T00:00:00+08:00`);
-      dateStr = toShanghaiDateStr(base);
+      dateStr = makeDateKey(year, month, day);
     }
   }
 
@@ -638,33 +643,34 @@ export function parseHybridTime(text) {
   if (!dateStr) {
     const mdMatch = t.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
     if (mdMatch) {
-      const [y, m] = today.split("-").map(Number);
+      const [y] = today.split("-").map(Number);
       let year = y;
       const month = parseInt(mdMatch[1], 10);
       const day = parseInt(mdMatch[2], 10);
-      let base = new Date(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T00:00:00+08:00`);
+      let key = makeDateKey(year, month, day);
       // 若该月日已过（按北京时间），顺延到明年
-      if (base.getTime() < new Date(`${today}T00:00:00+08:00`).getTime()) {
+      if (key < today) {
         year += 1;
-        base = new Date(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T00:00:00+08:00`);
+        key = makeDateKey(year, month, day);
       }
-      dateStr = toShanghaiDateStr(base);
+      dateStr = key;
     } else {
       const dMatch = t.match(/(\d{1,2})\s*[日号]/);
       if (dMatch) {
         const [y, m] = today.split("-").map(Number);
         const day = parseInt(dMatch[1], 10);
+        let year = y;
         let month = m;
-        let base = new Date(`${y}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T00:00:00+08:00`);
-        if (base.getTime() <= new Date(`${today}T00:00:00+08:00`).getTime()) {
+        let key = makeDateKey(year, month, day);
+        if (key <= today) {
           month += 1;
           if (month > 12) {
-            base = new Date(`${y + 1}-01-${String(day).padStart(2, "0")}T00:00:00+08:00`);
-          } else {
-            base = new Date(`${y}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T00:00:00+08:00`);
+            month = 1;
+            year += 1;
           }
+          key = makeDateKey(year, month, day);
         }
-        dateStr = toShanghaiDateStr(base);
+        dateStr = key;
       }
     }
   }
@@ -678,9 +684,7 @@ export function parseHybridTime(text) {
 
 /** 在 YYYY-MM-DD 上加 n 天 */
 function addDaysToDateStr(dateStr, n) {
-  const d = new Date(`${dateStr}T00:00:00+08:00`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toLocaleDateString("en-CA", { timeZone: USER_TIMEZONE });
+  return shiftDateKey(dateStr, n);
 }
 
 /**

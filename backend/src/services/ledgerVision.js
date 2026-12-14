@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { env } from "../config/env.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { callKimiChat, invokeKimiText, parseModelJson } from "../lib/kimi.js";
 import { ocrWithAliyun, VISION_MODELS } from "./analyzeImage.js";
 
@@ -112,7 +113,7 @@ function normalizeDate(value) {
   }
   const monthDay = raw.match(/^(\d{1,2})[\/.月-](\d{1,2})日?$/);
   if (monthDay) {
-    const year = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 4);
+    const year = chinaDate().slice(0, 4);
     return `${year}-${String(monthDay[1]).padStart(2, "0")}-${String(monthDay[2]).padStart(2, "0")}`;
   }
   return "";

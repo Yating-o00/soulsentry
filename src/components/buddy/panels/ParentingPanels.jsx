@@ -10,6 +10,7 @@ import {
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
+import { shanghaiWeekStartKey } from "@/lib/timeCore";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import {
   ageLabel, buildGrowthSeries, formatGender, isWeeklyPlanStale, latestGrowth, normalizeGrowthRecords,
@@ -264,12 +265,7 @@ export function ParentingGrowthPanel({ buddy, profile, mine, tint }) {
         weekly: {
           ...data,
           request,
-          week_start: (() => {
-            const d = new Date();
-            const day = (d.getDay() + 6) % 7;
-            d.setDate(d.getDate() - day);
-            return d.toISOString().slice(0, 10);
-          })(),
+          week_start: shanghaiWeekStartKey(),
           generated_at: data?.generated_at || new Date().toISOString(),
         },
       });

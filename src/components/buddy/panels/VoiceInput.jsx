@@ -1,7 +1,7 @@
-// 心理搭子语音输入组件：基于 useSpeechRecorder，可嵌入任意输入框。
 import { Loader2, Mic } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
+import { useLongPressVoice } from "@/hooks/useLongPressVoice";
 
 const SIZE_CLASSES = {
   xs: { btn: "min-h-[22px] px-1.5 text-[8px] gap-0.5", icon: "h-2.5 w-2.5" },
@@ -59,6 +59,7 @@ export function VoiceInputButton({ onText, size = "sm", className, disabled = fa
 /**
  * 带语音按钮的多行文本框。
  * 用法：<VoiceTextarea value={text} onChange={setText} rows={3} maxLength={300} />
+ * 移动端：长按输入框区域直接语音输入；PC 端：右下角麦克风图标。
  */
 export function VoiceTextarea({
   value,
@@ -68,12 +69,14 @@ export function VoiceTextarea({
   placeholder,
   className,
   inputClassName,
-  voiceSize = "sm",
   disabled = false,
 }) {
   const append = (text) => {
     onChange(appendText(value, text, maxLength));
   };
+
+  const { isMobile, recording, transcribing, supported, voiceProps, micProps, ripple } =
+    useLongPressVoice({ onText: append });
 
   return (
     <div className={cn("relative", className)}>
@@ -86,18 +89,40 @@ export function VoiceTextarea({
         disabled={disabled}
         className={cn(
           "w-full resize-none rounded-xl border border-stone-200 px-3 py-2 pr-10 pb-8 text-[11px] leading-6 outline-none focus:border-[#7b6488] disabled:opacity-50",
+          recording && "border-rose-300 bg-rose-50/30",
           inputClassName
         )}
+        {...voiceProps}
       />
-      <div className="absolute right-2 bottom-2">
-        <VoiceInputButton onText={append} size={voiceSize} disabled={disabled} />
-      </div>
+      {ripple && <span className="buddy-voice-ripple" />}
+      {!isMobile && supported && (
+        <div className="absolute right-2 bottom-2">
+          <button
+            type="button"
+            onClick={micProps.onClick}
+            disabled={disabled || micProps.disabled}
+            title={micProps.recording ? "停止语音输入" : "语音输入"}
+            className={cn(
+              "inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors",
+              micProps.recording
+                ? "border-rose-300 bg-rose-50 text-rose-600"
+                : "border-stone-200 text-stone-500 hover:border-[#cbbfd6] hover:text-[#6b5a77]"
+            )}
+          >
+            {transcribing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mic className={cn("h-3 w-3", micProps.recording && "animate-pulse")} />}
+          </button>
+        </div>
+      )}
+      {recording && (
+        <span className="buddy-voice-hint active">正在听，松手结束</span>
+      )}
     </div>
   );
 }
 
 /**
  * 带语音按钮的单行输入框。
+ * 移动端：长按输入框直接语音输入；PC 端：右侧麦克风图标。
  */
 export function VoiceInput({
   value,
@@ -107,13 +132,15 @@ export function VoiceInput({
   placeholder,
   className,
   inputClassName,
-  voiceSize = "sm",
   disabled = false,
   onKeyDown,
 }) {
   const append = (text) => {
     onChange(appendText(value, text, maxLength));
   };
+
+  const { isMobile, recording, transcribing, supported, voiceProps, micProps, ripple } =
+    useLongPressVoice({ onText: append });
 
   return (
     <div className={cn("relative flex items-center", className)}>
@@ -127,12 +154,29 @@ export function VoiceInput({
         disabled={disabled}
         className={cn(
           "min-w-0 flex-1 rounded-xl border border-stone-200 px-3 py-2 pr-10 text-[11px] outline-none focus:border-[#7b6488] disabled:opacity-50",
+          recording && "border-rose-300 bg-rose-50/30",
           inputClassName
         )}
+        {...voiceProps}
       />
-      <div className="absolute right-2">
-        <VoiceInputButton onText={append} size={voiceSize} disabled={disabled} />
-      </div>
+      {ripple && <span className="buddy-voice-ripple" />}
+      {!isMobile && supported && (
+        <button
+          type="button"
+          onClick={micProps.onClick}
+          disabled={disabled || micProps.disabled}
+          title={micProps.recording ? "停止语音输入" : "语音输入"}
+          className={cn(
+            "buddy-input-voice-btn",
+            micProps.recording && "buddy-input-voice-recording"
+          )}
+        >
+          {transcribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className={cn("h-3.5 w-3.5", micProps.recording && "animate-pulse")} />}
+        </button>
+      )}
+      {recording && (
+        <span className="buddy-voice-hint active">正在听，松手结束</span>
+      )}
     </div>
   );
 }

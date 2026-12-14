@@ -1,6 +1,7 @@
 // 家庭医生搭子识别与本地数据整理：
 // 只在明确的家庭健康 / 家庭医生语境下启用健康档案、轻护理、轻问诊、用药与报告模块，
 // 避免把普通「健康」相关搭子都误判成家庭医生。
+import { shanghaiTodayKey } from "./timeCore.js";
 
 const FAMILY_DOCTOR_TERMS = /(家庭医生|全科医生|健康管家|家庭健康|健康管理|慢病|用药|服药|体检报告|化验单|药单|问诊|护理|健康档案|血压|血糖|family doctor|health coach|medical|caregiver)/i;
 const FAMILY_DOCTOR_STRONG_TERMS = /(家庭医生|全科医生|医生|健康管家|家庭健康|健康管理|慢病|用药管理|体检报告|化验单|健康档案|family doctor|health coach)/i;
@@ -177,8 +178,7 @@ export function reportsForMember(reports, memberId) {
 }
 
 export function todayKey() {
-  const d = new Date(Date.now() + 8 * 3600000);
-  return d.toISOString().slice(0, 10);
+  return shanghaiTodayKey(new Date());
 }
 
 export function riskMeta(level) {

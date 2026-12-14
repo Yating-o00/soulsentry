@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { BookOpen, Loader2, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import { formatShanghai } from "@/lib/timeCore";
 import { PanelCard } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import { addPoints, bumpCompetency, useTutorState, POINT_RULES } from "./useTutorState";
@@ -284,7 +285,7 @@ export default function TutorMindPanel({ buddy, profile, tint }) {
             {tutor.mind.entries.slice(0, 3).map((entry) => (
               <div key={entry.id} className="rounded-xl bg-[#faf9f7] px-2.5 py-2">
                 <div className="flex items-center justify-between gap-2 text-[8px] text-stone-400">
-                  <span>{entry.kind === "hole" ? "心灵树洞" : "我的观点"} · {String(entry.at || "").slice(5, 16).replace("T", " ")}</span>
+                  <span>{entry.kind === "hole" ? "心灵树洞" : "我的观点"} · {formatShanghai(entry.at, "MM-dd HH:mm")}</span>
                   {entry.safety === "crisis" && <Badge tone="rose">安全优先</Badge>}
                 </div>
                 <p className="mt-0.5 text-[9px] leading-5 text-stone-600">{entry.text}</p>

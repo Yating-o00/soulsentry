@@ -3,6 +3,7 @@ import React from "react";
 import { CheckCircle2, Flame, Gift, Sparkles, Target, Trophy, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { PanelCard } from "./shared";
+import { shanghaiTodayKey, toShanghaiDateStr } from "@/lib/timeCore";
 import { Badge, SectionTitle } from "./destinyUi";
 import {
   addPoints, bumpCompetency, completedToday, formatTutorTime, markStreak, pointsThisWeek, streakLabel, todayAssignments, tutorTodayKey, useTutorState, TUTOR_GRADES, POINT_RULES,
@@ -17,11 +18,11 @@ export default function TutorTodayPanel({ buddy, profile, tint }) {
   const total = today.length;
   const estimated = today.reduce((sum, item) => sum + Number(item.estimated_minutes || 0), 0);
   const actual = today.reduce((sum, item) => sum + Number(item.actual_minutes || 0), 0);
-  const todayPoints = (tutor.ledger || []).filter((item) => String(item.at || "").slice(0, 10) === tutorTodayKey() && Number(item.delta) > 0).reduce((sum, item) => sum + Number(item.delta), 0);
+  const todayPoints = (tutor.ledger || []).filter((item) => item.at && toShanghaiDateStr(item.at) === tutorTodayKey() && Number(item.delta) > 0).reduce((sum, item) => sum + Number(item.delta), 0);
   const weekly = pointsThisWeek(tutor);
   const allDone = total > 0 && done === total;
   const bonusClaimed = tutor.daily_bonus_date === tutorTodayKey();
-  const yesterdayKey = new Date(Date.now() + 8 * 3600000 - 86400000).toISOString().slice(0, 10);
+  const yesterdayKey = shanghaiTodayKey(new Date(Date.now() - 86400000));
   const yesterday = (tutor.assignments || []).filter((item) => item.date === yesterdayKey);
   const yesterdayDone = yesterday.filter((item) => item.status === "done");
   const yesterdayMinutes = yesterdayDone.reduce((sum, item) => sum + Number(item.actual_minutes || 0), 0);

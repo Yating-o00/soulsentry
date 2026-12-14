@@ -2,6 +2,7 @@ import { invokeKimiText } from "../lib/kimi.js";
 import { resolveSpatiotemporalContext } from "./extractContext.js";
 import { parseRecurrenceFromText, parseTimeOfDay, parseTimeWindowEnd, alignFirstOccurrence } from "../lib/recurrence.js";
 import { classifyTimeSemantics, buildTimePlan } from "../lib/timeSemantics.js";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 
 function pad(n) {
   return String(n).padStart(2, "0");
@@ -10,7 +11,7 @@ function pad(n) {
 function toYmd(date) {
   const d = date instanceof Date ? date : new Date(date);
   if (Number.isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return chinaDate(d);
 }
 
 function toISODateTime(date, time) {
@@ -179,7 +180,7 @@ function computeEndDateTime(reminderISO, eventType) {
   };
   const minutes = durationMap[eventType] || 5;
   d.setMinutes(d.getMinutes() + minutes);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00+08:00`;
+  return `${chinaDate(d)}T${chinaTime(d)}:00+08:00`;
 }
 
 
@@ -255,13 +256,12 @@ function parseExplicitTimeLocal(text, baseDate = new Date()) {
     const targetDow = weekdayMap[weekMatch[2]];
     const d = new Date(baseDate);
     const curDow = d.getDay();
-    let diff = (targetDow - curDow + 7) % 7;
-    if (weekMatch[1] === "下") {
-      // "下X"一律取下个星期：当天（diff=0）→ +7，其余 → 本周差值 +7
-      diff = diff === 0 ? 7 : diff + 7;
-    } else if (diff === 0 && /下周|下星期|下礼拜/.test(t)) {
-      diff = 7;
-    }
+    const curMonIdx = (curDow + 6) % 7; // 周一=0 ... 周日=6
+    const targetMonIdx = (targetDow + 6) % 7;
+    // 下X = 下一个自然周（周一起算）的周X；本X/无前缀 = 未来最近一次该星期
+    const diff = weekMatch[1] === "下"
+      ? 7 - curMonIdx + targetMonIdx
+      : (targetDow - curDow + 7) % 7;
 
     let hour = weekMatch[3] ? parseInt(weekMatch[3], 10) : 9;
     let minute = 0;
@@ -284,8 +284,8 @@ function parseExplicitTimeLocal(text, baseDate = new Date()) {
   if (/这?周末/.test(t) || /下周末/.test(t)) {
     const d = new Date(baseDate);
     const curDow = d.getDay();
-    let diff = (6 - curDow + 7) % 7;
-    if (/下周末/.test(t)) diff += 7;
+    const curMonIdx = (curDow + 6) % 7;
+    const diff = /下周末/.test(t) ? 7 - curMonIdx + 5 : (6 - curDow + 7) % 7;
     d.setDate(d.getDate() + diff);
     d.setHours(9, 0, 0, 0);
     return { date: toYmd(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, source: "explicit" };
@@ -375,7 +375,7 @@ function parseSubtasksLocal(text) {
 
 export async function parseTaskInput({ input, date, savedLocations = [], currentCoords = null, habitProfileText = "" }) {
   const now = new Date();
-  const fallbackDate = date || toYmd(now);
+  const fallbackDate = date || chinaDate(now);
   const text = String(input || "").trim();
 
   if (!text) {
@@ -443,7 +443,7 @@ export async function parseTaskInput({ input, date, savedLocations = [], current
   let kimiSucceeded = false;
 
   try {
-    const currentTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const currentTime = chinaTime(now);
     // Kimi 给 15 秒：5 秒上限会在 K2 冷启动时过早打落到本地兜底，
     // 导致子约定/相对时间丢失；前端 parseInputAndConfirm 有 30s 超时兜底
     kimiResult = await Promise.race([

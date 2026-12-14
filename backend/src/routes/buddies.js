@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
 import { beijingToday, beijingDayRange } from "../lib/behavior.js";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 import crypto from "node:crypto";
 import { invokeKimiText, invokeKimiWebSearch, FAST_TEXT_MODELS, FEATURE_TEXT_MODELS, STRUCTURED_TEXT_MODELS, DASHBOARD_TEXT_MODELS } from "../lib/kimi.js";
 import { MATERIAL_MAX_CHARS, readAttachmentText } from "../services/readAttachment.js";
@@ -2561,10 +2562,9 @@ const destinyDreamSchema = z.object({
 });
 
 function destinyTargetMoment(payload = {}) {
-  const now = new Date(Date.now() + 8 * 3600000);
   return {
-    targetDate: payload.target_date || now.toISOString().slice(0, 10),
-    targetTime: payload.target_time || now.toISOString().slice(11, 16),
+    targetDate: payload.target_date || chinaDate(),
+    targetTime: payload.target_time || chinaTime(),
   };
 }
 
@@ -4092,7 +4092,7 @@ export function summarizeModuleData(profile, customBuddy = null) {
     : {};
   const labels = buddyModuleLabels(profile, customBuddy);
   const bits = [];
-  const todayKey = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const todayKey = chinaDate();
   const todayChecks = profile?.state?.home_checks?.[todayKey];
   if (todayChecks && typeof todayChecks === "object") {
     const entries = Object.entries(todayChecks);
@@ -4208,12 +4208,12 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
           ]);
           const days = new Set(
             recent.map((item) =>
-              new Date(item.createdAt.getTime() + 8 * 3600000).toISOString().slice(0, 10)
+              chinaDate(item.createdAt)
             )
           );
           let streak = 0;
           for (let offset = 0; offset < 60; offset += 1) {
-            const key = new Date(Date.now() - offset * 86400000 + 8 * 3600000).toISOString().slice(0, 10);
+            const key = chinaDate(new Date(), -offset);
             if (days.has(key)) streak += 1;
             else if (offset === 0) continue;
             else break;
@@ -4235,7 +4235,7 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
       const logs = Array.isArray(st.logs)
         ? [...st.logs].sort((a, b) => String(b?.date || "").localeCompare(String(a?.date || "")))
         : [];
-      const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+      const since = chinaDate(new Date(), -7);
       const week = logs.filter((l) => String(l?.date || "") >= since);
       const km7 = week.reduce((sum, l) => sum + (Number(l?.distance_km) || 0), 0);
       const bits = [
@@ -4265,7 +4265,7 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
     // 读书：在读/想读/已读完 + 最近笔记 + 今日分钟数，让对话接着书架和上次读到的地方聊
     if (buddyId === "reading" && profile?.state && typeof profile.state === "object") {
       const st = profile.state;
-      const chinaToday = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+      const chinaToday = chinaDate();
       if (st.current_book) lines.push(`当前在读《${String(st.current_book).slice(0, 30)}》`);
       const shelfWant = (Array.isArray(st.shelf_want) ? st.shelf_want : [])
         .map((title) => String(title || "").replace(/[《》]/g, "").trim().slice(0, 30))

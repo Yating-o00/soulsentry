@@ -2,6 +2,7 @@
 // 结构化数据全部由确定性服务生成，AI 只负责把数据组织成对话式回答；
 // 每条建议都可以直接落成任务或心签，避免“只说不做”。
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { buildDailyAlmanac, buildAuspiciousDates } from "./destinyAlmanac.js";
 import { buildAnnualReport, buildCompatibility, buildSimplifiedBazi } from "./destinyBaziSimplified.js";
 
@@ -32,7 +33,7 @@ function cleanList(value, maxItems, maxLen) {
 }
 
 function todayKey() {
-  return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  return chinaDate();
 }
 
 export function normalizeQintianIntent(intent) {

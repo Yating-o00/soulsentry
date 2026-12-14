@@ -2,11 +2,20 @@
 // 核心理念（见《时间提醒机制优化方案》）：不猜硬时间——没有明确时间就不制造虚假逾期；
 // 提醒按"行动窗口 + 短延后序列 + 逾期衰减 + 每日预算"调度，而不是无限重复催促。
 
+import { chinaParts } from "./chinaTime.js";
+
 const pad = (n) => String(n).padStart(2, "0");
 
-/** 把北京时间日期对象转成 +08:00 ISO 字符串 */
+/** 把任意时刻转成北京时间 +08:00 ISO 字符串。 */
 export function toChinaISO(d) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00+08:00`;
+  const p = chinaParts(d);
+  return `${p.date}T${p.time}:00+08:00`;
+}
+
+function shiftChinaDateKey(key, days) {
+  const [y, m, d] = String(key).split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d + days));
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 }
 
 // ---------- 一、时间语义分类 ----------
@@ -36,29 +45,23 @@ export function classifyTimeSemantics(text) {
 /** 根据语义构建行动窗口：range→本周末；collection→每周窗口（供周回顾）；其余无窗口 */
 export function buildTimePlan(semantics, now = new Date()) {
   const plan = { semantics, window_start: null, window_end: null, review_at: null, arranged: semantics === "explicit" };
+  const p = chinaParts(now);
+  // 周日=7，周一=1 … 周六=6
+  const day = p.weekdayDow === 0 ? 7 : p.weekdayDow;
+  const sundayKey = shiftChinaDateKey(p.date, 7 - day);
   if (semantics === "range") {
     // 行动窗口：本周日晚 23:59（跨周输入"下周"由上层解析处理，这里给默认本周窗口）
-    const end = new Date(now);
-    const day = end.getDay() || 7; // 周一=1 … 周日=7
-    end.setDate(end.getDate() + (7 - day));
-    end.setHours(23, 59, 0, 0);
     plan.window_start = toChinaISO(now);
-    plan.window_end = toChinaISO(end);
-    plan.review_at = toChinaISO(end);
+    plan.window_end = `${sundayKey}T23:59:00+08:00`;
+    plan.review_at = plan.window_end;
   } else if (semantics === "collection") {
     // 收集箱：每周日晚复盘一次
-    const end = new Date(now);
-    const day = end.getDay() || 7;
-    end.setDate(end.getDate() + (7 - day));
-    end.setHours(20, 0, 0, 0);
     plan.window_start = toChinaISO(now);
-    plan.window_end = toChinaISO(end);
-    plan.review_at = toChinaISO(end);
+    plan.window_end = `${sundayKey}T20:00:00+08:00`;
+    plan.review_at = plan.window_end;
   } else if (semantics === "wish") {
     // 心愿：7 天后轻声回访一次"要不要安排"
-    const review = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
-    review.setHours(20, 0, 0, 0);
-    plan.review_at = toChinaISO(review);
+    plan.review_at = `${shiftChinaDateKey(p.date, 7)}T20:00:00+08:00`;
   }
   return plan;
 }

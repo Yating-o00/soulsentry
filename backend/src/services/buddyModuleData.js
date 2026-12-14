@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { prisma } from "../lib/prisma.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { looksLikeParentingBuddy, summarizeParentingState } from "./parentingGuidance.js";
 import { summarizeFamilyHealthState } from "./familyHealth.js";
 
@@ -67,7 +68,7 @@ function toNumber(value, min, max) {
 }
 
 function todayKeyBJ() {
-  return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  return chinaDate();
 }
 
 function extraOf(pref) {

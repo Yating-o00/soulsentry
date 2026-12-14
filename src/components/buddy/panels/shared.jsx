@@ -2,17 +2,17 @@ import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { httpRequest } from "@/api/httpClient";
 import Orb from "@/components/buddy/Orb";
+import { shanghaiTodayKey } from "@/lib/timeCore";
 
 /** 北京时间的日期键（按日持久化板块状态用） */
 export function todayKey(offsetDays = 0) {
-  const d = new Date(Date.now() + offsetDays * 86400000 + 8 * 3600000);
-  return d.toISOString().slice(0, 10);
+  return shanghaiTodayKey(new Date(Date.now() + offsetDays * 86400000));
 }
 
 /** 本周（周一起）七天的日期键 + 星期几标签 */
 export function weekDays() {
-  const now = new Date(Date.now() + 8 * 3600000);
-  const dow = (now.getUTCDay() + 6) % 7; // 周一=0
+  const today = todayKey();
+  const dow = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7; // 周一=0
   const labels = ["一", "二", "三", "四", "五", "六", "日"];
   return labels.map((label, i) => ({ label, key: todayKey(i - dow), isToday: i === dow }));
 }

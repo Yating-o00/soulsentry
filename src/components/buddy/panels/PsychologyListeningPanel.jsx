@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { Bookmark, Brain, HeartHandshake, Lightbulb, ListChecks, Loader2, MessageCircle, RefreshCw, Send, ShieldCheck, Sparkles, Users } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import { formatShanghai } from "@/lib/timeCore";
 import { PanelCard, TintButton, useBuddyState } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import { VoiceInput, VoiceTextarea } from "./VoiceInput";
@@ -15,8 +16,7 @@ const TABS = [
 ];
 
 function timeLabel(value) {
-  const text = String(value || "");
-  return text ? text.replace("T", " ").slice(5, 16) : "";
+  return value ? formatShanghai(value, "MM-dd HH:mm") : "";
 }
 
 function CrisisCard({ crisis }) {

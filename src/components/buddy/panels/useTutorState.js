@@ -1,5 +1,6 @@
 // 教陪搭子共享状态：作业、计时、检查、积分与互动记录都保存在搭子状态里。
 import { useBuddyState } from "./shared";
+import { shanghaiTodayKey, shanghaiWeekStartKey } from "@/lib/timeCore";
 
 export const TUTOR_GRADES = ["一年级", "二年级", "三年级", "四年级", "五年级", "六年级"];
 export const TUTOR_SUBJECTS = ["语文", "数学", "英语", "科学", "道法", "其他"];
@@ -23,7 +24,7 @@ export const POINT_RULES = {
 };
 
 export function tutorTodayKey() {
-  return new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  return shanghaiTodayKey(new Date());
 }
 
 export function newTutorState() {
@@ -94,8 +95,7 @@ export function addPoints(tutor, delta, reason) {
 }
 
 export function pointsThisWeek(tutor) {
-  const now = Date.now();
-  const weekStart = now - ((now + 8 * 3600000) % (7 * 86400000));
+  const weekStart = new Date(`${shanghaiWeekStartKey()}T00:00:00+08:00`).getTime();
   return (tutor.ledger || []).filter((item) => Date.parse(item.at || "") >= weekStart && Number(item.delta) > 0).reduce((sum, item) => sum + Number(item.delta), 0);
 }
 
@@ -126,7 +126,7 @@ export function localEstimate({ grade, subject, type, quantity, difficulty, mate
 
 export function streakLabel(tutor) {
   const today = tutorTodayKey();
-  const yesterday = new Date(Date.now() + 8 * 3600000 - 86400000).toISOString().slice(0, 10);
+  const yesterday = shanghaiTodayKey(new Date(Date.now() - 86400000));
   const last = tutor.streak?.last_date;
   const count = Number(tutor.streak?.count) || 0;
   if (last === today) return `${count} 天`;
@@ -137,7 +137,7 @@ export function streakLabel(tutor) {
 export function markStreak(tutor) {
   const today = tutorTodayKey();
   if (tutor.streak?.last_date === today) return tutor;
-  const yesterday = new Date(Date.now() + 8 * 3600000 - 86400000).toISOString().slice(0, 10);
+  const yesterday = shanghaiTodayKey(new Date(Date.now() - 86400000));
   const count = tutor.streak?.last_date === yesterday ? (Number(tutor.streak.count) || 0) + 1 : 1;
   return { ...tutor, streak: { last_date: today, count } };
 }

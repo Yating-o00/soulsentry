@@ -3,6 +3,7 @@
 // 三组干支的象意、五行生克与合冲关系由确定性算法给出，AI 只负责把象意翻译成白话。
 // 不使用随机数：同一问题、同一时刻得到同一结果，便于复盘与验证。
 import { Solar } from "lunar-javascript";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
 import {
   GANZHI_BRANCHES,
@@ -33,9 +34,8 @@ function cleanText(value, max = 800) {
 }
 
 function parseMoment(date, time) {
-  const now = new Date(Date.now() + 8 * 3600000);
-  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : now.toISOString().slice(0, 10);
-  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : now.toISOString().slice(11, 16);
+  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : chinaDate();
+  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : chinaTime();
   const [year, month, day] = dateText.split("-").map(Number);
   const [hour, minute] = timeText.split(":").map(Number);
   return { dateText, timeText, year, month, day, hour: Math.min(23, hour), minute: Math.min(59, minute) };

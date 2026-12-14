@@ -3,6 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { aiRequestContext } from "../lib/aiContext.js";
 import { requireAuth } from "../middleware/auth.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { rejectIfRisky } from "../services/contentSecurity.js";
 import {
   getPsychologyTest,
@@ -212,7 +213,7 @@ psychologyRouter.post("/reading/recommend", async (req, res) => {
 psychologyRouter.get("/reading/daily", async (req, res) => {
   const category = String(req.query.category || "");
   const entries = listPsychologyReading({ category });
-  const seed = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const seed = chinaDate();
   let hash = 2166136261;
   for (const char of `${seed}:${category}`) {
     hash ^= char.charCodeAt(0);

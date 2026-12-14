@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Check, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import { formatShanghai } from "@/lib/timeCore";
 import { PanelCard, useBuddyState } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
 import { VoiceInput, VoiceTextarea } from "./VoiceInput";
@@ -57,7 +58,7 @@ function newSession() {
 }
 
 function timeLabel(value) {
-  return String(value || "").replace("T", " ").slice(5, 16);
+  return value ? formatShanghai(value, "MM-dd HH:mm") : "";
 }
 
 function Field({ label, value, onChange, placeholder, hint, rows = 3 }) {

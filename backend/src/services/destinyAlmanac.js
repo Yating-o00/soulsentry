@@ -1,6 +1,7 @@
 // 甲子日历与择日：以 lunar-javascript 的黄历数据为确定性底座，
 // 三运评分、穿衣色卡和择日排序都是可解释的规则合成，不做命运断言。
 import { Solar } from "lunar-javascript";
+import { chinaDate } from "../lib/chinaTime.js";
 import { BRANCHES, stemElement, branchRelation } from "./destinyGanzhi.js";
 import { buildSimplifiedBazi } from "./destinyBaziSimplified.js";
 
@@ -171,7 +172,7 @@ export function normalizeEvent(event) {
 export function buildAuspiciousDates({ event = "其他", startDate, days = 45, birth, keyword = "" } = {}) {
   const eventKey = normalizeEvent(event);
   const rule = EVENT_RULES[eventKey];
-  const start = dateToSolar(startDate || new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10));
+  const start = dateToSolar(startDate || chinaDate());
   const span = Math.max(1, Math.min(90, Number(days) || 45));
   let birthBazi = null;
   if (birth?.date) {

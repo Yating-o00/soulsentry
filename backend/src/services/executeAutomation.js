@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { invokeKimiText, invokeKimiWebSearch } from "../lib/kimi.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { renderPptHtml, savePptHtml } from "../lib/renderPpt.js";
 import { detectReportCategory, renderReportHtml, researchSystemPrompt } from "../lib/reportRender.js";
 import { runBrowserAgent } from "./browserAgent.js";
@@ -955,7 +956,7 @@ async function handleCalendarEvent(execution, prisma) {
     required: ["title", "start_time", "end_time"],
   };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = chinaDate();
   const data = await invokeKimiText({
     systemPrompt: [
       "你是一名中文日程解析助手。请从用户输入中提取事件信息。",

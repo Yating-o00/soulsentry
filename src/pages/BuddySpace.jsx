@@ -11,7 +11,7 @@ import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
 import Orb from "@/components/buddy/Orb";
-import { BUDDY_TINTS, DEFAULT_PERSONA, personaName } from "@/lib/buddies";
+import { BUDDY_STYLES, BUDDY_TINTS, DEFAULT_PERSONA, personaName } from "@/lib/buddies";
 import { getBuddyFromMine } from "@/lib/customBuddies";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import CollabCreateDialog from "@/components/tasks/CollabCreateDialog";
@@ -375,13 +375,17 @@ export default function BuddySpace() {
     }
   };
 
+  const buddyStyle = BUDDY_STYLES[buddyId] || BUDDY_STYLES.study;
+
   return (
     <div
+      data-buddy-id={buddy.id}
       className={cn(
-        "mx-auto px-3 pt-2 md:px-4 md:pt-10 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-10",
+        "buddy-room-bg mx-auto px-3 pt-2 md:px-4 md:pt-10 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-10",
         // 论文修改是双栏工作台，需要比普通搭子页面更宽；其他模块保持原来的阅读宽度。
         activeModule?.mode === "paper" ? "max-w-7xl" : "max-w-xl md:max-w-3xl lg:max-w-4xl"
       )}
+      style={{ "--buddy-accent": buddyStyle.accent, "--buddy-radius": buddyStyle.radius }}
     >
       {/* 页眉：搭子头 + 人格化问候（手机端返回按钮由全局页眉提供；
           协同页把空间让给对话框，手机端隐藏这一行） */}

@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import { formatShanghai } from "@/lib/timeCore";
 import {
   destinyNowTime, destinyTodayKey, DESTINY_DIMENSION_LABELS, formatScope, loadBirthProfile, normalizeBirthForm, saveBirthProfile,
 } from "@/lib/destinyBuddy";
@@ -747,7 +748,7 @@ export default function DestinyPanel({ buddy, tint, view }) {
                       {entry.method_label && <span className="rounded-full bg-[#f6f8fd] px-1.5 py-0.5 text-[8px] text-[#384877]">{entry.method_label}</span>}
                       <span className="text-[10px] font-medium text-stone-800">{entry.title || entry.question}</span>
                     </div>
-                    <span className="text-[8px] text-stone-400">{String(entry.at || "").replace("T", " ").slice(5, 16)}</span>
+                    <span className="text-[8px] text-stone-400">{formatShanghai(entry.at, "MM-dd HH:mm")}</span>
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-[9px] leading-relaxed text-stone-500">{entry.summary || entry.question}</p>
                   {entry.chart_brief && <p className="mt-0.5 text-[8px] text-stone-400">卦课：{entry.chart_brief}</p>}

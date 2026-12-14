@@ -5,6 +5,8 @@ import { AlertCircle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, 
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
+import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
@@ -101,6 +103,10 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const [voiceFallback, setVoiceFallback] = useState(false);
   const voiceQueueRef = useRef(Promise.resolve());
   const voiceFallbackStartedRef = useRef(false);
+  const isMobile = useIsMobile();
+  const longPressTimerRef = useRef(null);
+  const longPressStartedRef = useRef(false);
+  const [composerRecording, setComposerRecording] = useState(false);
   const scrollRef = useRef(null);
   const fileRef = useRef(null);
   const composerRef = useRef(null);
@@ -205,6 +211,47 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     voiceFallbackStartedRef.current = false;
     toggleVoice();
   };
+
+  const startComposerVoice = useCallback(() => {
+    setComposerRecording(true);
+    toggleVoiceAll();
+  }, []);
+
+  const stopComposerVoice = useCallback(() => {
+    setComposerRecording(false);
+    if (voiceActive) toggleVoiceAll();
+  }, [voiceActive]);
+
+  const clearLongPress = useCallback(() => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  const onComposerTouchStart = useCallback(() => {
+    if (!isMobile || voiceWorking) return;
+    longPressStartedRef.current = true;
+    longPressTimerRef.current = setTimeout(() => {
+      if (longPressStartedRef.current) startComposerVoice();
+    }, 500);
+  }, [isMobile, voiceWorking, startComposerVoice]);
+
+  const onComposerTouchEnd = useCallback(() => {
+    longPressStartedRef.current = false;
+    clearLongPress();
+    if (composerRecording) stopComposerVoice();
+  }, [clearLongPress, composerRecording, stopComposerVoice]);
+
+  const onComposerTouchMove = useCallback(() => {
+    longPressStartedRef.current = false;
+    clearLongPress();
+    if (composerRecording) stopComposerVoice();
+  }, [clearLongPress, composerRecording, stopComposerVoice]);
+
+  useEffect(() => () => {
+    clearLongPress();
+  }, [clearLongPress]);
 
   // 换搭子时恢复该搭子上次选择的语音语言。
   useEffect(() => {
@@ -883,24 +930,6 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
 
   return (
     <section className="rounded-2xl border border-stone-200 bg-white p-3.5 md:p-4">
-      {privateChat && (
-        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#e6dcec] bg-[#faf7fc] px-3 py-2">
-          <div className="min-w-0 text-[10px] leading-4 text-[#6b5a77]">
-            <div className="font-medium">这次对话默认不保存</div>
-            <div className="text-[9px] text-stone-400">需要留存时再点保存</div>
-          </div>
-          <button
-            type="button"
-            onClick={saveChat}
-            disabled={savingChat || chat.length === 0}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-[9px] font-medium transition-colors disabled:opacity-40 ${
-              chatSaved ? "bg-[#eef7f1] text-emerald-700" : "bg-[#5a4868] text-white"
-            }`}
-          >
-            {savingChat ? "保存中…" : chatSaved ? "已保存" : "保存这次对话"}
-          </button>
-        </div>
-      )}
       {/* 陪伴人格：对话前先设定，后续对话与协同都按它来 */}
       <div className="rounded-xl bg-[#FAF9F7] px-2.5 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -926,6 +955,18 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
               </button>
             );
           })}
+          {privateChat && chat.length > 0 && (
+            <button
+              type="button"
+              onClick={saveChat}
+              disabled={savingChat}
+              className={`ml-auto inline-flex min-h-[28px] shrink-0 items-center rounded-full px-2.5 text-[10px] transition-colors disabled:opacity-40 ${
+                chatSaved ? "text-emerald-700" : "text-stone-400 hover:bg-white hover:text-[#5a4868]"
+              }`}
+            >
+              {savingChat ? "保存中…" : chatSaved ? "已保存" : "保存对话"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1382,7 +1423,10 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           send();
         }}
       >
-        <div className="flex min-h-[44px] min-w-0 flex-1 items-end gap-1 rounded-2xl border border-stone-200 bg-[#FAF9F7] pl-1.5 pr-2 focus-within:border-stone-400">
+        <div className={cn(
+          "relative flex min-h-[44px] min-w-0 flex-1 items-end gap-1 rounded-2xl border bg-[#FAF9F7] pl-1.5 pr-2 focus-within:border-stone-400",
+          (voiceActive || composerRecording) ? "border-rose-300 bg-rose-50/20" : "border-stone-200"
+        )}>
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
@@ -1436,6 +1480,10 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                 handleFiles(files);
               }
             }}
+            onTouchStart={onComposerTouchStart}
+            onTouchEnd={onComposerTouchEnd}
+            onTouchMove={onComposerTouchMove}
+            onContextMenu={(e) => e.preventDefault()}
             placeholder={voiceRecorder.recording
               ? "正在录音，说完停顿一下会自动识别…"
               : voiceCalibrating
@@ -1444,9 +1492,14 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                   ? "正在识别语音…"
                   : isListening
                     ? "正在听，说完再点一下麦克风…"
-                    : (CAPTURE_PLACEHOLDERS[buddy.id] || "聊两句，或上传截图…")}
+                    : isMobile
+                      ? (CAPTURE_PLACEHOLDERS[buddy.id] || "长按说话，或输入文字…")
+                      : (CAPTURE_PLACEHOLDERS[buddy.id] || "聊两句，或上传截图…")}
             className="max-h-[120px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-5 text-stone-800 placeholder:text-stone-400 focus:outline-none sm:text-[14px]"
           />
+          {(voiceActive || composerRecording) && (
+            <span className="buddy-voice-hint active">正在听，松手结束</span>
+          )}
         </div>
         <button
           type="submit"

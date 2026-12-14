@@ -1,3 +1,4 @@
+import { chinaDate } from "../lib/chinaTime.js";
 // 每日一签：原创签文，按「用户 + 日期」确定性抽取，同一天只落一支签。
 // 不冒充观音签、关帝签等庙宇签谱，也不把签文当成对未来的断言。
 const LOTS = [
@@ -185,7 +186,7 @@ function hashSeed(text) {
 
 function normalizeDate(date) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || ""));
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : chinaDate();
 }
 
 export function drawDailyLot({ userId = "guest", date } = {}) {

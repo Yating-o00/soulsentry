@@ -284,11 +284,48 @@ button:focus-visible {
   --ss-radius-md: 0.75rem;  /* 12px */
   --ss-radius-lg: 1.25rem;  /* 20px */
   --ss-radius-xl: 2rem;     /* 32px */
+
+  /* 北欧风：各搭子自己的「房间色调」——低饱和、自然光感 */
+  --ss-study-bg: #f6f7fa;
+  --ss-study-soft: #e9edf7;
+  --ss-travel-bg: #f2f7f7;
+  --ss-travel-soft: #e6f0f1;
+  --ss-reading-bg: #f7f5fa;
+  --ss-reading-soft: #efebf5;
+  --ss-morning-bg: #f4f7f5;
+  --ss-morning-soft: #eaf1eb;
+  --ss-running-bg: #f2f6f9;
+  --ss-running-soft: #e5eef6;
+  --ss-tutor-bg: #f2f7f5;
+  --ss-tutor-soft: #e8f1ee;
 }
+
+/* 搭子空间按 buddy ID 切换房间底色与细节 */
+[data-buddy-id="study"] .buddy-room-bg { background-color: var(--ss-study-bg); }
+[data-buddy-id="study"] .buddy-room-soft { background-color: var(--ss-study-soft); }
+[data-buddy-id="travel"] .buddy-room-bg { background-color: var(--ss-travel-bg); }
+[data-buddy-id="travel"] .buddy-room-soft { background-color: var(--ss-travel-soft); }
+[data-buddy-id="reading"] .buddy-room-bg { background-color: var(--ss-reading-bg); }
+[data-buddy-id="reading"] .buddy-room-soft { background-color: var(--ss-reading-soft); }
+[data-buddy-id="morning"] .buddy-room-bg { background-color: var(--ss-morning-bg); }
+[data-buddy-id="morning"] .buddy-room-soft { background-color: var(--ss-morning-soft); }
+[data-buddy-id="running"] .buddy-room-bg { background-color: var(--ss-running-bg); }
+[data-buddy-id="running"] .buddy-room-soft { background-color: var(--ss-running-soft); }
+[data-buddy-id="tutor"] .buddy-room-bg { background-color: var(--ss-tutor-bg); }
+[data-buddy-id="tutor"] .buddy-room-soft { background-color: var(--ss-tutor-soft); }
 
 /* 通用搭子卡片：白底、圆角、按黄金比例内边距 */
 .buddy-card {
   @apply rounded-2xl border border-stone-200 bg-white p-5;
+}
+
+/* 所有搭子按钮文字单行，确保按钮作为明确动作入口 */
+.buddy-btn-primary,
+.buddy-btn-secondary,
+.buddy-btn-primary-sm,
+.buddy-btn-secondary-sm,
+.buddy-btn-ghost {
+  white-space: nowrap;
 }
 
 /* 主操作按钮 */
@@ -312,6 +349,50 @@ button:focus-visible {
 }
 .buddy-btn-secondary-sm {
   @apply inline-flex items-center justify-center gap-1 rounded-full border border-stone-200 !bg-white px-3 py-2 text-xs font-medium !text-stone-600 transition-colors hover:bg-stone-50 disabled:opacity-50;
+}
+
+/* 极简化北欧风：更轻的阴影、更克制的边框、更大的留白 */
+.buddy-surface {
+  @apply rounded-2xl border border-stone-100 bg-white shadow-[0_1px_2px_rgba(28,25,23,0.03)];
+}
+.buddy-surface-soft {
+  @apply rounded-2xl border border-stone-100 bg-[#fafaf9] shadow-none;
+}
+.buddy-divider {
+  @apply h-px bg-stone-100;
+}
+
+/* 搭子输入框：移动端长按语音、PC 端麦克风图标 */
+.buddy-input {
+  @apply w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-800 outline-none transition-colors placeholder:text-stone-400 focus:border-stone-400;
+}
+.buddy-input-voice {
+  @apply relative flex items-center;
+}
+.buddy-input-voice .buddy-input {
+  @apply pr-10;
+}
+.buddy-input-voice-btn {
+  @apply absolute right-2 inline-flex h-7 w-7 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-600;
+}
+.buddy-input-voice-recording {
+  @apply animate-pulse border-rose-300 bg-rose-50 text-rose-600;
+}
+.buddy-voice-hint {
+  @apply pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 rounded-full bg-stone-800 px-2.5 py-1 text-[10px] text-white opacity-0 transition-opacity;
+}
+.buddy-voice-hint.active {
+  @apply opacity-100;
+}
+
+/* 移动端长按识别反馈：按住输入框时显示的波纹 */
+@keyframes ss-voice-ripple {
+  0% { transform: scale(0.8); opacity: 0.5; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+.buddy-voice-ripple {
+  @apply pointer-events-none absolute inset-0 rounded-xl border-2 border-rose-300;
+  animation: ss-voice-ripple 1.2s ease-out infinite;
 }
 
 /* 页面分区标题：小字、大间距、弱化 */

@@ -5,6 +5,7 @@ import { checkSchedule, confirmSchedule } from "../services/scheduleCapability.j
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { maybeAutoExecute } from "../services/autoAutomation.js";
 import { checkTextSecurityAsync } from "../services/contentSecurity.js";
 import { suggestTaskSplit } from "../services/splitTask.js";
@@ -171,7 +172,7 @@ export function serializeTask(task) {
     reminder_sent_at: extraFields.reminder_sent_at || null,
     end_reminder_sent: !!(extraFields.end_reminder_sent_at && task.endTime && new Date(extraFields.end_reminder_sent_at).getTime() >= new Date(task.endTime).getTime()),
     // 重复约定：今天是否已打卡（按北京日期比对）
-    done_today: extraFields.recurrence_last_done === new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10),
+    done_today: extraFields.recurrence_last_done === chinaDate(),
     ...safeExtraFields,
     metadata: task.metadata,
     created_date: task.createdAt,
@@ -802,7 +803,7 @@ tasksRouter.patch("/:id", async (req, res) => {
   // ── 短延后序列归一化：统一三端顺延行为 ──
   // 短延后（≤30分钟）按 5→15 分钟推进；当天第 3 次短延后不再打扰，转入 21:00 晚间回顾；
   // 长顺延（>30分钟）重置序列。snooze_until/snooze_reason 等随 passthrough 进 extraFields，这里补序列字段。
-  const chinaToday = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const chinaToday = chinaDate();
   const snoozeNormalize = {};
   let cappedReminderTime = null;
   const snoozeTarget = payload.data.reminder_time || payload.data.snooze_until;

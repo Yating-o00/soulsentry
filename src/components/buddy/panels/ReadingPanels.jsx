@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
+import { formatShanghai } from "@/lib/timeCore";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
@@ -508,7 +509,7 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
                 archiveMessages.map((message, index) => (
                   <div key={`${message.at}-${index}`} className={message.role === "user" ? "ml-8" : "mr-8"}>
                     <div className={`text-[8px] text-stone-400 ${message.role === "user" ? "text-right" : ""}`}>
-                      {message.role === "user" ? "我" : "搭子"} · {String(message.at || "").replace("T", " ").slice(5, 16)}
+                      {message.role === "user" ? "我" : "搭子"} · {formatShanghai(message.at, "MM-dd HH:mm")}
                     </div>
                     <div
                       className={`mt-0.5 whitespace-pre-wrap rounded-2xl px-3 py-2 text-[11px] leading-relaxed ${

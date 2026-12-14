@@ -17,6 +17,7 @@ import { zhCN } from "date-fns/locale";
 import { Sparkles, Loader2, Wand2, X, CheckCircle2, ChevronRight, ChevronDown, Plus, Calendar as CalendarIcon, Clock, AlertCircle, Tag as TagIcon } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
+import { getTimeContextForAI } from "@/lib/timeCore";
 
 export default function SmartTextParser({ onTasksGenerated, className = "" }) {
   const [text, setText] = useState("");
@@ -57,21 +58,7 @@ export default function SmartTextParser({ onTasksGenerated, className = "" }) {
 
     setParsing(true);
     try {
-      const now = new Date();
-      const year = now.getFullYear();
-      const month = String(now.getMonth() + 1).padStart(2, '0');
-      const day = String(now.getDate()).padStart(2, '0');
-      const hours = String(now.getHours()).padStart(2, '0');
-      const minutes = String(now.getMinutes()).padStart(2, '0');
-      const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-      const weekday = weekdays[now.getDay()];
-      
-      const contextInfo = `
-[System Time Reference]
-- Current Date: ${year}-${month}-${day} (${weekday})
-- Current Time: ${hours}:${minutes}
-- Timezone: Asia/Shanghai (UTC+8)
-`;
+      const contextInfo = getTimeContextForAI().promptSnippet;
 
       const response = await invokeAI({
         prompt: `你是一个约定拆解专家。请从以下文本中提取或生成约定信息，并识别大约定与子约定的层级关系。
@@ -115,7 +102,7 @@ ${text}
 - checkin: 打卡类约定（多次打卡履约）
 - other: 其他
 
-当前时间：${new Date().toISOString()}
+当前时间：${getTimeContextForAI().now_local}（${getTimeContextForAI().today_date}，${getTimeContextForAI().current_time}，${getTimeContextForAI().timezone}）；相对时间一律以这个北京时间为准。
 重点：所有返回的文本内容（标题、描述等）必须使用中文。`,
         response_json_schema: {
           type: "object",
@@ -209,6 +196,7 @@ ${text}
     try {
         const response = await invokeAI({
             prompt: `你是一个约定整理专家。用户希望批量调整已解析的任务列表。
+${getTimeContextForAI().promptSnippet}
 
 当前任务列表 (JSON):
 ${JSON.stringify(parsedTasks.map(t => ({ title: t.title, description: t.description, reminder_time: t.reminder_time, priority: t.priority, category: t.category, subtasks: t.subtasks })))}
@@ -386,7 +374,7 @@ ${subtask.description ? `当前描述：${subtask.description}` : ""}
 2. 【内容完善】：优化标题使其更清晰；如果描述为空，生成简短实用的执行步骤；如果已有描述，进行润色。
 3. 【属性推断】：基于主约定时间和子约定内容，推断合理的提醒时间（应早于主约定）和优先级。
 
-当前时间：${new Date().toISOString()}
+当前时间：${getTimeContextForAI().now_local}（${getTimeContextForAI().today_date}，${getTimeContextForAI().current_time}，${getTimeContextForAI().timezone}）；相对时间一律以这个北京时间为准。
 重点：所有返回的文本内容（标题、描述等）必须使用中文。`,
         response_json_schema: {
           type: "object",

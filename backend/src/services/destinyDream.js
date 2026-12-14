@@ -1,6 +1,7 @@
 // 解梦：先做确定性的象征与情绪提取，再由解读 Agent 组织成白话。
 // 传统梦象只作为文化象征，心理视角只作为自我观察；不做诊断，不把梦当作预言。
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 
 const DISCLAIMER = "解梦内容把传统梦象与心理学视角当作自我观察的素材，不构成对未来的预测，也不替代睡眠、心理或医疗专业帮助。";
 
@@ -338,9 +339,8 @@ function detectTone(text, emotion, recurring) {
 /** 确定性梦境分析：匹配象征、情绪、主题与安全提示，不调用 AI。 */
 export function analyzeDream({ dream = "", mood = "", recurring = false, date, time } = {}) {
   const text = cleanText(dream, 2000);
-  const now = new Date(Date.now() + 8 * 3600000);
-  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : now.toISOString().slice(0, 10);
-  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : now.toISOString().slice(11, 16);
+  const dateText = /^\d{4}-\d{2}-\d{2}$/.test(String(date || "")) ? date : chinaDate();
+  const timeText = /^\d{1,2}:\d{2}$/.test(String(time || "")) ? time : chinaTime();
 
   const symbols = DREAM_SYMBOLS
     .map((symbol) => {

@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { sendPushNotification, isWebPushConfigured } from "../lib/webPush.js";
 import { sendWechatSubscribeMessage } from "../lib/wechatSubscribeMessage.js";
 import { computeNextReminderTime } from "../lib/recurrence.js";
@@ -22,7 +23,7 @@ import {
 
 // 北京时区的日期串（提醒预算按自然日计数）
 function chinaDateStr(d = new Date()) {
-  return new Date(d.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  return chinaDate(d);
 }
 
 // 提醒场景的天气上下文：用用户最近上报的位置（看板请求 /api/weather 时持久化），
@@ -362,7 +363,7 @@ export async function sendDueReminders() {
       continue;
     }
     // 今天已打卡：不再发送本次提醒，但照常推进排期到下一周期
-    const beijingToday = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    const beijingToday = chinaDate();
     const recurrenceDoneToday = recurringRule && extraFields.recurrence_last_done === beijingToday;
     // 用户点了"稍后"且还没到点：本次提醒按用户意愿略过（到点由唤回接手），系列照常推进
     const snoozePending = extraFields.snooze_until && new Date(extraFields.snooze_until).getTime() > Date.now();
@@ -485,7 +486,7 @@ export async function sendEndTimeFollowUps() {
     }
 
     // 重复约定今天已打卡：窗口结束的温和跟进不再打扰，只记已处理（否则 endTime 未推进会每轮重复挑选）
-    const beijingToday = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    const beijingToday = chinaDate();
     if (["daily", "weekly", "monthly", "custom"].includes(extra.repeat_rule)
       && extra.recurrence_last_done === beijingToday) {
       try {

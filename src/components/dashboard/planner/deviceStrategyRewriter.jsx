@@ -6,6 +6,7 @@
 //  - 任何失败都静默回退到原文,不影响 UI
 
 import { base44 } from "@/api/base44Client";
+import { toShanghaiDateStr } from "@/lib/timeCore";
 
 const MAX_PER_DEVICE = 4;
 const CACHE_KEY = "soul_device_strategy_rewrite_v1";
@@ -19,14 +20,14 @@ function hash(s) {
 
 function loadCache() {
   try {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = toShanghaiDateStr(new Date());
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return { date: today, items: {} };
     const parsed = JSON.parse(raw);
     if (parsed.date !== today) return { date: today, items: {} };
     return parsed;
   } catch {
-    return { date: new Date().toISOString().slice(0, 10), items: {} };
+    return { date: toShanghaiDateStr(new Date()), items: {} };
   }
 }
 

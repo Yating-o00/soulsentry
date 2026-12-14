@@ -2,6 +2,7 @@
 // 卦象元数据用 liuyao 装卦；经文来自公有领域的《周易》古经（简体转写），
 // 解读只做文化参考，不预测具体事件。
 import fs from "node:fs";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 import { randomInt } from "node:crypto";
 import { Solar } from "lunar-javascript";
 import { 六爻卦 } from "liuyao";
@@ -21,8 +22,7 @@ function pad(value) {
 }
 
 function todayParts() {
-  const now = new Date(Date.now() + 8 * 3600000);
-  return { date: now.toISOString().slice(0, 10), time: now.toISOString().slice(11, 16) };
+  return { date: chinaDate(), time: chinaTime() };
 }
 
 function parseDateTime(date, time) {

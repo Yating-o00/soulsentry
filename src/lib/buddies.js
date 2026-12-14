@@ -44,6 +44,20 @@ export const BUDDY_TINTS = {
   tutor: ["#e8f1ee", "#4f7d70", "#356456"], // 青绿 · 教陪
 };
 
+// 北欧极简个性化：每颗搭子像一间有自然采光的房间，只保留一种主色 + 一种辅助纹理
+export const BUDDY_STYLES = {
+  study: { theme: "fjord", surface: "#f6f7fa", soft: "#e9edf7", accent: "#384877", pattern: "none", radius: "1.25rem" },
+  travel: { theme: "mist", surface: "#f2f7f7", soft: "#e6f0f1", accent: "#35646a", pattern: "none", radius: "1rem" },
+  reading: { theme: "twilight", surface: "#f7f5fa", soft: "#efebf5", accent: "#5b4a76", pattern: "none", radius: "1.25rem" },
+  morning: { theme: "dawn", surface: "#f4f7f5", soft: "#eaf1eb", accent: "#456852", pattern: "none", radius: "1rem" },
+  running: { theme: "glacier", surface: "#f2f6f9", soft: "#e5eef6", accent: "#35597a", pattern: "none", radius: "1.25rem" },
+  tutor: { theme: "moss", surface: "#f2f7f5", soft: "#e8f1ee", accent: "#356456", pattern: "none", radius: "1rem" },
+};
+
+export function buddyStyle(buddyId) {
+  return BUDDY_STYLES[buddyId] || BUDDY_STYLES.study;
+}
+
 /**
  * BuddyDef 六要素：name / slogan / forWhom / actions / memory / duration + story；
  * greeting 按人格三态；questions 驱动配置化认领流；planTitle/planLines 生成弹性计划卡；

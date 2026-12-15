@@ -171,3 +171,70 @@ export function buildModuleEntryPatch(state, module, data) {
     entry,
   };
 }
+
+/** 家庭医生：把主聊天里报出的家人健康指标记入家庭健康档案。 */
+export function buildFamilyHealthPatch(state, data, today) {
+  const health = state?.family_doctor && typeof state.family_doctor === "object" ? state.family_doctor : {};
+  const members = Array.isArray(health.members) ? health.members.filter(Boolean) : [];
+  const records = Array.isArray(health.records) ? health.records.filter(Boolean) : [];
+  const metrics = (Array.isArray(data?.metrics) ? data.metrics : [])
+    .slice(0, 8)
+    .map((metric) => ({
+      type: cleanText(metric?.type || "other", 24) || "other",
+      label: cleanText(metric?.label || "指标", 20) || "指标",
+      value: cleanText(metric?.value, 40),
+      unit: cleanText(metric?.unit, 16),
+      note: cleanText(metric?.note, 80),
+    }))
+    .filter((metric) => metric.value);
+  if (metrics.length === 0) return null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(data?.date || "")) ? String(data.date) : today;
+  const memberName = cleanText(data?.member_name, 20);
+  const match = memberName
+    ? members.find((member) => {
+        const name = cleanText(member?.name, 20);
+        const relation = cleanText(member?.relation, 20);
+        return (name && (name.includes(memberName) || memberName.includes(name)))
+          || (relation && (relation.includes(memberName) || memberName.includes(relation)));
+      })
+    : null;
+  let nextMembers = members;
+  let memberId = match?.id || members[0]?.id || "";
+  if (!memberId) {
+    memberId = `family_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    nextMembers = [
+      ...members,
+      {
+        id: memberId,
+        name: memberName || "家人",
+        relation: memberName || "",
+        birth_date: "",
+        gender: "",
+        blood_type: "",
+        allergies: "",
+        conditions: "",
+        medical_history: "",
+        created_at: new Date().toISOString(),
+      },
+    ].slice(-30);
+  }
+  const record = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    member_id: memberId,
+    date,
+    metrics,
+    note: cleanText(data?.note, 200),
+    source: "manual",
+    created_at: new Date().toISOString(),
+  };
+  const nextRecords = [...records, record]
+    .sort((a, b) => String(a?.date || "").localeCompare(String(b?.date || "")))
+    .slice(-150);
+  const detail = [
+    date,
+    ...metrics.map((metric) => `${metric.label} ${metric.value}${metric.unit ? ` ${metric.unit}` : ""}`),
+  ].join(" · ");
+  const familyPatch = { records: nextRecords };
+  if (nextMembers !== members) familyPatch.members = nextMembers;
+  return { patch: { family_doctor: familyPatch }, detail, record };
+}

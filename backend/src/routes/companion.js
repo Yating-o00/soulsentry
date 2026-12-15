@@ -120,19 +120,34 @@ companionRouter.post("/messages", aiRequestContext, async (req, res) => {
   const explicitMemory = content.match(/^(?:请)?(?:帮我)?记住[：:,，\s]*(.+)$/s);
   const memoryText = explicitMemory?.[1].trim().slice(0, 1000);
 
-  // @搭子（或正文直接点名）：这条消息交给对应搭子人格处理，主聊天只负责路由和回执
-  const routedBuddyId = memoryText
-    ? null
-    : await resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id, attachments);
+  // @搭子（或正文直接点名 / 明确的搭子功能诉求）：这条消息交给对应搭子人格处理，主聊天只负责路由和回执
+  const recentRows = await prisma.companionMessage.findMany({
+    where: recallableMessageScope(req.user.id),
+    orderBy: { createdAt: "desc" },
+    take: 30,
+  });
+  const timeline = recentRows.slice().reverse();
+  let routedBuddyId = null;
+  let activeBuddySession = null;
+  const lastAssistant = [...timeline].reverse().find((m) => m.role === "assistant" && m.kind !== "proactive");
+  const pendingSession = lastAssistant?.meta?.buddy_session;
+  // 正在进行对话式搭子技能（如自我照见）时，用户的下一条回复默认继续当前练习；
+  // 只有明确 @ 了其他搭子才切走。
+  if (!memoryText && !payload.data.buddy_id && pendingSession?.kind && pendingSession.buddy_id) {
+    routedBuddyId = pendingSession.buddy_id;
+    activeBuddySession = pendingSession;
+  } else if (!memoryText) {
+    routedBuddyId = await resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id, attachments);
+  }
   if (routedBuddyId) {
+    if (!activeBuddySession && pendingSession?.kind) {
+      const lastBuddyId = lastAssistant?.meta?.buddy_id || lastAssistant?.meta?.buddy?.id;
+      if (pendingSession.buddy_id === routedBuddyId || lastBuddyId === routedBuddyId) {
+        activeBuddySession = pendingSession;
+      }
+    }
     // 同一颗搭子在主聊天里的上一段对话，接着聊不丢上下文
-    const recentRows = await prisma.companionMessage.findMany({
-      where: recallableMessageScope(req.user.id),
-      orderBy: { createdAt: "desc" },
-      take: 30,
-    });
-    const buddyHistory = recentRows
-      .reverse()
+    const buddyHistory = timeline
       .filter((m) => m.meta?.buddy?.id === routedBuddyId || m.meta?.buddy_id === routedBuddyId)
       .slice(-8)
       .map((m) => ({ role: m.role, content: String(m.content || "").slice(0, 500) }));
@@ -151,6 +166,7 @@ companionRouter.post("/messages", aiRequestContext, async (req, res) => {
         text: content,
         attachments,
         history: buddyHistory,
+        buddySession: activeBuddySession,
       });
     } catch (error) {
       console.error("[companion] 搭子路由失败:", error?.message || error);
@@ -164,6 +180,9 @@ companionRouter.post("/messages", aiRequestContext, async (req, res) => {
       ...(result?.project_task ? { project_task: result.project_task } : {}),
       ...(result?.proposal ? { proposal: result.proposal } : {}),
       ...(result?.task ? { task: result.task } : {}),
+      ...(result?.buddy_receipt ? { buddy_receipt: result.buddy_receipt } : {}),
+      ...(result?.buddy_updated ? { buddy_updated: result.buddy_updated } : {}),
+      ...(Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? { buddy_session: result.buddy_session } : {}),
     };
     const assistantMsg = await prisma.companionMessage.create({
       data: {
@@ -183,6 +202,9 @@ companionRouter.post("/messages", aiRequestContext, async (req, res) => {
       proposal: result?.proposal || null,
       handoff: result?.handoff || null,
       task: result?.task || null,
+      buddy_receipt: result?.buddy_receipt || null,
+      buddy_updated: result?.buddy_updated || null,
+      buddy_session: Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? result.buddy_session : undefined,
     });
   }
 

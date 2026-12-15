@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch } from "./buddyCapturePatch.js";
+import { buildFamilyHealthPatch, buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch } from "./buddyCapturePatch.js";
 
 test("读书书单会去重后排进书架想读", () => {
   const result = buildReadingPatch(
@@ -76,4 +76,32 @@ test("自定义搭子数值追踪模块只追加到指定模块", () => {
   assert.equal(result.patch.module_data.weight.title, "体重");
   assert.equal(buildModuleEntryPatch({}, { id: "weight", type: "notes" }, { value: 1 }), null);
   assert.equal(buildModuleEntryPatch({}, { id: "weight", type: "tracker" }, { value: "" }), null);
+});
+
+test("家庭健康指标会记入对应成员的健康档案", () => {
+  const result = buildFamilyHealthPatch(
+    {
+      family_doctor: {
+        members: [{ id: "dad", name: "爸爸", relation: "父亲" }],
+        records: [],
+      },
+    },
+    {
+      member_name: "爸爸",
+      date: "2026-12-15",
+      metrics: [{ type: "blood_pressure", label: "血压", value: "135/85", unit: "mmHg" }],
+    },
+    "2026-12-15"
+  );
+  assert.equal(result.patch.family_doctor.records.length, 1);
+  assert.equal(result.patch.family_doctor.records[0].member_id, "dad");
+  assert.equal(result.patch.family_doctor.members, undefined);
+  assert.match(result.detail, /血压 135\/85 mmHg/);
+
+  const fresh = buildFamilyHealthPatch({}, {
+    member_name: "妈妈",
+    metrics: [{ type: "temperature", label: "体温", value: "37.2", unit: "℃" }],
+  }, "2026-12-15");
+  assert.equal(fresh.patch.family_doctor.members[0].name, "妈妈");
+  assert.equal(buildFamilyHealthPatch({}, { metrics: [] }, "2026-12-15"), null);
 });

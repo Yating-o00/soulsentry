@@ -32,6 +32,8 @@ import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
 import { looksLikePsychologyBuddy } from "../services/psychologyBuddy.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { buildProfessionalPrompt } from "../services/buddyKnowledge.js";
+import { applyBuddyModuleActions, parseReadingProgressRequest } from "../services/buddyModuleData.js";
+import { continueSelfReflectionSession, isSelfReflectionStart, selfReflectionStartReply, startSelfReflectionSession, SELF_REFLECTION_SESSION_KIND } from "../services/companionBuddySkills.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
 import {
@@ -3389,38 +3391,49 @@ function detectBuddyGroupIntent(text) {
 export function parseParentingMeasurement(rawText) {
   const text = String(rawText || "").replace(/\s+/g, " ").trim();
   if (!text) return null;
-  // 「身高多少算正常」「体重达标吗」是提问，不是本次测量记录；
-  // 但用户明确说「记录/记到」时仍按数据处理。
-  if (/(多少|多高|多重|正常|标准|达标|参考|应该|怎么长|怎么办|吗)[？?]?/.test(text)
-    && !/(记录|记一下|记到|记进|录入|同步|更新)/.test(text)) return null;
+  const recordIntent = /(记录|记一下|记到|记进|录入|同步|更新|帮我记|帮我自动|存到|成长曲线|生长曲线)/.test(text);
+  if (/(多少|多高|多重|正常|标准|达标|参考|应该|怎么长|怎么办|吗)[？?]?/.test(text) && !recordIntent) return null;
+  const normalizeHeight = (value, unit = "") => {
+    const n = Number(value);
+    if (!(n > 0)) return null;
+    if (/cm|厘米|公分/i.test(unit)) return n;
+    if (/米|m/i.test(unit)) return n * 100;
+    return n < 3 ? n * 100 : n;
+  };
+  const normalizeWeight = (value, unit = "", heightCm = null) => {
+    const n = Number(value);
+    if (!(n > 0)) return null;
+    if (/斤/.test(unit)) return n / 2;
+    if (/kg|公斤|千克/i.test(unit)) return n;
+    // 中文口语里「身高 1.2 和 45」通常指 45 斤；仅在不合公斤常识时按斤换算。
+    if (heightCm && heightCm <= 160 && n >= 25) return n / 2;
+    return n;
+  };
   let height = null;
   let weight = null;
-  const heightUnit = text.match(/(?:身高|身长)[^0-9]{0,8}(\d{1,3}(?:\.\d+)?)\s*(?:cm|厘米|公分)/i);
-  if (heightUnit) height = Number(heightUnit[1]);
-  if (!(height > 0)) {
-    const meterDecimal = text.match(/(?:身高|身长)[^0-9]{0,8}(\d\.\d+)\s*(?:米|m)/i);
-    if (meterDecimal) height = Number(meterDecimal[1]) * 100;
+
+  // 「身高体重是1.2和45」这类连写
+  const pair = text.match(/(?:身高\s*[和与、]?\s*体重|身高体重)\s*(?:是|为|：|:)?\s*(\d{1,3}(?:\.\d+)?)\s*(cm|厘米|公分|米|m)?\s*(?:和|与|、|,|，|\/)\s*(\d{1,3}(?:\.\d+)?)\s*(kg|公斤|千克|斤)?/i);
+  if (pair) {
+    height = normalizeHeight(pair[1], pair[2] || "");
+    weight = normalizeWeight(pair[3], pair[4] || "", height);
   }
+
   if (!(height > 0)) {
-    const meters = text.match(/(?:身高|身长)[^0-9]{0,8}(\d)\s*(?:米|m)\s*(\d{1,2})?/i);
-    if (meters) {
-      const rest = meters[2] || "";
+    const meterWithCm = text.match(/(?:身高|身长)[^0-9]{0,8}(\d)\s*(?:米|m)\s*(\d{1,2})?/i);
+    if (meterWithCm) {
+      const rest = meterWithCm[2] || "";
       const restCm = rest ? (rest.length === 1 ? Number(rest) * 10 : Number(rest)) : 0;
-      height = Number(meters[1]) * 100 + restCm;
+      height = Number(meterWithCm[1]) * 100 + restCm;
     }
   }
   if (!(height > 0)) {
-    const bare = text.match(/(?:身高|身长)[^0-9]{0,8}(\d{2,3}(?:\.\d+)?)(?!\s*(?:kg|公斤|千克|斤|岁|个月|天))/i);
-    if (bare) height = Number(bare[1]);
-  }
-  const weightUnit = text.match(/体重[^0-9]{0,8}(\d{1,3}(?:\.\d+)?)\s*(kg|公斤|千克|斤)/i);
-  if (weightUnit) {
-    weight = Number(weightUnit[1]);
-    if (/斤/.test(weightUnit[2])) weight /= 2;
+    const heightMatch = text.match(/(?:身高|身长)(?!体重)[^0-9]{0,12}(\d{1,3}(?:\.\d+)?)\s*(cm|厘米|公分|米|m)?/i);
+    if (heightMatch) height = normalizeHeight(heightMatch[1], heightMatch[2] || "");
   }
   if (!(weight > 0)) {
-    const bare = text.match(/体重[^0-9]{0,8}(\d{1,3}(?:\.\d+)?)(?!\s*(?:cm|厘米|公分|岁|个月|天))/i);
-    if (bare) weight = Number(bare[1]);
+    const weightMatch = text.match(/(?:体重)(?!身高)[^0-9]{0,12}(\d{1,3}(?:\.\d+)?)\s*(kg|公斤|千克|斤)?/i);
+    if (weightMatch) weight = normalizeWeight(weightMatch[1], weightMatch[2] || "", height);
   }
   if (!(height > 0) && !(weight > 0)) return null;
   const dateMatch = text.match(/(20\d{2}-\d{2}-\d{2})/);
@@ -3428,6 +3441,36 @@ export function parseParentingMeasurement(rawText) {
     date: dateMatch ? dateMatch[1] : null,
     height_cm: height > 0 ? Math.min(250, Math.round(height * 10) / 10) : null,
     weight_kg: weight > 0 ? Math.min(200, Math.round(weight * 10) / 10) : null,
+    note: "",
+  };
+}
+
+/** 从用户消息里兜底提取家人健康指标（血压/血糖/体温/心率/体重）。 */
+export function parseFamilyHealthMeasurement(rawText) {
+  const text = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  const metrics = [];
+  const bp = text.match(/(?:血压)[^0-9]{0,8}(\d{2,3})\s*[\/\-]\s*(\d{2,3})/);
+  if (bp) metrics.push({ type: "blood_pressure", label: "血压", value: `${bp[1]}/${bp[2]}`, unit: "mmHg", note: "" });
+  const glucose = text.match(/(?:血糖)[^0-9]{0,8}(\d+(?:\.\d+)?)/);
+  if (glucose) metrics.push({ type: "blood_glucose", label: "血糖", value: glucose[1], unit: "mmol/L", note: "" });
+  const temp = text.match(/(?:体温)[^0-9]{0,8}(\d{2}(?:\.\d+)?)/);
+  if (temp) metrics.push({ type: "temperature", label: "体温", value: temp[1], unit: "℃", note: "" });
+  const hr = text.match(/(?:心率|脉搏)[^0-9]{0,8}(\d{2,3})/);
+  if (hr) metrics.push({ type: "heart_rate", label: "心率", value: hr[1], unit: "次/分", note: "" });
+  const weight = text.match(/(?:体重)[^0-9]{0,8}(\d{1,3}(?:\.\d+)?)\s*(kg|公斤|千克|斤)?/i);
+  if (weight) {
+    let value = Number(weight[1]);
+    if (/斤/.test(weight[2] || "")) value /= 2;
+    if (value > 0) metrics.push({ type: "weight", label: "体重", value: String(Math.round(value * 10) / 10), unit: "kg", note: "" });
+  }
+  if (metrics.length === 0) return null;
+  const memberMatch = text.match(/(爸爸|妈妈|父亲|母亲|老公|老婆|爷爷|奶奶|外公|外婆|孩子|宝宝|儿子|女儿|我自己|自己)/);
+  const dateMatch = text.match(/(20\d{2}-\d{2}-\d{2})/);
+  return {
+    member_name: memberMatch?.[1] || "",
+    date: dateMatch ? dateMatch[1] : null,
+    metrics: metrics.slice(0, 4),
     note: "",
   };
 }
@@ -3461,11 +3504,14 @@ export function parseRunningMeasurement(rawText) {
   };
 }
 
-function buildCaptureSpec(buddyId, custom = false, capabilities = [], parenting = false, modules = []) {
+function buildCaptureSpec(buddyId, custom = false, capabilities = [], parenting = false, modules = [], familyDoctor = false) {
   const head =
     `同时判断这条消息是否带来了用户亲历的真实数据，需要同步进这个搭子空间的日常记录。只提取用户明确自述或附件里可核对的事实，绝不把提问、假设、计划、建议当成数据；拿不准就 kind="none"。capture 通用格式：{"kind":"...","confidence":0到1,"checkin":true/false,"summary":"给用户看的回执（16字内）","data":{...}}；checkin 表示这件事今天已完成、应记为今日打卡；confidence 低于 0.6 时 kind 必须是 "none"。`;
   if (parenting) {
     return `${head}育儿成长：kind="parenting_growth"，data={"date":"YYYY-MM-DD"或null,"height_cm":孩子身高厘米数或null,"weight_kg":孩子体重公斤数或null,"note":"测量情境或孩子状态（30字内）"}。用户明确报告孩子本次的身高/体重测量值时记录；只是问标准、正常范围、怎么长高，或没有具体数值时 kind="none"；斤要换算成公斤。`;
+  }
+  if (familyDoctor) {
+    return `${head}家庭健康：kind="family_health_record"，data={"member_name":"成员称呼（如爸爸/妈妈/孩子）或null","date":"YYYY-MM-DD"或null,"metrics":[{"type":"blood_pressure|blood_glucose|weight|temperature|heart_rate|other","label":"指标名称","value":"数值","unit":"单位","note":""}],"note":"测量情境（30字内）"}。用户明确报告家人的健康指标并希望记录时提取，数值必须来自用户消息或附件；只是问诊、咨询或没有具体数值时 kind="none"，不要编造。`;
   }
   if (custom) {
     const keys = new Set((Array.isArray(capabilities) ? capabilities : []).map((item) => (typeof item === "string" ? item : item?.key)));
@@ -4065,7 +4111,7 @@ ${parentingSourcesPrompt()}
         : "";
       return {
         systemPrompt: `${base}${expertise}${familyDoctorRule}${destinyRule}${psychologyRule}${avoidanceRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}${isPsychology ? "先自然回应对方此刻说的内容；专业判断藏在心里，不要写成框架清单或说教；只有对方需要时再给一个具体小步。" : "先判断用户此刻的情绪（焦虑/犹豫/挫败/兴奋/防备）和真实诉求（想被听见/要答案/要方案/做决定/练习），用一句自然的话回应情绪；再判断问题处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；结合用户的具体处境给一个专业判断、1-3 个关键点和一个今天就能做的最小动作，拒绝空泛的正确话和模板。"}如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
-        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（${isPsychology ? "像真实聊天一样：先回应对方刚说的具体内容，用自己的话接住感受；需要时再轻轻区分事实和猜测，不评判、不写成分析报告；不要写标题、编号或总结，不要解释你用了什么心理学框架，不要每轮都给建议或行动清单；1-4 句自然的话即可，对方问怎么办时再给一个具体小步" : "普通闲聊 80-150 字，自然接话，可以带一点自己的观察，不要客服腔；用户提出具体问题、需要解释或方案时 180-320 字：先回应情绪和真实诉求，再给一个核心判断、1-3 个关键点和一个今天能做的下一步，结合用户的具体处境，不要套模板"}）：${isPsychology ? "先回应对方刚说的内容；有真实进展时可以轻轻看见，不必每轮都肯定或给建议；涉及情绪先接住再引导。" : "先结合上下文里的真实进展和这次问题的具体细节做个性化回应；有可肯定的具体行动时自然带一句，不用每轮刻意夸奖；先接住情绪，再理性地解决问题。"}\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [], Boolean(buddyMeta.parenting), buddyMeta.modules || [])}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
+        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（${isPsychology ? "像真实聊天一样：先回应对方刚说的具体内容，用自己的话接住感受；需要时再轻轻区分事实和猜测，不评判、不写成分析报告；不要写标题、编号或总结，不要解释你用了什么心理学框架，不要每轮都给建议或行动清单；1-4 句自然的话即可，对方问怎么办时再给一个具体小步" : "普通闲聊 80-150 字，自然接话，可以带一点自己的观察，不要客服腔；用户提出具体问题、需要解释或方案时 180-320 字：先回应情绪和真实诉求，再给一个核心判断、1-3 个关键点和一个今天能做的下一步，结合用户的具体处境，不要套模板"}）：${isPsychology ? "先回应对方刚说的内容；有真实进展时可以轻轻看见，不必每轮都肯定或给建议；涉及情绪先接住再引导。" : "先结合上下文里的真实进展和这次问题的具体细节做个性化回应；有可肯定的具体行动时自然带一句，不用每轮刻意夸奖；先接住情绪，再理性地解决问题。"}\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [], Boolean(buddyMeta.parenting), buddyMeta.modules || [], Boolean(buddyMeta.family_doctor))}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
     default:
@@ -4968,7 +5014,9 @@ function hasStudyDataIntent(text) {
   return /(今天|刚刚|已经|完成|学了|学完|复习了|做了|打卡|记录)/.test(source);
 }
 
-/** 解析主聊天要接手的搭子：显式 @ 选择优先，其次是正文里的搭子名/明显领域数据 */
+const COMPANION_ACTION_INTENT_RE = /(记录|录入|记下|记一下|记到|记进|同步|更新|加入|加到|添加|安排|打卡|开始|进行|练习|保存|写进|存到|放进|帮我|请|现在)/;
+
+/** 解析主聊天要接手的搭子：显式 @ 选择优先，其次是正文里的搭子名 / 功能诉求 / 明显领域数据 */
 export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId = null, attachments = []) {
   try {
     const { extra } = await readExtraFields(userId);
@@ -4979,37 +5027,132 @@ export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId =
     const fileText = (Array.isArray(attachments) ? attachments : [])
       .map((att) => `${att?.name || ""} ${att?.type || ""}`)
       .join(" ");
-    for (const id of activeIds) {
+    if (!text && !fileText) return null;
+
+    const detailOf = (id) => {
       const custom = getCustomBuddy(extra, id);
-      const name = custom?.name || BUDDY_NAMES[id];
-      if (name && text.includes(name)) return id;
+      return { id, custom, profile: profiles[id], name: custom?.name || BUDDY_NAMES[id] || "" };
+    };
+    const findActive = (predicate) => activeIds.find((id) => predicate(detailOf(id), id));
+    const isPsychology = ({ custom, profile }) => Boolean(
+      (custom && looksLikePsychologyBuddy(custom))
+      || (profile?.state && typeof profile.state === "object" && profile.state.psychology)
+    );
+    const isParenting = ({ custom, profile }) => Boolean(
+      (custom && looksLikeParentingBuddy(custom))
+      || (profile?.state && typeof profile.state === "object" && profile.state.parenting)
+    );
+    const isFamilyDoctor = ({ custom, profile }) => Boolean(
+      (custom && looksLikeFamilyDoctorBuddy(custom))
+      || (profile?.state && typeof profile.state === "object" && profile.state.family_doctor)
+    );
+    const isDestiny = ({ custom, profile }) => Boolean(
+      (custom && looksLikeDestinyBuddy(custom))
+      || (profile?.state && typeof profile.state === "object" && profile.state.destiny)
+    );
+    const isByDomain = (domainRe) => ({ custom, name }) => {
+      if (domainRe.test(name || "")) return true;
+      if (!custom) return false;
+      const core = [
+        custom.name,
+        custom.slogan,
+        custom.expertise,
+        ...(Array.isArray(custom.modules) ? custom.modules.flatMap((m) => [m?.label, m?.hint]) : []),
+      ].filter(Boolean).join(" ");
+      return domainRe.test(core);
+    };
+
+    // 1) 明确点名搭子名 / 去掉「搭子、助手」后的简称 + 操作意图
+    for (const id of activeIds) {
+      const { name } = detailOf(id);
+      if (!name) continue;
+      if (text.includes(name)) return id;
+      const alias = name.replace(/(搭子|助手)$/g, "").trim();
+      if (alias.length >= 2 && alias !== name && text.includes(alias) && COMPANION_ACTION_INTENT_RE.test(text)) {
+        return id;
+      }
     }
-    // 育儿成长：家长报出身高体重，或上传生长记录并说要记录，直接交给育儿搭子。
-    if (hasParentingMeasurementIntent(text, fileText)) {
-      const parentingId = activeIds.find((id) => {
-        const custom = getCustomBuddy(extra, id);
-        return Boolean(
-          (custom && looksLikeParentingBuddy(custom))
-          || (profiles[id]?.state && typeof profiles[id].state === "object" && profiles[id].state.parenting)
-        );
-      });
-      if (parentingId) return parentingId;
+
+    // 2) 心理搭子：自我照见、倾诉、心理测试等直接交给心理搭子
+    if (/(自我照见|照见练习|认知更新练习|心理测试|倾诉|心事|心理支持|情绪陪伴|想被听见|心里.*(乱|堵|难受|不舒服)|陪我聊聊|想聊聊)/.test(text)) {
+      const id = findActive(isPsychology);
+      if (id) return id;
     }
-    if (activeIds.includes("morning") && isWakeIntent(text)) {
-      return "morning";
+
+    // 3) 育儿成长：身高体重 / 成长曲线 / 成长档案
+    if (hasParentingMeasurementIntent(text, fileText) || (
+      /(成长曲线|生长曲线|成长档案|育儿档案)/.test(text)
+      && /(记录|记到|记进|录入|同步|更新|添加|保存|写进)/.test(text)
+    )) {
+      const id = findActive(isParenting);
+      if (id) return id;
     }
-    if (activeIds.includes("running") && hasRunningDataIntent(text, fileText)) {
-      return "running";
+
+    // 4) 家庭医生：报告血压、血糖、体温等指标，或明确要记进健康档案
+    const healthData = /(血压\s*\d{2,3}\s*[\/\-]\s*\d{2,3}|\d+(?:\.\d+)?\s*(?:mmol\/L|mmHg|℃|度|kg|公斤|斤))/i.test(text);
+    const healthRecord = /(血压|血糖|体温|心率|用药|吃药|服药|体检|化验|健康档案|家庭医生)/.test(text)
+      && (COMPANION_ACTION_INTENT_RE.test(text) || healthData);
+    if (healthRecord) {
+      const id = findActive(isFamilyDoctor);
+      if (id) return id;
     }
-    if (activeIds.includes("study") && hasStudyDataIntent(text)) {
-      return "study";
+
+    // 5) 命理搭子：问事 / 排盘 / 解梦等直接交给命理搭子
+    if (/(问事|起卦|排盘|解梦|流年|合盘|择日|奇门|六爻|梅花易数|大六壬|命盘|今日运势)/.test(text)) {
+      const id = findActive(isDestiny);
+      if (id) return id;
+    }
+
+    // 6) 教陪搭子：作业、批改、错题、答疑
+    if (/(作业|批改|错题|讲题|答疑|教陪|陪学|背诵|听写)/.test(text)) {
+      const id = activeIds.includes("tutor") ? "tutor" : findActive(isByDomain(/(教陪|陪学|作业辅导)/));
+      if (id) return id;
+    }
+
+    // 7) 跑步 / 学习 / 早起 / 旅游
+    if (hasRunningDataIntent(text, fileText) || (
+      /(跑步|晨跑|夜跑|跑量|配速|马拉松|半马|全马)/.test(text)
+      && /(记录|录入|记到|记进|打卡|同步)/.test(text)
+    )) {
+      const id = activeIds.includes("running") ? "running" : findActive(isByDomain(/(跑步|马拉松|半马|全马)/));
+      if (id) return id;
+    }
+    if (hasStudyDataIntent(text)) {
+      const id = activeIds.includes("study") ? "study" : findActive(isByDomain(/(学习|备考|刷题|考研|考公|学习计划)/));
+      if (id) return id;
+    }
+    if (isWakeIntent(text)) {
+      const id = activeIds.includes("morning") ? "morning" : findActive(isByDomain(/(早起|起床|作息|睡眠)/));
+      if (id) return id;
     }
     if (
-      activeIds.includes("reading")
-      && /(读了|读到|读完|书页|读书|阅读)/.test(text)
-      && (/(\d+\s*(分钟|页|章|本))/.test(text) || /(录入|记录|打卡|截图|图片)/.test(text))
+      /(读了|读到|读完|看完|书页|读书|阅读|在看|正在看|看到.{0,6}\d+\s*页|书架|想读|书单|讲书)/.test(text)
+      && (/(\d+\s*(分钟|页|章|本))/.test(text)
+        || /(记录|记一下|记到|记进|录入|同步|加入|加到|更新|打卡|书架|想读|书单|截图|图片|上传)/.test(text))
     ) {
-      return "reading";
+      const id = activeIds.includes("reading") ? "reading" : findActive(isByDomain(/(读书|阅读|书架|讲书)/));
+      if (id) return id;
+    }
+    if (/(旅行|旅游|行程|行前清单|行李清单)/.test(text) && /(记录|记下|记到|记进|加入|加到|添加|安排|更新|保存|清单)/.test(text)) {
+      const id = activeIds.includes("travel") ? "travel" : findActive(isByDomain(/(旅行|旅游|行程)/));
+      if (id) return id;
+    }
+
+    // 8) 其他自建搭子：正文提到它的专业/模块关键词，并带有操作或启用意图
+    if (COMPANION_ACTION_INTENT_RE.test(text)) {
+      for (const id of activeIds) {
+        const detail = detailOf(id);
+        if (!detail.custom) continue;
+        const keywords = [
+          detail.name,
+          ...(Array.isArray(detail.custom.modules) ? detail.custom.modules.flatMap((m) => [m?.label, m?.metric]) : []),
+          ...(Array.isArray(detail.custom.abilities) ? detail.custom.abilities : []),
+          ...(Array.isArray(detail.custom.actions) ? detail.custom.actions : []),
+        ]
+          .map((item) => String(item || "").replace(/(搭子|助手)$/g, "").trim())
+          .filter((item) => item.length >= 2 && item.length <= 12 && !/^(记录|记录一下|打卡|陪伴|聊天|对话)$/.test(item));
+        if (keywords.some((keyword) => text.includes(keyword))) return id;
+      }
     }
     return null;
   } catch (error) {
@@ -5018,8 +5161,50 @@ export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId =
   }
 }
 
+async function saveCompanionSelfReflection(userId, buddyId, record) {
+  try {
+    const latest = await getActiveProfile(userId, buddyId);
+    if (!latest.profile) return false;
+    const state = latest.profile.state && typeof latest.profile.state === "object" ? { ...latest.profile.state } : {};
+    const psychology = state.psychology && typeof state.psychology === "object" ? { ...state.psychology } : {};
+    const prev = psychology.self_reflection && typeof psychology.self_reflection === "object"
+      ? { ...psychology.self_reflection }
+      : {};
+    const sessions = Array.isArray(prev.sessions) ? prev.sessions.filter(Boolean) : [];
+    const nextSelf = {
+      ...prev,
+      sessions: [record, ...sessions.filter((item) => item?.id !== record.id)].slice(0, 20),
+      currentId: record.id,
+    };
+    const nextState = { ...state, psychology: { ...psychology, self_reflection: nextSelf } };
+    const nextProfiles = { ...latest.profiles, [buddyId]: { ...latest.profile, state: nextState } };
+    await writeExtraFields(userId, latest.pref, { buddy_profiles: nextProfiles });
+    return true;
+  } catch (error) {
+    console.warn("[buddies/companion] 保存自我照见失败:", error?.message || error);
+    return false;
+  }
+}
+
+function parseTravelChecklistRequest(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text || !/(行前清单|行李清单|清单)/.test(text)) return null;
+  if (!/(加|添加|加入|放|记|写入|同步|增加)/.test(text)) return null;
+  let match = text.match(/(?:把|将)(.+?)(?:加入|加到|放进|放入|记到|记进|添加进|添加进?|加到|放到)(?:旅行|旅游)?(?:的)?(?:行前|行李)?清单/);
+  if (!match) match = text.match(/(?:行前|行李)?清单(?:里|上)?(?:加上|加进|添加|加入|增加)[：:，,]?\s*(.+)$/);
+  if (!match) return null;
+  const items = Array.from(new Set(
+    String(match[1] || "")
+      .split(/(?:、|，|,|；|;|和|以及|还有)/)
+      .map((item) => item.replace(/^[：:，,\s]+|[。！!\s]+$/g, "").trim())
+      .filter((item) => item.length >= 1 && item.length <= 30)
+  )).slice(0, 20);
+  if (items.length === 0) return null;
+  return { type: "travel_add_checklist_items", items };
+}
+
 /** 主聊天里某颗搭子的完整回复：人格 + 资料 + 实时进度 + 对话回复 + 可落库 capture */
-export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachments = [], history = [] }) {
+export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachments = [], history = [], buddySession = null }) {
   const { profile, extra } = await getActiveProfile(userId, buddyId);
   if (!isKnownBuddyId(BUDDY_IDS, extra, buddyId)) {
     return { error: "NOT_FOUND", message: "这颗搭子还没有来到货架" };
@@ -5036,6 +5221,56 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
   );
   const buddyPersona = pickBuddyPersona(profile, extra.persona, buddyId);
   const personaTone = PERSONA_TONES[buddyPersona] || PERSONA_TONES.gentle;
+  const psychologyBuddy = Boolean(
+    (customBuddy && looksLikePsychologyBuddy(customBuddy))
+    || (profile.state && typeof profile.state === "object" && profile.state.psychology)
+  );
+  const familyDoctorBuddy = Boolean(
+    (customBuddy && looksLikeFamilyDoctorBuddy(customBuddy))
+    || (profile.state && typeof profile.state === "object" && profile.state.family_doctor)
+  );
+  const buddyInfo = {
+    id: buddyId,
+    name: buddyName,
+    custom: Boolean(customBuddy),
+    tint: Array.isArray(customBuddy?.tint) ? customBuddy.tint : null,
+  };
+  const rawText = String(text || "").trim().slice(0, 2000);
+
+  // 心理搭子的「自我照见」在主聊天里转成三步对话练习；状态暂存在 CompanionMessage.meta。
+  if (psychologyBuddy) {
+    if (buddySession && buddySession.kind === SELF_REFLECTION_SESSION_KIND) {
+      const turn = await continueSelfReflectionSession({ session: buddySession, text: rawText || "（用户发来图片或文件）" });
+      let receipt = turn.receipt || null;
+      if (turn.record) {
+        const saved = await saveCompanionSelfReflection(userId, buddyId, turn.record);
+        receipt = saved ? turn.receipt : { kind: "self_reflection", title: "照见已完成", detail: "记录保存未成功，可稍后重试", failed: true };
+      }
+      return {
+        reply: turn.reply,
+        capture: null,
+        proposal: null,
+        handoff: null,
+        task: null,
+        buddy: buddyInfo,
+        buddy_session: turn.session ? { ...turn.session, buddy_id: buddyId } : null,
+        ...(receipt ? { buddy_receipt: receipt } : {}),
+        ...(turn.record ? { buddy_updated: { id: buddyId } } : {}),
+      };
+    }
+    if (!buddySession && isSelfReflectionStart(rawText)) {
+      const session = startSelfReflectionSession({ buddyId });
+      return {
+        reply: selfReflectionStartReply(),
+        capture: null,
+        proposal: null,
+        handoff: null,
+        task: null,
+        buddy: buddyInfo,
+        buddy_session: session,
+      };
+    }
+  }
 
   let materialContext = "";
   let knowledgeSources = [];
@@ -5068,6 +5303,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
         materialContext,
         knowledgeSources,
         parenting: parentingBuddy,
+        family_doctor: familyDoctorBuddy,
       }
     : {};
   const handoffTargets = listHandoffTargets(extra, buddyId);
@@ -5111,12 +5347,6 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
   }
   payload.context = [`今天是 ${beijingToday()}`, liveContext].filter(Boolean).join("；");
 
-  const buddyInfo = {
-    id: buddyId,
-    name: buddyName,
-    custom: Boolean(customBuddy),
-    tint: Array.isArray(customBuddy?.tint) ? customBuddy.tint : null,
-  };
   let projectTask = null;
   if (profile.project_task_id) {
     try {
@@ -5131,6 +5361,68 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
   const projectTaskInfo = projectTask
     ? { id: projectTask.id, title: projectTask.title, category: projectTask.category }
     : null;
+
+  // 读书进度 / 旅行清单：主聊天里明确要求写回时，服务端直接落库，不依赖模型是否记得输出动作。
+  if (!psychologyBuddy && buddyId === "reading") {
+    const readingAction = parseReadingProgressRequest(userText);
+    if (readingAction) {
+      try {
+        const actionResult = await applyBuddyModuleActions({
+          userId,
+          buddyId,
+          actions: [readingAction],
+          requestText: userText,
+          parenting: false,
+        });
+        if (actionResult.applied.length > 0) {
+          const detail = `《${readingAction.book}》第 ${readingAction.page} 页`;
+          return {
+            reply: `已经把《${readingAction.book}》放到在读，并记到第 ${readingAction.page} 页了。`,
+            capture: null,
+            proposal: null,
+            handoff: null,
+            task: null,
+            buddy: buddyInfo,
+            project_task: projectTaskInfo,
+            buddy_receipt: { kind: "reading_update_progress", title: "已更新在读进度", detail },
+            buddy_updated: { id: buddyId },
+          };
+        }
+      } catch (error) {
+        console.warn("[buddies/companion] 写回读书进度失败:", error?.message || error);
+      }
+    }
+  }
+  if (!psychologyBuddy && buddyId === "travel") {
+    const travelAction = parseTravelChecklistRequest(userText);
+    if (travelAction) {
+      try {
+        const actionResult = await applyBuddyModuleActions({
+          userId,
+          buddyId,
+          actions: [travelAction],
+          requestText: userText,
+          parenting: false,
+        });
+        if (actionResult.applied.length > 0) {
+          const detail = travelAction.items.join("、").slice(0, 80);
+          return {
+            reply: `已经加进行前清单：${travelAction.items.join("、")}。`,
+            capture: null,
+            proposal: null,
+            handoff: null,
+            task: null,
+            buddy: buddyInfo,
+            project_task: projectTaskInfo,
+            buddy_receipt: { kind: "travel_add_checklist_items", title: "已加入行前清单", detail },
+            buddy_updated: { id: buddyId },
+          };
+        }
+      } catch (error) {
+        console.warn("[buddies/companion] 写回行前清单失败:", error?.message || error);
+      }
+    }
+  }
 
   // 早起说一声「我起床了」：不依赖模型，立即记下并触发今日打卡
   const morningIntent = isWakeIntent(userText);
@@ -5196,6 +5488,18 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
           confidence: 0.9,
           checkin: false,
           summary: "已记录孩子的身高体重",
+          data: measured,
+        };
+      }
+    }
+    if (familyDoctorBuddy && (!capture || capture.kind === "none")) {
+      const measured = parseFamilyHealthMeasurement(`${userText}\n${attachmentText}`);
+      if (measured) {
+        capture = {
+          kind: "family_health_record",
+          confidence: 0.9,
+          checkin: false,
+          summary: "已记录家庭健康指标",
           data: measured,
         };
       }

@@ -67,6 +67,20 @@ function captureDisplay(capture) {
   if (capture.kind === "travel_note") {
     return { title: "已记入旅行手记", detail: data.note || capture.summary || "" };
   }
+  if (capture.kind === "parenting_growth") {
+    if (data.height_cm) parts.push(`身高 ${data.height_cm} cm`);
+    if (data.weight_kg) parts.push(`体重 ${data.weight_kg} kg`);
+    return { title: "已同步到成长曲线", detail: [data.date, ...parts].filter(Boolean).join(" · ") || capture.summary || "" };
+  }
+  if (capture.kind === "family_health_record") {
+    const metrics = Array.isArray(data.metrics) ? data.metrics : [];
+    for (const metric of metrics.slice(0, 4)) {
+      const label = metric?.label || metric?.type || "指标";
+      const value = metric?.value != null ? `${metric.value}${metric?.unit ? ` ${metric.unit}` : ""}` : "";
+      if (value) parts.push(`${label} ${value}`);
+    }
+    return { title: "已记入健康档案", detail: [data.member_name, ...parts].filter(Boolean).join(" · ") || capture.summary || "" };
+  }
   return { title: "已记入日常记录", detail: data.note || data.topic || capture.summary || "" };
 }
 
@@ -807,6 +821,11 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
           if (res?.capture && res?.buddy?.id) {
             await applyCaptureFromMain(res, sentAttachments);
           }
+          if (res?.buddy_updated || res?.buddy_receipt) {
+            queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+            queryClient.invalidateQueries({ queryKey: ["tasks"] });
+            loadMentionBuddies?.();
+          }
           return true;
         } catch (err) {
           if (err?.status !== 404) throw err;
@@ -1038,7 +1057,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     const buddy = m.meta?.buddy;
     const buddyTint = buddy?.tint || BUDDY_TINTS[buddy?.id] || BUDDY_TINTS.study;
     const sentAttachments = Array.isArray(m.meta?.attachments) ? m.meta.attachments : [];
-    const receipt = m.meta?.capture_receipt || captureDisplay(m.meta?.capture);
+    const receipt = m.meta?.capture_receipt || m.meta?.buddy_receipt || captureDisplay(m.meta?.capture);
     return (
       <div className={`flex items-start gap-2 px-4 mb-4 ${mine ? "flex-row-reverse" : ""}`}>
         {!mine && (

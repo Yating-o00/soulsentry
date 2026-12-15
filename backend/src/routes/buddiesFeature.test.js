@@ -10,6 +10,7 @@ import {
   isTraceableReferenceUrl,
   layoutModuleSchema,
   looksLikePaperBuddy,
+  parseFamilyHealthMeasurement,
   parseParentingMeasurement,
   parseRunningMeasurement,
   sanitizeFeatureArtifact,
@@ -443,6 +444,17 @@ test("育儿身高体重可以从主对话原文兜底提取", () => {
   assert.equal(half.weight_kg, 17.5);
   assert.equal(parseParentingMeasurement("孩子身高多少算正常？"), null);
   assert.equal(parseParentingMeasurement("今天学了30分钟"), null);
+  const barePair = parseParentingMeasurement("今天小孩的身高体重是1.2和45，帮我自动录入");
+  assert.equal(barePair.height_cm, 120);
+  assert.equal(barePair.weight_kg, 22.5);
+});
+
+test("家庭健康指标可以从主对话原文兜底提取", () => {
+  const parsed = parseFamilyHealthMeasurement("爸爸血压135/85，心率72，帮我记到家庭医生");
+  assert.equal(parsed.member_name, "爸爸");
+  assert.deepEqual(parsed.metrics.map((item) => item.type), ["blood_pressure", "heart_rate"]);
+  assert.equal(parsed.metrics[0].value, "135/85");
+  assert.equal(parseFamilyHealthMeasurement("今天天气怎么样"), null);
 });
 
 test("跑步距离和用时可以从主对话原文兜底提取", () => {

@@ -59,7 +59,7 @@ function BuddyCompanions() {
               key={b.id}
               to={`${createPageUrl("BuddySpace")}?buddy=${b.id}`}
               data-buddy-id={b.id}
-              className="buddy-room-soft flex items-center gap-3.5 rounded-2xl border border-stone-300 bg-white p-4 shadow-[0_1px_3px_rgba(28,25,23,0.06)] transition-all duration-200 hover:border-stone-400 hover:shadow-[0_2px_6px_rgba(28,25,23,0.08)] active:scale-[0.99]"
+              className="buddy-room-soft flex items-center gap-3.5 rounded-2xl border border-stone-200 bg-white p-4 shadow-[0_1px_3px_rgba(36,36,36,0.05)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
               style={{ borderRadius: style.radius }}
             >
               <Orb size={48} tint={tint} />

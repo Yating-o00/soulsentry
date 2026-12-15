@@ -42,6 +42,7 @@ export function newTutorState() {
     clubs: { joined: {}, acts: {} },
     mind: { done: {}, entries: [] },
     parent: { pin: "", allow_ask: true, allow_check: true },
+    pomodoro: null,
   };
 }
 

@@ -56,6 +56,8 @@ import BuddyModulePanel from "@/components/buddy/panels/BuddyModulePanel";
 import BuddyFeaturePanel from "@/components/buddy/panels/BuddyFeaturePanel";
 import BuddyPaperPanel from "@/components/buddy/panels/BuddyPaperPanel";
 import PanelErrorBoundary from "@/components/buddy/panels/PanelErrorBoundary";
+import TutorPomodoroWatcher from "@/components/buddy/TutorPomodoroWatcher";
+import { isTutorBuddy } from "@/lib/tutorBuddy";
 import { useBuddyState } from "@/components/buddy/panels/shared";
 import { useListSubtasks } from "@/components/buddy/useListSubtasks";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
@@ -390,6 +392,9 @@ export default function BuddySpace() {
       )}
       style={{ "--buddy-accent": buddyStyle.accent, "--buddy-radius": buddyStyle.radius }}
     >
+      {isTutorBuddy(buddy) && profile?.status === "active" && (
+        <TutorPomodoroWatcher buddyId={buddyId} />
+      )}
       {/* 页眉：搭子头 + 人格化问候（手机端返回按钮由全局页眉提供；
           协同页把空间让给对话框，手机端隐藏这一行） */}
       <header className={cn("items-center gap-3", activeModule?.type === "collab" ? "hidden md:flex" : "flex")}>

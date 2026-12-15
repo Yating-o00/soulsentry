@@ -5,7 +5,9 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
+import { getBuddy } from "@/lib/buddies";
 import { getBuddyFromMine } from "@/lib/customBuddies";
+import { preloadPage } from "@/lib/pagePreload";
 
 export default function BuddyClaim() {
   const navigate = useNavigate();
@@ -16,13 +18,21 @@ export default function BuddyClaim() {
     queryKey: ["buddies", "mine"],
     queryFn: () => httpRequest("/api/buddies/mine"),
   });
-  const buddy = getBuddyFromMine(buddyId, mine);
+  const builtinBuddy = getBuddy(buddyId);
+  const buddy = builtinBuddy || getBuddyFromMine(buddyId, mine);
   const profile = mine?.buddies?.[buddyId];
   const startedRef = useRef(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!buddy || isLoading || startedRef.current) return;
+    preloadPage("BuddySpace");
+  }, []);
+
+  useEffect(() => {
+    // 内置搭子无需等待 /api/buddies/mine 返回，直接发起认领，少等一个网络往返；
+    // 如果其实已经认领过，认领接口会返回 409，再直接进空间。
+    if (!buddy || startedRef.current) return;
+    if (!builtinBuddy && isLoading) return;
     startedRef.current = true;
     const spaceUrl = `${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(buddy.id)}`;
     if (profile?.status === "active") {
@@ -31,6 +41,8 @@ export default function BuddyClaim() {
     }
     (async () => {
       try {
+        // 取消仍在路上的 mine 请求，避免未认领的旧快照在认领后覆盖缓存
+        await queryClient.cancelQueries({ queryKey: ["buddies", "mine"] });
         const claimed = await httpRequest(`/api/buddies/${buddy.id}/claim`, {
           method: "POST",
           body: { answers: {} },
@@ -38,12 +50,11 @@ export default function BuddyClaim() {
         // 先把认领结果写回缓存，再跳空间；否则空间会先读到旧的「已毕业」档案，
         // 闪一下毕业提示才刷新成陪伴中。
         if (claimed?.profile) {
-          queryClient.setQueryData(["buddies", "mine"], (old) => (old
-            ? { ...old, buddies: { ...(old.buddies || {}), [buddy.id]: claimed.profile } }
-            : old));
+          queryClient.setQueryData(["buddies", "mine"], (old) => ({
+            ...(old || {}),
+            buddies: { ...(old?.buddies || {}), [buddy.id]: claimed.profile },
+          }));
         }
-        queryClient.invalidateQueries({ queryKey: ["buddies"] });
-        queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
         queryClient.invalidateQueries({ queryKey: ["tasks"] });
         navigate(`${spaceUrl}&onboarding=1`, { replace: true });
       } catch (requestError) {
@@ -55,7 +66,7 @@ export default function BuddyClaim() {
         setError(requestError?.data?.message || requestError?.message || "认领暂时没有完成，再试一次");
       }
     })();
-  }, [buddy, isLoading, profile?.status, navigate, queryClient]);
+  }, [buddy, builtinBuddy, isLoading, profile?.status, navigate, queryClient]);
 
   if (!buddy) {
     return (

@@ -11,16 +11,23 @@ import { TUTOR_ATTACHMENT_ACCEPT, uploadTutorAttachment } from "./tutorAttachmen
 import {
   addPoints, bumpCompetency, formatTutorTime, localEstimate, markStreak, todayAssignments, tutorTodayKey, useTutorState, TUTOR_SUBJECTS, TUTOR_TYPES, POINT_RULES,
 } from "./useTutorState";
+import {
+  POMODORO_FOCUS_MS,
+  createPomodoro,
+  formatPomodoroClock,
+  normalizePomodoro,
+  pausePomodoro,
+  pomodoroFocusMs,
+  pomodoroModeLabel,
+  pomodoroProgress,
+  pomodoroRemainingMs,
+  resetPomodoro,
+  resumePomodoro,
+  skipPomodoro,
+} from "@/lib/pomodoro";
 
-const FOCUS_SECONDS = 25 * 60;
-const BREAK_SECONDS = 5 * 60;
 const RING_RADIUS = 70;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-
-function mmss(seconds) {
-  const value = Math.max(0, Math.round(seconds));
-  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
-}
 
 // 检查历史只保留计数、照片和精简摘要；错题明细已单独进入错题集，
 // 避免 20 条检查的坐标和长文本把搭子状态撑过接口上限。
@@ -49,11 +56,8 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
   const [quantity, setQuantity] = useState(1);
   const [minutesInput, setMinutesInput] = useState("");
   const [adding, setAdding] = useState(false);
-  const [activeId, setActiveId] = useState("");
-  const [pomoMode, setPomoMode] = useState("focus");
-  const [pomoRemaining, setPomoRemaining] = useState(FOCUS_SECONDS);
-  const [pomoElapsed, setPomoElapsed] = useState(0);
-  const [pomoRunning, setPomoRunning] = useState(false);
+  const [timerHidden, setTimerHidden] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [checkingId, setCheckingId] = useState("");
   const [report, setReport] = useState(null);
   const [viewer, setViewer] = useState(null);
@@ -64,9 +68,18 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
   const [qaAnswer, setQaAnswer] = useState(null);
   const [qaLoading, setQaLoading] = useState(false);
   const qaCost = qaAttachment?.isImage ? POINT_RULES.askPhotoCost : POINT_RULES.askTextCost;
-  const timerRef = useRef(null);
   const qaUploadSeq = useRef(0);
   const today = todayAssignments(tutor);
+  const storedPomodoro = tutor.pomodoro && typeof tutor.pomodoro === "object" && tutor.pomodoro.assignmentId
+    ? tutor.pomodoro
+    : null;
+  // 番茄钟状态持久化在搭子状态里；剩余时间由墙钟时间戳实时推导，
+  // 所以切到后台、刷新页面或切走再回来都继续走。
+  const pomodoro = useMemo(() => normalizePomodoro(storedPomodoro, nowTick), [storedPomodoro, nowTick]);
+  const activeId = pomodoro?.assignmentId || "";
+  const activeItem = activeId
+    ? today.find((item) => item.id === activeId && item.status !== "done") || null
+    : null;
   const wrongBook = Array.isArray(tutor.wrong_book) ? tutor.wrong_book : [];
   const unresolvedWrong = wrongBook.filter((item) => !item.resolved);
 
@@ -76,47 +89,76 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
   );
 
   useEffect(() => {
-    if (!activeId || !pomoRunning) return undefined;
-    timerRef.current = window.setInterval(() => {
-      setPomoRemaining((current) => Math.max(0, current - 1));
-      setPomoElapsed((current) => (pomoMode === "focus" ? current + 1 : current));
-    }, 1000);
-    return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
+    if (!activeItem || !pomodoro?.running) return undefined;
+    setNowTick(Date.now());
+    const interval = window.setInterval(() => setNowTick(Date.now()), 500);
+    const syncNow = () => setNowTick(Date.now());
+    const onVisibility = () => {
+      if (!document.hidden) syncNow();
     };
-  }, [activeId, pomoRunning, pomoMode]);
+    window.addEventListener("focus", syncNow);
+    window.addEventListener("pageshow", syncNow);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", syncNow);
+      window.removeEventListener("pageshow", syncNow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [activeItem?.id, pomodoro?.running]);
 
-  useEffect(() => {
-    if (!activeId || pomoRemaining > 0) return;
-    if (pomoMode === "focus") {
-      setPomoMode("break");
-      setPomoRemaining(BREAK_SECONDS);
-      setPomoRunning(true);
-      toast.success("番茄完成，休息 5 分钟");
-    } else {
-      setPomoMode("focus");
-      setPomoRemaining(FOCUS_SECONDS);
-      setPomoRunning(false);
-      toast.info("休息结束，准备好再开始下一个番茄");
-    }
-  }, [pomoRemaining, activeId, pomoMode]);
+  // 到点自动切换与提醒由搭子空间层的 TutorPomodoroWatcher 统一处理，
+  // 这里只负责展示和用户操作，避免离开本板块时计时中断。
+  const commitTimer = (next, ts = Date.now()) => {
+    if (!next) return;
+    setNowTick(ts);
+    update({ ...tutor, pomodoro: next });
+  };
 
   const startPomodoro = (item) => {
-    if (activeId === item.id) {
-      setPomoRunning((current) => !current);
+    const ts = Date.now();
+    if (activeId === item.id && pomodoro) {
+      if (timerHidden) {
+        setTimerHidden(false);
+        return;
+      }
+      const next = pomodoro.running ? pausePomodoro(pomodoro, ts) : resumePomodoro(pomodoro, ts);
+      commitTimer(next, ts);
       return;
     }
-    setActiveId(item.id);
-    setPomoMode("focus");
-    setPomoRemaining(FOCUS_SECONDS);
-    setPomoElapsed(0);
-    setPomoRunning(true);
+    const next = createPomodoro(item.id, ts);
+    setTimerHidden(false);
     setQaFor("");
     setQaAnswer(null);
+    setNowTick(ts);
     update({
       ...tutor,
-      assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "doing", started_at: new Date().toISOString() } : entry),
+      pomodoro: next,
+      assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "doing", started_at: entry.started_at || new Date(ts).toISOString() } : entry),
     });
+  };
+
+  const toggleTimer = () => {
+    if (!pomodoro || !activeItem) return;
+    const ts = Date.now();
+    const next = pomodoro.running ? pausePomodoro(pomodoro, ts) : resumePomodoro(pomodoro, ts);
+    commitTimer(next, ts);
+  };
+
+  const jumpTimer = () => {
+    if (!pomodoro || !activeItem) return;
+    const ts = Date.now();
+    const next = skipPomodoro(pomodoro, ts);
+    commitTimer(next, ts);
+    toast.info(next?.mode === "focus" ? "已跳到下一段专注" : "已跳到休息");
+  };
+
+  const restartTimer = () => {
+    if (!pomodoro || !activeItem) return;
+    const ts = Date.now();
+    const next = resetPomodoro(pomodoro, ts);
+    commitTimer(next, ts);
+    toast.info("番茄钟已重置");
   };
 
   const addAssignment = async () => {
@@ -160,12 +202,18 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
   const finishAssignment = (item) => {
     const current = tutor.assignments.find((entry) => entry.id === item.id);
     if (current?.status === "done") return;
-    const usedTimer = activeId === item.id && pomoElapsed > 0;
-    const elapsedMinutes = usedTimer ? Math.max(1, Math.round(pomoElapsed / 60)) : Number(item.estimated_minutes) || 1;
-    const early = usedTimer && pomoElapsed >= 60 && elapsedMinutes < Number(item.estimated_minutes || 0);
+    const ts = Date.now();
+    const activeTimer = storedPomodoro && storedPomodoro.assignmentId === item.id
+      ? normalizePomodoro(storedPomodoro, ts)
+      : null;
+    const focusedMs = activeTimer ? pomodoroFocusMs(activeTimer, ts) : 0;
+    const usedTimer = focusedMs > 0;
+    const elapsedMinutes = usedTimer ? Math.max(1, Math.round(focusedMs / 60000)) : Number(item.estimated_minutes) || 1;
+    const early = usedTimer && focusedMs >= 60000 && elapsedMinutes < Number(item.estimated_minutes || 0);
     let next = {
       ...tutor,
-      assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "done", actual_minutes: elapsedMinutes, completed_at: new Date().toISOString() } : entry),
+      ...(activeTimer ? { pomodoro: null } : {}),
+      assignments: tutor.assignments.map((entry) => entry.id === item.id ? { ...entry, status: "done", actual_minutes: elapsedMinutes, completed_at: new Date(ts).toISOString() } : entry),
     };
     next = addPoints(next, POINT_RULES.complete + (early ? POINT_RULES.onTimeBonus : 0), early ? "按时完成作业" : "完成作业");
     const todayKey = tutorTodayKey();
@@ -177,10 +225,9 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
     next = bumpCompetency(next, "action");
     next = markStreak(next);
     update(next);
-    if (activeId === item.id) {
-      setActiveId("");
-      setPomoRunning(false);
-      setPomoRemaining(FOCUS_SECONDS);
+    if (activeTimer) {
+      setTimerHidden(false);
+      setNowTick(ts);
     }
     toast.success(`完成，+${POINT_RULES.complete + (early ? POINT_RULES.onTimeBonus : 0)} 积分`);
   };
@@ -410,9 +457,10 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
   };
 
   const totalEstimated = today.reduce((sum, item) => sum + Number(item.estimated_minutes || 0), 0);
-  const timerTotal = pomoMode === "focus" ? FOCUS_SECONDS : BREAK_SECONDS;
-  const timerProgress = Math.min(1, Math.max(0, (timerTotal - pomoRemaining) / timerTotal));
-  const activeItem = today.find((item) => item.id === activeId);
+  const timerRemaining = pomodoro ? pomodoroRemainingMs(pomodoro, nowTick) : 0;
+  const timerProgress = pomodoro ? pomodoroProgress(pomodoro, nowTick) : 0;
+  const timerFocusMs = pomodoro && activeItem ? pomodoroFocusMs(pomodoro, nowTick) : 0;
+  const timerPhaseMinutes = Math.round((pomodoro?.durationMs || POMODORO_FOCUS_MS) / 60000);
 
   return (
     <div className="space-y-2.5">
@@ -457,11 +505,11 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
         </div>
       </PanelCard>
 
-      {activeItem && (
+      {activeItem && pomodoro && !timerHidden && (
         <PanelCard>
           <div className="flex items-center justify-between gap-2">
-            <SectionTitle icon={Clock3} extra={<Badge tone={pomoMode === "focus" ? "indigo" : "emerald"}>{pomoMode === "focus" ? "专注" : "休息"}</Badge>}>番茄钟 · {activeItem.title}</SectionTitle>
-            <button type="button" onClick={() => { setActiveId(""); setPomoRunning(false); }} className="text-[8px] text-stone-400">收起</button>
+            <SectionTitle icon={Clock3} extra={<Badge tone={pomodoro.mode === "focus" ? "indigo" : "emerald"}>{pomodoroModeLabel(pomodoro.mode)}</Badge>}>番茄钟 · {activeItem.title}</SectionTitle>
+            <button type="button" onClick={() => setTimerHidden(true)} className="text-[8px] text-stone-400">收起</button>
           </div>
           <div className="mt-1 flex flex-col items-center">
             <div className="relative h-[170px] w-[170px]">
@@ -482,15 +530,21 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <div className="text-[32px] font-semibold tabular-nums text-stone-800">{mmss(pomoRemaining)}</div>
-                <div className="text-[8px] text-stone-400">{pomoMode === "focus" ? "专注 25 分钟" : "休息 5 分钟"} · 已专注 {Math.round(pomoElapsed / 60)} 分</div>
+                <div className="text-[32px] font-semibold tabular-nums text-stone-800">{formatPomodoroClock(timerRemaining)}</div>
+                <div className="text-[8px] text-stone-400">
+                  {pomodoroModeLabel(pomodoro.mode)} {timerPhaseMinutes} 分钟 · 已专注 {Math.floor(timerFocusMs / 60000)} 分
+                  {pomodoro.completedFocusSessions > 0 ? ` · 完成 ${pomodoro.completedFocusSessions} 个` : ""}
+                </div>
               </div>
             </div>
             <div className="mt-1 flex flex-wrap justify-center gap-1.5">
-              <button type="button" onClick={() => setPomoRunning((current) => !current)} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-600">
-                {pomoRunning ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />} {pomoRunning ? "暂停" : "继续"}
+              <button type="button" onClick={toggleTimer} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-600">
+                {pomodoro.running ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />} {pomodoro.running ? "暂停" : "继续"}
               </button>
-              <button type="button" onClick={() => setPomoRemaining(0)} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500">跳到下一段</button>
+              <button type="button" onClick={jumpTimer} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500">跳到下一段</button>
+              <button type="button" onClick={restartTimer} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500">
+                <RotateCcw className="h-2.5 w-2.5" /> 重置
+              </button>
               <button type="button" onClick={() => finishAssignment(activeItem)} className="rounded-full bg-[#356456] px-2.5 py-1 text-[9px] font-medium text-white">写完了，打卡</button>
             </div>
           </div>
@@ -540,8 +594,11 @@ export default function TutorHomeworkPanel({ buddy, profile, tint }) {
                   <div className="flex flex-wrap items-center gap-1">
                     {item.status !== "done" ? (
                       <>
-                        <button type="button" onClick={() => startPomodoro(item)} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2 py-1 text-[8px] text-stone-500">
-                          {activeId === item.id && pomoRunning ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />} 番茄钟
+                        <button type="button" onClick={() => startPomodoro(item)} className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-stone-200 px-2 py-1 text-[8px] text-stone-500">
+                          {activeId === item.id && pomodoro?.running ? <Pause className="h-2.5 w-2.5" /> : <Play className="h-2.5 w-2.5" />}
+                          {activeId === item.id && pomodoro
+                            ? `${pomodoroModeLabel(pomodoro.mode)} ${formatPomodoroClock(timerRemaining)}`
+                            : "番茄钟"}
                         </button>
                         <button type="button" onClick={() => finishAssignment(item)} className="rounded-full bg-[#eef5f1] px-2 py-1 text-[8px] text-[#356456]">直接完成</button>
                       </>

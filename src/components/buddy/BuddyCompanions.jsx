@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import Orb from "@/components/buddy/Orb";
 import { BUDDY_STYLES, BUDDY_TINTS, DEFAULT_PERSONA } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
+import { preloadPage } from "@/lib/pagePreload";
 
 // PC 端首屏高度有限：在岗搭子超过这个数量时，列表固定高度并直接上下滚动，
 // 不再放「展开/收起」按钮，避免把首页撑长。手机端是纵向长页，保持全部展开。
@@ -59,6 +60,9 @@ function BuddyCompanions() {
               key={b.id}
               to={`${createPageUrl("BuddySpace")}?buddy=${b.id}`}
               data-buddy-id={b.id}
+              onPointerEnter={() => preloadPage("BuddySpace")}
+              onTouchStart={() => preloadPage("BuddySpace")}
+              onFocus={() => preloadPage("BuddySpace")}
               className="buddy-room-soft flex items-center gap-3.5 rounded-2xl border border-stone-200 bg-white p-4 shadow-[0_1px_3px_rgba(36,36,36,0.05)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
               style={{ borderRadius: style.radius }}
             >

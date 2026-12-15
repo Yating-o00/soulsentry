@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
 import { Sparkles, Plus, Pencil, Trash2, Loader2, Share2, QrCode } from "lucide-react";
 import { toast } from "sonner";
+import { preloadPage } from "@/lib/pagePreload";
 import Orb from "@/components/buddy/Orb";
 import { BUDDY_TINTS, personaName } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
@@ -23,6 +24,54 @@ export default function BuddyStore() {
   const [deleting, setDeleting] = useState(false);
   const [shareBuddy, setShareBuddy] = useState(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [claimingId, setClaimingId] = useState("");
+
+  const warmBuddySpace = () => {
+    preloadPage("BuddySpace");
+    preloadPage("BuddyClaim");
+  };
+
+  // Store 页面挂载后就把搭子空间的代码块预加载好，点击时不再等待懒加载。
+  useEffect(() => {
+    const timer = window.setTimeout(warmBuddySpace, 30);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const enterBuddy = async (buddy, claimed) => {
+    warmBuddySpace();
+    const spaceUrl = `${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(buddy.id)}`;
+    if (claimed) {
+      navigate(spaceUrl);
+      return;
+    }
+    if (claimingId) return;
+    setClaimingId(buddy.id);
+    try {
+      // 取消仍在路上的 mine 请求，避免旧数据在认领后覆盖缓存
+      await queryClient.cancelQueries({ queryKey: ["buddies", "mine"] });
+      const claimedResult = await httpRequest(`/api/buddies/${buddy.id}/claim`, {
+        method: "POST",
+        body: { answers: {} },
+      });
+      if (claimedResult?.profile) {
+        queryClient.setQueryData(["buddies", "mine"], (old) => ({
+          ...(old || {}),
+          buddies: { ...(old?.buddies || {}), [buddy.id]: claimedResult.profile },
+        }));
+      }
+      queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      navigate(`${spaceUrl}&onboarding=1`);
+    } catch (error) {
+      if (error?.status === 409 || error?.data?.error === "ALREADY_CLAIMED") {
+        queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+        navigate(spaceUrl);
+        return;
+      }
+      toast.error(error?.data?.message || error?.message || "认领暂时没有完成，再试一次");
+    } finally {
+      setClaimingId("");
+    }
+  };
   const closeDesigner = () => {
     setDesignerOpen(false);
     setEditingBuddy(null);
@@ -101,6 +150,8 @@ export default function BuddyStore() {
           return (
             <article
               key={buddy.id}
+              onPointerEnter={warmBuddySpace}
+              onTouchStart={warmBuddySpace}
               className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-[0_1px_3px_rgba(36,36,36,0.05)]"
             >
               {/* 头部：主张 */}
@@ -229,17 +280,25 @@ export default function BuddyStore() {
                 </div>
                 {claimed ? (
                   <button
-                    onClick={() => navigate(`${createPageUrl("BuddySpace")}?buddy=${buddy.id}`)}
+                    onClick={() => enterBuddy(buddy, true)}
+                    onPointerEnter={warmBuddySpace}
+                    onTouchStart={warmBuddySpace}
                     className="min-h-[46px] w-full rounded-full bg-[#384877] text-sm font-medium text-[#FAF9F7] transition-transform active:scale-[0.98]"
                   >
                     进入{buddy.name}的空间
                   </button>
                 ) : (
                   <button
-                    onClick={() => navigate(`${createPageUrl("BuddyClaim")}?buddy=${buddy.id}`)}
-                    className="min-h-[46px] w-full rounded-full border border-stone-900 text-sm font-medium text-stone-900 transition-colors hover:bg-[#384877] hover:text-[#FAF9F7] active:scale-[0.98]"
+                    onClick={() => enterBuddy(buddy, false)}
+                    onPointerEnter={warmBuddySpace}
+                    onTouchStart={warmBuddySpace}
+                    disabled={claimingId === buddy.id}
+                    className="inline-flex min-h-[46px] w-full items-center justify-center gap-1.5 rounded-full border border-stone-900 text-sm font-medium text-stone-900 transition-colors hover:bg-[#384877] hover:text-[#FAF9F7] active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
                   >
-                    {profile?.status === "graduated" ? "再认领一次" : "认领并进入空间"}
+                    {claimingId === buddy.id && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {claimingId === buddy.id
+                      ? "正在进入空间…"
+                      : profile?.status === "graduated" ? "再认领一次" : "认领并进入空间"}
                   </button>
                 )}
               </div>

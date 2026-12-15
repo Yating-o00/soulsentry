@@ -9,6 +9,7 @@ import { startStatsCron } from "./services/statsRollup.js";
 import { startCollabNudgeSweep } from "./services/collabNudge.js";
 import { startCollabCheckinDigestCron, startCollabCustomRuleCron } from "./services/collabAutomation.js";
 import { startCompanionPatrol } from "./services/companionPatrol.js";
+import { startOpsAutopilot } from "./services/opsAutopilot.js";
 import { sweepStaleBrowserExecutions } from "./services/browserAgent.js";
 import { attachAgentStream } from "./services/agentStream.js";
 import { prisma } from "./lib/prisma.js";
@@ -38,6 +39,8 @@ startCollabCustomRuleCron();
 startCompanionPatrol();
 // 数据看板日汇总：每天 03:07 滚昨天，启动后回补缺失日期（独立于提醒开关）
 startStatsCron();
+// 运营 Agent 团队自治运行：按工作区设置定时推进搭子洞察、情报、方案、文案、投放准备、触达草稿与反馈推送
+startOpsAutopilot();
 startMemoryWorker(prisma);
 sweepStaleBrowserExecutions(prisma);
 

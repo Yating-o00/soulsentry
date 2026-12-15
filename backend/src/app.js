@@ -50,6 +50,7 @@ import { psychologyRouter } from "./routes/psychology.js";
 import { adminStatsRouter } from "./routes/adminStats.js";
 import { adminDeploymentsRouter } from "./routes/adminDeployments.js";
 import { adminMembersRouter } from "./routes/adminMembers.js";
+import { adminOpsRouter, opsPublicRouter } from "./routes/adminOps.js";
 import { deploymentMembersRouter } from "./routes/deploymentMembers.js";
 import { handleWechatNotify } from "./routes/wechatNotify.js";
 
@@ -127,6 +128,8 @@ app.use("/api", collabInviteRouter);
 app.use("/api/admin/stats", adminStatsRouter);
 app.use("/api/admin/deployments", adminDeploymentsRouter);
 app.use("/api/admin/members", adminMembersRouter);
+app.use("/api/admin/ops", adminOpsRouter);
+app.use("/api/ops", opsPublicRouter);
 app.use("/api/admin/deployment-members", deploymentMembersRouter);
 
 // 上传的图片会被小程序/网页跨域嵌入展示：helmet 默认 CORP same-origin 会挡住 <Image> 加载，

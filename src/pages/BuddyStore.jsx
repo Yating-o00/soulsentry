@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
 import { Sparkles, Plus, Pencil, Trash2, Loader2, Share2, QrCode } from "lucide-react";
@@ -17,7 +17,12 @@ import BuddyQrScannerDialog from "@/components/buddy/BuddyQrScannerDialog";
 // 搭子Store —— 货架上卖的不是一次性 Agent，而是一段长期关系（六要素知情认领）
 export default function BuddyStore() {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
+  const refCode = (() => {
+    const value = String(new URLSearchParams(location.search).get("ref") || "").trim();
+    return /^[a-z0-9]{4,32}$/i.test(value) ? value : "";
+  })();
   const [designerOpen, setDesignerOpen] = useState(false);
   const [editingBuddy, setEditingBuddy] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -36,6 +41,19 @@ export default function BuddyStore() {
     const timer = window.setTimeout(warmBuddySpace, 30);
     return () => window.clearTimeout(timer);
   }, []);
+
+  // 运营 Agent 投放追踪链接带来的落地访问（同一会话只记一次，不采集个人身份）
+  useEffect(() => {
+    if (!refCode) return;
+    try {
+      const key = `ss_ops_visit_${refCode}`;
+      if (window.sessionStorage.getItem(key)) return;
+      window.sessionStorage.setItem(key, "1");
+    } catch (_error) {
+      // 隐私模式无法用 sessionStorage 时仍允许上报一次
+    }
+    httpRequest("/api/ops/event", { method: "POST", body: { code: refCode, event: "visit" } }).catch(() => {});
+  }, [refCode]);
 
   const enterBuddy = async (buddy, claimed) => {
     warmBuddySpace();
@@ -58,6 +76,9 @@ export default function BuddyStore() {
           ...(old || {}),
           buddies: { ...(old?.buddies || {}), [buddy.id]: claimedResult.profile },
         }));
+      }
+      if (refCode) {
+        httpRequest("/api/ops/event", { method: "POST", body: { code: refCode, event: "claim" } }).catch(() => {});
       }
       queryClient.invalidateQueries({ queryKey: ["tasks"] });
       navigate(`${spaceUrl}&onboarding=1`);

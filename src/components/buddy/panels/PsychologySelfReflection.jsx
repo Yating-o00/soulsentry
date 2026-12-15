@@ -1,5 +1,5 @@
-// 自我照见：五步认知更新练习（还原 → 区分 → 多视角 → 微实验 → 复盘）。
-// 参考心栈「照见」原型，数据保存在搭子状态里；不做诊断，不替用户定义自己。
+// 自我照见：三步整理一次具体经历（还原 → 换个角度 → 下一步）。
+// 数据保存在搭子状态里；不做诊断，不替用户定义自己。
 import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Check, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -7,22 +7,14 @@ import { httpRequest } from "@/api/httpClient";
 import { formatShanghai } from "@/lib/timeCore";
 import { PanelCard, useBuddyState } from "./shared";
 import { Badge, SectionTitle } from "./destinyUi";
-import { VoiceInput, VoiceTextarea } from "./VoiceInput";
+import { VoiceTextarea } from "./VoiceInput";
 
 const STEPS = [
-  { short: "还原", title: "还原一次具体经历", subtitle: "先把摄像机拍到的，与脑海里的判断分开。" },
-  { short: "区分", title: "区分事实与解释", subtitle: "不强迫自己积极，只让描述更准确、更有边界。" },
-  { short: "多视角", title: "寻找其他可能", subtitle: "原来的解释是一种可能，不一定是唯一事实。" },
-  { short: "微实验", title: "设计一个现实微实验", subtitle: "用一个小行动获得新经验，而不是反复想明白。" },
-  { short: "更新", title: "复盘并更新观点", subtitle: "保留被验证的部分，也允许旧认识被修改。" },
+  { short: "还原", title: "发生了什么" },
+  { short: "换角度", title: "换个角度" },
+  { short: "行动", title: "下一步" },
 ];
-const AFFIRMATIONS = [
-  { title: "你已经开始认真地看见自己。", body: "愿意把事实、解释和情绪写下来，不是软弱或想太多，而是在理解自己如何保护、如何应对。", strength: "诚实观察" },
-  { title: "你为旧结论留出了一点空间。", body: "找到例外、把「我总是」改成更准确的描述，是在慢慢拿回对自己的解释权。接纳当下，不等于放弃改变。", strength: "允许例外" },
-  { title: "你没有急着成为标准答案。", body: "允许多种解释同时存在，是一种认知弹性。你可以保留不确定，也可以继续寻找更适合自己的理解。", strength: "多视角思考" },
-  { title: "你把理解变成了一小步行动。", body: "真正的突破不一定是跨越很大的距离，也可以是在旧反应出现时，为自己多创造一个新选择。", strength: "行动勇气" },
-  { title: "你正在更新对自己的认识。", body: "新认识不必比旧认识更积极，只需要更符合这次证据，并且给你留下一点行动空间。", strength: "认知更新" },
-];
+const EMOTIONS = ["平静", "焦虑", "委屈", "愤怒", "难过", "疲惫", "说不清"];
 const ENERGY_CARDS = [
   "你不需要先成为更好的人，才值得被自己温柔对待。",
   "过去的反应曾经保护过你；现在，你可以慢慢为自己增加新的选择。",
@@ -57,24 +49,25 @@ function newSession() {
   };
 }
 
+// 兼容旧版 5 步记录：0→还原，1→换个角度，2 及以后→下一步。
+function normalizeStep(entry) {
+  return Math.min(2, Math.max(0, Number(entry?.step) || 0));
+}
+
 function timeLabel(value) {
   return value ? formatShanghai(value, "MM-dd HH:mm") : "";
 }
 
-function Field({ label, value, onChange, placeholder, hint, rows = 3 }) {
+function Field({ label, value, onChange, placeholder, rows = 2 }) {
   return (
     <label className="block">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[9px] font-medium text-stone-600">{label}</span>
-        {hint && <span className="text-[8px] text-stone-400">{hint}</span>}
-      </div>
+      <span className="text-[10px] font-medium text-stone-600">{label}</span>
       <VoiceTextarea
         value={value}
         onChange={onChange}
         rows={rows}
         placeholder={placeholder}
-        inputClassName="px-2.5 py-2 text-[10px] leading-5"
-        voiceSize="xs"
+        inputClassName="px-2.5 py-2 text-[11px] leading-5"
         className="mt-1"
       />
     </label>
@@ -93,6 +86,7 @@ export default function PsychologySelfReflection({ buddy, tint }) {
   const [feedback, setFeedback] = useState(null);
   const [feedbackLoading, setFeedbackLoading] = useState(false);
   const accent = tint?.[2] || "#5b4868";
+  const currentStep = Math.min(2, Math.max(0, Number(session?.step) || 0));
 
   const persist = (next) => {
     const nextSessions = [next, ...sessions.filter((item) => item.id !== next.id)].slice(0, 20);
@@ -130,7 +124,12 @@ export default function PsychologySelfReflection({ buddy, tint }) {
   };
 
   const open = (entry) => {
-    setSession(entry);
+    const normalized = {
+      ...entry,
+      step: normalizeStep(entry),
+      maxStep: Math.min(2, Number(entry.maxStep) || 0),
+    };
+    setSession(normalized);
     setFeedback(entry.ai_feedback || null);
   };
 
@@ -153,26 +152,23 @@ export default function PsychologySelfReflection({ buddy, tint }) {
     });
   };
 
-  const valid = () => {
+  const valid = (stepIndex = currentStep) => {
     if (!session) return false;
-    if (session.step === 0) return Boolean(session.event.fact.trim() && session.event.interpretation.trim() && session.event.action.trim());
-    if (session.step === 1) return Boolean(session.distinction.cameraFact.trim() && session.distinction.preciseStatement.trim());
-    if (session.step === 2) return [session.perspectives.self, session.perspectives.situation, session.perspectives.relationship].filter((item) => item.trim()).length >= 2;
-    if (session.step === 3) return Boolean(session.experiment.action.trim() && session.experiment.prediction.trim());
-    return Boolean(session.review.actual.trim() && session.review.newBelief.trim());
+    if (stepIndex === 0) return Boolean(session.event.fact.trim() && session.event.interpretation.trim());
+    if (stepIndex === 1) return Boolean(session.perspectives.situation.trim() || session.distinction.preciseStatement.trim());
+    return Boolean(session.experiment.action.trim());
   };
 
   const nextStep = () => {
     if (!session || !valid()) {
-      toast.info("先完成本步的关键内容");
+      toast.info("先完成这一步");
       return;
     }
-    const step = Math.min(4, session.step + 1);
+    const step = Math.min(2, currentStep + 1);
     const next = {
       ...session,
       step,
-      maxStep: Math.max(session.maxStep, step),
-      status: step === 4 ? "active" : session.status,
+      maxStep: Math.max(Number(session.maxStep) || 0, step),
       updatedAt: new Date().toISOString(),
     };
     setSession(next);
@@ -182,7 +178,7 @@ export default function PsychologySelfReflection({ buddy, tint }) {
 
   const prevStep = () => {
     if (!session) return;
-    const next = { ...session, step: Math.max(0, session.step - 1), updatedAt: new Date().toISOString() };
+    const next = { ...session, step: Math.max(0, currentStep - 1), updatedAt: new Date().toISOString() };
     setSession(next);
     persist(next);
   };
@@ -190,7 +186,7 @@ export default function PsychologySelfReflection({ buddy, tint }) {
   const askFeedback = async () => {
     if (!session || feedbackLoading) return;
     if (!session.event.fact.trim() && !session.event.interpretation.trim()) {
-      toast.info("先写下发生了什么或你当时的解释");
+      toast.info("先写下发生了什么或当时的解释");
       return;
     }
     setFeedbackLoading(true);
@@ -211,11 +207,11 @@ export default function PsychologySelfReflection({ buddy, tint }) {
   };
 
   const finish = () => {
-    if (!session || !valid()) {
-      toast.info("先把这次复盘写完");
+    if (!session || !valid(2)) {
+      toast.info("先写下一个想做的小步");
       return;
     }
-    const next = { ...session, step: 4, maxStep: 4, status: "completed", updatedAt: new Date().toISOString() };
+    const next = { ...session, step: 2, maxStep: 2, status: "completed", updatedAt: new Date().toISOString() };
     setSession(next);
     persist(next);
     toast.success("这次照见已完成");
@@ -225,19 +221,11 @@ export default function PsychologySelfReflection({ buddy, tint }) {
     return (
       <div className="space-y-3">
         <PanelCard>
-          <SectionTitle icon={Sparkles} extra={<Badge tone="indigo">5 步 · 自我照见</Badge>}>自我照见</SectionTitle>
-          <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">不急着给自己下结论。用五步把一次具体经历拆开：看见事实、解释和情绪，找到例外和其他可能，再设计一个小实验，最后更新对自己的认识。</p>
-          <div className="mt-2 grid gap-1.5 sm:grid-cols-5">
-            {STEPS.map((step, index) => (
-              <div key={step.short} className="rounded-xl border border-stone-100 bg-white px-2 py-2">
-                <div className="text-[8px] tracking-widest text-stone-400">0{index + 1}</div>
-                <div className="mt-0.5 text-[10px] font-semibold text-stone-700">{step.short}</div>
-                <p className="mt-0.5 text-[8px] leading-4 text-stone-400">{step.subtitle}</p>
-              </div>
-            ))}
-          </div>
-          <button type="button" onClick={start} className="mt-2 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}><Plus className="h-3 w-3" /> 开始一次照见</button>
-          <p className="mt-1 text-[8px] text-stone-400">内容只保存在这颗搭子的状态里，不代表诊断，也不替你做人生决定。</p>
+          <SectionTitle icon={Sparkles} extra={<Badge tone="indigo">3 步</Badge>}>自我照见</SectionTitle>
+          <p className="mt-1 text-[10px] text-stone-400">发生了什么 · 换个角度 · 下一步</p>
+          <button type="button" onClick={start} className="mt-2 inline-flex items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}>
+            <Plus className="h-3 w-3 shrink-0" /> 开始一次照见
+          </button>
         </PanelCard>
 
         {sessions.length > 0 && (
@@ -252,7 +240,9 @@ export default function PsychologySelfReflection({ buddy, tint }) {
                       <span className="text-[8px] text-stone-400">{timeLabel(entry.updatedAt)}</span>
                     </div>
                     <div className="mt-0.5 flex items-center gap-1">
-                      <Badge tone={entry.status === "completed" ? "emerald" : "amber"}>{entry.status === "completed" ? "已完成" : `第 ${entry.step + 1} 步`}</Badge>
+                      <Badge tone={entry.status === "completed" ? "emerald" : "amber"}>
+                        {entry.status === "completed" ? "已完成" : `第 ${normalizeStep(entry) + 1} 步`}
+                      </Badge>
                       <span className="line-clamp-1 text-[8px] text-stone-400">{entry.event.fact || entry.event.interpretation || "尚未填写"}</span>
                     </div>
                   </button>
@@ -275,175 +265,125 @@ export default function PsychologySelfReflection({ buddy, tint }) {
           <SectionTitle icon={Sparkles}>今天的能量卡</SectionTitle>
           <p className="mt-2 rounded-xl bg-[#f7f2fa] px-3 py-2.5 text-[11px] leading-6 text-[#6b5a77]">{ENERGY_CARDS[energyIndex]}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            <button type="button" onClick={() => setEnergyIndex((current) => (current + 1) % ENERGY_CARDS.length)} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500">换一句</button>
+            <button type="button" onClick={() => setEnergyIndex((current) => (current + 1) % ENERGY_CARDS.length)} className="whitespace-nowrap rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500">换一句</button>
           </div>
         </PanelCard>
       </div>
     );
   }
 
-  const step = STEPS[session.step] || STEPS[0];
-  const affirmation = AFFIRMATIONS[session.step] || AFFIRMATIONS[4];
+  const step = STEPS[currentStep] || STEPS[0];
 
   return (
     <div className="space-y-3">
       <PanelCard>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <button type="button" onClick={() => { persist(session); setSession(null); }} className="inline-flex items-center gap-1 text-[9px] text-stone-500"><ArrowLeft className="h-3 w-3" /> 返回</button>
+          <button type="button" onClick={() => { persist(session); setSession(null); }} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] text-stone-500">
+            <ArrowLeft className="h-3 w-3 shrink-0" /> 返回
+          </button>
           <div className="flex items-center gap-1">
             {STEPS.map((item, index) => (
-              <button key={item.short} type="button" onClick={() => { if (index <= session.maxStep) { setSession({ ...session, step: index }); persist({ ...session, step: index }); } }} className={`h-1.5 w-6 rounded-full ${index <= session.step ? "bg-[#7b6488]" : "bg-stone-100"}`} aria-label={item.short} />
+              <button
+                key={item.short}
+                type="button"
+                onClick={() => { if (index <= (Number(session.maxStep) || 0)) { const next = { ...session, step: index }; setSession(next); persist(next); } }}
+                className={`h-1.5 w-6 rounded-full ${index <= currentStep ? "bg-[#7b6488]" : "bg-stone-100"}`}
+                aria-label={item.short}
+              />
             ))}
           </div>
-          <span className="text-[8px] text-stone-400">{saving ? <Loader2 className="inline h-3 w-3 animate-spin" /> : "已自动保存"}</span>
+          <span className="shrink-0 whitespace-nowrap text-[8px] text-stone-400">{saving ? <Loader2 className="inline h-3 w-3 animate-spin" /> : "已自动保存"}</span>
         </div>
         <div className="mt-2">
-          <div className="text-[8px] tracking-widest text-stone-400">第 {session.step + 1} / 5 步 · {step.short}</div>
+          <div className="text-[8px] tracking-widest text-stone-400">第 {currentStep + 1} / 3 步 · {step.short}</div>
           <div className="mt-0.5 text-[14px] font-semibold text-stone-900">{step.title}</div>
-          <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500">{step.subtitle}</p>
         </div>
       </PanelCard>
 
       <PanelCard>
-        {session.step === 0 && (
+        {currentStep === 0 && (
           <div className="space-y-2.5">
-            <Field label="发生了什么" hint="只写摄像机拍得到的画面和声音" value={session.event.fact} onChange={(value) => update("event.fact", value)} placeholder="例如：在会议里提出想法后，现场沉默了几秒，主持人接着进入下一议题。" />
-            <Field label="当时脑海里怎么解释" value={session.event.interpretation} onChange={(value) => update("event.interpretation", value)} placeholder="例如：大家觉得我的想法很幼稚，我不适合公开表达。" />
-            <div className="grid gap-2 sm:grid-cols-2">
-              <label className="block">
-                <span className="text-[9px] font-medium text-stone-600">最强情绪</span>
-                <VoiceInput
-                  value={session.event.emotion}
-                  onChange={(value) => update("event.emotion", value.slice(0, 30))}
-                  placeholder="例如：紧张、委屈、愤怒"
-                  inputClassName="px-2.5 py-2 text-[10px]"
-                  voiceSize="xs"
-                  className="mt-1"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[9px] font-medium text-stone-600">情绪强度 {session.event.intensity}/10</span>
-                <input type="range" min="1" max="10" value={session.event.intensity} onChange={(event) => update("event.intensity", Number(event.target.value))} className="mt-3 w-full accent-[#7b6488]" />
-              </label>
-            </div>
-            <Field label="我当时的行动" value={session.event.action} onChange={(value) => update("event.action", value)} placeholder="例如：之后的讨论里没有再发言。" />
-            <Field label="这个行动带来了什么影响" value={session.event.impact} onChange={(value) => update("event.impact", value)} placeholder="例如：暂时轻松了一些，但会后反复回想，更不敢表达。" />
-          </div>
-        )}
-
-        {session.step === 1 && (
-          <div className="space-y-2.5">
-            <Field label="摄像机事实" hint="去掉「故意、总是、不在乎、我很差」等判断" value={session.distinction.cameraFact} onChange={(value) => update("distinction.cameraFact", value)} placeholder="例如：我发言后有几秒沉默，主持人接着进入下一议题；没有听到与会者评价我的想法。" />
-            <Field label="例外：有没有一次不完全一样" value={session.distinction.exception} onChange={(value) => update("distinction.exception", value)} placeholder="例如：上次提前准备后，我在三人讨论中完整表达过一次，事后也没有人否定我。" />
-            <Field label="更准确的描述" value={session.distinction.preciseStatement} onChange={(value) => update("distinction.preciseStatement", value)} placeholder="例如：我在人数较多、准备不足、回应不明确的场合，更容易怀疑自己。" />
-          </div>
-        )}
-
-        {session.step === 2 && (
-          <div className="space-y-2.5">
-            <p className="rounded-lg bg-[#faf7fc] px-2.5 py-2 text-[9px] leading-5 text-[#6b5a77]">试着同时保留三种可能：我的状态、当时的情境、双方的互动。你不需要立刻决定哪一个才是真的。</p>
-            <Field label="我的状态" value={session.perspectives.self} onChange={(value) => update("perspectives.self", value)} placeholder="当时睡眠、压力、期待和身体状态怎样？" />
-            <Field label="情境因素" value={session.perspectives.situation} onChange={(value) => update("perspectives.situation", value)} placeholder="时间、场合、议程、对方处境里，还有哪些可能？" />
-            <Field label="关系互动" value={session.perspectives.relationship} onChange={(value) => update("perspectives.relationship", value)} placeholder="对方的反应还可能意味着什么？我可以怎样确认？" />
-            <div className="flex flex-wrap gap-1.5">
-              {[["self", "我的状态"], ["situation", "情境"], ["relationship", "关系互动"]].map(([key, label]) => (
-                <button key={key} type="button" onClick={() => update("perspectives.selected", key)} className={`rounded-full border px-2.5 py-1 text-[9px] ${session.perspectives.selected === key ? "border-transparent text-white" : "border-stone-200 text-stone-500"}`} style={session.perspectives.selected === key ? { backgroundColor: accent } : undefined}>{session.perspectives.selected === key ? <Check className="mr-0.5 inline h-3 w-3" /> : null}{label}视角</button>
-              ))}
+            <Field label="发生了什么" value={session.event.fact} onChange={(value) => update("event.fact", value)} placeholder="只写看到、听到的事实" />
+            <Field label="当时的解释" value={session.event.interpretation} onChange={(value) => update("event.interpretation", value)} placeholder="脑海里冒出的想法或担心" />
+            <div>
+              <span className="text-[10px] font-medium text-stone-600">当时的情绪</span>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {EMOTIONS.map((emotion) => {
+                  const active = session.event.emotion === emotion;
+                  return (
+                    <button
+                      key={emotion}
+                      type="button"
+                      onClick={() => update("event.emotion", active ? "" : emotion)}
+                      className={`whitespace-nowrap rounded-full border px-2.5 py-1 text-[9px] ${active ? "border-transparent text-white" : "border-stone-200 text-stone-500"}`}
+                      style={active ? { backgroundColor: accent } : undefined}
+                    >
+                      {emotion}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}
 
-        {session.step === 3 && (
+        {currentStep === 1 && (
           <div className="space-y-2.5">
-            <p className="rounded-lg bg-[#faf7fc] px-2.5 py-2 text-[9px] leading-5 text-[#6b5a77]">实验不是为了证明你足够好，而是收集一条新信息。把行动缩小到即使紧张，也有可能完成。</p>
-            <Field label="我想试的一个小行动" value={session.experiment.action} onChange={(value) => update("experiment.action", value)} placeholder="例如：下次三人讨论前准备一句话，并完整表达一次。" />
-            <Field label="我预测会发生什么" value={session.experiment.prediction} onChange={(value) => update("experiment.prediction", value)} placeholder="把担心也写下来，复盘时才有可对照的信息。" />
-            <label className="block">
-              <span className="text-[9px] font-medium text-stone-600">时间范围</span>
-              <select value={session.experiment.timeframe} onChange={(event) => update("experiment.timeframe", event.target.value)} className="mt-1 w-full rounded-xl border border-stone-200 px-2.5 py-2 text-[10px] text-stone-600 outline-none focus:border-[#7b6488]">
-                {["今天", "三天内", "一周内", "两周内"].map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
-            </label>
+            <Field label="还有哪些可能" value={session.perspectives.situation} onChange={(value) => update("perspectives.situation", value)} placeholder="当时的状态、场合、对方处境，还可能是什么？" rows={3} />
+            <Field label="更准确的一句话" value={session.distinction.preciseStatement} onChange={(value) => update("distinction.preciseStatement", value)} placeholder="把「我总是…」改成更具体、有边界的描述" />
           </div>
         )}
 
-        {session.step === 4 && (
+        {currentStep === 2 && (
           <div className="space-y-2.5">
-            <Field label="实际发生了什么" value={session.review.actual} onChange={(value) => update("review.actual", value)} placeholder="只记录事实和对方的真实反馈。" />
-            <Field label="这次经历支持了什么" value={session.review.supported} onChange={(value) => update("review.supported", value)} placeholder="哪些旧判断被验证了？" />
-            <Field label="又没有支持什么" value={session.review.unsupported} onChange={(value) => update("review.unsupported", value)} placeholder="哪些旧判断需要修改或放下？" />
-            <Field label="新的认识" value={session.review.newBelief} onChange={(value) => update("review.newBelief", value)} placeholder="新认识不必更积极，只需要更符合这次证据，并留下行动空间。" />
-            <Field label="这件事里，我愿意承担的责任" hint="只承担属于你的那一小部分" value={session.review.responsibility || ""} onChange={(value) => update("review.responsibility", value)} placeholder="例如：我可以主动确认一次，而不是替对方猜；对方的选择不属于我的责任。" />
+            <Field label="我想试的一小步" value={session.experiment.action} onChange={(value) => update("experiment.action", value)} placeholder="今天或本周能做的一个小动作" />
+            <Field label="新的认识" value={session.review.newBelief} onChange={(value) => update("review.newBelief", value)} placeholder="这件事让我更清楚的是什么？" />
           </div>
         )}
-
-        <div className="mt-3 rounded-xl border border-[#dbe4f3] bg-[#f7f9fd] px-3 py-2">
-          <div className="text-[8px] tracking-widest text-[#4d6180]">这一步的正向反馈 · {affirmation.strength}</div>
-          <div className="mt-0.5 text-[10px] font-medium text-stone-700">{affirmation.title}</div>
-          <p className="mt-0.5 text-[9px] leading-5 text-stone-500">{affirmation.body}</p>
-        </div>
 
         <div className="mt-3 rounded-xl border border-[#e6dcec] bg-[#faf7fc] px-3 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[8px] tracking-widest text-[#6b5a77]">换一个角度</div>
-              <p className="mt-0.5 text-[9px] leading-5 text-stone-500">让搭子帮你看见资源、另一面、真善美，也看见现实里需要承担的部分。</p>
-            </div>
-            <button type="button" onClick={askFeedback} disabled={feedbackLoading} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#5a4868] px-3 py-1.5 text-[9px] font-medium text-white disabled:opacity-50">
+            <span className="text-[10px] text-[#6b5a77]">想听听搭子的看法？</span>
+            <button type="button" onClick={askFeedback} disabled={feedbackLoading} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#5a4868] px-3 py-1.5 text-[9px] font-medium text-white disabled:opacity-50">
               {feedbackLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-              {feedbackLoading ? "正在换角度…" : "让搭子陪我看"}
+              {feedbackLoading ? "正在换角度…" : "换一个角度"}
             </button>
           </div>
           {feedback?.risk === "high" ? (
             <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2">
               <div className="text-[10px] font-semibold text-rose-700">{feedback.title || "先确保你此刻的安全"}</div>
               <p className="mt-0.5 text-[9px] leading-5 text-stone-700">{feedback.reflection || feedback.answer}</p>
-              <ul className="mt-1 space-y-0.5">{(feedback.actions || []).map((item, index) => <li key={index} className="text-[9px] leading-4 text-rose-700">· {item}</li>)}</ul>
             </div>
           ) : feedback ? (
-            <div className="mt-2 space-y-1.5">
-              <div className="text-[11px] font-semibold text-stone-800">{feedback.title}</div>
-              <p className="rounded-lg bg-white px-2.5 py-2 text-[9px] leading-5 text-[#6b5a77]">{feedback.affirmation}</p>
-              <div className="space-y-1">
-                {(feedback.reframes || []).map((item) => (
-                  <div key={item.lens} className="rounded-lg bg-white px-2.5 py-1.5">
-                    <div className="text-[8px] font-medium text-stone-500">{item.lens}</div>
-                    <p className="mt-0.5 text-[9px] leading-5 text-stone-600">{item.reframe}</p>
-                  </div>
-                ))}
-              </div>
-              {(feedback.both_sides || []).length > 0 && (
-                <div className="rounded-lg bg-white px-2.5 py-1.5">
-                  <div className="text-[8px] font-medium text-stone-500">这件事的两面</div>
-                  <ul className="mt-0.5 space-y-0.5">{feedback.both_sides.map((item, index) => <li key={index} className="text-[9px] leading-4 text-stone-600">· {item}</li>)}</ul>
-                </div>
+            <div className="mt-2 space-y-1.5 rounded-lg bg-white px-2.5 py-2">
+              {feedback.title && <div className="text-[11px] font-semibold text-stone-800">{feedback.title}</div>}
+              {feedback.affirmation && <p className="text-[10px] leading-5 text-[#6b5a77]">{feedback.affirmation}</p>}
+              {(feedback.reframes || []).slice(0, 2).map((item) => (
+                <p key={item.lens} className="text-[9px] leading-5 text-stone-600">
+                  <span className="font-medium text-stone-500">{item.lens}：</span>{item.reframe}
+                </p>
+              ))}
+              {feedback.responsibility?.next && (
+                <p className="text-[9px] leading-5 text-stone-600"><span className="font-medium text-stone-500">下一步：</span>{feedback.responsibility.next}</p>
               )}
-              {(feedback.goodness || []).length > 0 && (
-                <div className="rounded-lg bg-[#eef7f1] px-2.5 py-1.5">
-                  <div className="text-[8px] font-medium text-emerald-700">看见真善美</div>
-                  <ul className="mt-0.5 space-y-0.5">{feedback.goodness.map((item, index) => <li key={index} className="text-[9px] leading-4 text-emerald-800">· {item}</li>)}</ul>
-                </div>
-              )}
-              {feedback.responsibility && (
-                <div className="rounded-lg bg-[#faf9f7] px-2.5 py-1.5">
-                  <div className="text-[8px] font-medium text-stone-500">回到现实责任</div>
-                  <p className="mt-0.5 text-[9px] leading-5 text-stone-600">我愿意承担：{feedback.responsibility.mine}</p>
-                  <p className="mt-0.5 text-[9px] leading-5 text-stone-500">不属于我的：{feedback.responsibility.not_mine}</p>
-                  <p className="mt-0.5 text-[9px] leading-5 text-stone-600">下一步：{feedback.responsibility.next}</p>
-                </div>
-              )}
-              {(feedback.steps || []).length > 0 && <ul className="space-y-0.5">{feedback.steps.map((item, index) => <li key={index} className="text-[9px] leading-4 text-stone-500">· {item}</li>)}</ul>}
-              <p className="text-[8px] leading-4 text-stone-400">{feedback.caveat || feedback.disclaimer}</p>
             </div>
           ) : null}
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          {session.step > 0 && <button type="button" onClick={prevStep} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-3 py-1.5 text-[9px] text-stone-500"><ArrowLeft className="h-3 w-3" /> 上一步</button>}
-          {session.step < 4 ? (
-            <button type="button" onClick={nextStep} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}>存下这一步 <ArrowRight className="h-3 w-3" /></button>
+          {currentStep > 0 && (
+            <button type="button" onClick={prevStep} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-stone-200 px-3 py-1.5 text-[9px] text-stone-500">
+              <ArrowLeft className="h-3 w-3 shrink-0" /> 上一步
+            </button>
+          )}
+          {currentStep < 2 ? (
+            <button type="button" onClick={nextStep} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}>
+              存下这一步 <ArrowRight className="h-3 w-3 shrink-0" />
+            </button>
           ) : (
-            <button type="button" onClick={finish} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}><Check className="h-3 w-3" /> 完成这次照见</button>
+            <button type="button" onClick={finish} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[10px] font-medium text-white" style={{ backgroundColor: accent }}>
+              <Check className="h-3 w-3 shrink-0" /> 完成这次照见
+            </button>
           )}
         </div>
       </PanelCard>

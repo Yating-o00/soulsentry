@@ -178,6 +178,9 @@ export default function BuddySpace() {
   // 心理搭子「今日」：状态和晚间复盘保存后，把记录作为一条消息送进上方陪伴对话，
   // 让搭子基于用户刚写下的内容回应；对话仍然是默认不保存的隐私模式。
   const psychChatRef = useRef(null);
+  // 在同一颗搭子空间内切换栏目时，陪伴对话的消息与草稿只保存在这里；
+  // 离开搭子空间后随组件卸载一起清空，不落库。
+  const psychChatSessionRef = useRef({ chat: [], input: "", attachments: [], chatSaved: false });
 
   // 用户收起当前板块或保存布局后，回到首页，避免停在一个已经不存在的标签上。
   // tab 既可能是模块 id，也可能是旧链接里的中文标签（协同/命盘…）。
@@ -530,6 +533,7 @@ export default function BuddySpace() {
               tint={tint}
               projectTask={projectTask}
               ephemeral
+              ephemeralSession={psychChatSessionRef}
               artifacts={({ send, prefill, focusChat, scrollChat }) => {
                 psychChatRef.current = { send, prefill, focusChat, scrollChat };
                 return (

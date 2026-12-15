@@ -133,7 +133,7 @@ function WallPost({ post, onReply, replyDraft, setReplyDraft, replyOpen, setRepl
       <p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-6 text-stone-600">{post.body}</p>
       <div className="mt-1.5 flex items-center justify-between">
         <span className="text-[8px] text-stone-400">{post.reply_count || 0} 条回应</span>
-        <button type="button" onClick={() => setReplyOpen(!replyOpen)} className="inline-flex items-center gap-1 text-[9px] text-[#7b6488]"><MessageCircle className="h-3 w-3" /> 回应</button>
+        <button type="button" onClick={() => setReplyOpen(!replyOpen)} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[9px] text-[#7b6488]"><MessageCircle className="h-3 w-3" /> 回应</button>
       </div>
       {post.replies?.length > 0 && (
         <div className="mt-1.5 space-y-1.5 border-t border-stone-100 pt-1.5">
@@ -369,7 +369,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
                 key={item.key}
                 type="button"
                 onClick={() => setTab(item.key)}
-                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-2 py-2 text-[11px] font-medium ${tab === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}
+                className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2 text-[11px] font-medium ${tab === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}
               >
                 <Icon className="h-3 w-3" /> {item.label}
               </button>
@@ -441,7 +441,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
                   <TintButton tint={tint} onClick={saveListeningEntry} disabled={savedCurrent} className="!min-h-[34px] !px-3 text-[10px]">
                     {savedCurrent ? "这次倾诉已保存" : "保存这次倾诉"}
                   </TintButton>
-                  <button type="button" onClick={saveListeningNote} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-3 py-1.5 text-[10px] text-stone-500"><Bookmark className="h-3 w-3" /> 存为心签</button>
+                  <button type="button" onClick={saveListeningNote} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-stone-200 px-3 py-1.5 text-[10px] text-stone-500"><Bookmark className="h-3 w-3" /> 存为心签</button>
                 </div>
               )}
             </>
@@ -465,7 +465,7 @@ export default function PsychologyListeningPanel({ buddy, tint }) {
       {tab === "wall" && (
         <>
           <PanelCard>
-            <SectionTitle icon={Users} extra={<button type="button" onClick={loadWall} className="inline-flex items-center gap-1 text-[9px] text-stone-400"><RefreshCw className="h-3 w-3" /> 刷新</button>}>匿名心事墙</SectionTitle>
+            <SectionTitle icon={Users} extra={<button type="button" onClick={loadWall} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[9px] text-stone-400"><RefreshCw className="h-3 w-3" /> 刷新</button>}>匿名心事墙</SectionTitle>
             <div className="mt-2 flex flex-wrap gap-1">
               {EMOTIONS.map((item) => (
                 <button key={item} type="button" onClick={() => setWallEmotion(item)} className={`rounded-full border px-2 py-0.5 text-[8px] ${wallEmotion === item ? "border-transparent text-white" : "border-stone-200 text-stone-500"}`} style={wallEmotion === item ? { backgroundColor: accent } : undefined}>{item}</button>

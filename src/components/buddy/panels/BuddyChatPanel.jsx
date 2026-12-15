@@ -72,7 +72,7 @@ function voiceLanguageForBuddy(buddy) {
  * 自由提问由搭子的人格 + 领域专业知识 + 领域档案 + 实时上下文回答。
  * 对话历史持久化在搭子板块状态里（本搭子可见，跨搭子隔离）。
  */
-export default function BuddyChatPanel({ buddy, profile, tint, projectTask, artifacts = null, onAfterSend = null, onBeforeSend = null, onChatStored = null, ephemeral = false }) {
+export default function BuddyChatPanel({ buddy, profile, tint, projectTask, artifacts = null, onAfterSend = null, onBeforeSend = null, onChatStored = null, ephemeral = false, ephemeralSession = null }) {
   const { call } = useBuddyAgent(buddy.id);
   const { state, patch, patchAsync } = useBuddyState(buddy.id);
   const queryClient = useQueryClient();
@@ -89,11 +89,11 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const [processingInbox, setProcessingInbox] = useState("");
   const [expandedInbox, setExpandedInbox] = useState({});
   const [savingLedgerIndex, setSavingLedgerIndex] = useState(null);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(() => (ephemeral && ephemeralSession?.current ? String(ephemeralSession.current.input || "") : ""));
   const [sending, setSending] = useState(false);
   const [creatingProposal, setCreatingProposal] = useState(false);
   const [creatingTaskIndex, setCreatingTaskIndex] = useState(null);
-  const [attachments, setAttachments] = useState([]);
+  const [attachments, setAttachments] = useState(() => (ephemeral && Array.isArray(ephemeralSession?.current?.attachments) ? ephemeralSession.current.attachments : []));
   const [uploading, setUploading] = useState(false);
   const [switchingPersona, setSwitchingPersona] = useState(null);
   const [voiceLanguage, setVoiceLanguage] = useState(() => voiceLanguageForBuddy(buddy));
@@ -308,14 +308,31 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const persistedChat = useMemo(() => (Array.isArray(state.chat) ? state.chat : []), [state.chat]);
   // 心理搭子等隐私对话：消息只留在当前页面内存，用户点「保存这次对话」才写入档案。
   const privateChat = Boolean(ephemeral);
-  const [localChat, setLocalChat] = useState([]);
+  const [localChat, setLocalChat] = useState(() => (privateChat && Array.isArray(ephemeralSession?.current?.chat) ? ephemeralSession.current.chat : []));
   const [savingChat, setSavingChat] = useState(false);
-  const [chatSaved, setChatSaved] = useState(false);
+  const [chatSaved, setChatSaved] = useState(() => Boolean(privateChat && ephemeralSession?.current?.chatSaved));
   const chat = privateChat ? (localChat.length > 0 ? localChat : persistedChat) : persistedChat;
   useEffect(() => {
     if (!privateChat) return;
     setLocalChat((current) => (current.length > 0 ? current : persistedChat));
   }, [privateChat, persistedChat]);
+  // 同一颗搭子空间内切换栏目时保留对话、草稿和附件；离开搭子空间后由父组件卸载清空。
+  useEffect(() => {
+    if (!privateChat || !ephemeralSession?.current) return;
+    ephemeralSession.current.chat = localChat;
+  }, [privateChat, ephemeralSession, localChat]);
+  useEffect(() => {
+    if (!privateChat || !ephemeralSession?.current) return;
+    ephemeralSession.current.input = input;
+  }, [privateChat, ephemeralSession, input]);
+  useEffect(() => {
+    if (!privateChat || !ephemeralSession?.current) return;
+    ephemeralSession.current.attachments = attachments;
+  }, [privateChat, ephemeralSession, attachments]);
+  useEffect(() => {
+    if (!privateChat || !ephemeralSession?.current) return;
+    ephemeralSession.current.chatSaved = chatSaved;
+  }, [privateChat, ephemeralSession, chatSaved]);
   const persistChat = useCallback(async (payload) => {
     if (!privateChat) return patchAsync(payload);
     if (!Array.isArray(payload?.chat)) return undefined;

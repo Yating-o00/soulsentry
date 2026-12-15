@@ -171,8 +171,8 @@ export default function PsychologyTodayPanel({ buddy, tint, onRecord }) {
         />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[8px] text-stone-400">{saved.updated_at ? `上次记录 ${timeLabel(saved.updated_at)}` : "今天还没有记录"}</span>
-          <button type="button" onClick={saveState} disabled={saving} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
-            {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />} 记下此刻
+          <button type="button" onClick={saveState} disabled={saving} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
+            {saving ? <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> : <CheckCircle2 className="h-3 w-3 shrink-0" />} 记下此刻
           </button>
         </div>
       </PanelCard>
@@ -204,8 +204,8 @@ export default function PsychologyTodayPanel({ buddy, tint, onRecord }) {
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="text-[8px] text-stone-400">{savedReview.updated_at ? `上次复盘 ${timeLabel(savedReview.updated_at)}` : "还没有复盘"}</span>
-          <button type="button" onClick={saveReview} disabled={reviewSaving} className="inline-flex items-center gap-1 rounded-full border border-[#cbbfd6] px-3 py-1.5 text-[9px] text-[#6b5a77] disabled:opacity-50">
-            {reviewSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Heart className="h-3 w-3" />} 存下今天
+          <button type="button" onClick={saveReview} disabled={reviewSaving} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#cbbfd6] px-3 py-1.5 text-[9px] text-[#6b5a77] disabled:opacity-50">
+            {reviewSaving ? <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> : <Heart className="h-3 w-3 shrink-0" />} 存下今天
           </button>
         </div>
       </PanelCard>

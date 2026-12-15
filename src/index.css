@@ -376,23 +376,13 @@ button:focus-visible {
   @apply absolute right-2 inline-flex h-7 w-7 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-600;
 }
 .buddy-input-voice-recording {
-  @apply animate-pulse border-rose-300 bg-rose-50 text-rose-600;
+  @apply border-rose-300 bg-rose-50 text-rose-600;
 }
 .buddy-voice-hint {
-  @apply pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 rounded-full bg-stone-800 px-2.5 py-1 text-[10px] text-white opacity-0 transition-opacity;
+  @apply pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 rounded-full bg-stone-800 px-2.5 py-1 text-[10px] text-white opacity-0;
 }
 .buddy-voice-hint.active {
   @apply opacity-100;
-}
-
-/* 移动端长按识别反馈：按住输入框时显示的波纹 */
-@keyframes ss-voice-ripple {
-  0% { transform: scale(0.8); opacity: 0.5; }
-  100% { transform: scale(1.6); opacity: 0; }
-}
-.buddy-voice-ripple {
-  @apply pointer-events-none absolute inset-0 rounded-xl border-2 border-rose-300;
-  animation: ss-voice-ripple 1.2s ease-out infinite;
 }
 
 /* 页面分区标题：小字、大间距、弱化 */

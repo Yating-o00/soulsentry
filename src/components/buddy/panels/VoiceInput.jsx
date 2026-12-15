@@ -38,7 +38,7 @@ export function VoiceInputButton({ onText, size = "sm", className, disabled = fa
       disabled={disabled || voice.transcribing || !voice.supported}
       title={voice.recording ? "点击停止" : "语音输入"}
       className={cn(
-        "inline-flex shrink-0 items-center rounded-full border transition-colors disabled:opacity-40",
+        "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border transition-colors disabled:opacity-40",
         voice.recording
           ? "border-rose-300 bg-rose-50 text-rose-600"
           : "border-stone-200 text-stone-500 hover:border-[#cbbfd6] hover:text-[#6b5a77]",
@@ -49,7 +49,7 @@ export function VoiceInputButton({ onText, size = "sm", className, disabled = fa
       {voice.transcribing ? (
         <Loader2 className={cn(s.icon, "animate-spin")} />
       ) : (
-        <Mic className={cn(s.icon, voice.recording && "animate-pulse")} />
+        <Mic className={s.icon} />
       )}
       {voice.transcribing ? "识别中" : voice.recording ? "停止" : "语音"}
     </button>
@@ -75,7 +75,7 @@ export function VoiceTextarea({
     onChange(appendText(value, text, maxLength));
   };
 
-  const { isMobile, recording, transcribing, supported, voiceProps, micProps, ripple } =
+  const { isMobile, recording, transcribing, supported, voiceProps, micProps } =
     useLongPressVoice({ onText: append });
 
   return (
@@ -94,7 +94,6 @@ export function VoiceTextarea({
         )}
         {...voiceProps}
       />
-      {ripple && <span className="buddy-voice-ripple" />}
       {!isMobile && supported && (
         <div className="absolute right-2 bottom-2">
           <button
@@ -109,7 +108,7 @@ export function VoiceTextarea({
                 : "border-stone-200 text-stone-500 hover:border-[#cbbfd6] hover:text-[#6b5a77]"
             )}
           >
-            {transcribing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mic className={cn("h-3 w-3", micProps.recording && "animate-pulse")} />}
+            {transcribing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mic className="h-3 w-3" />}
           </button>
         </div>
       )}
@@ -139,7 +138,7 @@ export function VoiceInput({
     onChange(appendText(value, text, maxLength));
   };
 
-  const { isMobile, recording, transcribing, supported, voiceProps, micProps, ripple } =
+  const { isMobile, recording, transcribing, supported, voiceProps, micProps } =
     useLongPressVoice({ onText: append });
 
   return (
@@ -159,7 +158,6 @@ export function VoiceInput({
         )}
         {...voiceProps}
       />
-      {ripple && <span className="buddy-voice-ripple" />}
       {!isMobile && supported && (
         <button
           type="button"
@@ -171,7 +169,7 @@ export function VoiceInput({
             micProps.recording && "buddy-input-voice-recording"
           )}
         >
-          {transcribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className={cn("h-3.5 w-3.5", micProps.recording && "animate-pulse")} />}
+          {transcribing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
         </button>
       )}
       {recording && (

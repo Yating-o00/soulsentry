@@ -250,8 +250,8 @@ export default function PsychologyCompanionCard({ buddy, tint, send, prefill, fo
         <p className="mt-0.5 text-[10px] leading-4 text-stone-700">
           {[categoryLabel || "我自己说", topic, problem].filter(Boolean).join(" · ")}
         </p>
-        <button type="button" onClick={sendProblem} className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-full py-1.5 text-[9px] font-medium text-white" style={{ backgroundColor: accent }}>
-          <MessageCircle className="h-3 w-3" /> 和搭子聊聊
+        <button type="button" onClick={sendProblem} className="mt-2 inline-flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-full py-1.5 text-[9px] font-medium text-white" style={{ backgroundColor: accent }}>
+          <MessageCircle className="h-3 w-3 shrink-0" /> 和搭子聊聊
         </button>
       </div>
     );

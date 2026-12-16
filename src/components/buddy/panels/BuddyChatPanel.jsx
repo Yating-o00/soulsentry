@@ -598,10 +598,14 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ...(data?.handoff ? { handoff: data.handoff } : {}),
           ...(taskSuggestion ? { task: taskSuggestion } : {}),
           ...(ledger ? { ledger } : {}),
+          ...(data?.buddy_receipt ? { capture: data.buddy_receipt } : {}),
           ...(data?.full_text_ref ? { full_text_ref: data.full_text_ref } : {}),
         };
         await persistChat({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
         onChatStored?.({ messages: [replyMsg] });
+        if (data?.buddy_updated || data?.buddy_receipt) {
+          queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+        }
         // 用户刚用语音说话：AI 回复自动朗读，形成真正的语音往返。
         if (usedVoice) speak(replyText, speakLanguage, { silent: true });
         // 对话里随手报的数据（跑量 / 读书 / 学习 / 早起…）直接落进搭子的日常记录
@@ -697,6 +701,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                   book: parsed?.book ?? null,
                   minutes: parsed?.minutes ?? null,
                   pages_read: parsed?.pages_read ?? null,
+                  current_page: parsed?.current_page ?? null,
+                  total_pages: parsed?.total_pages ?? null,
                   summary: parsed?.summary ?? "",
                   quote: parsed?.quote ?? null,
                   finished: parsed?.finished === true,

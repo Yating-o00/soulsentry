@@ -9,6 +9,7 @@ import {
   mergeRunningLog,
   mergeTravelChecklist,
   parseReadingProgressRequest,
+  readingPageNoteAction,
   sanitizeBuddyActions,
   summarizeDestinyState,
 } from "./buddyModuleData.js";
@@ -164,4 +165,52 @@ test("模型漏提取时，规则兜底识别正在读的书和页码", () => {
     { type: "reading_update_progress", book: "纳瓦尔宝典", page: 42, note: "" }
   );
   assert.equal(parseReadingProgressRequest("我想看《纳瓦尔宝典》"), null);
+});
+
+test("「《空间的诗学》305/546放入书架」能解析当前页和总页数", () => {
+  assert.deepEqual(
+    parseReadingProgressRequest("将《空间的诗学》305/546放入书架"),
+    { type: "reading_update_progress", book: "空间的诗学", page: 305, total_pages: 546, note: "" }
+  );
+  assert.deepEqual(
+    parseReadingProgressRequest("《空间的诗学》305/546 放入书架"),
+    { type: "reading_update_progress", book: "空间的诗学", page: 305, total_pages: 546, note: "" }
+  );
+  assert.deepEqual(
+    parseReadingProgressRequest("把《空间的诗学》看到第 305 页，共 546 页，记到书架"),
+    { type: "reading_update_progress", book: "空间的诗学", page: 305, total_pages: 546, note: "" }
+  );
+  // 日期不能被误识别成当前页/总页数
+  assert.equal(parseReadingProgressRequest("2026/12/15 把《空间的诗学》放入书架"), null);
+});
+
+test("阅读进度写回会同时保存总页数，并支持 305/546 书架展示", () => {
+  const result = mergeReadingProgress(
+    { current_book: "人类简史", shelf_want: ["空间的诗学"], reading_progress: { 人类简史: 40 }, reading_totals: {} },
+    { book: "空间的诗学", page: 305, total_pages: 546 },
+    ""
+  );
+  assert.equal(result.patch.current_book, "空间的诗学");
+  assert.deepEqual(result.patch.shelf_want, []);
+  assert.equal(result.patch.reading_progress["空间的诗学"], 305);
+  assert.equal(result.patch.reading_totals["空间的诗学"], 546);
+  assert.match(result.detail, /305 \/ 546 页/);
+});
+
+test("书页图片识别文字会转成读书笔记动作，并过滤无效图片地址", () => {
+  const action = readingPageNoteAction({
+    extractedText: "【page.png】\n空间的诗学\n家宅是我们在世界中的一角。",
+    book: "空间的诗学",
+    imageUrl: "/uploads/page.png",
+    attachmentName: "page.png",
+  });
+  assert.equal(action.type, "reading_add_note");
+  assert.match(action.text, /家宅是我们在世界中的一角/);
+  assert.equal(action.image_url, "/uploads/page.png");
+  assert.equal(action.source, "page_image");
+  const cleaned = sanitizeBuddyActions([{ ...action, image_url: "javascript:alert(1)" }], "reading");
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].image_url, undefined);
+  assert.deepEqual(sanitizeBuddyActions([{ type: "reading_add_note", text: "" }], "reading"), []);
+  assert.match(buildBuddyActionSpec("reading", { canWrite: true }), /reading_add_note/);
 });

@@ -20,8 +20,10 @@ import {
   applyBuddyModuleActions,
   buildBuddyActionSpec,
   canWriteBuddyData,
+  extractBookTitle,
   loadBuddyModuleContext,
   parseReadingProgressRequest,
+  readingPageNoteAction,
 } from "./buddyModuleData.js";
 import { looksLikeParentingBuddy } from "./parentingGuidance.js";
 
@@ -1102,6 +1104,94 @@ export async function cascadeNodeCompletion(node, { byAgent = false } = {}) {
 }
 
 // ── 动作执行 ──
+function isReadingImageAttachment(att) {
+  const type = String(att?.type || att?.file_type || "");
+  const name = String(att?.name || att?.file_name || "");
+  return type.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp)$/i.test(name);
+}
+
+/**
+ * 搭子主人在协同里说自己的读书内容（放入书架/记录页数/上传书页图片）：
+ * 这是个人阅读记录，不需要成员参与或确认；直接写回读书搭子并回一条短消息，不生成子约定/节点。
+ */
+async function handlePersonalReadingWriteback({ task, snapshot, user, buddyId, canWriteBuddy, comment, action }) {
+  if (!canWriteBuddy || buddyId !== "reading" || !comment) return null;
+  if (comment.agent || comment.userId !== task.userId) return null;
+  const text = String(comment.content || "").trim();
+  const attachments = Array.isArray(comment.attachments) ? comment.attachments : [];
+  const imageAttachments = attachments.filter((att) => isReadingImageAttachment(att) && att?.extracted_text);
+  const progressAction = parseReadingProgressRequest(text);
+  const bookHint = extractBookTitle(
+    text,
+    ...imageAttachments.map((att) => att.extracted_text || "")
+  );
+  const actions = [];
+  if (progressAction) actions.push(progressAction);
+  for (const image of imageAttachments.slice(0, 2)) {
+    const noteAction = readingPageNoteAction({
+      extractedText: image.extracted_text,
+      book: bookHint,
+      imageUrl: image.url || image.file_url,
+      attachmentName: image.name || image.file_name || "书页图片",
+    });
+    if (noteAction) actions.push(noteAction);
+  }
+  if (actions.length === 0) {
+    const rawImages = attachments.filter((att) => isReadingImageAttachment(att));
+    if (rawImages.length > 0 && !progressAction) {
+      const content = "这张书页图片我暂时没识别出文字。可以换一张更清晰、正面的照片，或把书页文字直接发给我，我再帮你存进读书笔记。这是你的个人阅读记录，不需要其他成员参与或确认。";
+      const reply = await postAgentMessage(task.id, {
+        content,
+        parentId: comment.parentId || comment.id,
+        topic: comment.topic || null,
+      });
+      return { reply_comment_id: reply.id, readback: true, action, reply_text: content };
+    }
+    return null;
+  }
+
+  let applied = [];
+  try {
+    const result = await applyBuddyModuleActions({
+      userId: task.userId,
+      buddyId,
+      actions,
+      requestText: `${text} 记录到读书笔记`,
+      parenting: false,
+    });
+    applied = Array.isArray(result?.applied) ? result.applied : [];
+  } catch (error) {
+    console.warn("[collabAgent] 写回个人读书记录失败:", error?.message || error);
+    return null;
+  }
+  if (applied.length === 0) return null;
+
+  const progressApplied = applied.find((item) => item.type === "reading_update_progress");
+  const noteApplied = applied.find((item) => item.type === "reading_add_note");
+  const replyLines = [];
+  if (progressApplied && progressAction) {
+    replyLines.push(`已经把《${progressAction.book}》放进书架·在读，记到第 ${progressAction.page}${progressAction.total_pages ? ` / ${progressAction.total_pages}` : ""} 页了。`);
+  }
+  if (noteApplied) {
+    const noteBook = String(noteApplied?.detail || "").match(/《([^》]+)》/)?.[1] || bookHint;
+    replyLines.push(`这页读书内容已经识别并存进读书笔记${noteBook ? `（《${noteBook}》）` : ""}。`);
+  }
+  replyLines.push("这是你的个人阅读记录，不需要其他成员参与或确认。");
+  const content = replyLines.join("");
+  const reply = await postAgentMessage(task.id, {
+    content,
+    parentId: comment.parentId || comment.id,
+    topic: comment.topic || null,
+  });
+  return {
+    reply_comment_id: reply.id,
+    buddy_actions: applied,
+    readback: true,
+    action,
+    reply_text: content,
+  };
+}
+
 async function runAction({ action, task, snapshot, system, user, commentId, buddyId = null, buddyContext = "", canWriteBuddy = false, parentingBuddy = false }) {
   // 搭子主人视角的完整数据：讨论空间 + 这颗搭子其它模块（书架/跑步记录/行前清单/日常记录…）
   const spaceText = [
@@ -1258,6 +1348,16 @@ ${threadText}
   if (action === "coordinate") {
     const target = snapshot.comments.find((c) => c.id === commentId);
     if (!target) throw errorWith(404, "NOT_FOUND", "要回复的讨论不存在");
+    const readingHandled = await handlePersonalReadingWriteback({
+      task,
+      snapshot,
+      user,
+      buddyId,
+      canWriteBuddy,
+      comment: target,
+      action,
+    });
+    if (readingHandled) return readingHandled;
     // 这颗搭子当前允许 Agent 写回的其它模块；只有搭子主人发起的 @ 才开放。
     const buddyActionSpec = buildBuddyActionSpec(buddyId, { canWrite: canWriteBuddy, parenting: parentingBuddy });
     const thread = target.parentId
@@ -1490,6 +1590,16 @@ ${threadText}
     // 执行驱动：成员只聊天，Agent 每轮自动把讨论落成/更新空间对象，并维护「执行概览」
     const anchor = [...snapshot.comments].reverse().find((c) => !c.agent);
     if (!anchor) throw errorWith(404, "NOT_FOUND", "暂无成员讨论可驱动");
+    const readingHandled = await handlePersonalReadingWriteback({
+      task,
+      snapshot,
+      user,
+      buddyId,
+      canWriteBuddy,
+      comment: anchor,
+      action,
+    });
+    if (readingHandled) return readingHandled;
     const anchorWho = anchor.user?.displayName || anchor.user?.email || anchor.user?.phone || "成员";
     const confirmRuleText = task.metadata?.collab?.confirmRule === "owner" ? "发起人确认" : "全员确认";
     const prompt = `${spaceText}\n\n你刚刚旁听了成员讨论，最新一条来自 ${anchorWho}（主题：${anchor.topic || "未分类"}）：\n- ${anchorWho}：${String(anchor.content).slice(0, 300)}\n\n你是本空间的「执行驱动」：成员只负责交流，你负责持续把讨论变成清晰、不重复、可确认的空间对象，让任何人一眼看清全局。本轮按需输出（宁缺毋滥）：\n1. reply：只有确有值得说的时候才回复（澄清疑问、协调分歧、补充外部信息建议、推动停滞的事项）；没有就返回空字符串；\n2. digest：重写「执行概览」，严格按以下结构、每节极简（全文 320 字以内），让成员一眼看清「有哪几个大方向、每个主题讨论出了什么、还差谁确认」：\n## 大方向\n（进行中/草案的顶层子约定，每项一句当前状态；没有则写「暂无」）\n## 按主题进展\n（按讨论主题分节：每个有进展的主题用「### 主题名」作小标题，下面最多 2 条本轮或最近敲定/更新的要点；讨论里没有主题标记时，本节直接写要点，不加主题标题；没有内容则写「暂无」）\n## 待确认\n（草案子约定、未确认沉淀、待办节点，统一注明由谁确认——当前确认规则为${confirmRuleText}；没有则写「暂无」）\n3. updates：讨论若推进/修正了某个已有子约定，用 {"target":"编号如 S1","title":"可选的新结论标题","standard":"可选的新完成标准","note":"一句更新原因"} 把它写回该约定，而不是新建第二条——同一方向永远只保留一个约定；只更新「进行中」和「草案」的，已完成的不要动；没有则空数组；\n4. subtasks：仅当出现真正新的、独立的核心决定/行动项才新建草案（遵守合并同类项与 parentHint 分级挂载）；与已有约定同方向的放 updates，不要建新的；没有则空数组；\n5. nodes：讨论中出现了关键时间点、阶段或决策才落成执行节点。必须合并同类项：同一主题的持续推进只保留一个归口节点（标题用统一口径），本轮相关推进作为它的子项——parentHint 填归口节点标题（不存在会自动创建）；同一主题的每次推进不要新建平级节点。归类看「主题」而非措辞：凡是对同一件事的逐次调整、确认、修改都算同类——例：日期相关的「11月第二周出行日期」「确定日期策略（11月第二周或flexible）」「日期策略调整为fully flexible」都归「确定目的地与出行日期」；目的地相关的「新疆/新加坡/荷兰目的地确认」「目的地锁定新加坡」也归「确定目的地与出行日期」；预算相关一律归「确定预算统一口径」；没有则空数组；\n6. nodeMoves：已有节点中凡属同一主题逐次递进的平级节点，用 [{"title":"节点标题","parent":"归口节点标题"}] 归并到统一归口节点下（如把上述日期/目的地节点归并到「确定目的地与出行日期」）；没有则空数组；\n7. nodeUpdates：讨论对某主题得出新结论时，用 [{"target":"该主题未完成的子项或归口节点的现标题","title":"新结论表述"}] 把旧表述改写为新结论——每一次调整都是一次推进，确认结论后覆盖此前表述（只改写未完成的；已完成的子项是历史推进记录，保留不改）；没有则空数组；\n8. doc：讨论内容值得长期保留（定稿方案、攻略汇总、清单）才生成 {title, content} 沉淀文件；content 若涉及多个主题，按主题分节（用「【主题名】」单独一行），否则只写当前主题；否则 null；\n9. completed：核对「进行中」子约定、未完成节点、待确认沉淀——讨论已兑现完成条件就填 completed 并给一句依据（宁缺毋滥，切勿漏掉已达成项）；归口节点的子项全部完成或内容已被成员确认时，把归口节点标题填进 completed.nodes；没有把握留空。\n10. confirms：草案子约定的自动勾选——①方案/结论的提出者本人【必须】勾选（成员主动提出方案=本人已同意，哪怕原话在征求意见，硬性规则）；②其他成员只有在该主题讨论中实际发过言且没有任何反对/疑虑/保留意见时才可勾选；从未就该主题发言的成员不得勾选（沉默≠同意）；③该草案已被任何人勾掉时禁止自动勾选。输出 [{"target":"子约定编号或标题","members":["成员名"],"basis":"讨论依据一句话"}]；没有则空数组。\n\n所有对象都是草案，需成员确认后生效；completed 同样允许成员随时手动改回；中性、不评判、不替人承诺。reply 控制在 80 字以内，像聊天，不用列表/编号，不要用"Agent："开头。\n\n只输出 JSON：{"reply":"...","digest":"...","subtasks":[{"title":"...","standard":"...","assigneeHint":"...","parentHint":""}],"updates":[{"target":"S1","title":"...","standard":"...","note":"..."}],"nodes":[{"title":"...","node_type":"stage","parentHint":""}],"nodeMoves":[{"title":"...","parent":"..."}],"nodeUpdates":[{"target":"...","title":"..."}],"doc":null,"confirms":[{"target":"S1","members":["成员名"],"basis":"依据"}],"completed":{"subtasks":["S1"],"nodes":["节点标题"],"docs":["文档标题"],"reason":"依据"}}`;

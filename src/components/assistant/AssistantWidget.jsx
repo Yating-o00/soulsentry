@@ -49,6 +49,7 @@ function captureDisplay(capture) {
     if (Array.isArray(data.want_books) && data.want_books.length > 0) parts.push(`想读 +${data.want_books.length} 本`);
     if (data.minutes) parts.push(`+${data.minutes} 分钟`);
     if (data.pages_read) parts.push(`${data.pages_read} 页`);
+    if (data.current_page) parts.push(`读到第 ${data.current_page}${data.total_pages ? ` / ${data.total_pages}` : ""} 页`);
     if (data.finished) parts.push("已读完");
     return { title: "已同步到读书记录", detail: parts.join(" · ") || capture.summary || "" };
   }

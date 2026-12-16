@@ -32,7 +32,7 @@ import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
 import { looksLikePsychologyBuddy } from "../services/psychologyBuddy.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { buildProfessionalPrompt } from "../services/buddyKnowledge.js";
-import { applyBuddyModuleActions, parseReadingProgressRequest } from "../services/buddyModuleData.js";
+import { applyBuddyModuleActions, extractBookTitle, parseReadingProgressRequest, readingPageNoteAction } from "../services/buddyModuleData.js";
 import { continueSelfReflectionSession, isSelfReflectionStart, selfReflectionStartReply, startSelfReflectionSession, SELF_REFLECTION_SESSION_KIND } from "../services/companionBuddySkills.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
@@ -3533,7 +3533,7 @@ function buildCaptureSpec(buddyId, custom = false, capabilities = [], parenting 
     case "running":
       return `${head}跑步：kind="running_log"，data={"distance_km":本次公里数或null,"duration_min":本次用时分钟数或null,"avg_hr":平均心率或null,"date":"YYYY-MM-DD"或null,"note":"身体感受或路线（30字内）"}。距离和用时至少有一项才记录；用户只是问训练问题、没有报告本次跑步数据时 kind="none"。`;
     case "reading":
-      return `${head}读书：kind="reading_log"，data={"book":"书名（不带书名号）或null","want_books":["用户明确要求加入书架/想读的书名"],"minutes":本次新增阅读分钟数或null,"pages_read":读了多少页或null,"summary":"用户读到或讲到的内容概述（60字内），没有就空字符串","quote":"原文摘录或null","finished":是否读完 true/false,"note":"感受（30字内）"}。用户上传书页、读书截图或摘抄并说明自己读了，也按此提取，checkin=true；用户上传书单或读书进展并要求「加到书架/加进想读」时，把书名放进 want_books，book 留 null；want_books 只收用户要求加入的书，不要编造，没有就空数组；用户说「今天一共读了30分钟」时，用上下文里今日已读分钟数换算成本次新增，无法确定就 minutes=null；只是问书、求推荐、讨论观点时 kind="none"。`;
+      return `${head}读书：kind="reading_log"，data={"book":"书名（不带书名号）或null","want_books":["用户明确要求加入书架/想读的书名"],"minutes":本次新增阅读分钟数或null,"pages_read":读了多少页或null,"current_page":当前读到第几页或null,"total_pages":总页数或null,"summary":"用户读到或讲到的内容概述（60字内），没有就空字符串","quote":"原文摘录或null","finished":是否读完 true/false,"note":"感受（30字内）"}。用户上传书页、读书截图或摘抄并说明自己读了，也按此提取，checkin=true；用户说「《某书》305/546 放入书架/记录进度」时，将 current_page=305、total_pages=546 并带上 book 写回在读；用户上传书单或读书进展并要求「加到书架/加进想读」时，把书名放进 want_books，book 留 null；want_books 只收用户要求加入的书，不要编造，没有就空数组；用户说「今天一共读了30分钟」时，用上下文里今日已读分钟数换算成本次新增，无法确定就 minutes=null；只是问书、求推荐、讨论观点时 kind="none"。`;
     case "study":
       return `${head}学习：kind="study_log"，data={"minutes":本次新增学习分钟数或null,"topic":"学习内容（30字内）","accuracy":正确率百分数或null,"note":"卡点或感受（30字内）"}。用户说今天已学完/完成今日学习任务时 checkin=true。`;
     case "morning":
@@ -3698,7 +3698,7 @@ export function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, b
       const source = [typed, attachmentText ? `书页/截图识别内容：\n${attachmentText}` : ""].filter(Boolean).join("\n\n");
       return {
         systemPrompt: `${base}${expertise}你现在只做读书记录提取：忠实转写书页/截图和用户自述，不评价、不编造，看不清就留空。`,
-        prompt: `从下面这条读书记录（书页截图文字或用户手输）中提取：\n「${source || "（没有可识别的内容）"}」\n\n只输出 JSON：{"book":"书名（不带书名号）或null","minutes":本次新增阅读分钟数或null,"pages_read":本次读了多少页或null,"summary":"读到的内容概述（60字内），没有就空字符串","quote":"书中原文摘录或null","finished":是否读完 true/false,"did_read":用户是否在报告今天读了 true/false,"confidence":0到1}。只提取用户亲历的阅读事实；用户只是在问书、求推荐、讨论观点时 did_read=false 且 book/minutes/pages_read 为 null。绝不猜数字。`,
+        prompt: `从下面这条读书记录（书页截图文字或用户手输）中提取：\n「${source || "（没有可识别的内容）"}」\n\n只输出 JSON：{"book":"书名（不带书名号）或null","minutes":本次新增阅读分钟数或null,"pages_read":本次读了多少页或null,"current_page":当前读到第几页或null,"total_pages":总页数或null,"summary":"读到的内容概述（60字内），没有就空字符串","quote":"书中原文摘录或null","finished":是否读完 true/false,"did_read":用户是否在报告今天读了 true/false,"confidence":0到1}。用户说「305/546」时表示当前第 305 页、共 546 页，填 current_page=305、total_pages=546；只提取用户亲历的阅读事实；用户只是在问书、求推荐、讨论观点时 did_read=false 且 book/minutes/pages_read/current_page 为 null。绝不猜数字。`,
       };
     }
     case "weekly": {
@@ -4312,7 +4312,12 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
     if (buddyId === "reading" && profile?.state && typeof profile.state === "object") {
       const st = profile.state;
       const chinaToday = chinaDate();
-      if (st.current_book) lines.push(`当前在读《${String(st.current_book).slice(0, 30)}》`);
+      if (st.current_book) {
+        const currentBook = String(st.current_book).slice(0, 30);
+        const currentPage = Number(st.reading_progress?.[st.current_book]) || 0;
+        const currentTotal = Number(st.reading_totals?.[st.current_book]) || 0;
+        lines.push(`当前在读《${currentBook}》${currentPage > 0 ? `（读到第 ${currentPage}${currentTotal > 0 ? ` / ${currentTotal}` : ""} 页）` : ""}`);
+      }
       const shelfWant = (Array.isArray(st.shelf_want) ? st.shelf_want : [])
         .map((title) => String(title || "").replace(/[《》]/g, "").trim().slice(0, 30))
         .filter(Boolean);
@@ -4590,6 +4595,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const attachments = Array.isArray(payload.attachments) ? payload.attachments.slice(0, 3) : [];
   const hasAttachments = attachments.some((att) => att?.url || att?.file_url);
   const imageAttachments = attachments.filter(isImageAttachment);
+  const readingImageParts = [];
   const wantsLedger = parsed.data.mode === "chat"
     && imageAttachments.length > 0
     && shouldParseLedgerImage({ customBuddy, text: lastUserText });
@@ -4608,7 +4614,16 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         type: att.type || att.file_type,
         ...imageOptions,
       });
-      if (text) parts.push(text);
+      if (text) {
+        parts.push(text);
+        if (buddyId === "reading" && isImageAttachment(att)) {
+          readingImageParts.push({
+            url: att.url || att.file_url,
+            name: att.name || att.file_name || "书页图片",
+            text,
+          });
+        }
+      }
     }
     // 家庭医生要看体检/化验单，保留更多识别文字；其他模式仍按 6000 字控制上下文。
     const attachmentText = parts.join("\n\n").slice(0, isFamilyHealth ? 12000 : 6000);
@@ -4649,6 +4664,91 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       }
       const attachmentText = parts.join("\n\n").slice(0, 6000);
       if (attachmentText) payload = { ...payload, attachment_text: attachmentText };
+    }
+  }
+
+  // 读书搭子对话：用户报「《书》305/546 放入书架」或上传书页图片时，直接写回书架/读书笔记，
+  // 不依赖模型提取，也不让用户等待一次额外生成。
+  let readingPreset = null;
+  if (buddyId === "reading" && parsed.data.mode === "chat") {
+    try {
+      const readingActions = [];
+      const progressAction = parseReadingProgressRequest(lastUserText);
+      if (progressAction) readingActions.push(progressAction);
+      const bookHint = extractBookTitle(lastUserText, payload.attachment_text || "", profile.state?.current_book, profile.answers?.book);
+      for (const image of readingImageParts.slice(0, 2)) {
+        const noteAction = readingPageNoteAction({
+          extractedText: image.text,
+          book: bookHint,
+          imageUrl: image.url,
+          attachmentName: image.name,
+        });
+        if (noteAction) readingActions.push(noteAction);
+      }
+      if (readingActions.length > 0) {
+        const actionResult = await applyBuddyModuleActions({
+          userId: req.user.id,
+          buddyId,
+          actions: readingActions,
+          requestText: `${lastUserText} 记录到读书笔记`,
+          parenting: false,
+        });
+        if (actionResult.applied.length > 0) {
+          const progressApplied = actionResult.applied.find((item) => item.type === "reading_update_progress");
+          const noteApplied = actionResult.applied.find((item) => item.type === "reading_add_note");
+          const detailParts = [];
+          if (progressApplied && progressAction) {
+            detailParts.push(`《${progressAction.book}》第 ${progressAction.page}${progressAction.total_pages ? ` / ${progressAction.total_pages}` : ""} 页`);
+          }
+          if (noteApplied) detailParts.push("已存入读书笔记");
+          const detail = detailParts.join(" · ");
+          const replyLines = [];
+          if (progressApplied && progressAction) {
+            replyLines.push(`已经把《${progressAction.book}》放进书架·在读，记到第 ${progressAction.page}${progressAction.total_pages ? ` / ${progressAction.total_pages}` : ""} 页了。`);
+          }
+          if (noteApplied) {
+            const noteBook = String(noteApplied?.detail || "").match(/《([^》]+)》/)?.[1] || bookHint;
+            replyLines.push(`这页读书内容我看清了，已经存进读书笔记${noteBook ? `（《${noteBook}》）` : ""}。`);
+          }
+          const receipt = progressApplied
+            ? {
+                kind: "reading_update_progress",
+                title: noteApplied ? "已更新书架进度并存入读书笔记" : "已更新书架进度",
+                detail,
+              }
+            : { kind: "reading_add_note", title: "已存入读书笔记", detail };
+          const asksQuestion = /[?？]|什么意思|怎么理解|解释|分析|讲讲|为什么|怎么看|如何理解|作者想表达|帮我看看/.test(lastUserText);
+          if (!asksQuestion) {
+            return res.json({
+              data: {
+                reply: replyLines.join("") || "已经帮你记进读书搭子了。",
+                capture: null,
+                proposal: null,
+                handoff: null,
+                task: null,
+                buddy_receipt: receipt,
+                buddy_updated: { id: buddyId },
+              },
+            });
+          }
+          readingPreset = { receipt, noteSaved: Boolean(noteApplied), prefix: replyLines.join("") };
+        }
+      } else if (imageAttachments.length > 0 && !progressAction) {
+        const asksQuestion = /[?？]|什么意思|怎么理解|解释|分析|讲讲|为什么|怎么看|如何理解|作者想表达|帮我看看/.test(lastUserText);
+        if (!asksQuestion) {
+          return res.json({
+            data: {
+              reply: "这张书页图片我暂时没识别出文字。可以换一张更清晰、正面的照片，或把书页文字直接发给我，我再帮你存进读书笔记。",
+              capture: null,
+              proposal: null,
+              handoff: null,
+              task: null,
+            },
+          });
+        }
+      }
+    } catch (error) {
+      console.warn("[buddies/agent] 读书写回失败:", error?.message || error);
     }
   }
 
@@ -4852,12 +4952,23 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
           console.warn("[buddies/full-text] 聊天读取上传资料失败:", error?.message || error);
         }
       }
+      const readingExtra = readingPreset
+        ? {
+            buddy_receipt: readingPreset.receipt,
+            buddy_updated: { id: buddyId },
+            ...(readingPreset.noteSaved && data.capture?.kind === "reading_log" ? { capture: null } : {}),
+            ...(readingPreset.prefix && !String(data.reply || "").includes("读书笔记")
+              ? { reply: `${readingPreset.prefix}\n\n${String(data.reply || "")}`.trim() }
+              : {}),
+          }
+        : {};
       return res.json({
         data: {
           ...data,
           handoff: sanitizeHandoffSuggestion(data.handoff, handoffTargets),
           ledger: ledgerDraft || null,
           full_text_ref: fullTextRef,
+          ...readingExtra,
         },
       });
     }
@@ -4959,10 +5070,19 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         data:
           parsed.data.mode === "greeting"
             ? { text: "我在。今天先挑一件最想推进的事，我们从最小的一步开始。" }
-            : ledgerFallback || {
-                reply: snippet
-                  ? `我在。刚才没来得及把「${snippet}${lastUserText.length > 24 ? "…" : ""}」完整展开——你先告诉我最想先解决哪一步，我马上接着答。`
-                  : "我在。刚才想得有点久——先告诉我你现在最想先解决哪一步，我马上接着答。"
+            : {
+                ...(ledgerFallback || {
+                  reply: snippet
+                    ? `我在。刚才没来得及把「${snippet}${lastUserText.length > 24 ? "…" : ""}」完整展开——你先告诉我最想先解决哪一步，我马上接着答。`
+                    : "我在。刚才想得有点久——先告诉我你现在最想先解决哪一步，我马上接着答。",
+                }),
+                ...(readingPreset
+                  ? {
+                      ...(readingPreset.prefix ? { reply: readingPreset.prefix } : {}),
+                      buddy_receipt: readingPreset.receipt,
+                      buddy_updated: { id: buddyId },
+                    }
+                  : {}),
               },
         degraded: true,
       });
@@ -5310,7 +5430,9 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
   buddyMeta.handoffTargets = handoffTargets;
 
   const safeAttachments = (Array.isArray(attachments) ? attachments : []).slice(0, 3);
+  const readingImageCount = safeAttachments.filter(isImageAttachment).length;
   const parts = [];
+  const imageParts = [];
   for (const att of safeAttachments) {
     if (!att?.url && !att?.file_url) continue;
     try {
@@ -5319,7 +5441,16 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
         name: att.name || att.file_name,
         type: att.type || att.file_type,
       });
-      if (content) parts.push(content);
+      if (content) {
+        parts.push(content);
+        if (isImageAttachment(att)) {
+          imageParts.push({
+            url: att.url || att.file_url,
+            name: att.name || att.file_name || "书页图片",
+            text: content,
+          });
+        }
+      }
     } catch (error) {
       console.warn("[buddies/companion] 附件识别失败:", error?.message || error);
     }
@@ -5362,35 +5493,87 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
     ? { id: projectTask.id, title: projectTask.title, category: projectTask.category }
     : null;
 
-  // 读书进度 / 旅行清单：主聊天里明确要求写回时，服务端直接落库，不依赖模型是否记得输出动作。
+  // 读书进度 / 书页图片笔记 / 旅行清单：主聊天里明确要求写回时，服务端直接落库，不依赖模型是否记得输出动作。
+  let readingPreset = null;
   if (!psychologyBuddy && buddyId === "reading") {
-    const readingAction = parseReadingProgressRequest(userText);
-    if (readingAction) {
-      try {
+    try {
+      const readingActions = [];
+      const readingAction = parseReadingProgressRequest(userText);
+      if (readingAction) readingActions.push(readingAction);
+      const bookHint = extractBookTitle(userText, attachmentText, profile.answers?.book, profile.state?.current_book);
+      for (const image of imageParts.slice(0, 2)) {
+        const noteAction = readingPageNoteAction({
+          extractedText: image.text,
+          book: bookHint,
+          imageUrl: image.url,
+          attachmentName: image.name,
+        });
+        if (noteAction) readingActions.push(noteAction);
+      }
+      if (readingActions.length > 0) {
         const actionResult = await applyBuddyModuleActions({
           userId,
           buddyId,
-          actions: [readingAction],
-          requestText: userText,
+          actions: readingActions,
+          requestText: `${userText} 记录到读书笔记`,
           parenting: false,
         });
         if (actionResult.applied.length > 0) {
-          const detail = `《${readingAction.book}》第 ${readingAction.page} 页`;
+          const progressApplied = actionResult.applied.find((item) => item.type === "reading_update_progress");
+          const noteApplied = actionResult.applied.find((item) => item.type === "reading_add_note");
+          const detailParts = [];
+          if (progressApplied && readingAction) {
+            detailParts.push(`《${readingAction.book}》第 ${readingAction.page}${readingAction.total_pages ? ` / ${readingAction.total_pages}` : ""} 页`);
+          }
+          if (noteApplied) detailParts.push("已存入读书笔记");
+          const detail = detailParts.join(" · ");
+          const replyLines = [];
+          if (progressApplied && readingAction) {
+            replyLines.push(`已经把《${readingAction.book}》放进书架·在读，记到第 ${readingAction.page}${readingAction.total_pages ? ` / ${readingAction.total_pages}` : ""} 页了。`);
+          }
+          if (noteApplied) {
+            const noteBook = String(noteApplied?.detail || "").match(/《([^》]+)》/)?.[1] || bookHint;
+            replyLines.push(`这页读书内容我看清了，已经存进读书笔记${noteBook ? `（《${noteBook}》）` : ""}。`);
+          }
+          const receipt = progressApplied
+            ? {
+                kind: "reading_update_progress",
+                title: noteApplied ? "已更新书架进度并存入读书笔记" : "已更新书架进度",
+                detail,
+              }
+            : { kind: "reading_add_note", title: "已存入读书笔记", detail };
+          const asksQuestion = /[?？]|什么意思|怎么理解|解释|分析|讲讲|为什么|怎么看|如何理解|作者想表达|帮我看看/.test(userText);
+          if (!asksQuestion) {
+            return {
+              reply: replyLines.join("") || "已经帮你记进读书搭子了。",
+              capture: null,
+              proposal: null,
+              handoff: null,
+              task: null,
+              buddy: buddyInfo,
+              project_task: projectTaskInfo,
+              buddy_receipt: receipt,
+              buddy_updated: { id: buddyId },
+            };
+          }
+          readingPreset = { receipt, noteSaved: Boolean(noteApplied), prefix: replyLines.join("") };
+        }
+      } else if (readingImageCount > 0 && !readingAction) {
+        const asksQuestion = /[?？]|什么意思|怎么理解|解释|分析|讲讲|为什么|怎么看|如何理解|作者想表达|帮我看看/.test(userText);
+        if (!asksQuestion) {
           return {
-            reply: `已经把《${readingAction.book}》放到在读，并记到第 ${readingAction.page} 页了。`,
+            reply: "这张书页图片我暂时没识别出文字。可以换一张更清晰、正面的照片，或把书页文字直接发给我，我再帮你存进读书笔记。",
             capture: null,
             proposal: null,
             handoff: null,
             task: null,
             buddy: buddyInfo,
             project_task: projectTaskInfo,
-            buddy_receipt: { kind: "reading_update_progress", title: "已更新在读进度", detail },
-            buddy_updated: { id: buddyId },
           };
         }
-      } catch (error) {
-        console.warn("[buddies/companion] 写回读书进度失败:", error?.message || error);
       }
+    } catch (error) {
+      console.warn("[buddies/companion] 写回读书进度/笔记失败:", error?.message || error);
     }
   }
   if (!psychologyBuddy && buddyId === "travel") {
@@ -5572,6 +5755,8 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
                 book: parsed?.book ?? null,
                 minutes: parsed?.minutes ?? null,
                 pages_read: parsed?.pages_read ?? null,
+                current_page: parsed?.current_page ?? null,
+                total_pages: parsed?.total_pages ?? null,
                 summary: parsed?.summary ?? "",
                 quote: parsed?.quote ?? null,
                 finished: parsed?.finished === true,
@@ -5597,13 +5782,22 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
     }
   }
 
+  // 已由服务端写入书页笔记时，不再让模型生成的 reading_log 重复写一条笔记
+  const finalCapture = readingPreset?.noteSaved && capture?.kind === "reading_log" ? null : capture;
+  const finalReply = readingPreset?.prefix && reply && !reply.includes("读书笔记")
+    ? `${readingPreset.prefix}\n\n${reply}`
+    : reply;
+
   return {
-    reply,
-    capture: capture?.kind && capture.kind !== "none" ? capture : null,
+    reply: finalReply,
+    capture: finalCapture?.kind && finalCapture.kind !== "none" ? finalCapture : null,
     proposal,
     handoff,
     task,
     buddy: buddyInfo,
     project_task: projectTaskInfo,
+    ...(readingPreset
+      ? { buddy_receipt: readingPreset.receipt, buddy_updated: { id: buddyId } }
+      : {}),
   };
 }

@@ -30,7 +30,7 @@ const CAPTURE_KIND = {
   tutor: "tutor_log",
 };
 const ALLOWED_ACTIONS = {
-  reading: ["reading_update_progress", "reading_add_books", "buddy_add_capture"],
+  reading: ["reading_update_progress", "reading_add_books", "reading_add_note", "buddy_add_capture"],
   travel: ["travel_add_checklist_items", "buddy_add_capture"],
   running: ["running_log_run", "buddy_add_capture"],
   study: ["buddy_add_capture"],
@@ -38,10 +38,11 @@ const ALLOWED_ACTIONS = {
   tutor: ["buddy_add_capture"],
 };
 
-const ADD_INTENT_RE = /(加|放|添加|加入|放进|加到|同步|记录|记一下|记下|记进|记到|记在|记入|登记|存进|存到|收录|整理|排进|排在|更新|上架|录入)/;
+const ADD_INTENT_RE = /(加|放|添加|加入|放进|放到|放到|加到|同步|记录|记一下|记下|记进|记到|记在|记入|登记|存进|存到|存入|收录|整理|排进|排在|更新|上架|录入|收进|放进)/;
 const MODULE_WORD_RE = {
   reading_update_progress: /(在读|正在读|在看|看到|读到|页|进度|书架)/,
   reading_add_books: /(书架|想读|书单|书目)/,
+  reading_add_note: /(笔记|书页|页面|图片|照片|截图|摘录)/,
   travel_add_checklist_items: /(清单|行李|打包)/,
   running_log_run: /(跑步|跑量|公里|km|配速|记录)/i,
   buddy_add_capture: /(记录|记一下|记下|记进|存进|日常|模块)/,
@@ -57,8 +58,53 @@ function cleanText(value, max = 200) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+function cleanMultiline(value, max = 1800) {
+  return String(value ?? "").replace(/\r\n?/g, "\n").trim().slice(0, max);
+}
+
 function cleanBook(value) {
   return String(value ?? "").replace(/[《》]/g, "").replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+function safeAttachmentUrl(value) {
+  const url = String(value || "").trim().slice(0, 500);
+  if (/^\/uploads\/[A-Za-z0-9._-]+$/.test(url) || /^https?:\/\//i.test(url)) return url;
+  return "";
+}
+
+export function cleanBookTitle(value) {
+  return cleanBook(value);
+}
+
+/** 从用户输入或书页识别文字里抽取书名（优先书名号）。 */
+export function extractBookTitle(...texts) {
+  for (const raw of texts) {
+    const text = String(raw || "");
+    if (!text) continue;
+    const quoted = text.match(/《([^》]{1,40})》/);
+    if (quoted?.[1]) {
+      const book = cleanBook(quoted[1]);
+      if (book) return book;
+    }
+  }
+  return "";
+}
+
+/** 把书页图片识别出的文字整理成一条「存入读书笔记」动作；没有可用文字返回 null。 */
+export function readingPageNoteAction({ extractedText = "", book = "", imageUrl = "", attachmentName = "" } = {}) {
+  const text = cleanMultiline(String(extractedText || "").replace(/^【[^】]{1,120}】\s*/, ""), 1800);
+  if (!text) return null;
+  const url = safeAttachmentUrl(imageUrl);
+  const name = cleanText(attachmentName, 120);
+  return {
+    type: "reading_add_note",
+    text,
+    quote: "",
+    book: cleanBook(book),
+    ...(url ? { image_url: url } : {}),
+    ...(name ? { attachment_name: name } : {}),
+    source: url ? "page_image" : "chat",
+  };
 }
 
 function toNumber(value, min, max) {
@@ -149,8 +195,10 @@ export async function loadBuddyModuleContext(userId, buddyId) {
       const current = cleanBook(state.current_book || answers.book);
       if (current) lines.push(`正在读：《${current}》`);
       const progressMap = asObject(state.reading_progress);
+      const totalsMap = asObject(state.reading_totals);
       const currentPage = Math.max(0, Number(progressMap[current]) || 0);
-      if (current && currentPage > 0) lines.push(`《${current}》当前读到第 ${currentPage} 页`);
+      const currentTotal = Math.max(0, Number(totalsMap[current]) || 0);
+      if (current && currentPage > 0) lines.push(`《${current}》当前读到第 ${currentPage} 页${currentTotal ? `（共 ${currentTotal} 页）` : ""}`);
       const want = (Array.isArray(state.shelf_want) ? state.shelf_want : []).map(cleanBook).filter(Boolean);
       if (want.length > 0) {
         lines.push(`书架·想读（${want.length} 本）：${want.slice(0, 20).map((book) => `《${book}》`).join("、")}${want.length > 20 ? "…" : ""}`);
@@ -313,10 +361,13 @@ export function buildBuddyActionSpec(buddyId, { canWrite = false, parenting = fa
     lines.push('{"type":"parenting_add_archive_entry","date":"YYYY-MM-DD","title":"成长瞬间标题","text":"发生了什么"}：把讨论里真实的育儿成长瞬间收进成长档案；不要编造');
   }
   if (actions.includes("reading_update_progress")) {
-    lines.push('{"type":"reading_update_progress","book":"书名","page":178,"note":"可选"}：成员说正在读某本书、看到第几页，或要求把阅读进度记到书架时使用；book 与 page 必须来自成员讨论/附件，优先于 reading_add_books');
+    lines.push('{"type":"reading_update_progress","book":"书名","page":305,"total_pages":546,"note":"可选"}：成员说正在读某本书、看到第几页，或要求把阅读进度记到书架时使用；支持「305/546」这种当前页/总页数（page=305,total_pages=546），不知道总页数时 total_pages 可省略；book 与 page 必须来自成员讨论/附件，优先于 reading_add_books');
   }
   if (actions.includes("reading_add_books")) {
     lines.push('{"type":"reading_add_books","books":["书名1","书名2"]}：把成员明确要求加入书架的书排进「想读」；只收讨论/附件里真实出现的书名，不要编造，已在读、想读或读完的书不要重复加');
+  }
+  if (actions.includes("reading_add_note")) {
+    lines.push('{"type":"reading_add_note","text":"书页图片识别出的文字或笔记内容","quote":"可选原文摘录","book":"书名或空","image_url":"书页图片 url（来自附件）"}：成员上传读书页面图片并要求记录/沉淀到读书笔记时使用；text 必须来自图片识别内容或讨论，不要编造');
   }
   if (actions.includes("travel_add_checklist_items")) {
     lines.push('{"type":"travel_add_checklist_items","items":["清单项1","清单项2"]}：把成员明确要求加入行前清单的准备事项加进「行前清单」；只收讨论/附件里真实出现的条目');
@@ -327,7 +378,7 @@ export function buildBuddyActionSpec(buddyId, { canWrite = false, parenting = fa
   if (actions.includes("buddy_add_capture") || isCustom) {
     lines.push('{"type":"buddy_add_capture","topic":"主题","note":"要记下的内容"}：把成员明确要求记录的讨论要点/日常进展存进这颗搭子的「日常记录」');
   }
-  const hint = "只有成员在本次 @ 消息里明确提出「加到/记进/同步到」等要求时才输出动作，内容必须来自讨论或附件，不能编造；同一件事只选一个最具体的动作，不要既写模块又重复记日常记录；没有明确要求就返回空数组。";
+  const hint = "只有成员在本次 @ 消息里明确提出「加到/记进/同步到」等要求时才输出动作，内容必须来自讨论或附件，不能编造；同一件事只选一个最具体的动作，不要既写模块又重复记日常记录；没有明确要求就返回空数组。如果写回的是搭子主人的个人阅读进度、书架或书页笔记，这属于个人记录，不需要其他成员参与或确认，也不要把这类个人写回提取成子约定或执行节点。";
   return `${lines.join("；")}。${hint}`;
 }
 
@@ -361,12 +412,35 @@ export function sanitizeBuddyActions(rawActions, buddyId, parenting = false) {
     if (type === "reading_update_progress") {
       const book = cleanBook(raw.book);
       const page = Math.round(toNumber(raw.page, 1, 100000) || 0);
-      if (book && page > 0) out.push({ type, book, page, note: cleanText(raw.note, 80) });
+      const total = Math.round(toNumber(raw.total_pages ?? raw.totalPages, 0, 100000) || 0);
+      if (book && page > 0) {
+        out.push({
+          type,
+          book,
+          page,
+          ...(total >= page && total > 0 ? { total_pages: total } : {}),
+          note: cleanText(raw.note, 80),
+        });
+      }
     } else if (type === "reading_add_books") {
       const books = Array.from(
         new Set((Array.isArray(raw.books) ? raw.books : []).map(cleanBook).filter(Boolean))
       ).slice(0, 20);
       if (books.length > 0) out.push({ type, books });
+    } else if (type === "reading_add_note") {
+      const text = cleanMultiline(raw.text ?? raw.note ?? raw.content, 1800);
+      const imageUrl = safeAttachmentUrl(raw.image_url ?? raw.imageUrl);
+      if (!text) continue;
+      const attachmentName = cleanText(raw.attachment_name ?? raw.attachmentName, 120);
+      out.push({
+        type,
+        text,
+        quote: cleanMultiline(raw.quote, 300),
+        book: cleanBook(raw.book),
+        ...(imageUrl ? { image_url: imageUrl } : {}),
+        ...(attachmentName ? { attachment_name: attachmentName } : {}),
+        source: cleanText(raw.source, 24) || (imageUrl ? "page_image" : "chat"),
+      });
     } else if (type === "travel_add_checklist_items") {
       const items = Array.from(
         new Set((Array.isArray(raw.items) ? raw.items : []).map((item) => cleanText(item, 50)).filter(Boolean))
@@ -414,38 +488,64 @@ export function sanitizeBuddyActions(rawActions, buddyId, parenting = false) {
   return out;
 }
 
-/** 规则兜底：成员明确说「在看某书，看到第几页，记到书架」时，不依赖模型也能写回。 */
+/** 规则兜底：成员明确说「在看某书，看到第几页 / 305/546，记到书架」时，不依赖模型也能写回。 */
 export function parseReadingProgressRequest(rawText) {
   const text = String(rawText || "").replace(/\s+/g, " ").trim();
-  if (!text || !/(记录|记一下|记到|记进|记在|录入|更新|同步|书架)/.test(text)) return null;
-  const pageMatch = text.match(/(?:看到|读到|看到第|读到第|第)\s*(\d{1,5})\s*页/);
-  const page = pageMatch ? Number(pageMatch[1]) : 0;
+  if (!text || !/(记录|记一下|记到|记进|记在|录入|更新|同步|书架|在读|想读|进度|放入|放进|放到|上架)/.test(text)) return null;
+  // 优先解析「305/546」这种当前页/总页数（避免把日期 2026/12/15 误认成页码）
+  const fraction = text.match(/(?:^|[^\d/／])(\d{1,5})(?!\d)\s*[/／]\s*(\d{1,5})(?!\d)(?!\s*[/／]\s*\d)/);
+  let page = fraction ? Number(fraction[1]) : 0;
+  let total = fraction ? Number(fraction[2]) : 0;
+  if (!(page > 0)) {
+    const currentMatch = text.match(/(?:看到|读到|看到第|读到第|正在看第|在读第|进度(?:是|为|到)?\s*第?|第)\s*(\d{1,5})\s*(?:页|p)?/i)
+      || text.match(/(\d{1,5})\s*页/);
+    if (currentMatch) page = Number(currentMatch[1]);
+  }
   if (!(page > 0)) return null;
+  if (!(total > 0)) {
+    const totalMatch = text.match(/(?:共|总共|一共|全书|总页数?)\s*(\d{1,5})\s*页/);
+    if (totalMatch) total = Number(totalMatch[1]);
+  }
   const quoted = text.match(/《([^》]{1,40})》/);
-  const unquoted = text.match(/(?:正在|在)看(?:着)?\s*([^，。；,\s]{2,40})/);
+  const unquoted = text.match(/(?:正在|在)看(?:着)?\s*([^，。；,\s]{2,40})/)
+    || text.match(/(?:将|把)\s*([^，。；,\s《》]{2,40}?)(?=\s*(?:\d{1,5}\s*[/／]|第?\s*\d{1,5}\s*页))/);
   const book = cleanBook(quoted?.[1] || unquoted?.[1] || "");
   if (!book) return null;
-  return { type: "reading_update_progress", book, page: Math.min(100000, Math.round(page)), note: "" };
+  const normalizedPage = Math.min(100000, Math.round(page));
+  const normalizedTotal = total >= page ? Math.min(100000, Math.round(total)) : 0;
+  return {
+    type: "reading_update_progress",
+    book,
+    page: normalizedPage,
+    ...(normalizedTotal > 0 ? { total_pages: normalizedTotal } : {}),
+    note: "",
+  };
 }
 
-/** 读书：把「正在读 + 读到第几页」写回在读，并把这本书从想读队列移到在读。 */
+/** 读书：把「正在读 + 读到第几页/总页数」写回在读，并把这本书从想读队列移到在读。 */
 export function mergeReadingProgress(state, action, currentFallback = "") {
   const book = cleanBook(action?.book) || cleanBook(state.current_book) || cleanBook(currentFallback);
   const page = Math.round(toNumber(action?.page, 1, 100000) || 0);
   if (!book || page <= 0) return null;
+  const total = Math.round(toNumber(action?.total_pages ?? action?.totalPages, 0, 100000) || 0);
+  const validTotal = total >= page ? total : 0;
   const want = (Array.isArray(state.shelf_want) ? state.shelf_want : [])
     .map(cleanBook)
     .filter(Boolean)
     .filter((title) => title !== book);
   const progress = { ...asObject(state.reading_progress), [book]: page };
+  const patch = {
+    current_book: book,
+    shelf_want: want,
+    reading_progress: progress,
+    daily_question: null,
+    ...(validTotal > 0 ? { reading_totals: { ...asObject(state.reading_totals), [book]: validTotal } } : {}),
+  };
   return {
-    patch: {
-      current_book: book,
-      shelf_want: want,
-      reading_progress: progress,
-      daily_question: null,
-    },
-    detail: `已记录《${book}》读到第 ${page} 页，放进在读`,
+    patch,
+    detail: validTotal > 0
+      ? `已记录《${book}》读到第 ${page} / ${validTotal} 页，放进在读`
+      : `已记录《${book}》读到第 ${page} 页，放进在读`,
   };
 }
 
@@ -540,6 +640,26 @@ function applyAction(state, buddyId, action, { currentBook = "" } = {}) {
     if (!result.patch) return null;
     Object.assign(state, result.patch);
     return { type: action.type, detail: `已加入书架·想读：${result.added.map((book) => `《${book}》`).join("、")}` };
+  }
+  if (action.type === "reading_add_note") {
+    const notes = Array.isArray(state.notes) ? [...state.notes] : [];
+    if (action.image_url && notes.some((note) => note?.image_url === action.image_url)) return null;
+    const book = cleanBook(action.book) || cleanBook(state.current_book) || "在读的书";
+    const note = {
+      id: `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
+      text: cleanMultiline(action.text, 1800),
+      ...(action.quote ? { quote: cleanMultiline(action.quote, 300) } : {}),
+      book,
+      day: todayKeyBJ(),
+      reply: "",
+      question: "",
+      source: action.source || (action.image_url ? "page_image" : "chat"),
+      ...(action.image_url ? { image_url: action.image_url } : {}),
+      ...(action.attachment_name ? { attachment_name: action.attachment_name } : {}),
+      created_at: new Date().toISOString(),
+    };
+    state.notes = [...notes, note].slice(-200);
+    return { type: action.type, detail: `已存入读书笔记${book ? `《${book}》` : ""}` };
   }
   if (action.type === "travel_add_checklist_items") {
     const result = mergeTravelChecklist(state, action.items);

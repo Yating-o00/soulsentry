@@ -34,6 +34,45 @@ test("书单里的书都已在书架时不改动画架", () => {
   assert.equal(result.patch.shelf_want, undefined);
 });
 
+test("读书进度支持当前页/总页数并移到在读", () => {
+  const result = buildReadingPatch(
+    { current_book: "人类简史", shelf_want: ["空间的诗学", "活着"], reading_progress: { 人类简史: 40 }, reading_totals: {} },
+    { book: "空间的诗学", current_page: 305, total_pages: 546 },
+    "2026-12-03"
+  );
+  assert.equal(result.patch.current_book, "空间的诗学");
+  assert.deepEqual(result.patch.shelf_want, ["活着"]);
+  assert.equal(result.patch.reading_progress["空间的诗学"], 305);
+  assert.equal(result.patch.reading_totals["空间的诗学"], 546);
+  assert.match(result.details.join(" "), /305 \/ 546 页/);
+});
+
+test("书页图片文字与图片地址会沉淀为读书笔记并去重", () => {
+  const state = { current_book: "空间的诗学", notes: [] };
+  const first = buildReadingPatch(
+    state,
+    {
+      book: "空间的诗学",
+      note_text: "家宅是我们在世界中的一角。",
+      image_url: "/uploads/page.png",
+      attachment_name: "page.png",
+      source: "page_image",
+    },
+    "2026-12-03"
+  );
+  assert.equal(first.patch.notes.length, 1);
+  assert.equal(first.patch.notes[0].image_url, "/uploads/page.png");
+  assert.equal(first.patch.notes[0].source, "page_image");
+  assert.match(first.details.join(" "), /已存入读书笔记/);
+
+  const again = buildReadingPatch(
+    { ...state, notes: first.patch.notes },
+    { book: "空间的诗学", note_text: "另一段", image_url: "/uploads/page.png" },
+    "2026-12-03"
+  );
+  assert.equal(again.patch.notes, undefined);
+});
+
 test("育儿身高体重写进成长曲线，同一天覆盖而不是重复", () => {
   const result = buildParentingGrowthPatch(
     {

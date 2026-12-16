@@ -1575,7 +1575,8 @@ collabRouter.post("/:taskId/agent", async (req, res) => {
         ...(r.created ? { created: r.created.map(serializeTask) } : {}),
         ...(r.nodes ? { nodes: r.nodes.map(serializeNode) } : {}),
         ...(r.notified ? { notified: r.notified } : {}),
-        ...(r.questions_count !== undefined ? { questions_count: r.questions_count } : {})
+        ...(r.questions_count !== undefined ? { questions_count: r.questions_count } : {}),
+        ...(Array.isArray(r.buddy_actions) && r.buddy_actions.length > 0 ? { buddy_actions: r.buddy_actions } : {})
       }
     });
   } catch (error) {

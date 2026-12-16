@@ -12,7 +12,7 @@ import BuddyChatPanel from "./BuddyChatPanel";
 const parseGoal = (mins) => parseInt(String(mins || "20"), 10) || 20;
 
 function ReadingArtifact({
-  book, done, goal, pct, tint, dailyQuestion, lastTalk, talking,
+  book, done, goal, pct, page = 0, totalPages = 0, tint, dailyQuestion, lastTalk, talking,
   checkinDone, checkinPending, onLogMinutes, onSaveNote, onExpand,
   knowledge, expanding, onDismissKnowledge, archiveCount, archiveLoading, onOpenArchive,
 }) {
@@ -39,6 +39,22 @@ function ReadingArtifact({
           <span className="font-semibold" style={{ color: tint[2] }}>{done}</span> / {goal} 分钟
         </span>
       </div>
+      {page > 0 && (
+        <div className="mt-1 flex items-center gap-2 text-[11px] text-stone-500">
+          <span>
+            读到第 <span className="font-semibold" style={{ color: tint[2] }}>{page}</span>
+            {totalPages > 0 ? ` / ${totalPages}` : ""} 页
+          </span>
+          {totalPages > 0 && (
+            <span className="h-1 flex-1 overflow-hidden rounded-full bg-stone-100">
+              <span
+                className="block h-full rounded-full"
+                style={{ width: `${Math.min(100, Math.round((page / totalPages) * 100))}%`, background: tint[1] }}
+              />
+            </span>
+          )}
+        </div>
+      )}
       <div className="mt-2">
         <ProgressBar pct={pct} tint={tint} />
       </div>
@@ -208,6 +224,10 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   const talkingRef = useRef(false);
 
   const book = state.current_book || profile?.answers?.book || "人类简史";
+  const progressMap = state.reading_progress && typeof state.reading_progress === "object" ? state.reading_progress : {};
+  const totalsMap = state.reading_totals && typeof state.reading_totals === "object" ? state.reading_totals : {};
+  const currentPage = Math.max(0, Number(progressMap[book]) || 0);
+  const totalPages = Math.max(0, Number(totalsMap[book]) || 0);
   const goal = parseGoal(profile?.answers?.mins);
   const today = todayKey();
   const done = state.mins?.[today] || 0;
@@ -449,6 +469,8 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
             book={book}
             done={done}
             goal={goal}
+            page={currentPage}
+            totalPages={totalPages}
             pct={pct}
             tint={tint}
             dailyQuestion={dailyQuestion}
@@ -543,7 +565,9 @@ export function ShelfPanel({ profile, tint }) {
   const want = state.shelf_want || [];
   const doneList = state.shelf_done || [];
   const progressMap = state.reading_progress && typeof state.reading_progress === "object" ? state.reading_progress : {};
+  const totalsMap = state.reading_totals && typeof state.reading_totals === "object" ? state.reading_totals : {};
   const currentPage = Math.max(0, Number(progressMap[current] ?? progressMap[String(current).replace(/[《》]/g, "")]) || 0);
+  const totalPages = Math.max(0, Number(totalsMap[current] ?? totalsMap[String(current).replace(/[《》]/g, "")]) || 0);
 
   const addWant = () => {
     const t = wantInput.trim().replace(/[《》]/g, "");
@@ -578,7 +602,19 @@ export function ShelfPanel({ profile, tint }) {
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="font-medium text-stone-900">《{current}》</div>
-              {currentPage > 0 && <div className="mt-0.5 text-[10px] text-stone-400">读到第 {currentPage} 页</div>}
+              {currentPage > 0 && (
+                <div className="mt-0.5 text-[10px] text-stone-400">
+                  读到第 {currentPage}{totalPages > 0 ? ` / ${totalPages}` : ""} 页
+                </div>
+              )}
+              {currentPage > 0 && totalPages > 0 && (
+                <div className="mt-1.5 h-1.5 w-32 overflow-hidden rounded-full bg-stone-100">
+                  <div
+                    className="h-full rounded-full"
+                    style={{ width: `${Math.min(100, Math.round((currentPage / totalPages) * 100))}%`, background: tint[1] }}
+                  />
+                </div>
+              )}
             </div>
             <TintButton tint={tint} outline onClick={finishCurrent} className="!min-h-[36px] shrink-0 !px-3 text-xs">
               读完了
@@ -676,8 +712,23 @@ export function ReadingNotesPanel({ tint }) {
         </p>
       )}
       {[...notes].reverse().map((n, i) => (
-        <PanelCard key={i}>
-          <p className="text-[15px] leading-relaxed text-stone-800">{n.text}</p>
+        <PanelCard key={n.id || i}>
+          {n.image_url && (
+            <img
+              src={n.image_url}
+              alt={n.attachment_name || "书页图片"}
+              className="mb-2 max-h-64 w-full rounded-xl border border-stone-100 object-contain"
+            />
+          )}
+          {n.source === "page_image" && (
+            <div className="mb-1.5 inline-flex items-center rounded-full bg-stone-100 px-2 py-0.5 text-[10px] text-stone-500">
+              书页图片识别
+            </div>
+          )}
+          <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-stone-800">{n.text}</p>
+          {n.quote && n.quote !== n.text && (
+            <p className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-stone-500">{n.quote}</p>
+          )}
           {n.reply && <p className="mt-2 text-[13px] leading-relaxed text-stone-500">搭子：{n.reply}</p>}
           <div className="mt-2 text-xs text-stone-400">{n.day} · 《{n.book}》</div>
         </PanelCard>

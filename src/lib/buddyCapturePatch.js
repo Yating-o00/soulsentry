@@ -55,6 +55,8 @@ export function buildReadingPatch(state, data, today) {
 
   const minutes = Math.max(0, Math.min(600, toNumber(data.minutes) ?? 0));
   const pages = Math.max(0, Math.min(2000, toNumber(data.pages_read) ?? 0));
+  const currentPage = Math.max(0, Math.min(100000, toNumber(data.current_page ?? data.currentPage) ?? 0));
+  const totalPagesRaw = Math.max(0, Math.min(100000, toNumber(data.total_pages ?? data.totalPages) ?? 0));
   if (minutes > 0) {
     const prev = Math.max(0, toNumber(state.mins?.[today]) ?? 0);
     patch.mins = { [today]: Math.round((prev + minutes) * 10) / 10 };
@@ -68,24 +70,47 @@ export function buildReadingPatch(state, data, today) {
       patch.daily_question = null;
     }
     details.unshift(`《${book}》`);
+    if (currentPage > 0) {
+      patch.reading_progress = {
+        ...(state.reading_progress && typeof state.reading_progress === "object" ? state.reading_progress : {}),
+        [book]: currentPage,
+      };
+      if (totalPagesRaw >= currentPage) {
+        patch.reading_totals = {
+          ...(state.reading_totals && typeof state.reading_totals === "object" ? state.reading_totals : {}),
+          [book]: totalPagesRaw,
+        };
+      }
+      const wantBase = (Array.isArray(patch.shelf_want) ? patch.shelf_want : (Array.isArray(state.shelf_want) ? state.shelf_want : []))
+        .map(cleanBook)
+        .filter(Boolean);
+      if (wantBase.includes(book)) patch.shelf_want = wantBase.filter((title) => title !== book);
+      details.push(totalPagesRaw >= currentPage ? `读到第 ${currentPage} / ${totalPagesRaw} 页` : `读到第 ${currentPage} 页`);
+    }
   }
 
-  const noteText = cleanText(data.summary, 80) || cleanText(data.quote, 120);
+  const noteText = cleanText(data.note_text ?? data.noteText, 1200) || cleanText(data.summary, 80) || cleanText(data.quote, 120);
+  const imageUrl = cleanText(data.image_url ?? data.imageUrl, 500);
   if (noteText) {
     const notes = Array.isArray(state.notes) ? state.notes : [];
     const last = notes[notes.length - 1];
-    const duplicated = last && last.day === today && last.text === noteText;
+    const duplicated = imageUrl
+      ? notes.some((note) => note?.image_url === imageUrl)
+      : last && last.day === today && last.text === noteText;
     if (!duplicated) {
+      const quote = cleanText(data.quote, 120);
       patch.notes = [
         ...notes,
         {
           text: noteText,
-          ...(cleanText(data.quote, 120) ? { quote: cleanText(data.quote, 120) } : {}),
+          ...(quote ? { quote } : {}),
+          ...(imageUrl ? { image_url: imageUrl } : {}),
+          ...(cleanText(data.attachment_name, 120) ? { attachment_name: cleanText(data.attachment_name, 120) } : {}),
           book: currentBook,
           day: today,
           reply: "",
           question: "",
-          source: "chat",
+          source: cleanText(data.source, 24) || (imageUrl ? "page_image" : "chat"),
         },
       ].slice(-200);
       details.push("已存入读书笔记");

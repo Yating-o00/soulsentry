@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BookOpenCheck, Clock3, History, Loader2, Plus, Sparkles, StickyNote, X } from "lucide-react";
+import { BookOpenCheck, Clock3, History, Loader2, Plus, Sparkles, StickyNote, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { formatShanghai } from "@/lib/timeCore";
-import { readingInProgressBooks } from "@/lib/buddyCapturePatch";
+import { buildShelfRemovePatch, readingInProgressBooks } from "@/lib/buddyCapturePatch";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
@@ -625,6 +625,16 @@ export function ShelfPanel({ profile, tint }) {
     toast.success(`继续读《${clean}》`);
   };
 
+  const removeBook = (title, section) => {
+    const clean = cleanTitle(title);
+    if (!clean) return;
+    if (!window.confirm(`从书架删除《${clean}》？读书笔记会保留。`)) return;
+    const nextPatch = buildShelfRemovePatch(state, clean, section);
+    if (!nextPatch) return;
+    patch(nextPatch);
+    toast.success(`已从书架删除《${clean}》`);
+  };
+
   const finishBook = (title) => {
     const clean = cleanTitle(title);
     if (!clean) return;
@@ -721,6 +731,15 @@ export function ShelfPanel({ profile, tint }) {
                     >
                       读完了
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => removeBook(title, "reading")}
+                      aria-label={`从书架删除《${title}》`}
+                      title="从书架删除"
+                      className="rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
               </PanelCard>
@@ -757,11 +776,22 @@ export function ShelfPanel({ profile, tint }) {
           )}
           {want.map((title) => (
             <PanelCard key={title}>
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-stone-900">《{title}》</span>
-                <button onClick={() => switchTo(title)} className="rounded-full border px-3 py-1 text-xs" style={{ borderColor: tint[2], color: tint[2] }}>
-                  开始读这本
-                </button>
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 flex-1 truncate font-medium text-stone-900">《{title}》</span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button onClick={() => switchTo(title)} className="rounded-full border px-3 py-1 text-xs" style={{ borderColor: tint[2], color: tint[2] }}>
+                    开始读这本
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeBook(title, "want")}
+                    aria-label={`从书架删除《${title}》`}
+                    title="从书架删除"
+                    className="rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             </PanelCard>
           ))}
@@ -789,12 +819,26 @@ export function ShelfPanel({ profile, tint }) {
         <div>
           <h3 className="px-1 text-[11px] tracking-widest text-stone-400">读完 · 可同时记录多本</h3>
           <PanelCard>
-            {doneList.map((b) => (
-              <div key={b.title || cleanTitle(b)} className="flex items-center justify-between py-1">
-                <span className="text-stone-700">《{cleanTitle(b?.title || b)}》</span>
-                <span className="text-xs text-stone-400">读完 · 笔记 {b.notes ?? 0} 条</span>
-              </div>
-            ))}
+            {doneList.map((b) => {
+              const title = cleanTitle(b?.title || b);
+              return (
+                <div key={title} className="flex items-center justify-between gap-2 py-1">
+                  <span className="min-w-0 flex-1 truncate text-stone-700">《{title}》</span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="text-xs text-stone-400">读完 · 笔记 {b.notes ?? 0} 条</span>
+                    <button
+                      type="button"
+                      onClick={() => removeBook(title, "done")}
+                      aria-label={`从书架删除《${title}》`}
+                      title="从书架删除"
+                      className="rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </PanelCard>
         </div>
       )}

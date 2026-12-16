@@ -33,12 +33,64 @@ export function readingInProgressBooks(state) {
     source.shelf_reading.forEach(add);
   } else {
     add(source.current_book);
-    for (const key of Object.keys(source.reading_progress && typeof source.reading_progress === "object" ? source.reading_progress : {})) {
+    for (const [key, value] of Object.entries(source.reading_progress && typeof source.reading_progress === "object" ? source.reading_progress : {})) {
+      if (value == null) continue;
       add(key);
     }
   }
   add(source.current_book);
   return list;
+}
+
+/** 从书架删除一本书：只动指定分区，保留其他在读书、队列、读完记录和读书笔记。 */
+export function buildShelfRemovePatch(state, rawTitle, section = "reading") {
+  const title = cleanBook(rawTitle);
+  if (!title) return null;
+  const source = state && typeof state === "object" ? state : {};
+  const patch = {};
+  const progress = source.reading_progress && typeof source.reading_progress === "object" && !Array.isArray(source.reading_progress)
+    ? source.reading_progress
+    : null;
+  const totals = source.reading_totals && typeof source.reading_totals === "object" && !Array.isArray(source.reading_totals)
+    ? source.reading_totals
+    : null;
+  // state 接口对普通对象是深合并，用 null 覆盖旧页码，避免以后重新加入时复活旧进度。
+  const clearProgress = () => {
+    if (progress && Object.prototype.hasOwnProperty.call(progress, title)) {
+      patch.reading_progress = { ...progress, [title]: null };
+    }
+    if (totals && Object.prototype.hasOwnProperty.call(totals, title)) {
+      patch.reading_totals = { ...totals, [title]: null };
+    }
+  };
+
+  if (section === "want") {
+    const want = (Array.isArray(source.shelf_want) ? source.shelf_want : []).map(cleanBook).filter(Boolean);
+    if (!want.includes(title)) return null;
+    patch.shelf_want = want.filter((item) => item !== title);
+    return patch;
+  }
+
+  if (section === "done") {
+    const done = Array.isArray(source.shelf_done) ? source.shelf_done.filter(Boolean) : [];
+    if (!done.some((item) => cleanBook(item?.title || item) === title)) return null;
+    patch.shelf_done = done.filter((item) => cleanBook(item?.title || item) !== title);
+    // 把当前在读列表显式落下来，避免旧数据在删除读完记录后从 reading_progress 推导复活。
+    patch.shelf_reading = readingInProgressBooks(source);
+    clearProgress();
+    return patch;
+  }
+
+  const reading = readingInProgressBooks(source);
+  if (!reading.includes(title)) return null;
+  const remaining = reading.filter((item) => item !== title);
+  patch.shelf_reading = remaining;
+  if (cleanBook(source.current_book) === title) {
+    patch.current_book = remaining[0] || null;
+    patch.daily_question = null;
+  }
+  clearProgress();
+  return patch;
 }
 
 /** 读书：分钟数 / 笔记 / 书单入架 / 读完 / 换读，一次合并成一个 state patch */

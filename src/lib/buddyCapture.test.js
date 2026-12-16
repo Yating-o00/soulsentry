@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFamilyHealthPatch, buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch } from "./buddyCapturePatch.js";
+import { buildFamilyHealthPatch, buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch, buildShelfRemovePatch } from "./buddyCapturePatch.js";
 
 test("读书书单会去重后排进书架想读", () => {
   const result = buildReadingPatch(
@@ -105,6 +105,80 @@ test("想读可以同时排多本，新增书单不覆盖已有队列", () => {
   assert.deepEqual(result.patch.shelf_want, ["资本论", "原则", "置身事内", "刻意练习"]);
   assert.equal(result.patch.shelf_reading, undefined);
   assert.equal(result.patch.shelf_done, undefined);
+});
+
+test("删除在读图书：保留其他在读，清理页码并切换当前书", () => {
+  const state = {
+    current_book: "资本论",
+    shelf_reading: ["纳瓦尔宝典", "资本论"],
+    shelf_want: ["原则"],
+    shelf_done: [{ title: "活着", notes: 1 }],
+    reading_progress: { 纳瓦尔宝典: 102, 资本论: 16 },
+    reading_totals: { 纳瓦尔宝典: 400, 资本论: 900 },
+    daily_question: "今天读到哪了？",
+  };
+  const patch = buildShelfRemovePatch(state, "《资本论》", "reading");
+  assert.deepEqual(patch.shelf_reading, ["纳瓦尔宝典"]);
+  assert.equal(patch.current_book, "纳瓦尔宝典");
+  assert.equal(patch.daily_question, null);
+  assert.deepEqual(patch.reading_progress, { 纳瓦尔宝典: 102, 资本论: null });
+  assert.deepEqual(patch.reading_totals, { 纳瓦尔宝典: 400, 资本论: null });
+  assert.equal(patch.shelf_want, undefined);
+  assert.equal(patch.shelf_done, undefined);
+
+  const last = buildShelfRemovePatch(
+    { current_book: "纳瓦尔宝典", shelf_reading: ["纳瓦尔宝典"], reading_progress: { 纳瓦尔宝典: 102 } },
+    "纳瓦尔宝典",
+    "reading"
+  );
+  assert.deepEqual(last.shelf_reading, []);
+  assert.equal(last.current_book, null);
+  assert.deepEqual(last.reading_progress, { 纳瓦尔宝典: null });
+});
+
+test("删除在读图书不会改动当前正在读的另一本", () => {
+  const patch = buildShelfRemovePatch(
+    { current_book: "纳瓦尔宝典", shelf_reading: ["纳瓦尔宝典", "资本论"], reading_progress: { 纳瓦尔宝典: 102, 资本论: 16 } },
+    "资本论",
+    "reading"
+  );
+  assert.deepEqual(patch.shelf_reading, ["纳瓦尔宝典"]);
+  assert.equal(patch.current_book, undefined);
+  assert.equal(patch.daily_question, undefined);
+});
+
+test("删除想读/读完图书只移除目标，不动其他分区", () => {
+  const wantPatch = buildShelfRemovePatch(
+    { shelf_reading: ["纳瓦尔宝典"], shelf_want: ["资本论", "原则"], shelf_done: [{ title: "活着" }] },
+    "资本论",
+    "want"
+  );
+  assert.deepEqual(wantPatch, { shelf_want: ["原则"] });
+
+  const donePatch = buildShelfRemovePatch(
+    {
+      current_book: "纳瓦尔宝典",
+      shelf_reading: ["纳瓦尔宝典"],
+      shelf_want: ["原则"],
+      shelf_done: [{ title: "活着", notes: 2 }, { title: "百年孤独", notes: 1 }],
+      reading_progress: { 纳瓦尔宝典: 102 },
+    },
+    "活着",
+    "done"
+  );
+  assert.deepEqual(donePatch.shelf_done, [{ title: "百年孤独", notes: 1 }]);
+  assert.deepEqual(donePatch.shelf_reading, ["纳瓦尔宝典"]);
+  assert.equal(donePatch.shelf_want, undefined);
+
+  // 旧数据删除读完记录后不会从 reading_progress 复活到在读
+  const legacy = buildShelfRemovePatch(
+    { current_book: null, shelf_done: [{ title: "活着", notes: 1 }], reading_progress: { 活着: 120 } },
+    "活着",
+    "done"
+  );
+  assert.deepEqual(legacy.shelf_done, []);
+  assert.deepEqual(legacy.shelf_reading, []);
+  assert.equal(buildShelfRemovePatch({ shelf_want: ["原则"] }, "资本论", "want"), null);
 });
 
 test("书页图片文字与图片地址会沉淀为读书笔记并去重", () => {

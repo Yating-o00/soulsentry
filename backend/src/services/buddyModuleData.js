@@ -98,7 +98,10 @@ export function readingInProgressBooks(state) {
     source.shelf_reading.forEach(add);
   } else {
     add(source.current_book);
-    Object.keys(asObject(source.reading_progress)).forEach(add);
+    for (const [key, value] of Object.entries(asObject(source.reading_progress))) {
+      if (value == null) continue;
+      add(key);
+    }
   }
   add(source.current_book);
   return list;
@@ -220,8 +223,6 @@ export async function loadBuddyModuleContext(userId, buddyId) {
     lines.push(`这颗搭子：${name}${answerBits.length ? `（领域档案：${answerBits.join("；")}）` : ""}`);
 
     if (buddyId === "reading") {
-      const current = cleanBook(state.current_book || answers.book);
-      if (current) lines.push(`正在读：《${current}》`);
       const progressMap = asObject(state.reading_progress);
       const totalsMap = asObject(state.reading_totals);
       const readingBooks = readingInProgressBooks(state);

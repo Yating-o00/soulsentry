@@ -32,7 +32,7 @@ import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
 import { looksLikePsychologyBuddy } from "../services/psychologyBuddy.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { buildProfessionalPrompt } from "../services/buddyKnowledge.js";
-import { applyBuddyModuleActions, extractBookTitle, parseReadingProgressRequest, readingPageNoteAction } from "../services/buddyModuleData.js";
+import { applyBuddyModuleActions, extractBookTitle, parseReadingProgressRequest, readingInProgressBooks, readingPageNoteAction } from "../services/buddyModuleData.js";
 import { continueSelfReflectionSession, isSelfReflectionStart, selfReflectionStartReply, startSelfReflectionSession, SELF_REFLECTION_SESSION_KIND } from "../services/companionBuddySkills.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
@@ -4312,11 +4312,14 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
     if (buddyId === "reading" && profile?.state && typeof profile.state === "object") {
       const st = profile.state;
       const chinaToday = chinaDate();
-      if (st.current_book) {
-        const currentBook = String(st.current_book).slice(0, 30);
-        const currentPage = Number(st.reading_progress?.[st.current_book]) || 0;
-        const currentTotal = Number(st.reading_totals?.[st.current_book]) || 0;
-        lines.push(`当前在读《${currentBook}》${currentPage > 0 ? `（读到第 ${currentPage}${currentTotal > 0 ? ` / ${currentTotal}` : ""} 页）` : ""}`);
+      const readingBooks = readingInProgressBooks(st);
+      if (readingBooks.length > 0) {
+        const readingParts = readingBooks.slice(0, 8).map((title) => {
+          const page = Number(st.reading_progress?.[title]) || 0;
+          const total = Number(st.reading_totals?.[title]) || 0;
+          return page > 0 ? `《${title}》第 ${page}${total > 0 ? ` / ${total}` : ""} 页` : `《${title}》`;
+        });
+        lines.push(`书架在读（${readingBooks.length} 本）：${readingParts.join("、")}`);
       }
       const shelfWant = (Array.isArray(st.shelf_want) ? st.shelf_want : [])
         .map((title) => String(title || "").replace(/[《》]/g, "").trim().slice(0, 30))

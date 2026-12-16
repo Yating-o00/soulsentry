@@ -197,6 +197,48 @@ test("阅读进度写回会同时保存总页数，并支持 305/546 书架展�
   assert.match(result.detail, /305 \/ 546 页/);
 });
 
+test("同时读多本书：新增《资本论》不会把《纳瓦尔宝典》下架", () => {
+  const before = {
+    current_book: "纳瓦尔宝典",
+    shelf_want: ["资本论", "原则"],
+    shelf_done: [{ title: "活着", notes: 2 }],
+    reading_progress: { 纳瓦尔宝典: 102 },
+    reading_totals: { 纳瓦尔宝典: 400 },
+  };
+  const first = mergeReadingProgress(before, { book: "资本论", page: 16, total_pages: 900 }, "");
+  assert.equal(first.patch.current_book, "资本论");
+  assert.deepEqual(first.patch.shelf_reading, ["纳瓦尔宝典", "资本论"]);
+  assert.deepEqual(first.patch.shelf_want, ["原则"]);
+  assert.deepEqual(first.patch.reading_progress, { 纳瓦尔宝典: 102, 资本论: 16 });
+  assert.deepEqual(first.patch.reading_totals, { 纳瓦尔宝典: 400, 资本论: 900 });
+  assert.equal(first.patch.shelf_done, undefined);
+
+  const after = {
+    ...before,
+    ...first.patch,
+  };
+  const second = mergeReadingProgress(after, { book: "空间的诗学", page: 305, total_pages: 546 }, "");
+  assert.deepEqual(second.patch.shelf_reading, ["纳瓦尔宝典", "资本论", "空间的诗学"]);
+  assert.equal(second.patch.reading_progress["纳瓦尔宝典"], 102);
+  assert.equal(second.patch.reading_progress["资本论"], 16);
+  assert.equal(second.patch.reading_progress["空间的诗学"], 305);
+  assert.deepEqual(second.patch.shelf_want, ["原则"]);
+  assert.equal(second.patch.shelf_done, undefined);
+});
+
+test("想读可以同时排多本，新增书单不覆盖已有队列", () => {
+  const state = {
+    shelf_reading: ["纳瓦尔宝典"],
+    shelf_want: ["资本论", "原则"],
+    shelf_done: [{ title: "活着" }, { title: "百年孤独" }],
+  };
+  const result = mergeReadingBooks(state, ["置身事内", "纳瓦尔宝典", "资本论", "刻意练习"]);
+  assert.deepEqual(result.added, ["置身事内", "刻意练习"]);
+  assert.deepEqual(result.patch.shelf_want, ["资本论", "原则", "置身事内", "刻意练习"]);
+  assert.equal(result.patch.shelf_done, undefined);
+  assert.equal(result.patch.shelf_reading, undefined);
+});
+
 test("书页图片识别文字会转成读书笔记动作，并过滤无效图片地址", () => {
   const action = readingPageNoteAction({
     extractedText: "【page.png】\n空间的诗学\n家宅是我们在世界中的一角。",

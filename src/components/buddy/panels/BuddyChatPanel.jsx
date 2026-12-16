@@ -8,6 +8,7 @@ import { httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
+import { readingInProgressBooks } from "@/lib/buddyCapturePatch";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import LedgerPreviewCard from "@/components/buddy/LedgerPreviewCard";
@@ -379,7 +380,15 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     ];
     // 领域特有上下文
     if (buddy.id === "reading") {
-      bits.push(`正在读《${state.current_book || profile?.answers?.book || "人类简史"}》`);
+      const readingBooks = readingInProgressBooks({
+        ...state,
+        ...(state.current_book || !profile?.answers?.book ? {} : { current_book: profile.answers.book }),
+      });
+      if (readingBooks.length > 0) {
+        bits.push(`正在读：${readingBooks.map((title) => `《${title}》`).join("")}`);
+      } else {
+        bits.push(`正在读《${state.current_book || profile?.answers?.book || "人类简史"}》`);
+      }
       if (state.daily_question) bits.push(`当前共读问题：${String(state.daily_question).slice(0, 80)}`);
       if (state.mins?.[today]) bits.push(`今日已读 ${state.mins[today]} 分钟`);
       const lastTalk = [...(Array.isArray(state.notes) ? state.notes : [])].reverse().find((note) => note?.reply);

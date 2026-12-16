@@ -15,12 +15,39 @@ export function cleanBook(value) {
   return cleanText(value, 40).replace(/[《》]/g, "").trim();
 }
 
+/** 书架在读可以同时有多本；旧数据没有 shelf_reading 时从 current_book / reading_progress 推导。 */
+export function readingInProgressBooks(state) {
+  const source = state && typeof state === "object" ? state : {};
+  const done = new Set(
+    (Array.isArray(source.shelf_done) ? source.shelf_done : [])
+      .map((item) => cleanBook(item?.title || item))
+      .filter(Boolean)
+  );
+  const list = [];
+  const add = (value) => {
+    const title = cleanBook(value);
+    if (!title || done.has(title) || list.includes(title)) return;
+    list.push(title);
+  };
+  if (Array.isArray(source.shelf_reading)) {
+    source.shelf_reading.forEach(add);
+  } else {
+    add(source.current_book);
+    for (const key of Object.keys(source.reading_progress && typeof source.reading_progress === "object" ? source.reading_progress : {})) {
+      add(key);
+    }
+  }
+  add(source.current_book);
+  return list;
+}
+
 /** 读书：分钟数 / 笔记 / 书单入架 / 读完 / 换读，一次合并成一个 state patch */
 export function buildReadingPatch(state, data, today) {
   const patch = {};
   const details = [];
   const book = cleanBook(data.book);
   const currentBook = book || cleanBook(state.current_book) || "在读的书";
+  const inProgress = readingInProgressBooks(state);
 
   // 用户上传书单并要求「加到书架/想读」：把书名排进想读队列，与在读/想读/读完去重。
   const rawWant = Array.isArray(data.want_books)
@@ -36,7 +63,7 @@ export function buildReadingPatch(state, data, today) {
         .map((item) => cleanBook(item?.title || item))
         .filter(Boolean)
     );
-    const existing = new Set([cleanBook(state.current_book), ...want, ...done].filter(Boolean));
+    const existing = new Set([cleanBook(state.current_book), ...inProgress, ...want, ...done].filter(Boolean));
     const added = [];
     for (const title of wantBooks) {
       if (existing.has(title) || want.length + added.length >= 100) continue;
@@ -68,6 +95,12 @@ export function buildReadingPatch(state, data, today) {
     if (book !== cleanBook(state.current_book)) {
       patch.current_book = book;
       patch.daily_question = null;
+    }
+    const nextReading = inProgress.includes(book) ? inProgress : [...inProgress, book];
+    patch.shelf_reading = nextReading;
+    const doneBefore = Array.isArray(state.shelf_done) ? state.shelf_done : [];
+    if (doneBefore.some((item) => cleanBook(item?.title || item) === book)) {
+      patch.shelf_done = doneBefore.filter((item) => cleanBook(item?.title || item) !== book);
     }
     details.unshift(`《${book}》`);
     if (currentPage > 0) {
@@ -118,7 +151,7 @@ export function buildReadingPatch(state, data, today) {
   }
 
   if (data.finished === true && book) {
-    const doneList = Array.isArray(state.shelf_done) ? state.shelf_done : [];
+    const doneList = Array.isArray(patch.shelf_done) ? patch.shelf_done : (Array.isArray(state.shelf_done) ? state.shelf_done : []);
     if (!doneList.some((item) => cleanBook(item?.title) === book)) {
       const noteCount = (Array.isArray(state.notes) ? state.notes : []).filter(
         (note) => cleanBook(note?.book) === book
@@ -129,12 +162,26 @@ export function buildReadingPatch(state, data, today) {
       ];
       details.push("已读完");
     }
-    const want = Array.isArray(state.shelf_want) ? state.shelf_want : [];
+    const effectiveReading = Array.isArray(patch.shelf_reading) ? patch.shelf_reading : inProgress;
+    const remainingReading = effectiveReading.map(cleanBook).filter((title) => title && title !== book);
+    patch.shelf_reading = remainingReading;
+    const want = (Array.isArray(patch.shelf_want) ? patch.shelf_want : (Array.isArray(state.shelf_want) ? state.shelf_want : []))
+      .map(cleanBook)
+      .filter(Boolean);
     const readingSameBook = !state.current_book || cleanBook(state.current_book) === book;
-    if (readingSameBook && want[0]) {
-      patch.current_book = want[0];
-      patch.shelf_want = want.slice(1);
-      patch.daily_question = null;
+    if (readingSameBook) {
+      if (remainingReading.length > 0) {
+        patch.current_book = remainingReading[0];
+        patch.daily_question = null;
+      } else if (want[0]) {
+        patch.current_book = want[0];
+        patch.shelf_reading = [want[0]];
+        patch.shelf_want = want.slice(1);
+        patch.daily_question = null;
+      } else {
+        patch.current_book = null;
+        patch.daily_question = null;
+      }
     }
   }
 

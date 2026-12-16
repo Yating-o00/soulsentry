@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { formatShanghai } from "@/lib/timeCore";
+import { readingInProgressBooks } from "@/lib/buddyCapturePatch";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
@@ -12,7 +13,7 @@ import BuddyChatPanel from "./BuddyChatPanel";
 const parseGoal = (mins) => parseInt(String(mins || "20"), 10) || 20;
 
 function ReadingArtifact({
-  book, done, goal, pct, page = 0, totalPages = 0, tint, dailyQuestion, lastTalk, talking,
+  book, done, goal, pct, page = 0, totalPages = 0, readingCount = 0, tint, dailyQuestion, lastTalk, talking,
   checkinDone, checkinPending, onLogMinutes, onSaveNote, onExpand,
   knowledge, expanding, onDismissKnowledge, archiveCount, archiveLoading, onOpenArchive,
 }) {
@@ -39,6 +40,9 @@ function ReadingArtifact({
           <span className="font-semibold" style={{ color: tint[2] }}>{done}</span> / {goal} 分钟
         </span>
       </div>
+      {readingCount > 1 && (
+        <div className="mt-0.5 text-[10px] text-stone-400">书架在读 {readingCount} 本 · 可在「书架」里切换</div>
+      )}
       {page > 0 && (
         <div className="mt-1 flex items-center gap-2 text-[11px] text-stone-500">
           <span>
@@ -223,7 +227,9 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   const retroArchivedRef = useRef(false);
   const talkingRef = useRef(false);
 
-  const book = state.current_book || profile?.answers?.book || "人类简史";
+  const readingBooks = readingInProgressBooks(state);
+  const currentBookClean = String(state.current_book || "").replace(/[《》]/g, "").trim();
+  const book = (currentBookClean && readingBooks.includes(currentBookClean) ? currentBookClean : readingBooks[0] || currentBookClean || profile?.answers?.book || "人类简史");
   const progressMap = state.reading_progress && typeof state.reading_progress === "object" ? state.reading_progress : {};
   const totalsMap = state.reading_totals && typeof state.reading_totals === "object" ? state.reading_totals : {};
   const currentPage = Math.max(0, Number(progressMap[book]) || 0);
@@ -471,6 +477,7 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
             goal={goal}
             page={currentPage}
             totalPages={totalPages}
+            readingCount={readingBooks.length}
             pct={pct}
             tint={tint}
             dailyQuestion={dailyQuestion}
@@ -561,70 +568,169 @@ export function ShelfPanel({ profile, tint }) {
   const { state, patch } = useBuddyState("reading");
   const [wantInput, setWantInput] = useState("");
 
-  const current = state.current_book || profile?.answers?.book || "人类简史";
-  const want = state.shelf_want || [];
-  const doneList = state.shelf_done || [];
+  const cleanTitle = (value) => String(value || "").trim().replace(/[《》]/g, "").trim();
+  const readingBooks = readingInProgressBooks(state);
+  const current = cleanTitle(state.current_book);
+  const want = (Array.isArray(state.shelf_want) ? state.shelf_want : []).map(cleanTitle).filter(Boolean);
+  const doneList = Array.isArray(state.shelf_done) ? state.shelf_done.filter(Boolean) : [];
+  const doneTitles = new Set(doneList.map((item) => cleanTitle(item?.title || item)).filter(Boolean));
   const progressMap = state.reading_progress && typeof state.reading_progress === "object" ? state.reading_progress : {};
   const totalsMap = state.reading_totals && typeof state.reading_totals === "object" ? state.reading_totals : {};
-  const currentPage = Math.max(0, Number(progressMap[current] ?? progressMap[String(current).replace(/[《》]/g, "")]) || 0);
-  const totalPages = Math.max(0, Number(totalsMap[current] ?? totalsMap[String(current).replace(/[《》]/g, "")]) || 0);
+
+  const addWantTitle = (raw) => {
+    const title = cleanTitle(raw);
+    if (!title) return;
+    if (want.includes(title) || readingBooks.includes(title) || doneTitles.has(title)) {
+      toast.info(`《${title}》已经在书架里了`);
+      return;
+    }
+    patch({ shelf_want: [...want, title] });
+  };
 
   const addWant = () => {
-    const t = wantInput.trim().replace(/[《》]/g, "");
-    if (!t || want.includes(t)) return;
-    patch({ shelf_want: [...want, t] });
+    const title = cleanTitle(wantInput);
+    if (!title) return;
+    if (want.includes(title) || readingBooks.includes(title) || doneTitles.has(title)) {
+      toast.info(`《${title}》已经在书架里了`);
+      setWantInput("");
+      return;
+    }
+    patch({ shelf_want: [...want, title] });
     setWantInput("");
   };
 
   const switchTo = (title) => {
+    const clean = cleanTitle(title);
+    if (!clean) return;
+    const nextReading = readingBooks.includes(clean) ? readingBooks : [...readingBooks, clean];
     patch({
-      current_book: title,
-      shelf_want: want.filter((w) => w !== title),
+      current_book: clean,
+      shelf_reading: nextReading,
+      shelf_want: want.filter((w) => w !== clean),
       daily_question: null,
     });
-    toast.success(`开始共读《${title}》`);
+    toast.success(`开始共读《${clean}》`);
   };
 
-  const finishCurrent = () => {
+  const continueReading = (title) => {
+    const clean = cleanTitle(title);
+    if (!clean) return;
+    const nextReading = readingBooks.includes(clean) ? readingBooks : [...readingBooks, clean];
+    if (clean === current && nextReading.length === readingBooks.length) return;
     patch({
-      shelf_done: [...doneList, { title: current, finished_at: todayKey(), notes: (state.notes || []).filter((n) => n.book === current).length }],
-      current_book: want[0] || null,
-      shelf_want: want.slice(1),
+      current_book: clean,
+      shelf_reading: nextReading,
+      daily_question: null,
     });
-    toast.success(`《${current}》读完了，了不起`);
+    toast.success(`继续读《${clean}》`);
+  };
+
+  const finishBook = (title) => {
+    const clean = cleanTitle(title);
+    if (!clean) return;
+    const remainingReading = readingBooks.filter((item) => item !== clean);
+    const notesCount = (Array.isArray(state.notes) ? state.notes : []).filter((note) => cleanTitle(note?.book) === clean).length;
+    const nextDone = doneList.some((item) => cleanTitle(item?.title || item) === clean)
+      ? doneList
+      : [...doneList, { title: clean, finished_at: todayKey(), notes: notesCount }];
+    const active = current || readingBooks[0] || "";
+    let nextCurrent = active;
+    let nextWant = [...want];
+    let nextReading = remainingReading;
+    if (active === clean || !nextCurrent) {
+      if (remainingReading.length > 0) {
+        nextCurrent = remainingReading[0];
+      } else if (want[0]) {
+        nextCurrent = want[0];
+        nextReading = [want[0]];
+        nextWant = want.slice(1);
+      } else {
+        nextCurrent = null;
+      }
+    }
+    patch({
+      shelf_reading: nextReading,
+      shelf_done: nextDone,
+      current_book: nextCurrent,
+      ...(nextWant.length !== want.length ? { shelf_want: nextWant } : {}),
+      daily_question: null,
+    });
+    toast.success(`《${clean}》读完了，了不起`);
   };
 
   return (
     <div className="space-y-5">
       <div>
-        <h3 className="px-1 text-[11px] tracking-widest text-stone-400">在读</h3>
-        <PanelCard>
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="font-medium text-stone-900">《{current}》</div>
-              {currentPage > 0 && (
-                <div className="mt-0.5 text-[10px] text-stone-400">
-                  读到第 {currentPage}{totalPages > 0 ? ` / ${totalPages}` : ""} 页
+        <div className="flex items-baseline justify-between px-1">
+          <h3 className="text-[11px] tracking-widest text-stone-400">在读</h3>
+          <span className="text-[10px] text-stone-400">{readingBooks.length} 本 · 可同时读多本</span>
+        </div>
+        <div className="mt-2 space-y-2">
+          {readingBooks.length === 0 && (
+            <PanelCard>
+              <p className="text-xs leading-5 text-stone-400">
+                还没有在读的书。可以从下方「想读」选一本开始，或直接在对话里说「《书名》读到第几页」。
+              </p>
+            </PanelCard>
+          )}
+          {readingBooks.map((title) => {
+            const page = Math.max(0, Number(progressMap[title] ?? progressMap[cleanTitle(title)]) || 0);
+            const total = Math.max(0, Number(totalsMap[title] ?? totalsMap[cleanTitle(title)]) || 0);
+            const isActive = title === current;
+            return (
+              <PanelCard key={title}>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-stone-900">《{title}》</span>
+                      {isActive && (
+                        <span className="rounded-full px-2 py-0.5 text-[9px] font-medium text-white" style={{ background: tint[2] }}>
+                          当前对话
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-stone-400">
+                      {page > 0
+                        ? `读到第 ${page}${total > 0 ? ` / ${total}` : ""} 页`
+                        : "还没有记录页数"}
+                    </div>
+                    {page > 0 && total > 0 && (
+                      <div className="mt-1.5 h-1.5 w-32 overflow-hidden rounded-full bg-stone-100">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${Math.min(100, Math.round((page / total) * 100))}%`, background: tint[1] }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                    {!isActive && (
+                      <button
+                        type="button"
+                        onClick={() => continueReading(title)}
+                        className="rounded-full border px-2.5 py-1 text-[10px]"
+                        style={{ borderColor: tint[2], color: tint[2] }}
+                      >
+                        继续读
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => finishBook(title)}
+                      className="rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[10px] text-stone-500 hover:border-stone-300 hover:text-stone-700"
+                    >
+                      读完了
+                    </button>
+                  </div>
                 </div>
-              )}
-              {currentPage > 0 && totalPages > 0 && (
-                <div className="mt-1.5 h-1.5 w-32 overflow-hidden rounded-full bg-stone-100">
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${Math.min(100, Math.round((currentPage / totalPages) * 100))}%`, background: tint[1] }}
-                  />
-                </div>
-              )}
-            </div>
-            <TintButton tint={tint} outline onClick={finishCurrent} className="!min-h-[36px] shrink-0 !px-3 text-xs">
-              读完了
-            </TintButton>
-          </div>
-        </PanelCard>
+              </PanelCard>
+            );
+          })}
+        </div>
       </div>
 
       <div>
-        <h3 className="px-1 text-[11px] tracking-widest text-stone-400">想读 · 搭子按你的偏好排队</h3>
+        <h3 className="px-1 text-[11px] tracking-widest text-stone-400">想读 · 可同时排多本</h3>
         <div className="mt-2 space-y-2">
           {want.length === 0 && (
             <PanelCard>
@@ -638,7 +744,8 @@ export function ShelfPanel({ profile, tint }) {
                 ).map((t) => (
                   <button
                     key={t}
-                    onClick={() => patch({ shelf_want: [t] })}
+                    type="button"
+                    onClick={() => addWantTitle(t)}
                     className="rounded-full border border-dashed px-3 py-1.5 text-xs transition-colors hover:bg-stone-50"
                     style={{ borderColor: tint[1], color: tint[2] }}
                   >
@@ -653,7 +760,7 @@ export function ShelfPanel({ profile, tint }) {
               <div className="flex items-center justify-between">
                 <span className="font-medium text-stone-900">《{title}》</span>
                 <button onClick={() => switchTo(title)} className="rounded-full border px-3 py-1 text-xs" style={{ borderColor: tint[2], color: tint[2] }}>
-                  换读这本
+                  开始读这本
                 </button>
               </div>
             </PanelCard>
@@ -680,12 +787,12 @@ export function ShelfPanel({ profile, tint }) {
 
       {doneList.length > 0 && (
         <div>
-          <h3 className="px-1 text-[11px] tracking-widest text-stone-400">读完 · 有毕业记录</h3>
+          <h3 className="px-1 text-[11px] tracking-widest text-stone-400">读完 · 可同时记录多本</h3>
           <PanelCard>
             {doneList.map((b) => (
-              <div key={b.title} className="flex items-center justify-between py-1">
-                <span className="text-stone-700">《{b.title}》</span>
-                <span className="text-xs text-stone-400">读完 · 笔记 {b.notes} 条</span>
+              <div key={b.title || cleanTitle(b)} className="flex items-center justify-between py-1">
+                <span className="text-stone-700">《{cleanTitle(b?.title || b)}》</span>
+                <span className="text-xs text-stone-400">读完 · 笔记 {b.notes ?? 0} 条</span>
               </div>
             ))}
           </PanelCard>

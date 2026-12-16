@@ -76,6 +76,34 @@ export function cleanBookTitle(value) {
   return cleanBook(value);
 }
 
+/**
+ * 书架里「在读」的书可以有多本：优先读取显式的 shelf_reading；
+ * 旧数据没有 shelf_reading 时，从 current_book 与 reading_progress 推导，
+ * 并且不把已读完的书重新算进在读。
+ */
+export function readingInProgressBooks(state) {
+  const source = asObject(state);
+  const done = new Set(
+    (Array.isArray(source.shelf_done) ? source.shelf_done : [])
+      .map((item) => cleanBook(item?.title || item))
+      .filter(Boolean)
+  );
+  const list = [];
+  const add = (value) => {
+    const title = cleanBook(value);
+    if (!title || done.has(title) || list.includes(title)) return;
+    list.push(title);
+  };
+  if (Array.isArray(source.shelf_reading)) {
+    source.shelf_reading.forEach(add);
+  } else {
+    add(source.current_book);
+    Object.keys(asObject(source.reading_progress)).forEach(add);
+  }
+  add(source.current_book);
+  return list;
+}
+
 /** 从用户输入或书页识别文字里抽取书名（优先书名号）。 */
 export function extractBookTitle(...texts) {
   for (const raw of texts) {
@@ -196,9 +224,17 @@ export async function loadBuddyModuleContext(userId, buddyId) {
       if (current) lines.push(`正在读：《${current}》`);
       const progressMap = asObject(state.reading_progress);
       const totalsMap = asObject(state.reading_totals);
-      const currentPage = Math.max(0, Number(progressMap[current]) || 0);
-      const currentTotal = Math.max(0, Number(totalsMap[current]) || 0);
-      if (current && currentPage > 0) lines.push(`《${current}》当前读到第 ${currentPage} 页${currentTotal ? `（共 ${currentTotal} 页）` : ""}`);
+      const readingBooks = readingInProgressBooks(state);
+      if (readingBooks.length > 0) {
+        const readingParts = readingBooks.slice(0, 8).map((title) => {
+          const page = Math.max(0, Number(progressMap[title]) || 0);
+          const total = Math.max(0, Number(totalsMap[title]) || 0);
+          return page > 0
+            ? `《${title}》第 ${page}${total > 0 ? ` / ${total}` : ""} 页`
+            : `《${title}》`;
+        });
+        lines.push(`书架·在读（${readingBooks.length} 本）：${readingParts.join("、")}${readingBooks.length > 8 ? "…" : ""}`);
+      }
       const want = (Array.isArray(state.shelf_want) ? state.shelf_want : []).map(cleanBook).filter(Boolean);
       if (want.length > 0) {
         lines.push(`书架·想读（${want.length} 本）：${want.slice(0, 20).map((book) => `《${book}》`).join("、")}${want.length > 20 ? "…" : ""}`);
@@ -522,7 +558,7 @@ export function parseReadingProgressRequest(rawText) {
   };
 }
 
-/** 读书：把「正在读 + 读到第几页/总页数」写回在读，并把这本书从想读队列移到在读。 */
+/** 读书：把「正在读 + 读到第几页/总页数」写回在读；支持多本书同时在读，不把其他在读书下架。 */
 export function mergeReadingProgress(state, action, currentFallback = "") {
   const book = cleanBook(action?.book) || cleanBook(state.current_book) || cleanBook(currentFallback);
   const page = Math.round(toNumber(action?.page, 1, 100000) || 0);
@@ -533,13 +569,19 @@ export function mergeReadingProgress(state, action, currentFallback = "") {
     .map(cleanBook)
     .filter(Boolean)
     .filter((title) => title !== book);
+  const readingBooks = readingInProgressBooks(state);
+  const nextReading = readingBooks.includes(book) ? readingBooks : [...readingBooks, book];
+  const done = (Array.isArray(state.shelf_done) ? state.shelf_done : [])
+    .filter((item) => cleanBook(item?.title || item) !== book);
   const progress = { ...asObject(state.reading_progress), [book]: page };
   const patch = {
     current_book: book,
+    shelf_reading: nextReading,
     shelf_want: want,
     reading_progress: progress,
     daily_question: null,
     ...(validTotal > 0 ? { reading_totals: { ...asObject(state.reading_totals), [book]: validTotal } } : {}),
+    ...(done.length !== (Array.isArray(state.shelf_done) ? state.shelf_done.length : 0) ? { shelf_done: done } : {}),
   };
   return {
     patch,
@@ -549,7 +591,7 @@ export function mergeReadingProgress(state, action, currentFallback = "") {
   };
 }
 
-/** 读书：加入书架「想读」，与在读（含认领档案里的那本）/想读/读完去重。 */
+/** 读书：加入书架「想读」，与在读/想读/读完去重；想读可以同时有多本。 */
 export function mergeReadingBooks(state, books, currentFallback = "") {
   const current = cleanBook(state.current_book || currentFallback);
   const want = (Array.isArray(state.shelf_want) ? state.shelf_want : []).map(cleanBook).filter(Boolean);
@@ -558,7 +600,8 @@ export function mergeReadingBooks(state, books, currentFallback = "") {
       .map((item) => cleanBook(item?.title || item))
       .filter(Boolean)
   );
-  const existing = new Set([current, ...want, ...done].filter(Boolean));
+  const reading = readingInProgressBooks({ ...state, current_book: state.current_book || currentFallback });
+  const existing = new Set([current, ...reading, ...want, ...done].filter(Boolean));
   const added = [];
   for (const book of books) {
     const title = cleanBook(book);

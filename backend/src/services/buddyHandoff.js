@@ -257,8 +257,16 @@ export function applyHandoffToState(state, record, targetId) {
         .filter(Boolean)
         .map((title) => title.toLowerCase())
     );
+    const reading = Array.isArray(base.shelf_reading)
+      ? base.shelf_reading.map((title) => cleanBookTitle(title)).filter(Boolean)
+      : [
+          ...(currentBook ? [currentBook] : []),
+          ...Object.keys(base.reading_progress && typeof base.reading_progress === "object" ? base.reading_progress : {})
+            .map((title) => cleanBookTitle(title))
+            .filter(Boolean),
+        ];
     const existing = new Set(
-      [...want, ...(currentBook ? [currentBook] : [])].map((title) => title.toLowerCase())
+      [...want, ...reading, ...(currentBook ? [currentBook] : [])].map((title) => title.toLowerCase())
     );
     const added = [];
     for (const item of record.items) {

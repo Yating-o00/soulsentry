@@ -42,9 +42,69 @@ test("读书进度支持当前页/总页数并移到在读", () => {
   );
   assert.equal(result.patch.current_book, "空间的诗学");
   assert.deepEqual(result.patch.shelf_want, ["活着"]);
+  assert.deepEqual(result.patch.shelf_reading, ["人类简史", "空间的诗学"]);
   assert.equal(result.patch.reading_progress["空间的诗学"], 305);
   assert.equal(result.patch.reading_totals["空间的诗学"], 546);
   assert.match(result.details.join(" "), /305 \/ 546 页/);
+});
+
+test("同时读多本书：新增《资本论》不改变《纳瓦尔宝典》的在读和页数", () => {
+  const state = {
+    current_book: "纳瓦尔宝典",
+    shelf_want: ["资本论", "原则"],
+    shelf_done: [{ title: "活着", notes: 1 }],
+    reading_progress: { 纳瓦尔宝典: 102 },
+    reading_totals: { 纳瓦尔宝典: 400 },
+  };
+  const first = buildReadingPatch(state, { book: "资本论", current_page: 16, total_pages: 900 }, "2026-12-03");
+  assert.equal(first.patch.current_book, "资本论");
+  assert.deepEqual(first.patch.shelf_reading, ["纳瓦尔宝典", "资本论"]);
+  assert.deepEqual(first.patch.shelf_want, ["原则"]);
+  assert.deepEqual(first.patch.reading_progress, { 纳瓦尔宝典: 102, 资本论: 16 });
+  assert.deepEqual(first.patch.reading_totals, { 纳瓦尔宝典: 400, 资本论: 900 });
+  assert.equal(first.patch.shelf_done, undefined);
+
+  const nextState = { ...state, ...first.patch };
+  const second = buildReadingPatch(nextState, { book: "空间的诗学", current_page: 305, total_pages: 546 }, "2026-12-03");
+  assert.deepEqual(second.patch.shelf_reading, ["纳瓦尔宝典", "资本论", "空间的诗学"]);
+  assert.equal(second.patch.reading_progress["纳瓦尔宝典"], 102);
+  assert.equal(second.patch.reading_progress["资本论"], 16);
+  assert.equal(second.patch.reading_progress["空间的诗学"], 305);
+  assert.equal(second.patch.shelf_want, undefined);
+  assert.deepEqual(nextState.shelf_want, ["原则"]);
+  assert.equal(second.patch.shelf_done, undefined);
+});
+
+test("读完之后只下架读完的那本，其他在读书保持不变", () => {
+  const state = {
+    current_book: "资本论",
+    shelf_reading: ["纳瓦尔宝典", "资本论"],
+    reading_progress: { 纳瓦尔宝典: 102, 资本论: 700 },
+    reading_totals: { 纳瓦尔宝典: 400, 资本论: 900 },
+    shelf_done: [{ title: "活着", notes: 1 }],
+    shelf_want: ["原则"],
+  };
+  const result = buildReadingPatch(state, { book: "资本论", finished: true }, "2026-12-03");
+  assert.deepEqual(result.patch.shelf_reading, ["纳瓦尔宝典"]);
+  assert.equal(result.patch.current_book, "纳瓦尔宝典");
+  assert.equal(result.patch.shelf_done.length, 2);
+  assert.deepEqual(result.patch.shelf_done.map((item) => item.title), ["活着", "资本论"]);
+  assert.equal(result.patch.shelf_want, undefined);
+});
+
+test("想读可以同时排多本，新增书单不覆盖已有队列", () => {
+  const result = buildReadingPatch(
+    {
+      shelf_reading: ["纳瓦尔宝典"],
+      shelf_want: ["资本论", "原则"],
+      shelf_done: [{ title: "活着" }, { title: "百年孤独" }],
+    },
+    { want_books: ["置身事内", "纳瓦尔宝典", "资本论", "刻意练习"] },
+    "2026-12-03"
+  );
+  assert.deepEqual(result.patch.shelf_want, ["资本论", "原则", "置身事内", "刻意练习"]);
+  assert.equal(result.patch.shelf_reading, undefined);
+  assert.equal(result.patch.shelf_done, undefined);
 });
 
 test("书页图片文字与图片地址会沉淀为读书笔记并去重", () => {

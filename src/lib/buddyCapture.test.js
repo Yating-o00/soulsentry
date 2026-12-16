@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFamilyHealthPatch, buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch, buildShelfRemovePatch } from "./buddyCapturePatch.js";
+import { buildFamilyHealthPatch, buildModuleEntryPatch, buildNoteRemovePatch, buildParentingGrowthPatch, buildReadingNoteAddPatch, buildReadingPatch, buildShelfRemovePatch, cleanReadingThoughtText, shouldCaptureReadingThought } from "./buddyCapturePatch.js";
 
 test("读书书单会去重后排进书架想读", () => {
   const result = buildReadingPatch(
@@ -249,6 +249,56 @@ test("自定义搭子数值追踪模块只追加到指定模块", () => {
   assert.equal(result.patch.module_data.weight.title, "体重");
   assert.equal(buildModuleEntryPatch({}, { id: "weight", type: "notes" }, { value: 1 }), null);
   assert.equal(buildModuleEntryPatch({}, { id: "weight", type: "tracker" }, { value: "" }), null);
+});
+
+test("区分读书随想与进度、提问和普通闲聊", () => {
+  assert.equal(shouldCaptureReadingThought("我觉得家宅其实是记忆的容器"), true);
+  assert.equal(shouldCaptureReadingThought("记一下：空间不是背景，而是人存在的起点"), true);
+  assert.equal(shouldCaptureReadingThought("家宅让我想到小时候外婆家的院子"), true);
+  assert.equal(shouldCaptureReadingThought("读到关于记忆那段，想到我妈"), true);
+  assert.equal(shouldCaptureReadingThought("嗯，家宅像记忆容器"), true);
+  assert.equal(shouldCaptureReadingThought("家宅不是物理空间，它是人把过去安放进去的地方，所以离开家才会有被连根拔起的感觉"), true);
+  assert.equal(shouldCaptureReadingThought("今天读了30分钟"), false);
+  assert.equal(shouldCaptureReadingThought("《资本论》16页"), false);
+  assert.equal(shouldCaptureReadingThought("《空间的诗学》305/546放入书架"), false);
+  assert.equal(shouldCaptureReadingThought("这本《空间的诗学》的作者是谁？"), false);
+  assert.equal(shouldCaptureReadingThought("为什么家宅会让人感到安心？"), false);
+  assert.equal(shouldCaptureReadingThought("你觉得这本书怎么样？"), false);
+  assert.equal(shouldCaptureReadingThought("推荐一本类似的书"), false);
+  assert.equal(shouldCaptureReadingThought("你好"), false);
+  assert.equal(cleanReadingThoughtText("记一下：空间不是背景，而是人存在的起点"), "空间不是背景，而是人存在的起点");
+});
+
+test("对话随想会带搭子回应写入笔记并自动去重", () => {
+  const state = { current_book: "空间的诗学", notes: [] };
+  const first = buildReadingNoteAddPatch(
+    state,
+    { text: "我觉得家宅其实是记忆的容器", book: "空间的诗学", reply: "这个角度很妙，巴什拉确实把空间写成记忆的居所。", kind: "thought", source: "chat_thought", day: "2026-12-16" },
+    "2026-12-16"
+  );
+  assert.equal(first.record.text, "我觉得家宅其实是记忆的容器");
+  assert.equal(first.record.reply, "这个角度很妙，巴什拉确实把空间写成记忆的居所。");
+  assert.equal(first.record.source, "chat_thought");
+  assert.equal(first.patch.notes.length, 1);
+
+  const duplicate = buildReadingNoteAddPatch(
+    { ...state, notes: first.patch.notes },
+    { text: "我觉得家宅其实是记忆的容器", book: "空间的诗学", day: "2026-12-16" },
+    "2026-12-16"
+  );
+  assert.equal(duplicate, null);
+});
+
+test("删除笔记只移除目标条目并保留其他内容", () => {
+  const notes = [
+    { text: "第一条", book: "空间的诗学", day: "2026-12-15" },
+    { text: "第二条", book: "空间的诗学", day: "2026-12-16", image_url: "/uploads/page.png" },
+    { text: "第三条", book: "纳瓦尔宝典", day: "2026-12-16" },
+  ];
+  const patch = buildNoteRemovePatch({ notes }, 1);
+  assert.deepEqual(patch.notes.map((note) => note.text), ["第一条", "第三条"]);
+  assert.equal(buildNoteRemovePatch({ notes }, 5), null);
+  assert.equal(buildNoteRemovePatch({}, 0), null);
 });
 
 test("家庭健康指标会记入对应成员的健康档案", () => {

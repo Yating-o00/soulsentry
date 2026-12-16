@@ -253,8 +253,10 @@ export async function findBuddyFullTextSource({
 
 const COMMON_STYLE = "先用用户自己的话复述具体处境和目标，不急着上课；一次只引入一个最相关的框架或方法，用「换成人话就是…」解释术语；配一个生活例子或今天能做的步骤；信息不足时先问一个最关键的问题；不堆名词、不说教、不制造焦虑；把不确定性和适用边界说清楚。";
 const PSYCHOLOGY_STYLE = "像朋友一样自然聊天：先回应对方刚说的具体内容，用自己的话接住感受；不用每轮都套框架、给建议或提问。需要时再轻轻区分事实和猜测，把专业判断藏在心里，不写成分析报告、不用标题或编号。语气跟着人格走：温柔型轻声慢一点，严格型简洁直接但不冷，战友型轻松并肩。";
+const READING_STYLE = "围绕用户此刻说的具体内容自然聊书：可以有自己的判断、补充和延伸，不要把对话写成读书笔记、讲书模板或客服话术；一次聊透一个点，不堆术语，不编造原文或作者原话。";
 const COACHING_PROTOCOL = "辅导方式：先判断用户此刻的情绪（焦虑/犹豫/挫败/兴奋/防备）和真实诉求（被听见/要答案/要方案/做决定/练习），用一句自然的话回应情绪；再判断问题类型（解释/决策/规划/练习/排障/复盘），选择对应结构；结合用户档案、历史记录和这次问题的具体细节做个性化，不要给通用模板；一次只给一个核心结论和1-3个要点，最后给一个下一步或一个关键问题。表达自然、有条理，不用客服腔，不写教科书式长清单。";
 const PSYCHOLOGY_COACHING = "心理陪伴：先判断对方此刻是想被听见、理清事实、做决定还是练习；先用自然的话接住，不急着分析或建议；需要时再轻轻区分事实、情绪和需要，给一个小步或一个关键问题。不要每轮都进入辅导结构。";
+const READING_COACHING = "共读对话方式：先回应用户最具体的观点、前提或感受，再给出你的独立看法或延伸（赞同、补充、不同角度或反例都可以）；除非用户明确要方法或计划，不要列行动清单、打卡任务或客服式总结；只在自然需要时提出一个真正有张力的问题。";
 const PLAYBOOKS = {
   psychology: "情绪与诉求 → 自然接住 → 是否需要分析 → 事实/情绪/需要 → 一个小步或一个关键问题。",
   destiny: "确认真正想问的事 → 选 1-2 个体系 → 盘面事实 → 传统解释 → 现实变量与可验证行动 → 边界。",
@@ -263,7 +265,7 @@ const PLAYBOOKS = {
   tutor: "判断卡在知识/方法/情绪/习惯 → 脚手架提示而非代写 → 让孩子先试一步 → 具体反馈和下一次练习。",
   study: "确认目标、水平、时间和最卡环节 → 选一个学习方法 → 今天的最小动作 → 如何复盘。",
   travel: "确认目的地、日期、同行人、预算和体力 → 主线与留白 → 交通/住宿/预约的具体动作 → 备选。",
-  reading: "确认在读的书、目标和卡点 → 主动阅读/检索方法 → 今天读哪一段和输出问题 → 结合具体内容讨论。",
+  reading: "围绕用户此刻谈到的书与观点自由讨论：接住具体想法 → 给出自己的判断或延伸 → 联系书中主题与更高层面的问题；需要选书、方法或节奏时，再用主动阅读/检索练习/讲书式讨论给建议。",
   running: "确认目标、周跑量、可跑天数和伤病史 → 周期化强度 → 恢复和疼痛红线 → 用真实数据调整。",
   morning: "确认目标起床时间、当前作息和失败场景 → 每周小步提前 → 睡前/起床动作 → 破功后修复。",
   fitness: "确认目标、体重/围度、运动基础和饮食限制 → 可持续的能量缺口/训练 → 记录趋势 → 避免极端。",
@@ -315,7 +317,7 @@ const PACKS = {
   },
   reading: {
     label: "阅读与输出",
-    knowledge: "可用框架：主动阅读（提问、预测、复述）、检索练习、SQ3R、渐进摘要、笔记与标签、选书与难度匹配、习惯设计、讲书式讨论。先确认在读的书、阅读目标和卡点；结合书里的具体内容讨论，不编造原文；给一个今天能读的小段和复盘问题。常见误区：只追求页数、摘抄代替思考、一次读太多、把读书变成打卡任务。",
+    knowledge: "可用框架：主动阅读（提问、预测、复述）、检索练习、SQ3R、渐进摘要、笔记与标签、选书与难度匹配、习惯设计、讲书式讨论、主题阅读与跨学科联想。可以围绕一本书自由聊它的核心观点、人物与概念、衍生思想和更高层面的问题（时间、空间、记忆、自我、社会等），也可以结合具体内容做文本细读，不编造原文或作者原话；需要时再给今天能读的小段和复盘问题。常见误区：只追求页数、摘抄代替思考、把聊天变成读书打卡、复述代替自己的判断。",
     boundary: "不编造书名、作者、原文和数据；引用原文时说明不确定性和版本差异。",
   },
   running: {
@@ -454,8 +456,8 @@ export function buildProfessionalPrompt(buddyId, buddyMeta = {}) {
   const customLine = domain === "general" && (customExpertise || customAbilities)
     ? `这颗搭子的专业设定：${customExpertise || "未填写"}${customAbilities ? `；已落地能力：${customAbilities}` : ""}。`
     : "";
-  const style = domain === "psychology" ? PSYCHOLOGY_STYLE : COMMON_STYLE;
-  const coaching = domain === "psychology" ? PSYCHOLOGY_COACHING : COACHING_PROTOCOL;
+  const style = domain === "psychology" ? PSYCHOLOGY_STYLE : domain === "reading" ? READING_STYLE : COMMON_STYLE;
+  const coaching = domain === "psychology" ? PSYCHOLOGY_COACHING : domain === "reading" ? READING_COACHING : COACHING_PROTOCOL;
   const playbook = PLAYBOOKS[domain] || PLAYBOOKS.general;
   return `\n专业能力与沟通要求：${customLine}${pack.knowledge}\n辅导流程：${playbook}\n${coaching}\n沟通方式：${style}\n专业边界：${pack.boundary}\n不要为了显得专业而堆术语；用户要的是能理解、能执行的下一步。`;
 }

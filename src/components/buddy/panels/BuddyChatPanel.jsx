@@ -568,6 +568,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         // 本地识别失败时继续走正常对话，不阻挡用户提问
       }
     }
+    let lastReply = "";
+    let lastData = null;
     try {
       const history = base.slice(-10).map((m) => ({ role: m.role === "user" ? "user" : "buddy", content: m.content }));
       const data = await call({
@@ -579,6 +581,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
         },
       });
+      lastData = data;
       const reply = String(data?.reply || "").trim();
       const ledger = data?.ledger && typeof data.ledger === "object" ? data.ledger : null;
       const taskSuggestion =
@@ -596,6 +599,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             ? `账单识别好了：${ledger.entries.length} 笔，支出 ${ledger.totals?.expense ?? 0} 元，收入 ${ledger.totals?.income ?? 0} 元。请核对明细后保存到账本。`
             : "这张记账单我没看清，能重拍一张完整、正面、没有反光的照片吗？"
           : "");
+      lastReply = replyText;
       if (replyText) {
         const proposal = data?.proposal?.type === "create_collab" ? data.proposal : null;
         // 先把搭子的回复上屏，再做数据提取/兜底识别——上传截图时不让用户干等第二次识别
@@ -740,7 +744,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     // 不 await，避免把对话输入卡在第二次生成上。
     if (onAfterSend) {
       try {
-        onAfterSend({ text, attachments: sentAttachments });
+        onAfterSend({ text, attachments: sentAttachments, reply: lastReply, data: lastData });
       } catch (_error) {
         // 产物生成失败不打断聊天
       }

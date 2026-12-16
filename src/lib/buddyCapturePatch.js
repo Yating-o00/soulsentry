@@ -42,6 +42,73 @@ export function readingInProgressBooks(state) {
   return list;
 }
 
+/** 判断读书对话里的一句话是否值得沉淀为「随想笔记」：明确记录指令或用户自己的观点/联想。 */
+export function shouldCaptureReadingThought(rawText) {
+  const text = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!text) return false;
+  if (/^(?:你好|您好|嗨|hi|hello|在吗|谢谢|好的|嗯+|哦+|哈哈+)[！!。.\s]*$/i.test(text)) return false;
+  const explicit = /(记一下|记下这个|记下来|记到笔记|记进笔记|存进笔记|存一下|随手记|帮我记|记录一下我的想法)/.test(text);
+  if (explicit) return true;
+  if (/(放入书架|放进书架|加入书架|加到书架|放到书架|上架|记到书架|想读)/.test(text)) return false;
+  const personalShare = /(我觉得|我认为|我以为|我突然|突然想到|突然意识到|我想到|让我想到|让我想起|我想起|我在想|我在思考|我的理解|我理解|我感觉|我感受|我读到|读到这里|这让我|我有点|我好|我好像|我反而|我希望|我相信|我不认同|我同意|我怀疑|我喜欢|我不喜欢|最打动我|戳中我)/.test(text);
+  const reflection = /(其实|或许|也许|好像|像是|像|如同|仿佛|意味着|这说明|这让我|这句话|这段话|书里|书中|作者的|这个观点|这个说法|启发|联想到|感悟|感受|思考|想法|比喻|隐喻|想到|想起|让我想到|让我想起|读到这段|读到这句|看到这段|看到这里)/.test(text);
+  const asksQuestion = /[?？]\s*$/.test(text) || /^(?:请问|你|为什么|怎么|如何|什么|哪一?|是否|能不能|可不可以|可以吗|这本书|作者|书里|书中)/.test(text);
+  if (asksQuestion && !personalShare) return false;
+  const infoRequest = /(帮我|给我|推荐|书单|介绍一下|讲讲|解释一下|是什么意思|怎么理解|怎么看|主要内容|简介|作者是谁|多少页)/.test(text);
+  if (infoRequest && !personalShare) return false;
+  if (/(\d+\s*(?:分钟|页)|读了|读到第|看完|读完|进度)/.test(text) && !personalShare && !reflection) return false;
+  if (personalShare) return true;
+  if (reflection && text.length >= 8) return true;
+  return text.length >= 18 && !asksQuestion;
+}
+
+/** 去掉「记一下：」这类前缀，让笔记正文保留用户真正想留下的想法。 */
+export function cleanReadingThoughtText(value) {
+  const raw = cleanText(value, 1200);
+  const cleaned = raw
+    .replace(/^(?:请|麻烦)?(?:你)?(?:帮我)?(?:记一下|记下这个|记下来|记录一下|随手记一下|随手记|存一下|存进笔记|记到笔记|记进笔记)[：:，,\s]*/i, "")
+    .trim();
+  return cleaned || raw;
+}
+
+/** 追加一条读书笔记（对话随想/随手记），同一天同一本书不重复写入。 */
+export function buildReadingNoteAddPatch(state, note, today = "") {
+  const rawText = cleanText(note?.text, 1200);
+  if (!rawText) return null;
+  const text = cleanReadingThoughtText(rawText);
+  const book = cleanBook(note?.book) || cleanBook(state?.current_book) || "在读的书";
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(note?.day || "")) ? String(note.day) : (today || "");
+  const notes = Array.isArray(state?.notes) ? state.notes : [];
+  const duplicated = notes.some((item) => cleanText(item?.text, 1200) === text && cleanBook(item?.book) === book && (!day || item?.day === day));
+  if (duplicated) return null;
+  const reply = cleanText(note?.reply, 1600);
+  const question = cleanText(note?.question, 160);
+  const quote = cleanText(note?.quote, 300);
+  const kind = cleanText(note?.kind, 24);
+  const source = cleanText(note?.source, 24) || "chat_thought";
+  const record = {
+    id: cleanText(note?.id, 64) || `note_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    text,
+    book,
+    day,
+    source,
+    ...(kind ? { kind } : {}),
+    ...(reply ? { reply } : {}),
+    ...(question ? { question } : {}),
+    ...(quote ? { quote } : {}),
+    created_at: cleanText(note?.created_at, 40) || new Date().toISOString(),
+  };
+  return { patch: { notes: [...notes, record].slice(-200) }, record };
+}
+
+/** 删除指定下标的读书笔记（数组整体替换，避免误删其他笔记）。 */
+export function buildNoteRemovePatch(state, index) {
+  const notes = Array.isArray(state?.notes) ? state.notes : [];
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= notes.length) return null;
+  return { notes: notes.filter((_, idx) => idx !== i) };
+}
+
 /** 从书架删除一本书：只动指定分区，保留其他在读书、队列、读完记录和读书笔记。 */
 export function buildShelfRemovePatch(state, rawTitle, section = "reading") {
   const title = cleanBook(rawTitle);

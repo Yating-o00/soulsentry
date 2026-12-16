@@ -1,11 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BookOpenCheck, Clock3, History, Loader2, Plus, Sparkles, StickyNote, Trash2, X } from "lucide-react";
+import { BookOpen, BookOpenCheck, Clock3, History, Image as ImageIcon, Loader2, MessageCircle, PenLine, Plus, Sparkles, StickyNote, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { formatShanghai } from "@/lib/timeCore";
-import { buildShelfRemovePatch, readingInProgressBooks } from "@/lib/buddyCapturePatch";
+import {
+  buildNoteRemovePatch,
+  buildReadingNoteAddPatch,
+  buildShelfRemovePatch,
+  cleanReadingThoughtText,
+  readingInProgressBooks,
+  shouldCaptureReadingThought,
+} from "@/lib/buddyCapturePatch";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
@@ -13,7 +20,7 @@ import BuddyChatPanel from "./BuddyChatPanel";
 const parseGoal = (mins) => parseInt(String(mins || "20"), 10) || 20;
 
 function ReadingArtifact({
-  book, done, goal, pct, page = 0, totalPages = 0, readingCount = 0, tint, dailyQuestion, lastTalk, talking,
+  book, done, goal, pct, page = 0, totalPages = 0, readingCount = 0, tint, dailyQuestion,
   checkinDone, checkinPending, onLogMinutes, onSaveNote, onExpand,
   knowledge, expanding, onDismissKnowledge, archiveCount, archiveLoading, onOpenArchive,
 }) {
@@ -32,7 +39,7 @@ function ReadingArtifact({
     <div className="rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] tracking-widest text-stone-400">在读</span>
-        <span className="text-[10px] text-stone-400">{talking ? "搭子在回应…" : "讲出来，才算读懂"}</span>
+        <span className="text-[10px] text-stone-400">读到哪里，想到哪里</span>
       </div>
       <div className="mt-1 flex items-baseline justify-between gap-2">
         <h3 className="truncate text-[15px] font-semibold text-stone-900">《{book}》</h3>
@@ -65,11 +72,6 @@ function ReadingArtifact({
       <p className="mt-2.5 rounded-xl bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-600">
         {dailyQuestion}
       </p>
-      {lastTalk?.reply && (
-        <div className="mt-2 rounded-xl border border-stone-100 bg-white px-3 py-2 text-[11px] leading-relaxed text-stone-500">
-          <p className="line-clamp-3">搭子说：{lastTalk.reply}</p>
-        </div>
-      )}
       <div className="mt-2 grid grid-cols-2 gap-1.5">
         <button
           type="button"
@@ -96,7 +98,7 @@ function ReadingArtifact({
               value={noteText}
               onChange={(event) => setNoteText(event.target.value)}
               placeholder="一句话记下此刻的想法…"
-              maxLength={200}
+              maxLength={500}
               className="h-9 min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-3 text-[16px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-stone-400 sm:text-[11px]"
             />
             <button
@@ -121,7 +123,7 @@ function ReadingArtifact({
             onClick={() => setNoteOpen(true)}
             className="flex min-h-[30px] items-center justify-center gap-1 rounded-full border border-stone-200 bg-white px-2 text-[10px] text-stone-600"
           >
-            <StickyNote className="h-3 w-3" /> 写一句笔记
+            <StickyNote className="h-3 w-3" /> 记下想法
           </button>
         )}
         <button
@@ -209,7 +211,6 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
     enabled: projectTask?.category === "checkin" && !!projectTask,
   });
   const createCheckin = useCreateCheckin(projectTask?.id || "");
-  const [talking, setTalking] = useState(false);
   const [expanding, setExpanding] = useState(false);
   const [knowledge, setKnowledge] = useState(null);
   const [lastTalk, setLastTalk] = useState(() => {
@@ -225,7 +226,6 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   const archiveTimerRef = useRef(null);
   const archiveFlushRef = useRef(null);
   const retroArchivedRef = useRef(false);
-  const talkingRef = useRef(false);
 
   const readingBooks = readingInProgressBooks(state);
   const currentBookClean = String(state.current_book || "").replace(/[《》]/g, "").trim();
@@ -328,68 +328,57 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
     archiveFlushRef.current?.();
   }, []);
 
-  const talk = async (text) => {
-    if (!text || talkingRef.current) return;
-    talkingRef.current = true;
-    setTalking(true);
-    try {
-      const data = await call({ mode: "talk", payload: { book, text } });
-      const reply = String(data?.reply || "").trim();
-      const question = String(data?.question || "").trim();
-      setLastTalk({ text, book, reply, question });
-      // 上一轮对话的 capture 可能已经追加了读书记录，从最新缓存取 notes，避免把新记录覆盖掉
-      const latestMine = queryClient.getQueryData(["buddies", "mine"]);
-      const latestNotes = latestMine?.buddies?.reading?.state?.notes || state.notes || [];
-      patch({
-        daily_question: question || state.daily_question || null,
-        notes: [
-          ...latestNotes,
-          { text, book, day: today, reply, question },
-        ].slice(-200),
-      });
-      if (reply) {
-        queueArchive({
-          messages: [{
-            role: "buddy",
-            content: `讲书回应：${reply}${question ? `\n下一问：${question}` : ""}`,
-            at: new Date().toISOString(),
-          }],
-        });
-      }
-      // 讲出来的内容同步收进心签（讲书共读）
-      base44.entities.Note.create({
-        title: `讲书 · 《${book}》`,
-        content: `我讲：${text}\n搭子说：${reply}\n下一问：${question}`,
-        source_type: "buddy_reading",
-        tags: ["读书笔记", "心签"],
-        metadata: {
-          _extraFields: {
-            source_buddy: "reading",
-            source_buddy_name: "读书搭子",
-            source_scene: `讲书共读 · 《${book}》`,
-            ...(projectTask?.id ? { source_task_id: projectTask.id, source_task_title: projectTask.title } : {}),
-          },
-        },
-      }).catch(() => {});
-    } catch (_error) {
-      toast.error("搭子走神了，再讲一次好吗");
-    } finally {
-      talkingRef.current = false;
-      setTalking(false);
-    }
-  };
+  const addReadingNote = useCallback(({ text, reply = "", question = "", kind, source }) => {
+    // 上一轮对话的 capture 可能已经追加了读书记录，从最新缓存取 notes，避免把新记录覆盖掉
+    const latestMine = queryClient.getQueryData(["buddies", "mine"]);
+    const latestState = latestMine?.buddies?.reading?.state || state;
+    const result = buildReadingNoteAddPatch(
+      latestState,
+      { text, book, day: today, reply, question, kind, source },
+      today
+    );
+    if (!result) return null;
+    patch(result.patch);
+    return result.record;
+  }, [book, patch, queryClient, state, today]);
 
-  const shouldTalkFromChat = (text) => {
-    const t = String(text || "").trim();
-    if (t.length < 8) return false;
-    if (/(讲给|讲书|我讲|共读|分享一下)/.test(t)) return true;
-    const reflective = /(我觉得|我认为|这段|这句话|作者|观点|感受|感觉|想到|启发|让我|喜欢|不喜欢|书里|印象深刻|有意思)/.test(t);
-    // 只是报「读了多少分钟/页」交给读书记录，不必再走一遍讲书回应，避免重复记录
-    if (/(\d+\s*(分钟|页)|读了|读到|看完|读完)/.test(t) && !reflective) return false;
-    if (!reflective) return false;
-    // 纯提问交给聊天回答；带自己看法的讨论才进入「讲书」回应
-    if (/[?？]$/.test(t) && !/(我觉得|我认为|这段|这句话|感受|感觉|想到|启发|让我)/.test(t)) return false;
-    return true;
+  const syncNoteToJournal = useCallback(({ title, content, scene, extraTags = [] }) => {
+    base44.entities.Note.create({
+      title: `${title} · 《${book}》`,
+      content,
+      source_type: "buddy_reading",
+      tags: ["读书笔记", "心签", ...extraTags],
+      metadata: {
+        _extraFields: {
+          source_buddy: "reading",
+          source_buddy_name: "读书搭子",
+          source_scene: `${scene} · 《${book}》`,
+          ...(projectTask?.id ? { source_task_id: projectTask.id, source_task_title: projectTask.title } : {}),
+        },
+      },
+    }).catch(() => {});
+  }, [book, projectTask]);
+
+  const saveChatThought = ({ text, reply }) => {
+    if (!shouldCaptureReadingThought(text)) return;
+    const thought = cleanReadingThoughtText(text).slice(0, 1200);
+    if (!thought) return;
+    const safeReply = String(reply || "").slice(0, 1600);
+    const record = addReadingNote({
+      text: thought,
+      reply: safeReply,
+      kind: "thought",
+      source: "chat_thought",
+    });
+    if (!record) return;
+    setLastTalk({ text: thought, book, reply: safeReply, question: "" });
+    syncNoteToJournal({
+      title: "读书随想",
+      content: safeReply ? `我的想法：${thought}\n\n搭子回应：${safeReply}` : `我的想法：${thought}`,
+      scene: "对话随想",
+      extraTags: ["对话随想"],
+    });
+    toast.success("已记进读书笔记");
   };
 
   const logMinutes = (minutes) => {
@@ -406,30 +395,14 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   };
 
   const saveQuickNote = (text) => {
-    const content = String(text || "").trim().slice(0, 200);
+    const content = cleanReadingThoughtText(text).slice(0, 500);
     if (!content) return;
-    const latestMine = queryClient.getQueryData(["buddies", "mine"]);
-    const latestNotes = latestMine?.buddies?.reading?.state?.notes || state.notes || [];
-    patch({
-      notes: [
-        ...latestNotes,
-        { text: content, book, day: today, kind: "quick_note" },
-      ].slice(-200),
-    });
-    base44.entities.Note.create({
-      title: `读书笔记 · 《${book}》`,
-      content,
-      source_type: "buddy_reading",
-      tags: ["读书笔记", "心签"],
-      metadata: {
-        _extraFields: {
-          source_buddy: "reading",
-          source_buddy_name: "读书搭子",
-          source_scene: `随手笔记 · 《${book}》`,
-          ...(projectTask?.id ? { source_task_id: projectTask.id, source_task_title: projectTask.title } : {}),
-        },
-      },
-    }).catch(() => {});
+    const record = addReadingNote({ text: content, kind: "quick_note", source: "quick_note" });
+    if (!record) {
+      toast.info("这条想法已经在笔记里了");
+      return;
+    }
+    syncNoteToJournal({ title: "读书笔记", content, scene: "随手笔记" });
     toast.success("已存进读书笔记");
   };
 
@@ -481,8 +454,6 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
             pct={pct}
             tint={tint}
             dailyQuestion={dailyQuestion}
-            lastTalk={lastTalkForBook}
-            talking={talking}
             checkinDone={Boolean(checkinData?.done_today)}
             checkinPending={createCheckin.isPending}
             onLogMinutes={logMinutes}
@@ -496,8 +467,14 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
             onOpenArchive={openArchive}
           />
         )}
-        onAfterSend={({ text }) => {
-          if (shouldTalkFromChat(text)) talk(text);
+        onAfterSend={({ text, reply, data }) => {
+          if (!text || data?.buddy_receipt) return;
+          const capture = data?.capture && typeof data.capture === "object" ? data.capture : null;
+          if (capture?.kind === "reading_log" && capture?.data) {
+            const d = capture.data || {};
+            if (String(d.summary || "").trim() || String(d.quote || "").trim() || String(d.note || "").trim()) return;
+          }
+          saveChatThought({ text, reply: data ? reply : "" });
         }}
         onChatStored={queueArchive}
       />
@@ -846,44 +823,178 @@ export function ShelfPanel({ profile, tint }) {
   );
 }
 
-/** 读书笔记：讲书与摘抄的沉淀，月底自动生成读书小报（预告） */
+const noteBookTitle = (note) => String(note?.book || "").replace(/[《》]/g, "").trim() || "未归类";
+const noteDateLabel = (note) => {
+  const created = formatShanghai(note?.created_at, "M月d日");
+  if (created) return created;
+  const day = String(note?.day || "").trim();
+  const match = day.match(/^\d{4}-(\d{2})-(\d{2})$/);
+  return match ? `${Number(match[1])}月${Number(match[2])}日` : day;
+};
+function readingNoteMeta(note) {
+  if (note?.source === "page_image" || note?.image_url) return { label: "书页图片", Icon: ImageIcon };
+  if (note?.source === "chat_thought" || note?.kind === "thought") return { label: "对话随想", Icon: MessageCircle };
+  if (note?.kind === "quick_note" || note?.source === "quick_note") return { label: "随手记", Icon: StickyNote };
+  if (note?.reply) return { label: "共读对话", Icon: BookOpen };
+  return { label: "读书笔记", Icon: PenLine };
+}
+
+/** 读书笔记：书页识别、随手记与对话随想的沉淀 */
 export function ReadingNotesPanel({ tint }) {
-  const { state } = useBuddyState("reading");
-  const notes = state.notes || [];
+  const { state, patch } = useBuddyState("reading");
+  const [activeBook, setActiveBook] = useState("__all");
+  const rawNotes = Array.isArray(state.notes) ? state.notes : [];
+  const entries = rawNotes
+    .map((note, index) => ({ note, index }))
+    .filter(({ note }) => note && typeof note === "object")
+    .reverse();
+  const bookCounts = new Map();
+  entries.forEach(({ note }) => {
+    const title = noteBookTitle(note);
+    bookCounts.set(title, (bookCounts.get(title) || 0) + 1);
+  });
+  const books = [...bookCounts.entries()].sort((a, b) => b[1] - a[1]);
+  const filterBook = activeBook === "__all" || bookCounts.has(activeBook) ? activeBook : "__all";
+  const visibleEntries = filterBook === "__all"
+    ? entries
+    : entries.filter(({ note }) => noteBookTitle(note) === filterBook);
+
+  const removeNote = (index) => {
+    if (!window.confirm("删除这条读书笔记？删除后无法恢复。")) return;
+    const nextPatch = buildNoteRemovePatch(state, index);
+    if (!nextPatch) return;
+    patch(nextPatch);
+    toast.success("已删除这条笔记");
+  };
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-baseline justify-between px-1">
-        <h2 className="text-base font-semibold text-stone-900">读书笔记</h2>
-        <span className="text-xs text-stone-400">月底自动生成读书小报</span>
+    <div className="space-y-4">
+      <div className="flex items-end justify-between gap-3 px-1">
+        <div>
+          <h2 className="text-[18px] font-semibold tracking-tight text-stone-900">读书笔记</h2>
+          <p className="mt-0.5 text-[11px] text-stone-400">
+            {entries.length > 0 ? `共 ${entries.length} 条想法` : "把读书时的想法留在这里"}
+          </p>
+        </div>
       </div>
-      {notes.length === 0 && (
-        <p className="rounded-2xl border border-dashed border-stone-300 bg-white/60 p-5 text-center text-sm text-stone-400">
-          还没有笔记。读到心动的句子，在「在读」板块讲给搭子听，就会自动存到这里。
-        </p>
+
+      {books.length > 1 && (
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {[{ key: "__all", label: "全部", count: entries.length }, ...books.map(([title, count]) => ({ key: title, label: title, count }))].map((item) => {
+            const active = filterBook === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setActiveBook(item.key)}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] transition-colors ${
+                  active
+                    ? "font-medium text-white shadow-sm"
+                    : "border border-stone-200 bg-white text-stone-500 hover:border-stone-300 hover:text-stone-700"
+                }`}
+                style={active ? { backgroundColor: tint[2] } : undefined}
+              >
+                {item.key === "__all" ? "全部" : `《${item.label}》`} {item.count}
+              </button>
+            );
+          })}
+        </div>
       )}
-      {[...notes].reverse().map((n, i) => (
-        <PanelCard key={n.id || i}>
-          {n.image_url && (
-            <img
-              src={n.image_url}
-              alt={n.attachment_name || "书页图片"}
-              className="mb-2 max-h-64 w-full rounded-xl border border-stone-100 object-contain"
-            />
-          )}
-          {n.source === "page_image" && (
-            <div className="mb-1.5 inline-flex items-center rounded-full bg-stone-100 px-2 py-0.5 text-[10px] text-stone-500">
-              书页图片识别
-            </div>
-          )}
-          <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-stone-800">{n.text}</p>
-          {n.quote && n.quote !== n.text && (
-            <p className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-stone-500">{n.quote}</p>
-          )}
-          {n.reply && <p className="mt-2 text-[13px] leading-relaxed text-stone-500">搭子：{n.reply}</p>}
-          <div className="mt-2 text-xs text-stone-400">{n.day} · 《{n.book}》</div>
-        </PanelCard>
-      ))}
+
+      {entries.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-stone-200 bg-white/70 px-5 py-9 text-center">
+          <span
+            className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl"
+            style={{ backgroundColor: `${tint[1]}1a`, color: tint[2] }}
+          >
+            <StickyNote className="h-5 w-5" />
+          </span>
+          <p className="mt-3 text-sm font-medium text-stone-700">还没有读书笔记</p>
+          <p className="mx-auto mt-1 max-w-xs text-xs leading-5 text-stone-400">
+            在对话里聊聊书里的想法，或点「记下想法」随手记一句，都会沉淀在这里。
+          </p>
+        </div>
+      )}
+
+      {entries.length > 0 && visibleEntries.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-stone-200 bg-white/70 px-5 py-7 text-center text-xs text-stone-400">
+          这本书还没有笔记
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {visibleEntries.map(({ note: n, index }) => {
+          const { label, Icon } = readingNoteMeta(n);
+          const text = String(n.text || "").trim();
+          const quote = String(n.quote || "").trim();
+          const reply = String(n.reply || "").trim();
+          const question = String(n.question || "").trim();
+          const dateLabel = noteDateLabel(n);
+          return (
+            <article
+              key={n.id || index}
+              className="relative overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_1px_3px_rgba(28,25,23,0.04)] transition-colors hover:border-stone-300"
+            >
+              <span className="absolute inset-y-0 left-0 w-[3px]" style={{ background: tint[1] }} />
+              <div className="p-4 pl-5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                      style={{ backgroundColor: `${tint[1]}22`, color: tint[2] }}
+                    >
+                      <Icon className="h-3 w-3" /> {label}
+                    </span>
+                    <span className="truncate text-[11px] text-stone-400">《{noteBookTitle(n)}》</span>
+                    {dateLabel && <span className="text-[10px] text-stone-300">· {dateLabel}</span>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeNote(index)}
+                    aria-label="删除这条读书笔记"
+                    title="删除笔记"
+                    className="-mr-1 -mt-1 shrink-0 rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {n.image_url && (
+                  <img
+                    src={n.image_url}
+                    alt={n.attachment_name || "书页图片"}
+                    className="mt-3 max-h-72 w-full rounded-xl border border-stone-100 bg-stone-50 object-contain"
+                  />
+                )}
+                {text && (
+                  <p className="mt-3 whitespace-pre-wrap text-[15px] leading-7 text-stone-800">{text}</p>
+                )}
+                {quote && quote !== text && (
+                  <blockquote
+                    className="mt-3 rounded-r-lg border-l-2 bg-[#FAF9F7] py-2 pl-3 pr-3"
+                    style={{ borderColor: tint[1] }}
+                  >
+                    <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-stone-500">{quote}</p>
+                  </blockquote>
+                )}
+                {reply && (
+                  <div className="mt-3 rounded-xl border border-stone-100 bg-[#FAF9F7]/80 px-3 py-2.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-medium" style={{ color: tint[2] }}>
+                      <Sparkles className="h-3 w-3" /> 搭子回应
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap text-[13px] leading-relaxed text-stone-600">{reply}</p>
+                    {question && (
+                      <p className="mt-2 border-t border-stone-200/70 pt-1.5 text-[11px] leading-relaxed text-stone-400">
+                        继续想想 · {question}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
     </div>
   );
 }

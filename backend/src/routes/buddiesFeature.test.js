@@ -505,4 +505,14 @@ test("所有搭子对话都注入领域专业知识和说人话的沟通要求",
   assert.match(study.prompt, /180-320 字/);
   assert.match(study.prompt, /先回应情绪和真实诉求/);
   assert.match(study.prompt, /不要套模板/);
+
+  const reading = buildAgentPrompt("reading", "chat", { messages: [{ role: "user", content: "我觉得家宅其实是记忆的容器" }], context: "书架在读（1 本）：《空间的诗学》第 120 / 300 页" }, "gentle", {}, {});
+  assert.match(reading.systemPrompt, /共读场景/);
+  assert.match(reading.systemPrompt, /独立判断或延伸/);
+  assert.match(reading.systemPrompt, /不要套「先肯定再提问」的讲书模板/);
+  assert.match(reading.systemPrompt, /不要编造原文、页码或作者原话/);
+  assert.match(reading.prompt, /真正的对话/);
+  assert.match(reading.prompt, /140-360 字/);
+  assert.match(reading.prompt, /不要套讲书模板/);
+  assert.doesNotMatch(reading.systemPrompt, /先判断用户此刻的情绪/);
 });

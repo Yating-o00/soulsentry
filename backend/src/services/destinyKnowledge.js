@@ -1,3 +1,5 @@
+import { looksLikeTarotBuddy } from "./tarotReading.js";
+
 // 命理搭子的 RAG 知识库：
 // 只收传统文化中可公开引用的概念性条目，解释文字为本项目整理；
 // 经典原文仅在能确认时摘录，找不到可靠原文就在 quote 留空，绝不编造。
@@ -15,6 +17,9 @@ export function looksLikeDestinyBuddy(buddy) {
     ...(Array.isArray(buddy.actions) ? buddy.actions : []),
     ...(Array.isArray(buddy.modules) ? buddy.modules.flatMap((module) => [module?.label, module?.hint, module?.instructions]) : []),
   ].filter(Boolean).join(" ");
+  if (looksLikeTarotBuddy(buddy) && !/(命理|八字|四柱|紫微|斗数|排盘|奇门|遁甲|六壬|梅花|马前课|通胜|干支|流年|大运|十神|风水|择日)/i.test(corpus)) {
+    return false;
+  }
   return DESTINY_BUDDY_RE.test(corpus);
 }
 

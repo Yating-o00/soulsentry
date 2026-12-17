@@ -28,6 +28,7 @@ import { ReadingChatPanel, ShelfPanel, ReadingNotesPanel } from "@/components/bu
 import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/panels/ParentingPanels";
 import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
 import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
+import TarotPanel from "@/components/buddy/panels/TarotPanel";
 import PsychologyTestPanel from "@/components/buddy/panels/PsychologyTestPanel";
 import PsychologyTodayPanel from "@/components/buddy/panels/PsychologyTodayPanel";
 import PsychologyCompanionCard from "@/components/buddy/panels/PsychologyCompanionCard";
@@ -583,6 +584,9 @@ export default function BuddySpace() {
         )}
         {activeModule?.type === "destiny" && (
           <DestinyPanel key={activeModule.id} buddy={buddy} tint={tint} view={activeModule.view} />
+        )}
+        {activeModule?.type === "tarot" && (
+          <TarotPanel buddy={buddy} profile={profile} tint={tint} />
         )}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}

@@ -6,6 +6,7 @@
 import { isParentingBuddy } from "./parentingBuddy.js";
 import { isFamilyDoctorBuddy } from "./familyDoctor.js";
 import { isDestinyBuddy } from "./destinyBuddy.js";
+import { isTarotBuddy, tarotModuleTemplates } from "./tarotBuddy.js";
 import { isPsychologyBuddy, psychologyModuleTemplates } from "./psychologyBuddy.js";
 import { isTutorBuddy } from "./tutorBuddy.js";
 
@@ -43,6 +44,7 @@ const BUILTIN_ICONS = {
   阅读与照见: "book-open",
   自我照见: "sparkles",
   倾诉与回应: "messages-square",
+  塔罗: "sparkles",
 };
 
 const BUILTIN_RENDER = {
@@ -60,7 +62,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -311,6 +313,7 @@ const TYPE_LABELS = {
   psych_reading: "阅读与照见",
   psych_reflect: "自我照见",
   psych_listen: "倾诉与回应",
+  tarot: "塔罗占卜",
   upcoming: "预告",
 };
 
@@ -324,6 +327,7 @@ export function builtinModuleType(buddy, label, index) {
     || (isTutorBuddy(buddy) ? BUILTIN_RENDER.tutor : null);
   const specialized = renderMap?.[label];
   if (specialized) return specialized;
+  if (isTarotBuddy(buddy) && /^塔罗/.test(String(label || ""))) return "tarot";
   if (isPsychologyBuddy(buddy) && label === "今天") return "psych_today";
   if (index === 0) return "chat";
   if (label === "协同") return "collab";
@@ -717,6 +721,21 @@ function padPsychologyModules(buddy, modules, profile) {
   return orderPsychologyModules(out).slice(0, MAX_BUDDY_MODULES);
 }
 
+/** 塔罗搭子补上核心塔罗模块；已有聊天/协同/画像等入口保持不动。 */
+function padTarotModules(buddy, modules) {
+  if (!isTarotBuddy(buddy)) return modules;
+  const deduped = modules.filter((module, index, list) => (
+    module?.type !== "tarot" || list.findIndex((item) => item?.type === "tarot") === index
+  ));
+  if (deduped.some((module) => module?.type === "tarot")) return deduped.slice(0, MAX_BUDDY_MODULES);
+  const entry = { ...tarotModuleTemplates()[0], builtin: false, locked: false };
+  const out = [...deduped];
+  const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
+  const insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
+  out.splice(insertAt, 0, entry);
+  return out.slice(0, MAX_BUDDY_MODULES);
+}
+
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
   const defaults = getDefaultModules(buddy);
@@ -745,7 +764,7 @@ export function resolveBuddyModules(buddy, profile) {
       .map(safeCustomModule)
       .filter(Boolean)
       .slice(0, Math.max(0, MAX_BUDDY_MODULES - defaults.length));
-    if (capabilityModules.length === 0) return padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile), profile), profile);
+    if (capabilityModules.length === 0) return padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile), profile), profile));
     const result = [];
     let inserted = false;
     for (const item of defaults) {
@@ -762,7 +781,7 @@ export function resolveBuddyModules(buddy, profile) {
       seen.add(item.id);
       return true;
     });
-    return padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile), profile), profile);
+    return padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile), profile), profile));
   }
 
   const byId = new Map(defaults.map((item) => [item.id, item]));
@@ -782,6 +801,9 @@ export function resolveBuddyModules(buddy, profile) {
       continue;
     }
     if (entry && typeof entry === "object" && (entry.id === "destiny" || entry.label === "命理排盘" || (entry.type === "destiny" && !entry.view))) {
+      continue;
+    }
+    if (isTarotBuddy(buddy) && entry && typeof entry === "object" && entry.type === "destiny") {
       continue;
     }
     const custom = safeCustomModule(entry);
@@ -811,7 +833,7 @@ export function resolveBuddyModules(buddy, profile) {
   }
   const base = result.length > 0 ? result : defaults;
   const withTutor = isTutorBuddy(buddy) ? padTutorModules(buddy, base) : base;
-  return padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, withTutor, profile), profile), profile), profile);
+  return padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, withTutor, profile), profile), profile), profile));
 }
 
 // 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，

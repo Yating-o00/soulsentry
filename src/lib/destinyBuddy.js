@@ -1,6 +1,7 @@
 // 命理搭子识别：只在明确的命理 / 术数语境下启用排盘、流年、奇门与知识库，
 // 避免把普通「心理测试」「星座运势」搭子都误判成命理搭子。
 import { shanghaiTodayKey, toShanghaiTimeStr } from "./timeCore.js";
+import { isTarotBuddy } from "./tarotBuddy.js";
 
 const DESTINY_TERMS = /(命理|八字|四柱|紫微|斗数|排盘|奇门|遁甲|六壬|梅花|马前课|马钱课|通胜|干支易象|象意|流年|流月|流日|大运|十神|占卜|算命|术数|玄学|星盘|风水|择日|destiny|bazi|ziwei|qimen|liuren|meihua|astrology)/i;
 const DESTINY_STRONG_TERMS = /(命理|八字|四柱|紫微|斗数|排盘|奇门|遁甲|六壬|梅花|马前课|马钱课|通胜|干支易象|流年|大运|十神|占卜|术数|玄学|bazi|ziwei|qimen|liuren|meihua)/i;
@@ -29,6 +30,7 @@ export function isDestinyBuddy(buddy) {
     ...(Array.isArray(buddy.plan?.lines) ? buddy.plan.lines : []),
   ].filter(Boolean).join(" ");
   if (!DESTINY_TERMS.test(corpus)) return false;
+  if (isTarotBuddy(buddy) && !/(命理|八字|四柱|紫微|斗数|排盘|奇门|遁甲|六壬|梅花|马前课|通胜|干支|流年|大运|十神|风水|择日)/i.test(corpus)) return false;
   return DESTINY_STRONG_TERMS.test(corpus) || /命理|八字|紫微|排盘|奇门/.test(String(buddy.name || ""));
 }
 

@@ -29,6 +29,7 @@ import { runDestinyContext, runDestinyInterpret, runDestinyKnowledge } from "../
 import { castGanzhiChange, runGanzhiChangeInterpret } from "../services/destinyGanzhiChange.js";
 import { analyzeDream, runDreamInterpret } from "../services/destinyDream.js";
 import { looksLikeDestinyBuddy } from "../services/destinyKnowledge.js";
+import { looksLikeTarotBuddy } from "../services/tarotReading.js";
 import { looksLikePsychologyBuddy } from "../services/psychologyBuddy.js";
 import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { buildProfessionalPrompt } from "../services/buddyKnowledge.js";
@@ -1348,7 +1349,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -4109,12 +4110,16 @@ ${parentingSourcesPrompt()}
       const avoidanceRule = isPsychology && /(避害能力|预想最坏|把情绪当成?事实|过度警觉|遇到冲突就想躲|回避)/.test(lastUserText)
         ? "这次对方在谈避害/回避。用聊天的方式自然回应，不要写成四段报告：先接住；再帮对方分清可核对的事实、情绪和预判；说明这种保护什么时候正常、什么时候会变成过度警觉或回避；最后给一个可以马上试的小步。"
         : "";
+      const isTarot = looksLikeTarotBuddy({ name: buddyName, ...buddyMeta });
+      const tarotRule = isTarot
+        ? "这是塔罗陪伴场景：把塔罗当作象征与自我反思的镜子，而不是确定性预言。用户聊到塔罗牌、牌阵或解读时，先分清牌面原型、正逆位与位置，再结合用户的具体问题给出有层次的专业解读：整体结构/牌与牌的关系 → 逐位置含义 → 可对照的日常与工作表现 → 温和可执行的下一步。逆位不等于坏结果，要说明受阻、过度、内化或需要调整的面向；不做宿命论断言，不制造恐惧，不做医疗/法律/投资结论；需要完整抽牌流程时提醒用户打开「塔罗」面板，那里有图示化抽牌与专业解读。"
+        : "";
       const isReading = buddyId === "reading" || (!isPsychology && /(读书|阅读)/.test(String(buddyName || "")));
       const readingRule = isReading
         ? "这是共读场景：你和用户正在围绕书架里在读的书自由聊书。用户可能谈书里的观点、人物、概念，也会聊由书延伸出的联想、疑问，甚至更高层面的思考（时间、空间、记忆、自我、社会、人生等）。你要真正参与讨论，而不是做讲书考官：先抓住用户这次表达里最具体的洞察、前提或矛盾，用自己的话回应；再给出你的独立判断或延伸——可以赞同并补充，可以提出不同角度或反例，也可以联系书中主题、其他思想家或现实经验，把讨论往深处推一层。不要复述书里的内容或只夸用户讲得好，不要套「先肯定再提问」的讲书模板，不要每轮列行动清单、给打卡任务或客服式总结。自然分段，通常 2-4 段、140-360 字；用户只是随口一句短随想时，用 60-150 字自然接住。不要编造原文、页码或作者原话；不确定是不是书中原话时，明确说这是你的理解。只在自然需要时提出一个真正有张力的问题，不要为了提问而提问。"
         : "";
       return {
-        systemPrompt: `${base}${expertise}${readingRule}${familyDoctorRule}${destinyRule}${psychologyRule}${avoidanceRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}${isReading ? "围绕用户此刻的分享继续共读对话；专业判断自然融入，不要写成讲书模板、辅导方案或行动清单。" : isPsychology ? "先自然回应对方此刻说的内容；专业判断藏在心里，不要写成框架清单或说教；只有对方需要时再给一个具体小步。" : "先判断用户此刻的情绪（焦虑/犹豫/挫败/兴奋/防备）和真实诉求（想被听见/要答案/要方案/做决定/练习），用一句自然的话回应情绪；再判断问题处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；结合用户的具体处境给一个专业判断、1-3 个关键点和一个今天就能做的最小动作，拒绝空泛的正确话和模板。"}如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
+        systemPrompt: `${base}${expertise}${readingRule}${tarotRule}${familyDoctorRule}${destinyRule}${psychologyRule}${avoidanceRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}${isReading ? "围绕用户此刻的分享继续共读对话；专业判断自然融入，不要写成讲书模板、辅导方案或行动清单。" : isPsychology ? "先自然回应对方此刻说的内容；专业判断藏在心里，不要写成框架清单或说教；只有对方需要时再给一个具体小步。" : "先判断用户此刻的情绪（焦虑/犹豫/挫败/兴奋/防备）和真实诉求（想被听见/要答案/要方案/做决定/练习），用一句自然的话回应情绪；再判断问题处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；结合用户的具体处境给一个专业判断、1-3 个关键点和一个今天就能做的最小动作，拒绝空泛的正确话和模板。"}如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
         prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（${isReading ? "围绕用户此刻提到的书、观点或联想展开真正的对话：先回应用户最具体的那个点，再给出你的判断、补充或延伸，把思考往深处带一层；不要复述书的内容、不要套讲书模板、不要写行动清单、不要客服腔；自然分段，通常 2-4 段、140-360 字；用户只说了很短一句随想时，60-150 字自然接住；不要编造原文或页码" : isPsychology ? "像真实聊天一样：先回应对方刚说的具体内容，用自己的话接住感受；需要时再轻轻区分事实和猜测，不评判、不写成分析报告；不要写标题、编号或总结，不要解释你用了什么心理学框架，不要每轮都给建议或行动清单；1-4 句自然的话即可，对方问怎么办时再给一个具体小步" : "普通闲聊 80-150 字，自然接话，可以带一点自己的观察，不要客服腔；用户提出具体问题、需要解释或方案时 180-320 字：先回应情绪和真实诉求，再给一个核心判断、1-3 个关键点和一个今天能做的下一步，结合用户的具体处境，不要套模板"}）：${isReading ? "先回应用户这次说出的具体想法，再推进讨论；有值得落地的方法时轻轻带一句即可，不要每轮给建议或任务。" : isPsychology ? "先回应对方刚说的内容；有真实进展时可以轻轻看见，不必每轮都肯定或给建议；涉及情绪先接住再引导。" : "先结合上下文里的真实进展和这次问题的具体细节做个性化回应；有可肯定的具体行动时自然带一句，不用每轮刻意夸奖；先接住情绪，再理性地解决问题。"}\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [], Boolean(buddyMeta.parenting), buddyMeta.modules || [], Boolean(buddyMeta.family_doctor))}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }

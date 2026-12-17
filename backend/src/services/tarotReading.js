@@ -177,3 +177,88 @@ export async function runTarotInterpret({ question = "", theme = "", spread = "s
     };
   }
 }
+
+function cardsMentionedInQuestion(question) {
+  const text = String(question || "").toLowerCase();
+  if (!text) return [];
+  return tarotDeck.filter((card) => {
+    const english = String(card.english || "").toLowerCase();
+    const shortName = String(card.name || "").replace(/[权杖圣杯宝剑星币]/, "");
+    return text.includes(String(card.name || "").toLowerCase())
+      || (english && text.includes(english))
+      || (shortName.length >= 2 && /[权杖圣杯宝剑星币]/.test(String(card.name || "")) && text.includes(String(card.name).toLowerCase()))
+      || (card.id <= 21 && text.includes(english.replace(/^the\s+/i, "")));
+  }).slice(0, 3);
+}
+
+/** 本地塔罗问答兜底：围绕牌义/牌阵/提问方式给出可直接使用的回答，不做预测。 */
+export function buildLocalTarotAnswer(question = "", matchedCards = []) {
+  const text = cleanText(question, 300);
+  if (matchedCards.length > 0) {
+    const card = matchedCards[0];
+    return `${card.name}（${card.english}）的原型是「${card.essence}」。正位常对应「${card.upright.join("、")}」：${card.uprightText}\n\n逆位不代表坏结果，更常表示「${card.reversed.join("、")}」：${card.reversedText}\n\n如果你是在一次抽牌里遇到它，可以把牌阵位置和你的问题告诉我，我们再把它放回具体处境里理解。`;
+  }
+  if (/(同[一]?张|重复|总抽到|老是抽到|反复出现)/.test(text)) {
+    return "同一张牌反复出现，在塔罗里常被当作一个“值得多看一眼的主题”，而不是预测被证明。你可以先看它的关键词最近是否在你的选择、关系或情绪里反复出现，再问自己：我是在回应它，还是在回避它？把它当作提醒，比当作裁判更有用。";
+  }
+  if (/(正位|逆位)/.test(text)) {
+    return "正位通常表示这张牌的主题比较顺畅地表达出来；逆位不等于坏结果，更常表示能量受阻、过度使用、转向内在或需要换一种方式表达。判断时还要结合牌阵位置和你的具体问题，别只按“好/坏”二分。";
+  }
+  if (/(牌阵|选哪个|怎么选)/.test(text)) {
+    return `牌阵是给问题安排的观察顺序。具体的小问题可以先用「单张指引」；想梳理事情来龙去脉用「时间三张」；比较两个选择用「二选一」；关系互动用「关系镜像」；想从多个层面检查自己可以用「四元素」或「七脉轮自省」。先选能回答你问题结构的那个，而不是追求更复杂的牌阵。`;
+  }
+  if (/(怎么问|如何提问|该问什么|问什么)/.test(text)) {
+    return "一个适合塔罗的问题，通常包含具体处境、你真正关心的时间范围和你想看见的方向。与其问“结果会不会好”，不如问“面对现在的情况，我忽略了什么 / 我还能怎么选择”。问题越贴近真实生活，牌面越容易成为有用的反思材料。";
+  }
+  return "塔罗更适合被当作一面象征的镜子：先看牌面原型、正逆位和牌阵位置，再把这些象征放回你的真实处境里核对。它可以帮你换一个角度理解自己的需要和选择，但不替你做确定性的预测。你可以把具体问题或者抽到的牌告诉我，我们继续往下聊。";
+}
+
+export function buildTarotAnswerPrompt({ question = "", history = [] } = {}) {
+  const text = cleanText(question, 500);
+  const matched = cardsMentionedInQuestion(text);
+  const historyLines = (Array.isArray(history) ? history : [])
+    .filter((item) => item && (item.role === "user" || item.role === "assistant") && String(item.content || "").trim())
+    .slice(-8)
+    .map((item) => `${item.role === "user" ? "用户" : "塔罗解答师"}：${cleanText(item.content, 600)}`)
+    .join("\n");
+  const cardContext = matched.length > 0
+    ? `\n用户问到了这些牌，可参考牌库释义（不要照抄，结合问题解释）：\n${matched.map((card) => `- ${card.name}（${card.english}，原型${card.essence}）：正位 ${card.upright.join("、")} — ${card.uprightText}；逆位 ${card.reversed.join("、")} — ${card.reversedText}`).join("\n")}\n`
+    : "";
+  return `用户问了一个塔罗相关问题：${text}
+${historyLines ? `此前的对话：\n${historyLines}\n` : ""}${cardContext}
+请以专业、温和、克制的塔罗解答师身份直接回答。要求：
+1. 先直接回应用户真正问的问题，再解释原因或给一两个具体例子；不要绕圈子，不要只重复牌义。
+2. 区分牌面象征、传统牌义与你的个人推论；不确定的地方明确说明，不编造经典原文或作者的确定结论。
+3. 如果是牌义问题，结合正位、逆位和它可能的日常/工作/关系表现；如果是做法问题，给清晰可执行的建议；如果信息不足，可以追问一个最关键的问题。
+4. 不做宿命论预测，不制造恐惧，不诊断心理或医疗问题，不替用户做法律/投资决定；若用户表达自伤或危机，优先建议联系身边人、心理援助热线 12356，紧急时拨打 120/110。
+5. 用自然中文段落回答，通常 2-4 段、150-350 字，复杂问题可适当展开；不要输出 JSON 或 Markdown 标题。`;
+}
+
+export async function answerTarotQuestion({ question = "", history = [] } = {}) {
+  const safeQuestion = cleanText(question, 500);
+  const matchedCards = cardsMentionedInQuestion(safeQuestion);
+  if (!safeQuestion) throw new Error("先写下你想问的塔罗问题");
+  try {
+    const result = await invokeKimiText({
+      systemPrompt: "你是心栈的塔罗解答师，熟悉完整 78 张韦特—史密斯塔罗、牌阵与象征阅读，也了解荣格原型视角。你温和、清晰、有边界，像一位有经验的塔罗老师：先回答问题，再解释，不故弄玄虚，不做宿命论预测，不制造恐惧，不诊断或替代医疗/法律/投资建议。回答自然流畅、有层次，只输出简体中文正文。",
+      prompt: buildTarotAnswerPrompt({ question: safeQuestion, history }),
+      models: FAST_TEXT_MODELS,
+      maxTokens: 2600,
+      fetchTimeout: 42000,
+      preferDeepSeek: true,
+    });
+    const answer = String(result?.text || result?.content || "")
+      .replace(/\r\n?/g, "\n")
+      .trim()
+      .slice(0, 3000);
+    if (!answer) throw new Error("塔罗解答没有返回内容");
+    return { answer, source: "ai", notice: "" };
+  } catch (error) {
+    console.warn("[tarot/ask] AI 解答降级:", error?.message || error);
+    return {
+      answer: buildLocalTarotAnswer(safeQuestion, matchedCards),
+      source: "fallback",
+      notice: "联网塔罗解答暂时不可用，先用本地牌义与塔罗知识库回答。",
+    };
+  }
+}

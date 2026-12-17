@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildFallbackTarotInterpretation,
+  buildLocalTarotAnswer,
+  buildTarotAnswerPrompt,
   buildTarotPrompt,
   looksLikeTarotBuddy,
   normalizeTarotInterpretation,
@@ -114,4 +116,26 @@ test("模型返回错位时仍按真实抽牌对齐位置、牌名与正逆位",
   assert.equal(normalized.positions[0].reading, "针对问题的深度解读");
   assert.equal(normalized.advice[0], "行动一");
   assert.equal(normalizeTarotInterpretation({}, context), null);
+});
+
+test("塔罗解答可以用牌库回答具体牌义，并带上对话历史与边界", () => {
+  const prompt = buildTarotAnswerPrompt({
+    question: "为什么我总抽到愚者？",
+    history: [
+      { role: "user", content: "我最近在纠结要不要换工作" },
+      { role: "assistant", content: "可以先把两个选择各自最在意的东西写下来。" },
+    ],
+  });
+  assert.match(prompt, /为什么我总抽到愚者/);
+  assert.match(prompt, /要不要换工作/);
+  assert.match(prompt, /愚者/);
+  assert.match(prompt, /原型/);
+  assert.match(prompt, /不编造/);
+  assert.match(prompt, /12356/);
+
+  const answer = buildLocalTarotAnswer("愚者逆位是什么意思？", [{ name: "愚者", english: "THE FOOL", essence: "启程", upright: ["开始", "好奇"], reversed: ["迟疑", "冲动"], uprightText: "正位说明。", reversedText: "逆位说明。" }]);
+  assert.match(answer, /愚者/);
+  assert.match(answer, /逆位/);
+  assert.match(buildLocalTarotAnswer("为什么我总抽到同一张牌？"), /同一张牌/);
+  assert.match(buildLocalTarotAnswer("怎么向塔罗提问？"), /问题/);
 });

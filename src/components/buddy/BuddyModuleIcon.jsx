@@ -82,6 +82,7 @@ const TYPE_ICONS = {
   psych_listen: MessagesSquare,
   tarot: Sparkles,
   tarot_spreads: LayoutGrid,
+  tarot_answer: MessagesSquare,
 };
 
 /** 统一渲染搭子模块图标，避免每个页面各维护一套映射。 */

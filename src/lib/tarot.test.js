@@ -84,15 +84,15 @@ test("塔罗搭子会被识别并自动补上塔罗模块", () => {
   assert.equal(isTarotBuddy(tarotBuddy), true);
   assert.equal(isDestinyBuddy(tarotBuddy), false);
   const modules = resolveBuddyModules(tarotBuddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["塔罗", "牌阵方案", "协同"]);
-  assert.deepEqual(modules.map((module) => module.type), ["tarot", "tarot_spreads", "collab"]);
+  assert.deepEqual(modules.map((module) => module.label), ["塔罗", "塔罗解答", "协同"]);
+  assert.deepEqual(modules.map((module) => module.type), ["tarot", "tarot_answer", "collab"]);
   assert.equal(modules[0].locked, true);
   assert.equal(modules.some((module) => module.type === "chat" || module.type === "profile"), false);
   // 保存在旧布局里的其它栏目也不会再出现在塔罗搭子中
   const fromOldLayout = resolveBuddyModules(tarotBuddy, {
     layout: { modules: [{ id: "今天" }, { id: "协同" }, { id: "资料" }, { id: "画像" }, { id: "my_notes", label: "笔记", type: "notes" }] },
   });
-  assert.deepEqual(fromOldLayout.map((module) => module.label), ["塔罗", "牌阵方案", "协同"]);
-  assert.deepEqual(moduleCatalogFor(tarotBuddy).map((module) => module.label), ["塔罗", "牌阵方案", "协同"]);
+  assert.deepEqual(fromOldLayout.map((module) => module.label), ["塔罗", "塔罗解答", "协同"]);
+  assert.deepEqual(moduleCatalogFor(tarotBuddy).map((module) => module.label), ["塔罗", "塔罗解答", "协同"]);
   assert.equal(resolveBuddyModules({ custom: true, name: "摄影搭子", sections: ["今天", "协同"] }, null).some((module) => module.type === "tarot"), false);
 });

@@ -8,7 +8,7 @@ import {
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { useBuddyState } from "./shared";
-import TarotCardView from "./TarotCardView";
+import TarotCardView, { TarotBackMark } from "./TarotCardView";
 import {
   TAROT_THEMES,
   TAROT_SUITS,
@@ -59,7 +59,7 @@ function StepFlow({ active }) {
   );
 }
 
-export default function TarotPanel({ buddy, initialSpread = "" }) {
+export default function TarotPanel({ buddy }) {
   const { state, patch } = useBuddyState(buddy.id);
   const savedReadings = useMemo(
     () => (Array.isArray(state?.tarot?.readings) ? state.tarot.readings.filter(Boolean) : []),
@@ -69,12 +69,13 @@ export default function TarotPanel({ buddy, initialSpread = "" }) {
   const [stage, setStage] = useState("question");
   const [question, setQuestion] = useState("");
   const [theme, setTheme] = useState(TAROT_THEMES[0]);
-  const [spread, setSpread] = useState(() => (spreadPositions[initialSpread] ? initialSpread : "single"));
+  const [spread, setSpread] = useState("single");
   const [allowReversed, setAllowReversed] = useState(true);
   const [order, setOrder] = useState([]);
   const [selectedSlots, setSelectedSlots] = useState([]);
   const [drawn, setDrawn] = useState([]);
   const [shuffling, setShuffling] = useState(false);
+  const [shufflePhase, setShufflePhase] = useState("idle");
   const [current, setCurrent] = useState(null);
   const [note, setNote] = useState("");
   const [interpreting, setInterpreting] = useState(false);
@@ -82,14 +83,32 @@ export default function TarotPanel({ buddy, initialSpread = "" }) {
   const [search, setSearch] = useState("");
   const [suitFilter, setSuitFilter] = useState("all");
   const [detailCard, setDetailCard] = useState(null);
-  const timerRef = useRef(null);
+  const timersRef = useRef([]);
   const rootRef = useRef(null);
 
   const needed = spreadMeta.find((item) => item.id === spread)?.count || 1;
+  const activePositions = spreadPositions[spread] || spreadPositions.single;
   const cards = current?.cards?.map((item) => ({ ...item, card: tarotCardForId(item.cardId) })) || [];
 
+  const clearShuffleTimers = () => {
+    timersRef.current.forEach((timer) => window.clearTimeout(timer));
+    timersRef.current = [];
+  };
+
+  const startShuffleAnimation = () => {
+    clearShuffleTimers();
+    setShuffling(true);
+    setShufflePhase("riffle");
+    timersRef.current.push(window.setTimeout(() => setShufflePhase("cut"), 900));
+    timersRef.current.push(window.setTimeout(() => setShufflePhase("spread"), 1400));
+    timersRef.current.push(window.setTimeout(() => {
+      setShuffling(false);
+      setShufflePhase("idle");
+    }, 2300));
+  };
+
   useEffect(() => () => {
-    if (timerRef.current) window.clearTimeout(timerRef.current);
+    clearShuffleTimers();
   }, []);
 
   const scrollTop = () => {
@@ -113,17 +132,16 @@ export default function TarotPanel({ buddy, initialSpread = "" }) {
     setNote("");
     setInterpretError("");
     setInterpreting(false);
-    setShuffling(true);
     setStage("shuffle");
     setView("reading");
-    if (timerRef.current) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setShuffling(false), 720);
+    startShuffleAnimation();
     scrollTop();
   };
 
   const resetRitual = () => {
-    if (timerRef.current) window.clearTimeout(timerRef.current);
+    clearShuffleTimers();
     setShuffling(false);
+    setShufflePhase("idle");
     setStage("question");
     setCurrent(null);
     clearDrawState();
@@ -145,14 +163,13 @@ export default function TarotPanel({ buddy, initialSpread = "" }) {
     if (shuffling) return;
     setOrder(shuffleDeck());
     clearDrawState();
-    setShuffling(true);
-    if (timerRef.current) window.clearTimeout(timerRef.current);
-    timerRef.current = window.setTimeout(() => setShuffling(false), 650);
+    startShuffleAnimation();
     toast.info("牌阵已重新洗牌");
   };
 
   const selectCard = (slot) => {
-    if (shuffling || selectedSlots.includes(slot) || drawn.length >= needed) return;
+    if (shuffling || shufflePhase !== "idle" || selectedSlots.includes(slot) || drawn.length >= needed) return;
+    if (order[slot] === undefined) return;
     const next = { cardId: order[slot], reversed: allowReversed && randomBit() === 1 };
     setDrawn((items) => [...items, next]);
     setSelectedSlots((items) => [...items, slot]);
@@ -410,34 +427,92 @@ export default function TarotPanel({ buddy, initialSpread = "" }) {
                   </div>
                   <p className="tarot-draw-tip">不用寻找“最有感觉”的正确答案。凭直觉点击牌背，也可以把选择看作一次随机象征练习。</p>
                   <button type="button" className="tarot-secondary-btn" onClick={shuffleAgain} disabled={shuffling}>
-                    <Shuffle size={13} /> 重新洗牌
+                    <Shuffle size={13} /> {shuffling ? "洗牌中…" : "重新洗牌"}
                   </button>
                 </section>
-                <section className={`tarot-fan-stage ${shuffling ? "is-shuffling" : ""}`}>
-                  <div className="tarot-fan-grid">
-                    {order.slice(0, 9).map((cardId, slot) => {
-                      const selectedIndex = selectedSlots.indexOf(slot);
-                      const selected = selectedIndex >= 0;
-                      return (
-                        <div key={`${cardId}-${slot}`} className={`tarot-fan-slot slot-${slot} ${selected ? "selected" : ""}`}>
-                          <TarotCardView
-                            card={tarotCardForId(cardId)}
-                            drawn={selected ? drawn[selectedIndex] : undefined}
-                            flipped={selected}
-                            selected={selected}
-                            onClick={() => selectCard(slot)}
-                          />
+                <section className={`tarot-fan-stage ${shufflePhase === "riffle" || shufflePhase === "cut" ? "is-shuffling" : ""} ${shufflePhase === "spread" ? "is-dealing" : ""}`}>
+                  {shufflePhase === "riffle" || shufflePhase === "cut" ? (
+                    <div className={`tarot-shuffle-scene phase-${shufflePhase}`} aria-label="正在洗牌">
+                      <div className="tarot-shuffle-pile left">
+                        {Array.from({ length: 7 }).map((_, cardIndex) => (
+                          <span key={cardIndex} className="tarot-shuffle-card" style={{ "--i": cardIndex }}>
+                            <TarotBackMark />
+                          </span>
+                        ))}
+                      </div>
+                      <div className="tarot-shuffle-pile right">
+                        {Array.from({ length: 7 }).map((_, cardIndex) => (
+                          <span key={cardIndex} className="tarot-shuffle-card" style={{ "--i": cardIndex }}>
+                            <TarotBackMark />
+                          </span>
+                        ))}
+                      </div>
+                      <div className="tarot-shuffle-caption">
+                        <Shuffle size={14} />
+                        {shufflePhase === "riffle" ? "正在交错洗牌…" : "切牌，重新整理牌堆…"}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="tarot-draw-mat">
+                        <div className="tarot-draw-mat-head">
+                          <span>抽牌区 · {spreadLabel(spread)}</span>
+                          <span>{drawn.length} / {needed}</span>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <div className="tarot-draw-slots">
+                          {Array.from({ length: needed }).map((_, index) => {
+                            const position = activePositions[index] || activePositions[0];
+                            const drawnCard = index < drawn.length ? drawn[index] : null;
+                            return (
+                              <div key={index} className={`tarot-draw-slot ${drawnCard ? "filled" : ""}`}>
+                                <span className="tarot-draw-slot-label">{index + 1} · {position?.name || `第 ${index + 1} 张`}</span>
+                                <div className="tarot-draw-slot-card">
+                                  {drawnCard ? (
+                                    <TarotCardView
+                                      key={`${selectedSlots[index]}-${drawnCard.cardId}`}
+                                      card={tarotCardForId(drawnCard.cardId)}
+                                      drawn={drawnCard}
+                                      flipped
+                                      className="tarot-placed-card"
+                                    />
+                                  ) : (
+                                    <span className="tarot-draw-slot-ghost"><span>{index + 1}</span></span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="tarot-fan-grid">
+                        {order.slice(0, 9).map((cardId, slot) => {
+                          const selectedIndex = selectedSlots.indexOf(slot);
+                          const selected = selectedIndex >= 0;
+                          return (
+                            <div key={`${cardId}-${slot}`} className={`tarot-fan-slot slot-${slot} ${selected ? "drawn" : ""}`} style={{ "--slot": slot }}>
+                              {selected && <span className="tarot-fan-empty">已抽 {selectedIndex + 1}</span>}
+                              <TarotCardView
+                                card={tarotCardForId(cardId)}
+                                flipped={false}
+                                onClick={() => selectCard(slot)}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
                   <div className="tarot-fan-instruction">
-                    <span className={drawn.length < needed ? "tarot-fan-pulse" : ""}>
+                    <span className={drawn.length < needed && !shuffling ? "tarot-fan-pulse" : ""}>
                       {shuffling
-                        ? "正在洗牌……"
+                        ? shufflePhase === "riffle"
+                          ? "正在交错洗牌……"
+                          : shufflePhase === "cut"
+                            ? "正在切牌……"
+                            : "正在摊开牌阵……"
                         : drawn.length < needed
-                          ? `点击牌背，再选择 ${needed - drawn.length} 张牌`
-                          : "牌已就位，可以翻开这次解读了"}
+                          ? `从牌扇中抽牌，再选择 ${needed - drawn.length} 张`
+                          : "牌已落入牌阵，可以查看这次解读了"}
                     </span>
                     <button type="button" className="tarot-primary-btn" disabled={drawn.length !== needed || shuffling} onClick={reveal}>
                       查看解读 <ArrowRight size={15} />

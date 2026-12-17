@@ -46,6 +46,7 @@ const BUILTIN_ICONS = {
   倾诉与回应: "messages-square",
   塔罗: "sparkles",
   牌阵方案: "layout-grid",
+  塔罗解答: "messages-square",
 };
 
 const BUILTIN_RENDER = {
@@ -63,7 +64,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -316,6 +317,7 @@ const TYPE_LABELS = {
   psych_listen: "倾诉与回应",
   tarot: "塔罗占卜",
   tarot_spreads: "牌阵方案",
+  tarot_answer: "塔罗解答",
   upcoming: "预告",
 };
 

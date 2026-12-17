@@ -11,11 +11,11 @@ export const TAROT_MODULE_DEFS = [
     hint: "静心提问、洗牌抽牌、翻牌动画与专业解读",
   },
   {
-    id: "tarot_spreads",
-    label: "牌阵方案",
-    type: "tarot_spreads",
-    icon: "layout-grid",
-    hint: "查看全部牌阵、位置含义与适用问题",
+    id: "tarot_answer",
+    label: "塔罗解答",
+    type: "tarot_answer",
+    icon: "messages-square",
+    hint: "塔罗相关问题都可以在这里沟通解答",
   },
   {
     id: "collab",
@@ -26,7 +26,7 @@ export const TAROT_MODULE_DEFS = [
   },
 ];
 
-/** 塔罗搭子的固定页面：塔罗、牌阵方案、协同；不保留聊天、资料、画像等旧栏目。 */
+/** 塔罗搭子的固定页面：塔罗、塔罗解答、协同；不保留聊天、资料、画像等旧栏目。 */
 export function tarotModules() {
   return TAROT_MODULE_DEFS.map((module) => ({
     ...module,

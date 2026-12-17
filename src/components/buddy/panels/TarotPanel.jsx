@@ -59,7 +59,7 @@ function StepFlow({ active }) {
   );
 }
 
-export default function TarotPanel({ buddy }) {
+export default function TarotPanel({ buddy, initialSpread = "" }) {
   const { state, patch } = useBuddyState(buddy.id);
   const savedReadings = useMemo(
     () => (Array.isArray(state?.tarot?.readings) ? state.tarot.readings.filter(Boolean) : []),
@@ -69,7 +69,7 @@ export default function TarotPanel({ buddy }) {
   const [stage, setStage] = useState("question");
   const [question, setQuestion] = useState("");
   const [theme, setTheme] = useState(TAROT_THEMES[0]);
-  const [spread, setSpread] = useState("single");
+  const [spread, setSpread] = useState(() => (spreadPositions[initialSpread] ? initialSpread : "single"));
   const [allowReversed, setAllowReversed] = useState(true);
   const [order, setOrder] = useState([]);
   const [selectedSlots, setSelectedSlots] = useState([]);

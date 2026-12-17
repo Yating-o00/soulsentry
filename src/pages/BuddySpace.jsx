@@ -29,6 +29,7 @@ import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/
 import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
 import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import TarotPanel from "@/components/buddy/panels/TarotPanel";
+import TarotSpreadsPanel from "@/components/buddy/panels/TarotSpreadsPanel";
 import PsychologyTestPanel from "@/components/buddy/panels/PsychologyTestPanel";
 import PsychologyTodayPanel from "@/components/buddy/panels/PsychologyTodayPanel";
 import PsychologyCompanionCard from "@/components/buddy/panels/PsychologyCompanionCard";
@@ -159,6 +160,7 @@ export default function BuddySpace() {
 
   // 支持从全屏协同退回来时直接落在「协同」页（?tab=协同）
   const [tab, setTab] = useState(() => new URLSearchParams(location.search).get("tab") || null);
+  const [tarotStartSpread, setTarotStartSpread] = useState("");
   const [graduateOpen, setGraduateOpen] = useState(false);
   const [graduating, setGraduating] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -586,7 +588,15 @@ export default function BuddySpace() {
           <DestinyPanel key={activeModule.id} buddy={buddy} tint={tint} view={activeModule.view} />
         )}
         {activeModule?.type === "tarot" && (
-          <TarotPanel buddy={buddy} profile={profile} tint={tint} />
+          <TarotPanel buddy={buddy} profile={profile} tint={tint} initialSpread={tarotStartSpread} />
+        )}
+        {activeModule?.type === "tarot_spreads" && (
+          <TarotSpreadsPanel
+            onStartSpread={(spreadId) => {
+              setTarotStartSpread(spreadId);
+              setTab("tarot_reading");
+            }}
+          />
         )}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}

@@ -10,7 +10,30 @@ export const TAROT_MODULE_DEFS = [
     icon: "sparkles",
     hint: "静心提问、洗牌抽牌、翻牌动画与专业解读",
   },
+  {
+    id: "tarot_spreads",
+    label: "牌阵方案",
+    type: "tarot_spreads",
+    icon: "layout-grid",
+    hint: "查看全部牌阵、位置含义与适用问题",
+  },
+  {
+    id: "collab",
+    label: "协同",
+    type: "collab",
+    icon: "users",
+    hint: "和搭子、朋友一起推进约定，资料与进展同步",
+  },
 ];
+
+/** 塔罗搭子的固定页面：塔罗、牌阵方案、协同；不保留聊天、资料、画像等旧栏目。 */
+export function tarotModules() {
+  return TAROT_MODULE_DEFS.map((module) => ({
+    ...module,
+    builtin: true,
+    locked: module.type === "tarot" || module.type === "collab",
+  }));
+}
 
 export function isTarotBuddy(buddy) {
   if (!buddy || typeof buddy !== "object") return false;

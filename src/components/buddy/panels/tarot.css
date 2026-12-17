@@ -349,3 +349,27 @@ button.tarot-card-shell:hover .tarot-card-inner.flipped { transform: translateY(
 .tarot-suit-tabs button { min-height: 28px; padding: 4px 9px; border: 1px solid var(--t-line); border-radius: 999px; background: transparent; color: var(--t-muted); font-size: 10px; white-space: nowrap; transition: 160ms ease; }
 .tarot-suit-tabs button.active, .tarot-suit-tabs button:hover { border-color: var(--t-cream); color: var(--t-cream-bright); background: rgba(245,230,184,0.08); }
 .tarot-library-item > .tarot-suit-tag { color: var(--t-gold); font-size: 8px; }
+
+/* 牌阵方案模块 */
+.tarot-spreads-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--t-line); }
+.tarot-spreads-header h2 { margin: 5px 0 6px; font-family: "Songti SC", "STSong", "Noto Serif CJK SC", serif; font-size: clamp(21px, 5vw, 29px); font-weight: 500; line-height: 1.35; color: var(--t-cream-bright); }
+.tarot-spreads-header p { max-width: 640px; margin: 0; color: var(--t-muted); font-size: 10.5px; line-height: 1.75; }
+.tarot-spreads-count { flex: 0 0 auto; padding: 4px 9px; border: 1px solid var(--t-line); border-radius: 999px; color: var(--t-purple); font-size: 9px; white-space: nowrap; }
+.tarot-spread-plans { display: grid; gap: 10px; }
+@media (min-width: 760px) { .tarot-spread-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
+.tarot-spread-plan { display: flex; flex-direction: column; padding: 12px; border: 1px solid var(--t-line); border-radius: 16px; background: rgba(18,16,13,0.58); }
+.tarot-spread-plan-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.tarot-spread-plan-title { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.tarot-spread-plan-index { color: var(--t-gold); font-size: 10px; font-weight: 600; padding-top: 2px; }
+.tarot-spread-plan-head h3 { margin: 0 0 2px; font-family: "Songti SC", "STSong", serif; font-size: 17px; font-weight: 500; color: var(--t-cream-bright); line-height: 1.25; }
+.tarot-spread-plan-head p { margin: 0; color: var(--t-muted); font-size: 9.5px; line-height: 1.5; }
+.tarot-spread-plan-count { flex: 0 0 auto; padding: 3px 7px; border-radius: 999px; background: rgba(245,230,184,0.1); color: var(--t-cream); font-size: 9px; white-space: nowrap; }
+.tarot-spread-plan-best { display: flex; align-items: flex-start; gap: 4px; margin: 8px 0 0; color: var(--t-purple); font-size: 9.5px; line-height: 1.55; }
+.tarot-spread-plan-best svg { flex: 0 0 auto; margin-top: 2px; }
+.tarot-spread-plan-diagram { display: flex; flex-wrap: wrap; gap: 5px; margin: 9px 0; }
+.tarot-spread-plan-diagram span { display: grid; place-items: center; width: 24px; height: 34px; border: 1px solid rgba(245,230,184,0.28); border-radius: 5px; background: linear-gradient(145deg, rgba(245,230,184,0.12), rgba(178,160,189,0.06)); color: var(--t-cream); font-size: 8px; }
+.tarot-spread-plan-positions { display: grid; gap: 5px; margin: 0 0 10px; padding: 0; list-style: none; }
+.tarot-spread-plan-positions li { display: flex; align-items: flex-start; gap: 6px; font-size: 9.5px; line-height: 1.55; }
+.tarot-spread-plan-positions strong { flex: 0 0 auto; color: var(--t-cream-bright); font-weight: 600; }
+.tarot-spread-plan-positions span { color: var(--t-muted); }
+.tarot-spread-plan-start { align-self: flex-start; margin-top: auto; min-height: 34px; padding: 6px 11px; font-size: 11px; }

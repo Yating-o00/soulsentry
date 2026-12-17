@@ -6,7 +6,7 @@
 import { isParentingBuddy } from "./parentingBuddy.js";
 import { isFamilyDoctorBuddy } from "./familyDoctor.js";
 import { isDestinyBuddy } from "./destinyBuddy.js";
-import { isTarotBuddy, tarotModuleTemplates } from "./tarotBuddy.js";
+import { isTarotBuddy, tarotModules, tarotModuleTemplates } from "./tarotBuddy.js";
 import { isPsychologyBuddy, psychologyModuleTemplates } from "./psychologyBuddy.js";
 import { isTutorBuddy } from "./tutorBuddy.js";
 
@@ -45,6 +45,7 @@ const BUILTIN_ICONS = {
   自我照见: "sparkles",
   倾诉与回应: "messages-square",
   塔罗: "sparkles",
+  牌阵方案: "layout-grid",
 };
 
 const BUILTIN_RENDER = {
@@ -62,7 +63,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -314,6 +315,7 @@ const TYPE_LABELS = {
   psych_reflect: "自我照见",
   psych_listen: "倾诉与回应",
   tarot: "塔罗占卜",
+  tarot_spreads: "牌阵方案",
   upcoming: "预告",
 };
 
@@ -365,6 +367,7 @@ function padTutorModules(buddy, modules) {
 
 /** 当前搭子的默认页面（来自 buddy.sections），首页 / 协同固定在前两栏 */
 export function getDefaultModules(buddy) {
+  if (isTarotBuddy(buddy)) return tarotModules();
   if (isDestinyBuddy(buddy)) return destinyModules();
   if (isTutorBuddy(buddy)) {
     return TUTOR_MODULES.map((module, index) => ({
@@ -401,6 +404,7 @@ export function getDefaultModules(buddy) {
 
 /** 内置板块 + 该搭子的专业模块目录（不含已经添加的模块，由界面筛选） */
 export function moduleCatalogFor(buddy) {
+  if (isTarotBuddy(buddy)) return tarotModules().map((item) => ({ ...item, hint: "" }));
   const defaults = getDefaultModules(buddy);
   const key = buddy?.custom ? "custom" : buddy?.id;
   const existingIds = new Set(defaults.map((item) => item.id));
@@ -738,6 +742,7 @@ function padTarotModules(buddy, modules) {
 
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
+  if (isTarotBuddy(buddy)) return tarotModules();
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;

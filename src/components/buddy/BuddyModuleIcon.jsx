@@ -80,6 +80,8 @@ const TYPE_ICONS = {
   psych_reading: BookOpen,
   psych_reflect: Sparkles,
   psych_listen: MessagesSquare,
+  tarot: Sparkles,
+  tarot_spreads: LayoutGrid,
 };
 
 /** 统一渲染搭子模块图标，避免每个页面各维护一套映射。 */

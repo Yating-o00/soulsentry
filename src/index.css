@@ -343,6 +343,35 @@ button:focus-visible {
   @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877];
 }
 
+/* 手机端搭子对话输入框：单行输入，并贴在底部标签栏上方 */
+.buddy-composer-input {
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.buddy-composer-input::-webkit-scrollbar {
+  display: none;
+}
+.buddy-composer-input::placeholder {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 767.98px) {
+  .buddy-composer-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(3.5rem + max(0.5rem, env(safe-area-inset-bottom)));
+    z-index: 40;
+    margin: 0;
+    padding: 0.625rem max(1.625rem, calc((100vw - 36rem) / 2 + 1.625rem));
+    background: rgba(255, 255, 255, 0.98);
+    backdrop-filter: blur(8px);
+    border-top: 1px solid #e7e5e4;
+  }
+}
+
 /* 小号按钮：卡片内操作 */
 .buddy-btn-primary-sm {
   @apply inline-flex items-center justify-center gap-1 rounded-full px-3 py-2 text-xs font-medium !text-white transition-colors disabled:opacity-50;

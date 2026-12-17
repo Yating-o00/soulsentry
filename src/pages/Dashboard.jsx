@@ -183,19 +183,19 @@ export default function Dashboard() {
           <div className="min-w-0 lg:mt-4">
             {/* 今日印记（真实数据的一行播报；问候语由上方对话层承载，不重复） */}
             <div className="mx-1 mt-3 lg:mt-0 flex items-center gap-2 rounded-2xl bg-[#FFFFFF] px-2.5 py-2.5 shadow-[0_1px_2px_rgba(36,36,36,0.06)] border border-stone-200/60 sm:gap-3 sm:px-4 sm:py-3">
-              <img src={assistantPlanet} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover sm:h-7 sm:w-7" />
-              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-[10px] leading-none text-[#a8a29e] sm:gap-1.5 sm:text-[11px] md:text-xs">
-                <span className="shrink-0">今日印记</span>
-                <span className="shrink-0 text-stone-300">·</span>
-                <Link to={createPageUrl("Tasks")} className="shrink-0 tabular-nums hover:text-[#384877]">
+              <img src={assistantPlanet} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover sm:h-7 sm:w-7" />
+              <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis text-[10px] leading-4 text-[#a8a29e] sm:text-[11px] md:text-xs">
+                <span>今日印记</span>
+                <span className="mx-1 text-stone-300">·</span>
+                <Link to={createPageUrl("Tasks")} className="inline tabular-nums hover:text-[#384877]">
                   待赴约 {imprint.todayPending}
                 </Link>
-                <span className="shrink-0 text-stone-300">·</span>
-                <Link to={createPageUrl("Tasks")} className="shrink-0 tabular-nums hover:text-[#384877]">
+                <span className="mx-1 text-stone-300">·</span>
+                <Link to={createPageUrl("Tasks")} className="inline tabular-nums hover:text-[#384877]">
                   守护中 {imprint.guarding}
                 </Link>
-                <span className="shrink-0 text-stone-300">·</span>
-                <Link to={createPageUrl("Notes")} className="shrink-0 tabular-nums hover:text-[#384877]">
+                <span className="mx-1 text-stone-300">·</span>
+                <Link to={createPageUrl("Notes")} className="inline tabular-nums hover:text-[#384877]">
                   心签 {imprint.notes}
                 </Link>
               </div>

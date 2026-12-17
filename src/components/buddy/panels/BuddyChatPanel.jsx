@@ -298,14 +298,6 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   // 每颗搭子独立人格：未单独设置时用搭子类型的默认人格
   const activePersonaKey = profile?.persona || buddy.defaultPersona || DEFAULT_PERSONA;
 
-  // 输入框随内容长高（最多约 5 行），手机端更容易检查和修改问题
-  useEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  }, [input]);
-
   const persistedChat = useMemo(() => (Array.isArray(state.chat) ? state.chat : []), [state.chat]);
   // 心理搭子等隐私对话：消息只留在当前页面内存，用户点「保存这次对话」才写入档案。
   const privateChat = Boolean(ephemeral);
@@ -1452,8 +1444,30 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         </div>
       )}
 
+      {/* 随口记下的日常记录：学习/早起/旅行/自定义搭子的数据入口，随时能回看 */}
+      {Array.isArray(state.captures) && state.captures.length > 0 && (
+        <details className="group mt-3 rounded-xl border border-stone-100 bg-[#FAF9F7] px-3 py-2">
+          <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] text-stone-400 [&::-webkit-details-marker]:hidden">
+            <span>日常记录 · {state.captures.length} 条</span>
+            <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+          </summary>
+          <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto pr-1">
+            {[...state.captures]
+              .slice(-8)
+              .reverse()
+              .map((item, index) => (
+                <li key={item.id || `${item.day}-${index}`} className="flex gap-2 text-[12px] leading-relaxed">
+                  <span className="shrink-0 text-stone-400">{String(item.day || "").slice(5)}</span>
+                  <span className="min-w-0 text-stone-600">{item.topic || item.text || "一条记录"}</span>
+                </li>
+              ))}
+          </ul>
+        </details>
+      )}
+
+      <div className="buddy-composer-dock mt-3">
       <form
-        className="mt-3 flex items-end gap-2"
+        className="flex items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           send();
@@ -1503,8 +1517,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
               if (voiceNote) setVoiceNote(null);
             }}
             onKeyDown={(e) => {
-              // 中文输入法组词中的回车不发送；Enter 发送，Shift+Enter 换行。
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              // 输入框保持单行；中文输入法组词中的回车不发送。
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 send();
               }
@@ -1529,9 +1543,9 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
                   : isListening
                     ? "正在听，说完再点一下麦克风…"
                     : isMobile
-                      ? (CAPTURE_PLACEHOLDERS[buddy.id] || "长按说话，或输入文字…")
+                      ? (CAPTURE_PLACEHOLDERS[buddy.id] || "输入消息…")
                       : (CAPTURE_PLACEHOLDERS[buddy.id] || "聊两句，或上传截图…")}
-            className="max-h-[120px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-5 text-stone-800 placeholder:text-stone-400 focus:outline-none sm:text-[14px]"
+            className="buddy-composer-input h-10 max-h-10 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-5 text-stone-800 placeholder:text-stone-400 focus:outline-none sm:text-[14px]"
           />
           {(voiceActive || composerRecording) && (
             <span className="buddy-voice-hint active">正在听，松手结束</span>
@@ -1546,8 +1560,10 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           发送
         </button>
       </form>
+      </div>
+      <div className="h-[4.25rem] md:hidden" aria-hidden="true" />
 
-      <div className="mt-1.5 flex items-center justify-end gap-1.5 text-[9px] text-stone-400">
+      <div className="mt-1.5 hidden items-center justify-end gap-1.5 text-[9px] text-stone-400 md:flex">
         <span>语音识别</span>
         <select
           value={voiceLanguage}
@@ -1561,27 +1577,6 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ))}
         </select>
       </div>
-
-      {/* 随口记下的日常记录：学习/早起/旅行/自定义搭子的数据入口，随时能回看 */}
-      {Array.isArray(state.captures) && state.captures.length > 0 && (
-        <details className="group mt-3 rounded-xl border border-stone-100 bg-[#FAF9F7] px-3 py-2">
-          <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] text-stone-400 [&::-webkit-details-marker]:hidden">
-            <span>日常记录 · {state.captures.length} 条</span>
-            <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
-          </summary>
-          <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto pr-1">
-            {[...state.captures]
-              .slice(-8)
-              .reverse()
-              .map((item, index) => (
-                <li key={item.id || `${item.day}-${index}`} className="flex gap-2 text-[12px] leading-relaxed">
-                  <span className="shrink-0 text-stone-400">{String(item.day || "").slice(5)}</span>
-                  <span className="min-w-0 text-stone-600">{item.topic || item.text || "一条记录"}</span>
-                </li>
-              ))}
-          </ul>
-        </details>
-      )}
 
       <BuddyHandoffDialog
         open={handoffOpen}

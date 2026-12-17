@@ -969,24 +969,19 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
   return (
     <div className="space-y-3">
       <PanelCard>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full" style={{ backgroundColor: `${tint?.[1] || "#5b6c9e"}18`, color: accent }}>
-              <HeartPulse className="h-4 w-4" />
-            </span>
-            <div>
-              <h3 className="text-[14px] font-semibold text-stone-900">家庭医生</h3>
-              <p className="text-[10px] text-stone-400">档案、护理、问诊、用药与报告，全家人放在一处</p>
-            </div>
+        <div className="flex items-center gap-2">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full" style={{ backgroundColor: `${tint?.[1] || "#5b6c9e"}18`, color: accent }}>
+            <HeartPulse className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[14px] font-semibold text-stone-900">家庭医生</h3>
+            <p className="truncate text-[10px] text-stone-400">档案、护理、问诊、用药与报告，全家人放在一处</p>
           </div>
-          <button type="button" onClick={openNewMember} className="inline-flex items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[10px] text-stone-500 hover:border-stone-300">
-            <Plus className="h-3 w-3" /> 添加成员
-          </button>
         </div>
 
         {members.length > 0 ? (
           <>
-            <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
+            <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
               {members.map((member) => {
                 const active = member.id === selectedId;
                 return (
@@ -1002,8 +997,11 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
                   </button>
                 );
               })}
+              <button type="button" onClick={openNewMember} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-stone-200 px-2.5 py-1 text-[10px] text-stone-500 hover:border-stone-300">
+                <Plus className="h-3 w-3" /> 添加成员
+              </button>
             </div>
-            <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+            <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-0.5">
               {members.map((member) => {
                 const latest = latestRecordForMember(records, member.id);
                 const bits = latest
@@ -1014,11 +1012,11 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
                     key={`overview-${member.id}`}
                     type="button"
                     onClick={() => selectMember(member.id)}
-                    className={`rounded-xl border px-2.5 py-1.5 text-left transition-colors ${member.id === selectedId ? "border-stone-300 bg-[#FAF9F7]" : "border-stone-100 hover:border-stone-200"}`}
+                    className={`min-w-[calc(50%_-_0.1875rem)] flex-1 shrink-0 rounded-xl border px-2.5 py-1.5 text-left transition-colors ${member.id === selectedId ? "border-stone-300 bg-[#FAF9F7]" : "border-stone-100 hover:border-stone-200"}`}
                   >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-medium text-stone-700">{familyMemberLabel(member)}</span>
-                      <span className="text-[8px] text-stone-400">{latest ? latest.date.slice(5) : "待录入"}</span>
+                    <span className="flex min-w-0 items-center justify-between gap-1.5">
+                      <span className="truncate text-[10px] font-medium text-stone-700">{familyMemberLabel(member)}</span>
+                      <span className="shrink-0 text-[8px] text-stone-400">{latest ? latest.date.slice(5) : "待录入"}</span>
                     </span>
                     <span className={`mt-0.5 block truncate text-[9px] ${latest ? "text-stone-500" : "text-stone-300"}`}>{bits}</span>
                   </button>

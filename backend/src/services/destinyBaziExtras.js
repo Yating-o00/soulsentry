@@ -34,6 +34,25 @@ const LIUXIU = new Set(["丙午", "丁未", "戊子", "戊午", "己丑", "己�
 const SHILING = new Set(["甲辰", "乙亥", "丙辰", "丁酉", "戊午", "庚戌", "庚寅", "辛亥", "壬寅", "癸未"]);
 const RIDE = new Set(["甲寅", "丙辰", "戊辰", "庚辰", "壬戌"]);
 const RIGUI = new Set(["丁酉", "丁亥", "癸巳", "癸卯"]);
+const TIANGUAN = { 甲: "未", 乙: "辰", 丙: "巳", 丁: "酉", 戊: "戌", 己: "卯", 庚: "亥", 辛: "酉", 壬: "寅", 癸: "午" };
+const STEM_HE = { 甲: "己", 己: "甲", 乙: "庚", 庚: "乙", 丙: "辛", 辛: "丙", 丁: "壬", 壬: "丁", 戊: "癸", 癸: "戊" };
+const BRANCH_HE = { 子: "丑", 丑: "子", 寅: "亥", 亥: "寅", 卯: "戌", 戌: "卯", 辰: "酉", 酉: "辰", 巳: "申", 申: "巳", 午: "未", 未: "午" };
+const YUEDE_HE = { 寅: "辛", 午: "辛", 戌: "辛", 申: "丁", 子: "丁", 辰: "丁", 亥: "己", 卯: "己", 未: "己", 巳: "乙", 酉: "乙", 丑: "乙" };
+const SI_FEI = { 春: ["庚申", "辛酉"], 夏: ["壬子", "癸亥"], 秋: ["甲寅", "乙卯"], 冬: ["丙午", "丁巳"] };
+const RIZUO_CAIKU = new Set(["丁丑", "戊辰", "辛未", "壬戌"]);
+const BAZHUAN = new Set(["甲寅", "乙卯", "丁未", "戊戌", "己未", "庚申", "辛酉", "癸丑"]);
+const JIUCHOU = new Set(["丁酉", "戊子", "戊午", "己卯", "己酉", "辛卯", "辛酉", "壬子", "壬午"]);
+const GULUAN = new Set(["乙巳", "丁巳", "辛亥", "戊申", "甲寅", "壬子", "丙午", "戊午"]);
+const BRANCH_OPPOSITE = { 子: "午", 丑: "未", 寅: "申", 卯: "酉", 辰: "戌", 巳: "亥", 午: "子", 未: "丑", 申: "寅", 酉: "卯", 戌: "辰", 亥: "巳" };
+
+/** 四柱神煞目录：当前收录 50 种，按常见子平/三命规则起例。 */
+export const BAZI_SHENSHA_CATALOG = [
+  "天乙贵人", "太极贵人", "文昌贵人", "国印贵人", "禄神", "羊刃", "飞刃", "金舆", "红艳煞", "天厨贵人",
+  "福星贵人", "流霞", "天德贵人", "月德贵人", "天医", "桃花", "华盖", "将星", "驿马", "劫煞",
+  "灾煞", "亡神", "红鸾", "天喜", "孤辰", "寡宿", "三奇贵人", "六秀日", "十灵日", "日德",
+  "日贵", "魁罡", "阴差阳错", "十恶大败", "金神", "天赦", "天罗", "地网", "空亡", "天官贵人",
+  "天德合", "月德合", "四废日", "日坐财库", "八专日", "九丑日", "岁破", "丧门", "吊客", "孤鸾煞",
+];
 
 function clean(value, max = 80) {
   return String(value ?? "").trim().slice(0, max);
@@ -102,6 +121,7 @@ export function buildBaziShensha({ pillars = {}, dayStem = "", yearBranch = "", 
   // 以日干（或年干）起的贵人/禄刃类
   for (const baseStem of [dayStem, stems.year].filter(Boolean)) {
     for (const target of NOBLE[baseStem] || []) targetBranch(target, "天乙贵人", `以${baseStem}干查天乙贵人`);
+    if (TIANGUAN[baseStem]) targetBranch(TIANGUAN[baseStem], "天官贵人", `以${baseStem}干查天官贵人`);
   }
   for (const target of TAIJI[dayStem] || []) targetBranch(target, "太极贵人", `以日干${dayStem}查太极贵人`);
   if (WENCHANG[dayStem]) targetBranch(WENCHANG[dayStem], "文昌贵人", `以日干${dayStem}查文昌贵人`);
@@ -114,13 +134,16 @@ export function buildBaziShensha({ pillars = {}, dayStem = "", yearBranch = "", 
   if (TIANCHU[dayStem]) targetBranch(TIANCHU[dayStem], "天厨贵人", `以日干${dayStem}查天厨`);
   for (const target of FUXING[dayStem] || []) targetBranch(target, "福星贵人", `以日干${dayStem}查福星`);
   if (LIUXIA[dayStem]) targetBranch(LIUXIA[dayStem], "流霞", `以日干${dayStem}查流霞`);
-  // 以月支起的天德/月德/天医
+  // 以月支起的天德/月德/天医及德合
   if (TIANDE[monthBranch]) {
     const target = TIANDE[monthBranch];
     targetStem(target, "天德贵人", `以月支${monthBranch}查天德`);
     targetBranch(target, "天德贵人", `以月支${monthBranch}查天德`);
+    if (STEM_HE[target]) targetStem(STEM_HE[target], "天德合", `以月支${monthBranch}查天德合`);
+    else if (BRANCH_HE[target]) targetBranch(BRANCH_HE[target], "天德合", `以月支${monthBranch}查天德合`);
   }
   if (YUEDE[monthBranch]) targetStem(YUEDE[monthBranch], "月德贵人", `以月支${monthBranch}查月德`);
+  if (YUEDE_HE[monthBranch]) targetStem(YUEDE_HE[monthBranch], "月德合", `以月支${monthBranch}查月德合`);
   const tianyiTarget = ZHI[(ZHI.indexOf(monthBranch) - 1 + 12) % 12];
   if (tianyiTarget) targetBranch(tianyiTarget, "天医", `以月支${monthBranch}查天医`);
   // 以年支（并以日支辅助）起的桃花、华盖、将星、驿马、劫煞、灾煞、亡神
@@ -135,6 +158,12 @@ export function buildBaziShensha({ pillars = {}, dayStem = "", yearBranch = "", 
   if (TIANXI[yearBranch]) targetBranch(TIANXI[yearBranch], "天喜", `以年支${yearBranch}查天喜`);
   if (GUCHEN[yearBranch]) targetBranch(GUCHEN[yearBranch], "孤辰", `以年支${yearBranch}查孤辰`);
   if (GUASU[yearBranch]) targetBranch(GUASU[yearBranch], "寡宿", `以年支${yearBranch}查寡宿`);
+  if (BRANCH_OPPOSITE[yearBranch]) targetBranch(BRANCH_OPPOSITE[yearBranch], "岁破", `以年支${yearBranch}查冲位岁破`);
+  const yearIdx = ZHI.indexOf(yearBranch);
+  if (yearIdx >= 0) {
+    targetBranch(ZHI[(yearIdx + 2) % 12], "丧门", `以年支${yearBranch}查丧门`);
+    targetBranch(ZHI[(yearIdx - 2 + 12) % 12], "吊客", `以年支${yearBranch}查吊客`);
+  }
   // 日柱/时柱特殊格
   const allStems = new Set(stems ? Object.values(stems) : []);
   if (["甲", "戊", "庚"].every((stem) => allStems.has(stem)) || ["乙", "丙", "丁"].every((stem) => allStems.has(stem)) || ["壬", "癸", "辛"].every((stem) => allStems.has(stem))) {
@@ -147,13 +176,19 @@ export function buildBaziShensha({ pillars = {}, dayStem = "", yearBranch = "", 
   if (KUIGANG.has(dayGz)) add("魁罡", "day", `日柱${dayGz}为魁罡`);
   if (YINCHA.has(dayGz)) add("阴差阳错", "day", `日柱${dayGz}为阴差阳错`);
   if (SHIE.has(dayGz)) add("十恶大败", "day", `日柱${dayGz}为十恶大败`);
+  if (RIZUO_CAIKU.has(dayGz)) add("日坐财库", "day", `日柱${dayGz}为日坐财库`);
+  if (BAZHUAN.has(dayGz)) add("八专日", "day", `日柱${dayGz}为八专日`);
+  if (JIUCHOU.has(dayGz)) add("九丑日", "day", `日柱${dayGz}为九丑日`);
+  if (GULUAN.has(dayGz)) add("孤鸾煞", "day", `日柱${dayGz}为孤鸾日`);
   for (const key of ["day", "hour"]) {
     if (JINSHEN.has(`${stems[key]}${branches[key]}`)) add("金神", key, `${PILLAR_LABELS[key]}${stems[key]}${branches[key]}为金神`);
   }
   const season = seasonOfMonthBranch(monthBranch);
+  if ((SI_FEI[season] || []).includes(dayGz)) add("四废日", "day", `${season}季${dayGz}为四废日`);
   const tianshe = { 春: "戊寅", 夏: "甲午", 秋: "戊申", 冬: "甲子" }[season];
   if (tianshe && dayGz === tianshe) add("天赦", "day", `${season}季${dayGz}为天赦`);
-  if (["戌", "亥"].includes(branches.day) || ["辰", "巳"].includes(branches.day)) add("天罗地网", "day", "日支落辰巳戌亥");
+  if (["戌", "亥"].includes(branches.day)) add("天罗", "day", `日支${branches.day}落戌亥为天罗`);
+  if (["辰", "巳"].includes(branches.day)) add("地网", "day", `日支${branches.day}落辰巳为地网`);
   // 空亡：按各柱旬空逐柱标出
   for (const key of PILLAR_KEYS) {
     const kong = xunKongByPillar[key] || xunKongByPillar.day || "";
@@ -163,7 +198,9 @@ export function buildBaziShensha({ pillars = {}, dayStem = "", yearBranch = "", 
     by_pillar: byPillar,
     items,
     count: items.length,
-    note: "神煞按常见子平/三命规则逐柱列出；不同流派起例与吉凶解释可能不同，请当作结构化参考，不作为吉凶结论。",
+    catalog_size: BAZI_SHENSHA_CATALOG.length,
+    catalog: BAZI_SHENSHA_CATALOG,
+    note: `已收录 ${BAZI_SHENSHA_CATALOG.length} 种常见神煞，按常见子平/三命规则逐柱列出；不同流派起例与吉凶解释可能不同，请当作结构化参考，不作为吉凶结论。`,
   };
 }
 

@@ -11,7 +11,7 @@ export function ShenshaSection({ shensha }) {
   return (
     <div className="rounded-xl border border-stone-100 bg-white px-3 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SectionTitle icon={Sparkles} extra={<Badge tone="indigo">{shensha.count || 0} 项</Badge>}>四柱神煞</SectionTitle>
+        <SectionTitle icon={Sparkles} extra={<Badge tone="indigo">已收录 {shensha.catalog_size || 50} 种 · 命中 {shensha.count || 0} 项</Badge>}>四柱神煞</SectionTitle>
       </div>
       <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
         {PILLAR_ORDER.map((key) => (

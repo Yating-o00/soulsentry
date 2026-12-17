@@ -19,6 +19,17 @@ test("甲子日历包含农历干支、宜忌、喜神方位与 12 时辰", () =
   assert.ok(almanac.late_zi?.range.includes("23:00"));
 });
 
+test("黄历包含二十八宿值日星宿、吉凶与宿歌", () => {
+  const almanac = buildDailyAlmanac("2026-12-06");
+  assert.equal(almanac.xiu.name, "星");
+  assert.equal(almanac.xiu.full_name, "星日马");
+  assert.equal(almanac.xiu.gong, "南");
+  assert.equal(almanac.xiu.shou, "朱雀");
+  assert.equal(almanac.xiu.luck, "凶");
+  assert.match(almanac.xiu.song, /星宿/);
+  assert.match(almanac.summary, /值日星宿星日马/);
+});
+
 test("三运评分与穿衣色卡都有可解释来源", () => {
   const almanac = buildDailyAlmanac("2026-12-06");
   assert.deepEqual(almanac.scores.map((item) => item.label), ["事业运", "财运", "感情运"]);

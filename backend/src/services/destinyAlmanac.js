@@ -123,6 +123,20 @@ export function buildDailyAlmanac(date) {
   const week = solar.getWeek();
   const times = buildShichen(lunar);
   const scores = buildScores(lunar);
+  const xiuName = lunar.getXiu();
+  const xiuZheng = lunar.getZheng();
+  const xiuAnimal = lunar.getAnimal();
+  const xiuGong = lunar.getGong();
+  const xiu = {
+    name: xiuName,
+    full_name: `${xiuName}${xiuZheng}${xiuAnimal}`,
+    zheng: xiuZheng,
+    animal: xiuAnimal,
+    gong: xiuGong,
+    shou: lunar.getShou?.() || "",
+    luck: lunar.getXiuLuck(),
+    song: lunar.getXiuSong(),
+  };
   return {
     date: normalized,
     weekday: `星期${WEEKDAYS[week] || ""}`,
@@ -133,6 +147,7 @@ export function buildDailyAlmanac(date) {
     jie_qi: lunar.getJieQi() || "",
     gan_zhi: { year: yearGz, month: monthGz, day: dayGz, year_branch: yearGz[1], month_branch: monthGz[1], day_branch: dayGz[1] },
     na_yin: lunar.getDayNaYin(),
+    xiu,
     zhi_xing: lunar.getZhiXing(),
     xun_kong: lunar.getDayXunKong(),
     yi: lunar.getDayYi().slice(0, 12),
@@ -158,7 +173,7 @@ export function buildDailyAlmanac(date) {
       const late = lunar.getTimes()[12];
       return late ? { branch: "子", range: `${late.getMinHm()}–${late.getMaxHm()}`, gan_zhi: late.getGanZhi(), tian_shen: late.getTianShen(), luck: late.getTianShenLuck() } : null;
     })(),
-    summary: `${monthGz}月${dayGz}日 · 值神${lunar.getDayTianShen()}（${lunar.getDayTianShenType()}） · 冲${lunar.getDayChongDesc()} · 喜神${lunar.getDayPositionXiDesc()}`,
+    summary: `${monthGz}月${dayGz}日 · 值日星宿${xiu.full_name}（${xiu.luck}） · 值神${lunar.getDayTianShen()}（${lunar.getDayTianShenType()}） · 冲${lunar.getDayChongDesc()} · 喜神${lunar.getDayPositionXiDesc()}`,
     disclaimer: DISCLAIMER,
   };
 }

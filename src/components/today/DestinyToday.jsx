@@ -60,6 +60,9 @@ function AlmanacCard({ date, setDate, almanac, loading, error }) {
           {almanac && (
             <div className="mt-1 flex flex-wrap items-center gap-1">
               <MiniBadge tone="amber">{almanac.gan_zhi.year}年 · {almanac.gan_zhi.month}月 · {almanac.gan_zhi.day}日</MiniBadge>
+              {almanac.xiu && (
+                <MiniBadge tone="amber">值日星宿 {almanac.xiu.full_name}（{almanac.xiu.luck}）</MiniBadge>
+              )}
               <MiniBadge>值神 {almanac.tian_shen}（{almanac.tian_shen_type}）</MiniBadge>
               <MiniBadge>纳音 {almanac.na_yin}</MiniBadge>
               <MiniBadge>建除 {almanac.zhi_xing}</MiniBadge>
@@ -92,6 +95,24 @@ function AlmanacCard({ date, setDate, almanac, loading, error }) {
               </div>
             </div>
           </div>
+
+          {almanac.xiu && (
+            <div className="mt-2 rounded-xl border border-amber-200/70 bg-amber-50/40 px-2.5 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[9px] tracking-widest text-amber-800">二十八宿值日</span>
+                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-[9px] font-medium text-amber-900">{almanac.xiu.full_name}</span>
+                </div>
+                <span className="text-[9px] text-stone-500">
+                  {almanac.xiu.gong ? `${almanac.xiu.gong}方` : ""}{almanac.xiu.shou ? ` · ${almanac.xiu.shou}` : ""} · <span className={almanac.xiu.luck === "吉" ? "font-medium text-emerald-700" : almanac.xiu.luck === "凶" ? "font-medium text-rose-600" : ""}>{almanac.xiu.luck}</span>
+                </span>
+              </div>
+              {almanac.xiu.song && (
+                <p className="mt-1 text-[8px] leading-relaxed text-stone-500">{almanac.xiu.song}</p>
+              )}
+              <p className="mt-1 text-[8px] leading-relaxed text-stone-400">二十八宿值日按当日轮值星宿取用，宿歌与吉凶属传统民俗参考。</p>
+            </div>
+          )}
 
           <div className="mt-3">
             <div className="flex items-center justify-between">

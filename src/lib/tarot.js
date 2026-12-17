@@ -1,11 +1,27 @@
 // 塔罗前台数据与本地兜底解读：牌库来自 shared/tarotDeck.js，与后端保持一致。
-import { majorArcana, spreadPositions, spreadMeta, spreadLabel, shuffleDeck, TAROT_THEMES } from "../../shared/tarotDeck.js";
+import { majorArcana, minorArcana, tarotDeck, TAROT_SUITS, spreadPositions, spreadMeta, spreadLabel, shuffleDeck, TAROT_THEMES } from "../../shared/tarotDeck.js";
 
-export { majorArcana, spreadPositions, spreadMeta, spreadLabel, shuffleDeck, TAROT_THEMES };
+export { majorArcana, minorArcana, tarotDeck, TAROT_SUITS, spreadPositions, spreadMeta, spreadLabel, shuffleDeck, TAROT_THEMES };
 
 export function tarotCardForId(id) {
   const numeric = Number(id);
-  return majorArcana.find((card) => card.id === numeric) || majorArcana[0];
+  return tarotDeck.find((card) => card.id === numeric) || tarotDeck[0];
+}
+
+export function tarotSuitOf(card) {
+  if (!card) return "major";
+  if (card.suit) return card.suit;
+  const id = Number(card.id);
+  if (id <= 21) return "major";
+  if (id <= 35) return "wands";
+  if (id <= 49) return "cups";
+  if (id <= 63) return "swords";
+  return "pentacles";
+}
+
+export function tarotSuitLabel(card) {
+  const suit = tarotSuitOf(card);
+  return TAROT_SUITS.find((item) => item.id === suit)?.label || "";
 }
 
 export function formatTarotDate(value) {

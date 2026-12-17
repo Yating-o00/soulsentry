@@ -1,20 +1,36 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { majorArcana, spreadMeta, spreadPositions, shuffleDeck } from "./tarot.js";
+import { majorArcana, minorArcana, tarotDeck, TAROT_SUITS, spreadMeta, spreadPositions, shuffleDeck, tarotSuitOf, tarotSuitLabel } from "./tarot.js";
 import { buildLocalTarotInterpretation, tarotCardForId } from "./tarot.js";
 import { isTarotBuddy } from "./tarotBuddy.js";
 import { resolveBuddyModules } from "./buddyModules.js";
 import { isDestinyBuddy } from "./destinyBuddy.js";
 
-test("塔罗牌库包含 22 张大阿尔克那与 5 种牌阵", () => {
+test("塔罗牌库包含完整 78 张牌与 10 种牌阵", () => {
   assert.equal(majorArcana.length, 22);
-  assert.equal(new Set(majorArcana.map((card) => card.id)).size, 22);
-  assert.equal(spreadMeta.length, 5);
+  assert.equal(minorArcana.length, 56);
+  assert.equal(tarotDeck.length, 78);
+  assert.equal(new Set(tarotDeck.map((card) => card.id)).size, 78);
+  assert.equal(spreadMeta.length, 10);
   assert.equal(spreadPositions.triple.length, 3);
   assert.equal(spreadPositions.choice.length, 5);
+  assert.equal(spreadPositions.horseshoe.length, 7);
+  assert.equal(spreadPositions.week.length, 7);
+  assert.equal(spreadPositions.chakra.length, 7);
+  assert.equal(spreadPositions.career.length, 5);
+  assert.equal(spreadPositions.cross.length, 5);
+  assert.equal(TAROT_SUITS.length, 5);
+  assert.equal(tarotSuitOf(tarotCardForId(0)), "major");
+  assert.equal(tarotSuitOf(tarotCardForId(22)), "wands");
+  assert.equal(tarotSuitOf(tarotCardForId(77)), "pentacles");
+  assert.equal(tarotSuitLabel(tarotCardForId(40)), "圣杯");
+  assert.equal(tarotCardForId(22).name, "权杖王牌");
+  assert.equal(tarotCardForId(35).name, "权杖国王");
+  assert.equal(tarotCardForId(77).name, "星币国王");
+  assert.ok(tarotDeck.every((card) => card.name && card.upright.length >= 2 && card.reversed.length >= 2 && card.uprightText && card.reversedText && card.prompt && card.action));
   const order = shuffleDeck();
-  assert.equal(order.length, 22);
-  assert.deepEqual([...order].sort((a, b) => a - b), Array.from({ length: 22 }, (_, index) => index));
+  assert.equal(order.length, 78);
+  assert.deepEqual([...order].sort((a, b) => a - b), Array.from({ length: 78 }, (_, index) => index));
   assert.equal(tarotCardForId(21).name, "世界");
 });
 
@@ -36,6 +52,24 @@ test("塔罗本地兜底解读按牌阵结构生成", () => {
   assert.equal(reading.positions[1].reversed, true);
   assert.ok(reading.summary.includes("最近工作上我忽略了什么"));
   assert.ok(reading.advice.length > 0);
+
+  const minorReading = buildLocalTarotInterpretation({
+    question: "近期合作怎么推进",
+    theme: "工作事业",
+    spread: "cross",
+    cards: [
+      { cardId: 22, reversed: false },
+      { cardId: 36, reversed: true },
+      { cardId: 50, reversed: false },
+      { cardId: 64, reversed: false },
+      { cardId: 77, reversed: true },
+    ],
+  });
+  assert.equal(minorReading.positions.length, 5);
+  assert.equal(minorReading.positions[0].card, "权杖王牌");
+  assert.equal(minorReading.positions[1].card, "圣杯王牌");
+  assert.equal(minorReading.positions[4].card, "星币国王");
+  assert.equal(minorReading.positions[4].reversed, true);
 });
 
 test("塔罗搭子会被识别并自动补上塔罗模块", () => {

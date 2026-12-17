@@ -91,7 +91,9 @@ button.tarot-card-shell { cursor: pointer; }
 .tarot-card-stars { margin-bottom: 8px; font-size: 9px; color: #8b7a55; }
 .tarot-card-name { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .tarot-card-name strong { font-family: "Songti SC", "STSong", "Noto Serif CJK SC", serif; font-size: 22px; letter-spacing: 0.1em; font-weight: 600; }
-.tarot-card-name span { font-size: 6px; letter-spacing: 0.12em; color: #6c5e43; }
+.tarot-card-name span { font-size: 6px; letter-spacing: 0.12em; color: #6c5e43; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tarot-front.minor .tarot-card-name strong { font-size: 18px; letter-spacing: 0.04em; }
+.tarot-front.minor .tarot-card-name span { font-size: 5px; letter-spacing: 0.05em; }
 .tarot-orientation-badge { width: 100%; margin-top: 7px; padding-top: 5px; border-top: 1px solid rgba(92,80,56,0.35); text-align: center; font-size: 8px; }
 .tarot-card-shell.small { width: 116px; height: 179px; }
 .tarot-card-shell.small .tarot-front { padding: 9px 8px; }
@@ -207,8 +209,10 @@ button.tarot-card-shell:hover .tarot-card-inner.flipped { transform: translateY(
 .tarot-spread-layout { display: grid; gap: 14px; }
 @media (min-width: 760px) {
   .tarot-spread-layout.triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .tarot-spread-layout.elements, .tarot-spread-layout.relationship { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .tarot-spread-layout.choice { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tarot-spread-layout.elements, .tarot-spread-layout.relationship,
+  .tarot-spread-layout.choice, .tarot-spread-layout.horseshoe,
+  .tarot-spread-layout.week, .tarot-spread-layout.chakra,
+  .tarot-spread-layout.career, .tarot-spread-layout.cross { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tarot-spread-layout.single { grid-template-columns: 1fr; }
 }
 .tarot-reading-position { min-width: 0; padding: 13px; border: 1px solid var(--t-line); border-radius: 16px; background: rgba(18,16,13,0.55); }
@@ -339,3 +343,9 @@ button.tarot-card-shell:hover .tarot-card-inner.flipped { transform: translateY(
 @media (prefers-reduced-motion: reduce) {
   .tarot-app *, .tarot-app *::before, .tarot-app *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* 78 张完整牌库：花色筛选 */
+.tarot-suit-tabs { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 11px; }
+.tarot-suit-tabs button { min-height: 28px; padding: 4px 9px; border: 1px solid var(--t-line); border-radius: 999px; background: transparent; color: var(--t-muted); font-size: 10px; white-space: nowrap; transition: 160ms ease; }
+.tarot-suit-tabs button.active, .tarot-suit-tabs button:hover { border-color: var(--t-cream); color: var(--t-cream-bright); background: rgba(245,230,184,0.08); }
+.tarot-library-item > .tarot-suit-tag { color: var(--t-gold); font-size: 8px; }

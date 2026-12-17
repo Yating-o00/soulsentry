@@ -32,6 +32,9 @@ test("专业解读提示词包含牌阵位置、正逆位与深度解读要求",
   assert.match(prompt, /不做宿命论预测/);
   assert.match(prompt, /advice/);
   assert.match(prompt, /verification/);
+  assert.match(prompt, /权杖/);
+  assert.match(prompt, /星币/);
+  assert.match(prompt, /小阿尔克那/);
 });
 
 test("本地兜底按真实抽牌位置生成完整解读", () => {
@@ -53,6 +56,32 @@ test("本地兜底按真实抽牌位置生成完整解读", () => {
   assert.ok(fallback.synthesis.includes("力量"));
   assert.ok(fallback.advice.length >= 2);
   assert.ok(fallback.verification.length > 20);
+});
+
+test("78 张完整牌库中的小阿尔克那与新增牌阵都能正常解读", () => {
+  const context = {
+    question: "接下来一周怎么安排",
+    theme: "自我成长",
+    spread: "week",
+    cards: [
+      { cardId: 22, reversed: false },
+      { cardId: 36, reversed: true },
+      { cardId: 50, reversed: false },
+      { cardId: 64, reversed: false },
+      { cardId: 77, reversed: true },
+      { cardId: 13, reversed: false },
+      { cardId: 19, reversed: false },
+    ],
+  };
+  const prompt = buildTarotPrompt(context);
+  assert.match(prompt, /第 7 天/);
+  assert.match(prompt, /权杖王牌/);
+  assert.match(prompt, /星币国王/);
+  const fallback = buildFallbackTarotInterpretation(context);
+  assert.equal(fallback.positions.length, 7);
+  assert.equal(fallback.positions[0].card, "权杖王牌");
+  assert.equal(fallback.positions[1].reversed, true);
+  assert.equal(fallback.positions[6].position, "第 7 天 · 复盘");
 });
 
 test("模型返回错位时仍按真实抽牌对齐位置、牌名与正逆位", () => {

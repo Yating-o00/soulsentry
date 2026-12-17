@@ -11,12 +11,15 @@ import { useBuddyState } from "./shared";
 import TarotCardView from "./TarotCardView";
 import {
   TAROT_THEMES,
-  majorArcana,
+  TAROT_SUITS,
+  tarotDeck,
   spreadLabel,
   spreadMeta,
   spreadPositions,
   shuffleDeck,
   tarotCardForId,
+  tarotSuitLabel,
+  tarotSuitOf,
   buildLocalTarotInterpretation,
   formatTarotDate,
 } from "@/lib/tarot";
@@ -77,6 +80,7 @@ export default function TarotPanel({ buddy }) {
   const [interpreting, setInterpreting] = useState(false);
   const [interpretError, setInterpretError] = useState("");
   const [search, setSearch] = useState("");
+  const [suitFilter, setSuitFilter] = useState("all");
   const [detailCard, setDetailCard] = useState(null);
   const timerRef = useRef(null);
   const rootRef = useRef(null);
@@ -221,9 +225,19 @@ export default function TarotPanel({ buddy }) {
     if (!current) return;
     const saved = { ...current, note: note.trim() };
     const exists = savedReadings.some((item) => item.id === saved.id);
-    const next = exists
+    const merged = exists
       ? savedReadings.map((item) => (item.id === saved.id ? saved : item))
-      : [saved, ...savedReadings].slice(0, MAX_SAVED_READINGS);
+      : [saved, ...savedReadings];
+    // 一次性状态接口有 6 万字上限：优先保留最新记录，并在预算内舍弃过大的旧解读。
+    const next = [];
+    let budget = 0;
+    for (const item of merged) {
+      if (next.length >= MAX_SAVED_READINGS) break;
+      const size = JSON.stringify(item).length;
+      if (next.length > 0 && budget + size > 36000) break;
+      next.push(item);
+      budget += size;
+    }
     patch({ tarot: { readings: next } });
     setCurrent(saved);
     toast.success(exists ? "占卜记录已更新" : "这次解读已保存到占卜记录");
@@ -252,11 +266,13 @@ export default function TarotPanel({ buddy }) {
 
   const filteredCards = useMemo(() => {
     const keyword = search.trim().toLowerCase();
-    if (!keyword) return majorArcana;
-    return majorArcana.filter((card) => (
-      [card.name, card.english, card.essence, ...card.upright, ...card.reversed].join(" ").toLowerCase().includes(keyword)
-    ));
-  }, [search]);
+    return tarotDeck.filter((card) => {
+      if (suitFilter !== "all" && tarotSuitOf(card) !== suitFilter) return false;
+      if (!keyword) return true;
+      return [card.name, card.english, card.essence, ...card.upright, ...card.reversed]
+        .join(" ").toLowerCase().includes(keyword);
+    });
+  }, [search, suitFilter]);
 
   const interpretation = current?.interpretation || null;
   const interpretationSource = interpretation?.source || current?.interpretation_source || "local";
@@ -300,7 +316,7 @@ export default function TarotPanel({ buddy }) {
                 <section className="tarot-question-panel">
                   <span className="tarot-kicker">THE MIRROR · 自我之镜</span>
                   <h2 className="tarot-display-title">牌不是答案，<br />是另一种看法。</h2>
-                  <p className="tarot-lead">让 22 张大阿尔克那原型成为一面镜子。抽出一个符号，重新理解你正在经历的事情。</p>
+                  <p className="tarot-lead">完整 78 张塔罗牌：22 张大阿尔克那与 56 张小阿尔克那。抽出一组符号，重新理解你正在经历的事情。</p>
                   <div className="mt-4">
                     <label className="tarot-field-label" htmlFor="tarot-question">此刻，你想探索什么？</label>
                     <textarea
@@ -364,8 +380,8 @@ export default function TarotPanel({ buddy }) {
                     <div className="tarot-stack-card first"><TarotCardView flipped={false} /></div>
                   </div>
                   <div className="tarot-deck-caption">
-                    <span>22</span>
-                    <p>大阿尔克那<br />原创符号牌组</p>
+                    <span>78</span>
+                    <p>完整韦特牌组<br />大阿尔克那 · 小阿尔克那</p>
                   </div>
                 </section>
               </main>
@@ -590,21 +606,36 @@ export default function TarotPanel({ buddy }) {
           <main>
             <div className="tarot-library-head">
               <div>
-                <span className="tarot-kicker">MAJOR ARCANA · 0—XXI</span>
-                <h2>二十二扇理解经验的窗</h2>
-                <p>从愚者的启程到世界的整合，点开任意一张牌查看原型、正逆位与自我提问。</p>
+                <span className="tarot-kicker">FULL DECK · 78 CARDS</span>
+                <h2>七十八张牌的原型图鉴</h2>
+                <p>22 张大阿尔克那 + 56 张小阿尔克那（权杖 · 圣杯 · 宝剑 · 星币）。点开任意一张查看原型、正逆位与自我提问。</p>
               </div>
               <div className="tarot-search">
                 <Search size={14} />
                 <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索牌名或关键词" aria-label="搜索牌名或关键词" />
               </div>
             </div>
+            <div className="tarot-suit-tabs" role="group" aria-label="按花色筛选牌义">
+              {[{ id: "all", label: "全部" }, ...TAROT_SUITS].map((suit) => {
+                const count = suit.id === "all" ? tarotDeck.length : tarotDeck.filter((card) => tarotSuitOf(card) === suit.id).length;
+                return (
+                  <button
+                    key={suit.id}
+                    type="button"
+                    className={suitFilter === suit.id ? "active" : ""}
+                    onClick={() => setSuitFilter(suit.id)}
+                  >
+                    {suit.label} {count}
+                  </button>
+                );
+              })}
+            </div>
             {filteredCards.length > 0 ? (
               <div className="tarot-library-grid">
                 {filteredCards.map((card) => (
                   <button key={card.id} type="button" className="tarot-library-item" onClick={() => setDetailCard(card)}>
                     <TarotCardView card={card} small />
-                    <span>{card.numeral} · {card.essence}</span>
+                    <span>{card.numeral} · {tarotSuitLabel(card)} · {card.essence}</span>
                     <strong>{card.name}</strong>
                     <small>{card.upright.join(" · ")}</small>
                   </button>
@@ -735,7 +766,7 @@ export default function TarotPanel({ buddy }) {
               <TarotCardView card={detailCard} />
             </div>
             <div className="tarot-modal-content">
-              <span>{detailCard.numeral} · {detailCard.essence}</span>
+              <span>{detailCard.numeral} · {tarotSuitLabel(detailCard)} · {detailCard.essence}</span>
               <h2>{detailCard.name}</h2>
               <p>{detailCard.english}</p>
               <div className="tarot-meaning-block">

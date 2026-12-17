@@ -1,9 +1,9 @@
 // 塔罗牌面：背面为秘境迷宫符号，翻面展示大阿尔克那原型与正逆位动画。
 import React from "react";
 import {
-  Bell, BookOpen, CloudMoon, Crown, Feather, Flame, Flower2, Footprints, Globe2,
-  Heart, Lamp, Link2, MoonStar, Navigation, Pause, RefreshCw, Scale, Star, Sun,
-  TowerControl, WandSparkles, Waves,
+  Bell, BookOpen, CloudMoon, Coins, Crown, Feather, Flame, Flower2, Footprints, Globe2,
+  Heart, Lamp, Link2, MoonStar, Navigation, Pause, RefreshCw, Scale, Star, Sun, Sword,
+  TowerControl, WandSparkles, Waves, Wine,
 } from "lucide-react";
 
 const ICONS = {
@@ -29,6 +29,9 @@ const ICONS = {
   sun: Sun,
   bell: Bell,
   globe: Globe2,
+  cup: Wine,
+  sword: Sword,
+  pentacle: Coins,
 };
 
 export function TarotBackMark({ className = "" }) {
@@ -63,7 +66,7 @@ export default function TarotCardView({
         <span className="tarot-card-corner bottom">SELF · SYMBOL · CHOICE</span>
       </span>
       {card && Icon && (
-        <span className="tarot-face tarot-front">
+        <span className={`tarot-face tarot-front ${card.id > 21 ? "minor" : ""}`}>
           <span className="tarot-card-topline">
             <span>{card.numeral}</span>
             <span>{card.essence}</span>

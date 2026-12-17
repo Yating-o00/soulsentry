@@ -1,7 +1,7 @@
 // 塔罗专业解读：以韦特—史密斯体系与荣格原型为参考，结合用户问题、牌阵位置与正逆位，
 // 生成结构化的反思性解读；不做宿命论预测，也不替代医疗、法律或投资判断。
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
-import { majorArcana, spreadMeta, spreadPositions } from "../../../shared/tarotDeck.js";
+import { tarotDeck, TAROT_SUITS, spreadMeta, spreadPositions } from "../../../shared/tarotDeck.js";
 
 const TAROT_STRONG_RE = /(塔罗|塔羅|tarot|牌阵|大阿尔克那|大阿卡纳|阿尔克那|阿卡纳|韦特|抽牌|翻牌)/i;
 const TAROT_EXCLUDE_RE = /(命理|八字|四柱|紫微|斗数|奇门|六壬|梅花|排盘)/i;
@@ -36,7 +36,12 @@ function cleanList(value, maxItems, maxLen) {
 
 function cardForId(id) {
   const numeric = Number(id);
-  return majorArcana.find((card) => card.id === numeric) || majorArcana[0];
+  return tarotDeck.find((card) => card.id === numeric) || tarotDeck[0];
+}
+
+function suitLabelOf(card) {
+  if (card?.id <= 21) return "大阿尔克那";
+  return TAROT_SUITS.find((item) => item.id === card?.suit)?.label || "小阿尔克那";
 }
 
 function normalizedDraws(spread, cards) {
@@ -85,13 +90,15 @@ export function buildTarotPrompt({ question = "", theme = "", spread = "single",
   const drawLines = draws.map((item) => {
     const keywords = item.reversed ? item.card.reversed : item.card.upright;
     const meaning = item.reversed ? item.card.reversedText : item.card.uprightText;
-    return `${item.index + 1}. 位置「${item.position.name}」（${item.position.description}）：${item.card.name} ${item.card.english} · ${item.reversed ? "逆位" : "正位"} · 原型：${item.card.essence} · 关键词：${keywords.join("、")} · 参考牌义：${meaning}`;
+    return `${item.index + 1}. 位置「${item.position.name}」（${item.position.description}）：${item.card.name} ${item.card.english} · ${suitLabelOf(item.card)} · ${item.reversed ? "逆位" : "正位"} · 原型：${item.card.essence} · 关键词：${keywords.join("、")} · 参考牌义：${meaning}`;
   }).join("\n");
   return `用户的问题：${cleanText(question, 400) || "此刻，我有什么值得看见？"}
 探索主题：${cleanText(theme, 30) || "自我成长"}
 牌阵：${spreadInfo.name}（${spreadInfo.tagline}；${spreadInfo.bestFor}）
-抽出的牌（全部为大阿尔克那，请按牌阵位置逐一回应）：
+抽出的牌（完整 78 张韦特体系牌组：22 张大阿尔克那 + 56 张小阿尔克那；请按牌阵位置逐一回应）：
 ${drawLines}
+
+小阿尔克那解读提示：权杖对应火元素（行动、热情、创造），圣杯对应水元素（情感、关系、直觉），宝剑对应风元素（思绪、沟通、冲突与决断），星币对应土元素（现实、工作、金钱、身体与稳定）；数字牌结合数字阶段，侍从/骑士/王后/国王结合宫廷角色与成熟度来读，不要把小牌当作大牌的缩小版。
 
 请用专业塔罗解读师的方法完成这次解读：
 1. 先看整体结构：牌面气质、正逆位比例、大牌原型在这个问题上的分量，以及牌与牌之间的呼应、张力、推进或停滞。
@@ -150,12 +157,12 @@ export async function runTarotInterpret({ question = "", theme = "", spread = "s
   const context = { question: cleanText(question, 500), theme: cleanText(theme, 30), spread: safeSpread, cards };
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是心栈的专业塔罗解读师，熟悉韦特—史密斯塔罗体系与荣格原型视角，擅长把象征转译为可理解的心理动力与现实行动。你的解读必须结构清晰、有层次、具体而不武断：先整体后逐位，区分牌面象征、传统牌义与个人推论；不做宿命论预言，不制造恐惧，不诊断心理或医疗问题，不替用户做法律或投资决定。语气温和、克制、专业，不写空泛神秘话术。只输出严格 JSON。",
+      systemPrompt: "你是心栈的专业塔罗解读师，熟悉完整 78 张韦特—史密斯体系（大阿尔克那、四花色小阿尔克那与宫廷牌）及荣格原型视角，擅长把象征转译为可理解的心理动力与现实行动。你的解读必须结构清晰、有层次、具体而不武断：先整体后逐位，区分牌面象征、传统牌义与个人推论；不做宿命论预言，不制造恐惧，不诊断心理或医疗问题，不替用户做法律或投资决定。语气温和、克制、专业，不写空泛神秘话术。只输出严格 JSON。",
       prompt: buildTarotPrompt(context),
       responseJsonSchema: true,
       models: FAST_TEXT_MODELS,
-      maxTokens: 5200,
-      fetchTimeout: 46000,
+      maxTokens: 7600,
+      fetchTimeout: 62000,
       preferDeepSeek: true,
     });
     const interpretation = normalizeTarotInterpretation(result, context);

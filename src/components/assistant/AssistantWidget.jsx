@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, AtSign, FileText, Loader2, Mic, Monitor, Paperclip, X } from "lucide-react";
+import { ArrowRightLeft, AtSign, Check, FileText, Loader2, Mic, Monitor, Paperclip, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
@@ -160,6 +160,256 @@ function HandoffCard({ handoff, fromBuddyId }) {
   );
 }
 
+/** 主对话里的搭子能力交互：一道题多选，选满后作为一条对话消息发出去 */
+function MultiChoiceBlock({ block, disabled, onSend }) {
+  const [selected, setSelected] = useState([]);
+  const [submitted, setSubmitted] = useState(false);
+  const options = Array.isArray(block?.options) ? block.options : [];
+  const pick = Math.max(1, Number(block?.pick) || 1);
+  const toggle = (id) => {
+    if (disabled || submitted) return;
+    setSelected((current) => {
+      if (current.includes(id)) return current.filter((item) => item !== id);
+      if (current.length >= pick) return current;
+      return [...current, id];
+    });
+  };
+  const submit = () => {
+    if (disabled || submitted || selected.length !== pick) return;
+    const labels = options
+      .filter((option) => selected.includes(option.id))
+      .map((option) => `${option.emoji ? `${option.emoji} ` : ""}${option.label}`);
+    setSubmitted(true);
+    onSend(labels.join("、"));
+  };
+  return (
+    <div className="mt-1.5 w-full rounded-2xl border border-[#d9e3f3] bg-white/95 px-3 py-2.5">
+      {block?.question && (
+        <p className="text-[11.5px] font-medium leading-relaxed text-stone-700">{block.question}</p>
+      )}
+      <div className="mt-2 grid gap-1.5">
+        {options.map((option) => {
+          const active = selected.includes(option.id);
+          const full = !active && selected.length >= pick;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              disabled={disabled || submitted || full}
+              onClick={() => toggle(option.id)}
+              className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[11.5px] transition-colors disabled:opacity-45 ${
+                active
+                  ? "border-[#7c8fc0] bg-[#eef2ff] text-[#384877]"
+                  : "border-[#e4e9f4] bg-[#fafbfe] text-stone-700 hover:border-[#b9c8e8]"
+              }`}
+            >
+              <span
+                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                  active ? "border-[#384877] bg-[#384877] text-white" : "border-stone-300 bg-white"
+                }`}
+              >
+                {active && <Check className="h-3 w-3" strokeWidth={3} />}
+              </span>
+              <span className="min-w-0 flex-1">
+                {option.emoji ? `${option.emoji} ` : ""}{option.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <span className="text-[10px] text-stone-400">已选 {selected.length}/{pick}</span>
+        <button
+          type="button"
+          onClick={submit}
+          disabled={disabled || submitted || selected.length !== pick}
+          className="rounded-full bg-[#384877] px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-40"
+        >
+          {submitted ? "已提交" : disabled ? "发送中…" : "提交我的选择"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 主聊天里搭子能力结果：把结构化结果放成可读卡片 / 折叠详情 / 可点击的下一句 */
+function CapabilityBlocks({ data, buddy, disabled, onSend }) {
+  if (!data) return null;
+  const blocks = Array.isArray(data.blocks) ? data.blocks : [];
+  const choices = Array.isArray(data.choices) ? data.choices : [];
+  if (blocks.length === 0 && choices.length === 0) return null;
+  return (
+    <div className="mt-1.5 w-full space-y-2">
+      {blocks.map((block, index) => {
+        if (!block) return null;
+        if (block.type === "multi_choice") {
+          return <MultiChoiceBlock key={index} block={block} disabled={disabled} onSend={onSend} />;
+        }
+        if (block.type === "tarot_cards") {
+          const items = Array.isArray(block.items) ? block.items : [];
+          return (
+            <div key={index} className="w-full">
+              {block.title && (
+                <div className="mb-1 text-[10px] font-medium tracking-wide text-[#7b6a93]">{block.title}</div>
+              )}
+              <div className="grid gap-1.5" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(108px, 1fr))" }}>
+                {items.map((item, itemIndex) => (
+                  <div
+                    key={`${item.name}-${itemIndex}`}
+                    className={`rounded-xl border px-2.5 py-2 ${
+                      item.reversed
+                        ? "border-[#d6c3e2] bg-gradient-to-br from-[#f8f3fb] to-[#f2edf8]"
+                        : "border-[#cbd5ea] bg-gradient-to-br from-[#f3f6fd] to-[#edf2fb]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[9px] text-[#7c6a92]">
+                      <span className="min-w-0 truncate">{item.position}</span>
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8px] ${
+                          item.reversed ? "bg-[#eadcf2] text-[#6a4a7d]" : "bg-white text-[#5b6c9e]"
+                        }`}
+                      >
+                        {item.reversed ? "逆位" : "正位"}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[12px] font-semibold text-[#2f2a3a]">{item.name}</div>
+                    <div className="text-[9px] text-stone-400">{item.essence}</div>
+                    {Array.isArray(item.keywords) && item.keywords.length > 0 && (
+                      <div className="mt-1 text-[9.5px] leading-snug text-stone-500">{item.keywords.join(" · ")}</div>
+                    )}
+                    {item.heading && (
+                      <div className="mt-1 text-[10px] font-medium leading-snug text-[#57447a]">{item.heading}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        }
+        if (block.type === "cards") {
+          const items = Array.isArray(block.items) ? block.items : [];
+          if (items.length === 0) return null;
+          return (
+            <div key={index} className="w-full">
+              {block.title && (
+                <div className="mb-1 text-[10px] font-medium tracking-wide text-[#63666e]">{block.title}</div>
+              )}
+              <div
+                className="grid gap-1.5"
+                style={{ gridTemplateColumns: items.length > 1 ? "repeat(auto-fit, minmax(122px, 1fr))" : "1fr" }}
+              >
+                {items.map((item, itemIndex) => (
+                  <div key={`${item.title}-${itemIndex}`} className="rounded-xl border border-[#dbe3f2] bg-white/95 px-2.5 py-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 text-[11.5px] font-medium text-stone-800">{item.title}</span>
+                      {item.badge && (
+                        <span className="shrink-0 rounded-full bg-[#eef2ff] px-1.5 py-0.5 text-[9px] text-[#384877]">{item.badge}</span>
+                      )}
+                    </div>
+                    {item.subtitle && <div className="mt-0.5 text-[10px] text-stone-500">{item.subtitle}</div>}
+                    {(Array.isArray(item.lines) ? item.lines : []).filter(Boolean).map((line, lineIndex) => (
+                      <p key={lineIndex} className="mt-1 whitespace-pre-wrap break-words text-[10.5px] leading-relaxed text-stone-600">
+                        {line}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        }
+        if (block.type === "list") {
+          const items = Array.isArray(block.items) ? block.items.filter(Boolean) : [];
+          if (items.length === 0 && !block.text) return null;
+          return (
+            <div key={index} className="w-full rounded-xl border border-[#dbe3f2]/80 bg-white/85 px-2.5 py-2">
+              {block.title && (
+                <div className="mb-1 text-[10px] font-medium tracking-wide text-[#63666e]">{block.title}</div>
+              )}
+              {block.text && <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-stone-600">{block.text}</p>}
+              {items.length > 0 && (
+                <ul className="space-y-0.5">
+                  {items.map((item, itemIndex) => (
+                    <li key={itemIndex} className="flex gap-1.5 text-[10.5px] leading-relaxed text-stone-600">
+                      <span className="text-[#8f9bb5]">·</span>
+                      <span className="min-w-0 whitespace-pre-wrap break-words">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        }
+        if (block.type === "sections") {
+          const items = Array.isArray(block.items) ? block.items : [];
+          if (items.length === 0) return null;
+          return (
+            <div key={index} className="w-full space-y-1">
+              {block.title && (
+                <div className="text-[10px] font-medium tracking-wide text-[#63666e]">{block.title}</div>
+              )}
+              {items.map((section, sectionIndex) => (
+                <details
+                  key={`${section.title}-${sectionIndex}`}
+                  open={items.length <= 2 || sectionIndex === 0}
+                  className="rounded-xl border border-[#dbe3f2]/80 bg-white/85 px-2.5 py-2"
+                >
+                  <summary className="cursor-pointer list-none text-[11px] font-medium text-stone-700">
+                    {section.title}
+                  </summary>
+                  {section.content && (
+                    <p className="mt-1.5 whitespace-pre-wrap break-words text-[10.5px] leading-relaxed text-stone-600">
+                      {section.content}
+                    </p>
+                  )}
+                  {Array.isArray(section.items) && section.items.length > 0 && (
+                    <ul className="mt-1 space-y-0.5">
+                      {section.items.map((item, itemIndex) => (
+                        <li key={itemIndex} className="text-[10.5px] leading-relaxed text-stone-600">· {item}</li>
+                      ))}
+                    </ul>
+                  )}
+                </details>
+              ))}
+            </div>
+          );
+        }
+        if (block.type === "note") {
+          return (
+            <p key={index} className="rounded-lg bg-stone-50 px-2.5 py-1.5 text-[9.5px] leading-relaxed text-stone-400">
+              {block.text}
+            </p>
+          );
+        }
+        return null;
+      })}
+      {choices.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {choices.map((choice, choiceIndex) => (
+            <button
+              key={`${choice.label}-${choiceIndex}`}
+              type="button"
+              disabled={disabled || !choice.send}
+              onClick={() => onSend(choice.send)}
+              className="rounded-full border border-[#c9d5ef] bg-white px-2.5 py-1 text-[10.5px] font-medium text-[#384877] transition-colors hover:bg-[#eef2ff] disabled:opacity-50"
+            >
+              {choice.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {buddy?.id && (
+        <Link
+          to={`${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(buddy.id)}`}
+          className="inline-flex items-center gap-1 text-[10px] text-[#8a93a6] underline underline-offset-2"
+        >
+          去{buddy.name || "搭子"}空间
+        </Link>
+      )}
+    </div>
+  );
+}
+
 function extractUrl(text) {
   const m = String(text || "").match(/https?:\/\/[^\s"'，。）)]+/i);
   return m ? m[0] : null;
@@ -203,6 +453,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   const [mentionQuery, setMentionQuery] = useState(null);
   const [mentionStart, setMentionStart] = useState(-1);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [capabilityOpen, setCapabilityOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [voiceText, setVoiceText] = useState("");
   const [agentExecId, setAgentExecId] = useState(null);
@@ -324,18 +575,40 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     });
   }, []);
 
-  // 主聊天框可 @ 的搭子：只列已认领、正在陪伴中的
+  // 主聊天框可 @ / 可调用的搭子：只列已认领、正在陪伴中的；能力清单来自服务端
   const loadMentionBuddies = useCallback(async () => {
     try {
-      const mine = await httpRequest("/api/buddies/mine");
-      const active = getAllBuddies(mine)
-        .filter((buddy) => mine?.buddies?.[buddy.id]?.status === "active")
-        .map((buddy) => ({
-          id: buddy.id,
-          name: buddy.name,
-          tint: buddy.tint || BUDDY_TINTS[buddy.id] || BUDDY_TINTS.study,
-          custom: Boolean(buddy.custom),
-        }));
+      const [catalog, mine] = await Promise.all([
+        httpRequest("/api/companion/capabilities").catch(() => null),
+        httpRequest("/api/buddies/mine").catch(() => null),
+      ]);
+      const fromCatalog = Array.isArray(catalog?.buddies)
+        ? catalog.buddies
+          .filter((buddy) => buddy && buddy.id)
+          .map((buddy) => ({
+            id: buddy.id,
+            name: buddy.name || "搭子",
+            tint: buddy.tint || BUDDY_TINTS[buddy.id] || BUDDY_TINTS.study,
+            custom: Boolean(buddy.custom),
+            kind: buddy.kind || "",
+            kindLabel: buddy.kind_label || "",
+            capabilities: Array.isArray(buddy.capabilities) ? buddy.capabilities : [],
+          }))
+        : [];
+      const fallback = mine
+        ? getAllBuddies(mine)
+          .filter((buddy) => mine?.buddies?.[buddy.id]?.status === "active")
+          .map((buddy) => ({
+            id: buddy.id,
+            name: buddy.name,
+            tint: buddy.tint || BUDDY_TINTS[buddy.id] || BUDDY_TINTS.study,
+            custom: Boolean(buddy.custom),
+            kind: "",
+            kindLabel: "",
+            capabilities: [],
+          }))
+        : [];
+      const active = Array.isArray(catalog?.buddies) && fromCatalog.length > 0 ? fromCatalog : fallback;
       setMentionBuddies(active);
       return mine;
     } catch (_error) {
@@ -439,6 +712,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
       setMentionStart(before.lastIndexOf("@"));
       setMentionQuery(match[1]);
       setMentionIndex(0);
+      setCapabilityOpen(false);
     } else {
       setMentionStart(-1);
       setMentionQuery(null);
@@ -470,6 +744,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
 
   const openMentionPicker = useCallback(() => {
     if (busy) return;
+    setCapabilityOpen(false);
     const el = composerRef.current;
     const cursor = el?.selectionStart ?? input.length;
     const before = input.slice(0, cursor);
@@ -863,12 +1138,42 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     setAttachments([]);
     setMentionBuddy(null);
     setMentionQuery(null);
+    setCapabilityOpen(false);
     const ok = await sendingPromise;
     if (!ok) {
       setInput(raw);
       setAttachments(sentAttachments);
       setMentionBuddy(sentMention);
     }
+  };
+
+  const toggleCapabilityPicker = () => {
+    if (busy) return;
+    setMentionQuery(null);
+    setMentionStart(-1);
+    setCapabilityOpen((open) => {
+      if (!open) loadMentionBuddies();
+      return !open;
+    });
+  };
+
+  // 点击搭子的能力：能直接开始的发成一句自然语言；需要补充信息的放进输入框里让用户改
+  const invokeCapability = (buddy, capability) => {
+    if (!buddy || !capability || busy) return;
+    setCapabilityOpen(false);
+    if (capability.mode === "insert") {
+      const next = `@${buddy.name} ${capability.prompt || ""}`.trimEnd();
+      setInput(next);
+      setMentionBuddy({ ...buddy });
+      requestAnimationFrame(() => {
+        const node = composerRef.current;
+        if (!node) return;
+        node.focus();
+        node.setSelectionRange(next.length, next.length);
+      });
+      return;
+    }
+    sendText(`@${buddy.name} ${capability.prompt || capability.label}`, null, { buddy });
   };
 
   // 「不对，再聊聊」：创建提案收回，继续对话
@@ -1059,6 +1364,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     const buddyTint = buddy?.tint || BUDDY_TINTS[buddy?.id] || BUDDY_TINTS.study;
     const sentAttachments = Array.isArray(m.meta?.attachments) ? m.meta.attachments : [];
     const receipt = m.meta?.capture_receipt || m.meta?.buddy_receipt || captureDisplay(m.meta?.capture);
+    const hasCapability = !mine && Boolean(m.meta?.buddy_capability);
     return (
       <div className={`flex items-start gap-2 px-4 mb-4 ${mine ? "flex-row-reverse" : ""}`}>
         {!mine && (
@@ -1072,7 +1378,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             />
           )
         )}
-        <div className={`max-w-[78%] flex flex-col ${mine ? "items-end" : "items-start"}`}>
+        <div className={`${hasCapability ? "w-full max-w-[88%]" : "max-w-[78%]"} flex flex-col ${mine ? "items-end" : "items-start"}`}>
           {m.kind === "proactive" && (
             <span className="text-[10px] mb-1" style={{ color: "#384877" }}>小助手主动来聊</span>
           )}
@@ -1137,6 +1443,14 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
                 {receipt.detail && <span className="opacity-80"> · {receipt.detail}</span>}
               </div>
             </div>
+          )}
+          {!mine && m.meta?.buddy_capability && (
+            <CapabilityBlocks
+              data={m.meta.buddy_capability}
+              buddy={buddy}
+              disabled={busy}
+              onSend={(text) => sendText(text, null, { buddy })}
+            />
           )}
           {!mine && m.meta?.handoff && (
             <HandoffCard handoff={m.meta.handoff} fromBuddyId={buddy?.id} />
@@ -1309,10 +1623,21 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             </div>
           </div>
         )}
-        {inline && !historyOpen && !input.trim() && !mentionBuddy && inlineQuickItems.length > 0 && (
+        {inline && !historyOpen && !input.trim() && !mentionBuddy && (inlineQuickItems.length > 0 || mentionBuddies.length > 0) && (
           /* 快捷问句：单行横滑小胶囊，把纵向空间留给对话 */
           <div className="px-4 pb-3">
             <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide pb-0.5">
+              {mentionBuddies.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleCapabilityPicker}
+                  disabled={busy}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-all active:scale-[0.99] disabled:opacity-50"
+                  style={{ border: "1px solid #c9d5ef", color: "#fff", background: "#384877", cursor: "pointer" }}
+                >
+                  <Sparkles className="h-3 w-3" /> 搭子能力
+                </button>
+              )}
               {inlineQuickItems.map((item) => (
                 <button
                   key={item.label}
@@ -1493,6 +1818,62 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
       {/* 输入区：@搭子 / 图片文件视频 / 长按语音 */}
       <div className="shrink-0 px-3 py-2.5" style={inline ? { background: "transparent" } : { background: "#fff", borderTop: "1px solid #e8ecef" }}>
         <div className="relative">
+          {capabilityOpen && (
+            <div className="absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-2xl border border-[#dbe3f2] bg-white shadow-[0_12px_30px_rgba(30,42,64,0.18)]">
+              <div className="flex items-center gap-1.5 border-b border-[#eef0f5] px-3 py-2">
+                <Sparkles className="h-3.5 w-3.5 text-[#384877]" />
+                <span className="text-[12px] font-medium text-[#1c1c1e]">调用进行中搭子的能力</span>
+                <button
+                  type="button"
+                  onClick={() => setCapabilityOpen(false)}
+                  className="ml-auto text-[#9ca0a8] hover:text-[#384877]"
+                  aria-label="关闭能力面板"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="max-h-[min(52vh,380px)] space-y-2.5 overflow-y-auto px-2.5 py-2">
+                {mentionBuddies.length === 0 && (
+                  <p className="px-1 py-2 text-[12px] text-[#9ca0a8]">还没有认领搭子，先去搭子 Store 看看。</p>
+                )}
+                {mentionBuddies.map((buddy) => (
+                  <div key={buddy.id}>
+                    <div className="flex items-center gap-2 px-1">
+                      <Orb size={20} tint={buddy.tint} />
+                      <span className="text-[12px] font-medium text-[#1c1c1e]">{buddy.name}</span>
+                      {buddy.kindLabel && (
+                        <span className="rounded-full bg-[#f2f4fa] px-1.5 py-0.5 text-[9px] text-[#7b8499]">{buddy.kindLabel}</span>
+                      )}
+                      <span className="ml-auto text-[9px] text-[#9ca0a8]">{buddy.capabilities?.length || 0} 项</span>
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                      {(buddy.capabilities || []).map((capability) => (
+                        <button
+                          key={capability.key}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => invokeCapability(buddy, capability)}
+                          className="rounded-xl border border-[#e4e9f4] bg-[#fafbfe] px-2.5 py-2 text-left transition-colors hover:border-[#b9c8e8] hover:bg-white disabled:opacity-50"
+                        >
+                          <span className="flex items-center gap-1 text-[11px] font-medium text-[#384877]">
+                            <span className="min-w-0 truncate">{capability.label}</span>
+                            {capability.mode === "insert" && (
+                              <span className="shrink-0 text-[8px] font-normal text-[#9ca0a8]">可编辑</span>
+                            )}
+                          </span>
+                          {capability.description && (
+                            <span className="mt-0.5 line-clamp-2 block text-[9px] leading-snug text-[#8a93a6]">
+                              {capability.description}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {mentionQuery !== null && (
             <div className="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-2xl border border-[#dbe3f2] bg-white shadow-[0_12px_30px_rgba(30,42,64,0.18)]">
               <div className="max-h-56 overflow-y-auto py-1">
@@ -1514,8 +1895,15 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
                     }`}
                   >
                     <Orb size={24} tint={buddy.tint} />
-                    <span className="flex-1" style={{ color: "#1c1c1e" }}>{buddy.name}</span>
-                    <span className="text-[10px]" style={{ color: "#9ca0a8" }}>@{buddy.name}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate" style={{ color: "#1c1c1e" }}>{buddy.name}</span>
+                      {buddy.capabilities?.length > 0 && (
+                        <span className="mt-0.5 block truncate text-[9.5px]" style={{ color: "#9ca0a8" }}>
+                          {buddy.capabilities.slice(0, 3).map((item) => item.label).join(" · ")}
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 text-[10px]" style={{ color: "#9ca0a8" }}>@{buddy.name}</span>
                   </button>
                 ))}
               </div>
@@ -1590,6 +1978,18 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
 
           <div className="flex items-end gap-1.5">
             <div className="flex shrink-0 items-center gap-0.5 pb-0.5">
+              <button
+                type="button"
+                onClick={toggleCapabilityPicker}
+                disabled={busy || uploading}
+                className={`flex h-9 w-8 items-center justify-center rounded-full transition-colors hover:bg-[#eef0f5] hover:text-[#384877] disabled:opacity-40 ${
+                  capabilityOpen ? "bg-[#eef2ff] text-[#384877]" : "text-[#63666e]"
+                }`}
+                title="调用搭子能力"
+                aria-label="调用搭子能力"
+              >
+                <Sparkles className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 onClick={openMentionPicker}

@@ -35,6 +35,7 @@ import { fetchReadablePage, isSafePublicUrl } from "../services/readWebPage.js";
 import { buildProfessionalPrompt } from "../services/buddyKnowledge.js";
 import { applyBuddyModuleActions, extractBookTitle, parseReadingProgressRequest, readingInProgressBooks, readingPageNoteAction } from "../services/buddyModuleData.js";
 import { continueSelfReflectionSession, isSelfReflectionStart, selfReflectionStartReply, startSelfReflectionSession, SELF_REFLECTION_SESSION_KIND } from "../services/companionBuddySkills.js";
+import { runCompanionCapabilitySkill } from "../services/companionBuddyCapabilities.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
 import {
@@ -5182,6 +5183,11 @@ export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId =
       (custom && looksLikeDestinyBuddy(custom))
       || (profile?.state && typeof profile.state === "object" && profile.state.destiny)
     );
+    const isTarot = ({ custom, profile, name }) => Boolean(
+      (custom && looksLikeTarotBuddy(custom))
+      || (profile?.state && typeof profile.state === "object" && profile.state.tarot)
+      || /塔罗/.test(name || "")
+    );
     const isByDomain = (domainRe) => ({ custom, name }) => {
       if (domainRe.test(name || "")) return true;
       if (!custom) return false;
@@ -5206,31 +5212,37 @@ export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId =
     }
 
     // 2) 心理搭子：自我照见、倾诉、心理测试等直接交给心理搭子
-    if (/(自我照见|照见练习|认知更新练习|心理测试|倾诉|心事|心理支持|情绪陪伴|想被听见|心里.*(乱|堵|难受|不舒服)|陪我聊聊|想聊聊)/.test(text)) {
+    if (/(自我照见|照见练习|认知更新练习|心理测试|趣味测试|做个测试|来一个测试|测一测|测测我|心理测评|倾诉|心事|心理支持|情绪陪伴|想被听见|心里.*(乱|堵|难受|不舒服)|陪我聊聊|想聊聊)/.test(text)) {
       const id = findActive(isPsychology);
       if (id) return id;
     }
 
-    // 3) 育儿成长：身高体重 / 成长曲线 / 成长档案
-    if (hasParentingMeasurementIntent(text, fileText) || (
-      /(成长曲线|生长曲线|成长档案|育儿档案)/.test(text)
-      && /(记录|记到|记进|录入|同步|更新|添加|保存|写进)/.test(text)
-    )) {
+    // 2.5) 塔罗搭子：抽牌、牌阵、塔罗问答优先于命理/其他领域
+    if (/(塔罗|牌阵|抽牌|抽一张|抽三张|洗牌|翻牌|解牌|牌义|正逆位|大阿尔克那|大阿卡纳|阿尔克那|阿卡纳|韦特|tarot)/i.test(text)) {
+      const id = findActive(isTarot);
+      if (id) return id;
+    }
+
+    // 3) 育儿成长：身高体重 / 成长曲线 / 成长档案 / 发热与喂养
+    if (hasParentingMeasurementIntent(text, fileText)
+      || /(成长曲线|生长曲线|成长档案|育儿档案|育儿)/.test(text)
+      || /(孩子|宝宝|婴儿|幼儿).*(发烧|发热|咳嗽|呛|外伤|过敏|辅食|喂养|发育|身高|体重|睡眠|成长|疫苗)/.test(text)) {
       const id = findActive(isParenting);
       if (id) return id;
     }
 
     // 4) 家庭医生：报告血压、血糖、体温等指标，或明确要记进健康档案
     const healthData = /(血压\s*\d{2,3}\s*[\/\-]\s*\d{2,3}|\d+(?:\.\d+)?\s*(?:mmol\/L|mmHg|℃|度|kg|公斤|斤))/i.test(text);
-    const healthRecord = /(血压|血糖|体温|心率|用药|吃药|服药|体检|化验|健康档案|家庭医生)/.test(text)
-      && (COMPANION_ACTION_INTENT_RE.test(text) || healthData);
+    const healthRecord = /(血压|血糖|体温|心率|用药|吃药|服药|体检|化验|体检报告|健康档案|家庭健康|家庭医生|家人.*(健康|指标))/.test(text)
+      && (COMPANION_ACTION_INTENT_RE.test(text) || healthData || /(健康档案|家庭健康|体检报告|家庭医生|看看|查看|最近|怎么|要不要|正常|注意)/.test(text))
+      && !/(跑步|晨跑|夜跑|配速|公里|km|马拉松|半马|全马)/i.test(text);
     if (healthRecord) {
       const id = findActive(isFamilyDoctor);
       if (id) return id;
     }
 
-    // 5) 命理搭子：问事 / 排盘 / 解梦等直接交给命理搭子
-    if (/(问事|起卦|排盘|解梦|流年|合盘|择日|奇门|六爻|梅花易数|大六壬|命盘|今日运势)/.test(text)) {
+    // 5) 命理搭子：问事 / 排盘 / 解梦 / 黄历 / 每日一签 / 马前课等直接交给命理搭子
+    if (/(问事|起卦|排盘|解梦|梦见|梦到|流年|合盘|择日|奇门|六爻|梅花易数|大六壬|命盘|今日运势|今天运势|今天的?运势|(今天|今日).*(宜忌|宜什么|忌什么|运气|运势|幸运色|冲煞|冲什么|煞什么)|黄历|通胜|值日星宿|二十八宿|每日一签|今日一签|马前课|小六壬|八字|四柱|紫微)/.test(text)) {
       const id = findActive(isDestiny);
       if (id) return id;
     }
@@ -5243,13 +5255,13 @@ export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId =
 
     // 7) 跑步 / 学习 / 早起 / 旅游
     if (hasRunningDataIntent(text, fileText) || (
-      /(跑步|晨跑|夜跑|跑量|配速|马拉松|半马|全马)/.test(text)
-      && /(记录|录入|记到|记进|打卡|同步)/.test(text)
+      /(跑步|晨跑|夜跑|跑量|配速|马拉松|半马|全马|跑步记录|跑步数据|最近跑步|本周跑步|这周跑步|跑了多少|训练记录)/.test(text)
+      && /(记录|录入|记到|记进|打卡|同步|看看|查看|多少|怎么样|数据)/.test(text)
     )) {
       const id = activeIds.includes("running") ? "running" : findActive(isByDomain(/(跑步|马拉松|半马|全马)/));
       if (id) return id;
     }
-    if (hasStudyDataIntent(text)) {
+    if (hasStudyDataIntent(text) || /(学习进度|学习情况|学习周报|学习记录|本周学习|这周学习|学了多久|学习数据|学习打卡|打卡情况)/.test(text)) {
       const id = activeIds.includes("study") ? "study" : findActive(isByDomain(/(学习|备考|刷题|考研|考公|学习计划)/));
       if (id) return id;
     }
@@ -5265,7 +5277,12 @@ export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId =
       const id = activeIds.includes("reading") ? "reading" : findActive(isByDomain(/(读书|阅读|书架|讲书)/));
       if (id) return id;
     }
-    if (/(旅行|旅游|行程|行前清单|行李清单)/.test(text) && /(记录|记下|记到|记进|加入|加到|添加|安排|更新|保存|清单)/.test(text)) {
+    if (/(书架|在读|想读|读完|读书笔记|阅读进度|读书进度|读到哪|在读什么|读书随想|阅读记录)/.test(text)) {
+      const id = activeIds.includes("reading") ? "reading" : findActive(isByDomain(/(读书|阅读|书架|讲书)/));
+      if (id) return id;
+    }
+    if (/(旅行|旅游|行程|行前清单|行李清单|旅行攻略|旅游攻略|当地灵感|去哪玩|去哪旅行|几天.*(玩|游))/.test(text)
+      && (/(记录|记下|记到|记进|加入|加到|添加|安排|更新|保存|清单|规划|排一版|排一下|攻略|行程|灵感|推荐|看看|查看|几天)/.test(text) || /(去|到).{1,12}(玩|旅游|旅行|度假)/.test(text))) {
       const id = activeIds.includes("travel") ? "travel" : findActive(isByDomain(/(旅行|旅游|行程)/));
       if (id) return id;
     }
@@ -5639,6 +5656,23 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
       project_task: projectTaskInfo,
     };
   }
+
+  // 主对话框调用搭子专业能力：抽牌/心理测试/通胜问事/书架与跑步查看/行程/作业检查/自定义模块等。
+  // 没有命中的消息交回下面的搭子人格聊天（含 capture、handoff、task 链路）。
+  const capabilityResult = await runCompanionCapabilitySkill({
+    userId,
+    buddyId,
+    customBuddy,
+    profile,
+    text: userText,
+    attachments: safeAttachments,
+    attachmentText,
+    history: priorMessages,
+    buddySession,
+    buddyInfo,
+    projectTaskInfo,
+  });
+  if (capabilityResult) return capabilityResult;
 
   const built = buildAgentPrompt(buddyId, "chat", payload, personaTone, profile.answers, buddyMeta);
   let data = null;

@@ -20,10 +20,17 @@ import { createTaskWorkflow } from "../services/agentHarness/runTaskWorkflow.js"
 import { ownedTaskCapabilities } from "../services/agentHarness/taskCapabilities.js";
 import { createTaskWorkflowStore } from "../services/agentHarness/taskWorkflowStore.js";
 import { resolveCompanionBuddyId, runBuddyChatFromCompanion } from "./buddies.js";
+import { buildCompanionCapabilityCatalogForUser } from "../services/companionBuddyCapabilities.js";
 
 export const companionRouter = Router();
 
 companionRouter.use(requireAuth);
+// GET /api/companion/capabilities —— 进行中搭子及主对话可直接调用的能力清单
+companionRouter.get("/capabilities", async (req, res) => {
+  const buddies = await buildCompanionCapabilityCatalogForUser(req.user.id);
+  return res.json({ buddies });
+});
+
 companionRouter.get("/ai-options", (_req, res) => res.json({
   enabled: process.env.CHAT_AI_EXPERIMENT_ENABLED === "1",
   defaultProvider: process.env.CHAT_AI_PROVIDER?.trim() || "kimi",
@@ -183,6 +190,7 @@ companionRouter.post("/messages", aiRequestContext, async (req, res) => {
       ...(result?.buddy_receipt ? { buddy_receipt: result.buddy_receipt } : {}),
       ...(result?.buddy_updated ? { buddy_updated: result.buddy_updated } : {}),
       ...(Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? { buddy_session: result.buddy_session } : {}),
+      ...(result?.buddy_capability ? { buddy_capability: result.buddy_capability } : {}),
     };
     const assistantMsg = await prisma.companionMessage.create({
       data: {
@@ -205,6 +213,7 @@ companionRouter.post("/messages", aiRequestContext, async (req, res) => {
       buddy_receipt: result?.buddy_receipt || null,
       buddy_updated: result?.buddy_updated || null,
       buddy_session: Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? result.buddy_session : undefined,
+      buddy_capability: result?.buddy_capability || null,
     });
   }
 

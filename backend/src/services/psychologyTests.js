@@ -481,8 +481,12 @@ function scoreComboTest(test, answers) {
     band: "high",
     band_label: isChoice ? "你的选择" : "选中",
     interpretation: item.interpretation,
-    suggestions: [],
+    ...(item.daily_life ? { daily_life: item.daily_life } : {}),
+    ...(item.daily_work ? { daily_work: item.daily_work } : {}),
+    ...(item.suggestion ? { suggestion: item.suggestion } : {}),
+    suggestions: item.suggestion ? [item.suggestion] : [],
   }));
+  const suggestions = [...new Set(selectedOptions.map((item) => item.suggestion).filter(Boolean))].slice(0, 4);
   return {
     test_id: test.id,
     title: test.title,
@@ -490,8 +494,19 @@ function scoreComboTest(test, answers) {
     type: test.type || "combo",
     overall: selected.length,
     summary,
+    ...(combo
+      ? {
+          combo: {
+            title: combo.title || "",
+            note: combo.note || "",
+            ...(combo.daily_life ? { daily_life: combo.daily_life } : {}),
+            ...(combo.daily_work ? { daily_work: combo.daily_work } : {}),
+            ...(combo.suggestion ? { suggestion: combo.suggestion } : {}),
+          },
+        }
+      : {}),
     dimensions,
-    suggestions: [],
+    suggestions,
     completed_at: new Date().toISOString(),
     disclaimer: test.disclaimer || DISCLAIMER,
   };

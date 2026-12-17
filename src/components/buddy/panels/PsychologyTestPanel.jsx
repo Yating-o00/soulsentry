@@ -1,6 +1,6 @@
 // 心理测试：原创自评问卷，结果用于自我观察，不作为临床诊断。
 import React, { useMemo, useState } from "react";
-import { Check, CheckCircle2, ClipboardList, Globe2, Loader2, RotateCcw, Wand2 } from "lucide-react";
+import { Briefcase, Check, CheckCircle2, ClipboardList, Globe2, Home, Lightbulb, Loader2, RotateCcw, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { PanelCard, TintButton, useBuddyState } from "./shared";
@@ -20,6 +20,7 @@ function bandTone(dimension) {
 
 function ComboResultView({ result, onRetake }) {
   if (!result) return null;
+  const combo = result.combo && typeof result.combo === "object" ? result.combo : null;
   return (
     <div className="space-y-3">
       <PanelCard>
@@ -29,12 +30,67 @@ function ComboResultView({ result, onRetake }) {
         </div>
         <div className="mt-1 text-[14px] font-semibold text-stone-900">{result.title} · 结果</div>
         <p className="mt-1 text-[11px] leading-6 text-stone-600">{result.summary}</p>
+        {combo && (combo.daily_life || combo.daily_work) && (
+          <div className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
+            {combo.daily_life && (
+              <div className="rounded-xl bg-[#FAF9F7] px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[9px] font-medium tracking-wide text-stone-400">
+                  <Home className="h-3 w-3" /> 生活里常见
+                </div>
+                <p className="mt-1 text-[9.5px] leading-5 text-stone-600">{combo.daily_life}</p>
+              </div>
+            )}
+            {combo.daily_work && (
+              <div className="rounded-xl bg-[#FAF9F7] px-2.5 py-2">
+                <div className="flex items-center gap-1 text-[9px] font-medium tracking-wide text-stone-400">
+                  <Briefcase className="h-3 w-3" /> 工作 / 学习里常见
+                </div>
+                <p className="mt-1 text-[9.5px] leading-5 text-stone-600">{combo.daily_work}</p>
+              </div>
+            )}
+          </div>
+        )}
+        {combo?.suggestion && (
+          <div className="mt-2 flex items-start gap-1.5 rounded-xl border border-[#e6dcec] bg-[#faf7fc] px-2.5 py-2">
+            <Lightbulb className="mt-0.5 h-3 w-3 shrink-0 text-[#7b6488]" />
+            <p className="text-[9.5px] leading-5 text-[#5a4868]"><span className="font-medium">可以试试：</span>{combo.suggestion}</p>
+          </div>
+        )}
       </PanelCard>
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="space-y-2.5">
         {result.dimensions.map((dimension) => (
-          <div key={dimension.key} className="rounded-2xl border border-stone-100 bg-white px-3 py-3">
-            <div className="text-[12px] font-semibold text-stone-800">{dimension.label}</div>
-            <p className="mt-1 text-[10px] leading-5 text-stone-600">{dimension.interpretation}</p>
+          <div key={dimension.key} className="rounded-2xl border border-stone-200/80 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(28,25,23,0.03)]">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="text-[12px] font-semibold text-stone-800">{dimension.label}</div>
+              <Badge tone="indigo">{dimension.band_label || "你的选择"}</Badge>
+            </div>
+            <p className="mt-1.5 text-[10.5px] leading-6 text-stone-600">{dimension.interpretation}</p>
+            {(dimension.daily_life || dimension.daily_work) && (
+              <div className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
+                {dimension.daily_life && (
+                  <div className="rounded-xl bg-[#FAF9F7] px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-[9px] font-medium tracking-wide text-stone-400">
+                      <Home className="h-3 w-3" /> 生活里常见
+                    </div>
+                    <p className="mt-1 text-[9.5px] leading-5 text-stone-600">{dimension.daily_life}</p>
+                  </div>
+                )}
+                {dimension.daily_work && (
+                  <div className="rounded-xl bg-[#FAF9F7] px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-[9px] font-medium tracking-wide text-stone-400">
+                      <Briefcase className="h-3 w-3" /> 工作 / 学习里常见
+                    </div>
+                    <p className="mt-1 text-[9.5px] leading-5 text-stone-600">{dimension.daily_work}</p>
+                  </div>
+                )}
+              </div>
+            )}
+            {dimension.suggestion && (
+              <div className="mt-2 flex items-start gap-1.5 rounded-xl border border-[#e6dcec] bg-[#faf7fc] px-2.5 py-2">
+                <Lightbulb className="mt-0.5 h-3 w-3 shrink-0 text-[#7b6488]" />
+                <p className="text-[9.5px] leading-5 text-[#5a4868]"><span className="font-medium">可以试试：</span>{dimension.suggestion}</p>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -226,7 +282,14 @@ export default function PsychologyTestPanel({ buddy, tint }) {
       const header = result.type === "combo"
         ? `${result.title} · 选了 ${result.overall} 项`
         : `${result.title} · ${result.overall} 分`;
-      const content = `${header}\n\n${result.summary}\n\n${result.dimensions.map((item) => `${item.label}：${item.interpretation}`).join("\n\n")}\n\n${result.disclaimer}`;
+      const content = `${header}\n\n${result.summary}\n\n${result.dimensions
+        .map((item) => [
+          `${item.label}：${item.interpretation}`,
+          item.daily_life ? `生活里：${item.daily_life}` : "",
+          item.daily_work ? `工作/学习里：${item.daily_work}` : "",
+          item.suggestion ? `可以试试：${item.suggestion}` : "",
+        ].filter(Boolean).join("\n"))
+        .join("\n\n")}\n\n${result.disclaimer}`;
       await httpRequest("/api/notes", {
         method: "POST",
         body: {

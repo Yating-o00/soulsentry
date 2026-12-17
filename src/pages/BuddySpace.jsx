@@ -397,7 +397,7 @@ export default function BuddySpace() {
       )}
       {/* 页眉：搭子头 + 人格化问候（手机端返回按钮由全局页眉提供；
           协同页把空间让给对话框，手机端隐藏这一行） */}
-      <header className={cn("items-center gap-3", activeModule?.type === "collab" ? "hidden md:flex" : "flex")}>
+      <header className={cn("items-center gap-2 md:gap-3", activeModule?.type === "collab" ? "hidden md:flex" : "flex")}>
         <button
           onClick={() => navigate(createPageUrl("Dashboard"))}
           aria-label="返回"
@@ -407,7 +407,7 @@ export default function BuddySpace() {
         </button>
         <Orb size={48} tint={tint} />
         <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-bold text-stone-900 md:text-xl">{buddy.name}</h1>
+          <h1 className="truncate whitespace-nowrap text-base font-bold text-stone-900 sm:text-lg md:text-xl">{buddy.name}</h1>
           <p className="mt-0.5 truncate text-[12px] text-stone-500 md:text-[13px]">
             {buddy.greeting[persona] || buddy.greeting.gentle}
           </p>

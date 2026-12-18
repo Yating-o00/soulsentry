@@ -37,7 +37,14 @@ import { applyBuddyModuleActions, extractBookTitle, parseReadingProgressRequest,
 import { continueSelfReflectionSession, isSelfReflectionStart, selfReflectionStartReply, startSelfReflectionSession, SELF_REFLECTION_SESSION_KIND } from "../services/companionBuddySkills.js";
 import { runCompanionCapabilitySkill } from "../services/companionBuddyCapabilities.js";
 import { extractStudyPlanAttachment } from "../services/studyPlanExtraction.js";
+import {
+  evaluateTheaterAnswer,
+  generateCustomTheaterScene,
+  generateTheaterScenes,
+  isLanguagePracticeBuddyMeta,
+} from "../services/languageTheater.js";
 import { studyPlanContextSummary } from "../../../shared/studyPlan.js";
+import { detectTheaterLanguage } from "../../../shared/languageTheater.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
 import {
@@ -1352,7 +1359,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "language_theater"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -1461,6 +1468,179 @@ buddiesRouter.post("/:id/plan/extract", aiRequestContext, async (req, res) => {
       error: "PLAN_EXTRACT_FAILED",
       message: error?.message || "这份学习计划暂时没识别出来，可以换一份更清晰的文件，或直接粘贴文字",
     });
+  }
+});
+
+/* ---------- 口语剧场：场景生成、自定义场景与语义判分 ---------- */
+
+async function requireTheaterBuddy(req, res) {
+  const buddyId = req.params.id;
+  const { profile, extra } = await getActiveProfile(req.user.id, buddyId);
+  if (!isKnownBuddyId(BUDDY_IDS, extra, buddyId)) {
+    res.status(404).json({ error: "NOT_FOUND", message: "这颗搭子还没有来到货架" });
+    return null;
+  }
+  if (!profile) {
+    res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+    return null;
+  }
+  const customBuddy = getCustomBuddy(extra, buddyId);
+  const buddy = customBuddy || { id: buddyId, name: buddyId };
+  if (!isLanguagePracticeBuddyMeta(buddy)) {
+    res.status(400).json({ error: "INVALID_INPUT", message: "只有口语/语言练习搭子可以打开口语剧场" });
+    return null;
+  }
+  return { buddyId, profile, extra, customBuddy };
+}
+
+const theaterScenesSchema = z.object({
+  level: z.string().trim().max(24).optional().default("beginner"),
+  language: z.string().trim().max(16).optional(),
+  count: z.coerce.number().int().min(1).max(4).optional().default(3),
+  exclude: z.array(z.string().trim().max(40)).max(8).optional().default([]),
+});
+
+const theaterCustomSchema = z.object({
+  level: z.string().trim().max(24).optional().default("beginner"),
+  language: z.string().trim().max(16).optional(),
+  title: z.string().trim().max(30).optional().default(""),
+  description: z.string().trim().min(4).max(400),
+  user_role: z.string().trim().max(120).optional().default(""),
+  goal: z.string().trim().max(200).optional().default(""),
+  custom_content: z.string().trim().max(300).optional().default(""),
+  must_use: z.string().trim().max(200).optional().default(""),
+});
+
+const theaterEvaluateSchema = z.object({
+  level: z.string().trim().max(24).optional().default("beginner"),
+  language: z.string().trim().max(16).optional(),
+  scene: z.object({
+    title: z.string().max(60).optional().default(""),
+    location: z.string().max(80).optional().default(""),
+    time: z.string().max(80).optional().default(""),
+    atmosphere: z.string().max(80).optional().default(""),
+    goal: z.string().max(200).optional().default(""),
+    user_role: z.string().max(160).optional().default(""),
+    custom_content: z.string().max(240).optional().default(""),
+    characters: z.array(z.object({
+      id: z.string().max(20).optional().default(""),
+      name: z.string().max(30).optional().default(""),
+      role: z.string().max(40).optional().default(""),
+    })).max(3).optional().default([]),
+  }).optional().default({}),
+  beat: z.object({
+    prompt_text: z.string().max(300).optional().default(""),
+    prompt_translation: z.string().max(300).optional().default(""),
+    meaning: z.string().max(240).optional().default(""),
+    accepted_meanings: z.array(z.string().max(160)).max(5).optional().default([]),
+    key_points: z.array(z.string().max(120)).max(5).optional().default([]),
+    reference_answers: z.array(z.union([
+      z.string().max(240),
+      z.object({
+        text: z.string().max(240).optional().default(""),
+        translation: z.string().max(240).optional().default(""),
+        style: z.string().max(24).optional().default(""),
+      }),
+    ])).max(5).optional().default([]),
+    avoid_meanings: z.array(z.string().max(140)).max(4).optional().default([]),
+    hint: z.string().max(240).optional().default(""),
+    hint_translation: z.string().max(240).optional().default(""),
+  }),
+  answer: z.string().trim().min(1).max(800),
+  attempts: z.coerce.number().int().min(1).max(10).optional().default(1),
+  history: z.array(z.object({
+    role: z.string().max(12).optional().default(""),
+    text: z.string().max(180).optional().default(""),
+  })).max(10).optional().default([]),
+});
+
+// POST /api/buddies/:id/theater/scenes —— 按水平和目标语言生成可选场景
+buddiesRouter.post("/:id/theater/scenes", aiRequestContext, async (req, res) => {
+  const parsed = theaterScenesSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "场景参数不正确", details: parsed.error.flatten() });
+  }
+  const active = await requireTheaterBuddy(req, res);
+  if (!active) return;
+  const language = parsed.data.language || detectTheaterLanguage(active.customBuddy || {}, active.profile);
+  try {
+    const result = await generateTheaterScenes({
+      language,
+      level: parsed.data.level,
+      count: parsed.data.count,
+      exclude: parsed.data.exclude,
+    });
+    return res.json({ ...result, language: result.scenes[0]?.language || language, level: result.scenes[0]?.level || parsed.data.level });
+  } catch (error) {
+    console.warn("[buddies/theater] 生成场景失败:", error?.message || error);
+    return res.status(error?.status || 500).json({
+      error: "THEATER_SCENES_FAILED",
+      message: error?.message || "场景暂时没编排出来，请稍后再试",
+    });
+  }
+});
+
+// POST /api/buddies/:id/theater/custom —— 用户自定义场景，生成对应的对话练习
+buddiesRouter.post("/:id/theater/custom", aiRequestContext, async (req, res) => {
+  const parsed = theaterCustomSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先写清自定义场景，至少 4 个字", details: parsed.error.flatten() });
+  }
+  const active = await requireTheaterBuddy(req, res);
+  if (!active) return;
+  const language = parsed.data.language || detectTheaterLanguage(active.customBuddy || {}, active.profile);
+  try {
+    const result = await generateCustomTheaterScene({
+      language,
+      level: parsed.data.level,
+      brief: {
+        title: parsed.data.title,
+        description: parsed.data.description,
+        user_role: parsed.data.user_role,
+        goal: parsed.data.goal,
+        custom_content: parsed.data.custom_content,
+        must_use: parsed.data.must_use,
+      },
+    });
+    return res.json(result);
+  } catch (error) {
+    console.warn("[buddies/theater] 生成自定义场景失败:", error?.message || error);
+    return res.status(error?.status || 500).json({
+      error: error?.code || "THEATER_CUSTOM_FAILED",
+      message: error?.message || "自定义场景暂时没编排出来，请稍后再试",
+    });
+  }
+});
+
+// POST /api/buddies/:id/theater/evaluate —— 语义判分：意思相对正确才放行
+buddiesRouter.post("/:id/theater/evaluate", aiRequestContext, async (req, res) => {
+  const parsed = theaterEvaluateSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "没有收到可判分的回答", details: parsed.error.flatten() });
+  }
+  const active = await requireTheaterBuddy(req, res);
+  if (!active) return;
+  const language = parsed.data.language || detectTheaterLanguage(active.customBuddy || {}, active.profile);
+  const beat = {
+    ...parsed.data.beat,
+    reference_answers: (parsed.data.beat.reference_answers || []).map((item) => (
+      typeof item === "string" ? { text: item, translation: "", style: "" } : item
+    )),
+  };
+  try {
+    const verdict = await evaluateTheaterAnswer({
+      language,
+      level: parsed.data.level,
+      scene: parsed.data.scene,
+      beat,
+      answer: parsed.data.answer,
+      attempts: parsed.data.attempts,
+      history: parsed.data.history,
+    });
+    return res.json({ verdict });
+  } catch (error) {
+    console.warn("[buddies/theater] 判分失败:", error?.message || error);
+    return res.status(500).json({ error: "THEATER_EVALUATE_FAILED", message: "判分暂时不可用，请再试一次" });
   }
 });
 

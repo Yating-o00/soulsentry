@@ -32,6 +32,7 @@ import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
 import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import TarotPanel from "@/components/buddy/panels/TarotPanel";
 import TarotAnswerPanel from "@/components/buddy/panels/TarotAnswerPanel";
+import LanguageTheaterPanel from "@/components/buddy/panels/LanguageTheaterPanel";
 import PsychologyTestPanel from "@/components/buddy/panels/PsychologyTestPanel";
 import PsychologyTodayPanel from "@/components/buddy/panels/PsychologyTodayPanel";
 import PsychologyCompanionCard from "@/components/buddy/panels/PsychologyCompanionCard";
@@ -501,7 +502,13 @@ export default function BuddySpace() {
         {activeModule?.type === "chat" && buddy?.custom && (
           <div className="space-y-3">
             {/* 自定义搭子第一栏只留聊天：关键信息由对话生成，整理进聊天里的手记卡 */}
-            <CustomChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
+            <CustomChatPanel
+              buddy={buddy}
+              profile={profile}
+              tint={tint}
+              projectTask={projectTask}
+              onOpenModule={modules.some((module) => module.type === "language_theater") ? setTab : null}
+            />
           </div>
         )}
         {activeModule?.type === "chat" && buddyId === "study" && (
@@ -598,6 +605,11 @@ export default function BuddySpace() {
           <StudyPlanPanel tint={tint} projectTask={projectTask} />
         )}
         {activeModule?.type === "study_timer" && <StudyTimerPanel tint={tint} />}
+        {activeModule?.type === "language_theater" && (
+          <PanelErrorBoundary key={activeModule.id} title="口语剧场">
+            <LanguageTheaterPanel buddy={buddy} profile={profile} tint={tint} />
+          </PanelErrorBoundary>
+        )}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}
         {activeModule?.type === "running_log" && <RunningLogPanel profile={profile} tint={tint} projectTask={projectTask} />}

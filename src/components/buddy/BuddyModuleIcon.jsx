@@ -1,7 +1,7 @@
 import React from "react";
 import {
   ArrowDown, ArrowUp, Baby, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
-  Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, ClipboardList, CloudSun,
+  Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, Clapperboard, ClipboardList, CloudSun,
   Compass, Dumbbell, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, LayoutGrid, Library, Lightbulb,
   ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Ruler, Sparkles, StickyNote, Sun,
   Target, Timer, Trophy, UserCircle, Users, Utensils, Wallet,
@@ -24,6 +24,7 @@ const MODULE_ICONS = {
   "calendar-check": CalendarCheck,
   "calendar-days": CalendarDays,
   timer: Timer,
+  clapperboard: Clapperboard,
   "clipboard-list": ClipboardList,
   "heart-pulse": HeartPulse,
   backpack: Backpack,
@@ -86,6 +87,7 @@ const TYPE_ICONS = {
   tarot_answer: MessagesSquare,
   study_plan: CalendarDays,
   study_timer: Timer,
+  language_theater: Clapperboard,
 };
 
 /** 统一渲染搭子模块图标，避免每个页面各维护一套映射。 */

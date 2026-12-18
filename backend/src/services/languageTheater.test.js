@@ -1,0 +1,158 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  evaluateTheaterAnswer,
+  fallbackTheaterScenes,
+  isLanguagePracticeBuddyMeta,
+  sanitizeTheaterScene,
+  validateTheaterScene,
+} from "./languageTheater.js";
+
+test("口语/语言搭子的判定覆盖首页语言类型、能力键与双语功能模块", () => {
+  assert.equal(isLanguagePracticeBuddyMeta({ name: "英语口语搭子", home: { kind: "language" } }), true);
+  assert.equal(isLanguagePracticeBuddyMeta({ name: "日语陪练", capabilities: [{ key: "language_practice" }] }), true);
+  assert.equal(
+    isLanguagePracticeBuddyMeta({ name: "日常对话助手", modules: [{ mode: "language", label: "口语练习" }] }),
+    true
+  );
+  assert.equal(isLanguagePracticeBuddyMeta({ name: "摄影搭子", slogan: "每周拍一个主题", home: { kind: "practice" } }), false);
+});
+
+test("精选兜底场景按水平和语言提供完整双语剧本", () => {
+  for (const level of ["beginner", "intermediate", "advanced"]) {
+    const scenes = fallbackTheaterScenes("en-US", level);
+    assert.equal(scenes.length, 3);
+    for (const scene of scenes) {
+      assert.equal(validateTheaterScene(scene), true);
+      assert.equal(scene.language, "en-US");
+      assert.equal(scene.level, level);
+      assert.equal(scene.characters.length, 2);
+      const userBeats = scene.beats.filter((beat) => beat.type === "user");
+      assert.ok(userBeats.length >= 2);
+      assert.ok(scene.beats.some((beat) => beat.type === "exchange"));
+      for (const beat of userBeats) {
+        assert.ok(beat.prompt_text && beat.prompt_translation);
+        assert.ok(beat.reference_answers.length >= 2);
+        for (const ref of beat.reference_answers) {
+          assert.ok(ref.text && ref.translation);
+        }
+      }
+    }
+  }
+  for (const language of ["zh-CN", "ja-JP", "ko-KR", "fr-FR", "es-ES"]) {
+    const scenes = fallbackTheaterScenes(language, "beginner");
+    assert.ok(scenes.length >= 1);
+    assert.equal(validateTheaterScene(scenes[0]), true);
+    assert.equal(scenes[0].language, language);
+  }
+});
+
+test("不完整或缺少忠实译文的场景会被判为无效", () => {
+  const scene = sanitizeTheaterScene(fallbackTheaterScenes("en-US", "beginner")[0], { language: "en-US", level: "beginner" });
+  assert.equal(validateTheaterScene(scene), true);
+
+  const broken = {
+    ...scene,
+    beats: scene.beats.map((beat) => (beat.type === "exchange" ? { ...beat, lines: [] } : beat)),
+  };
+  assert.equal(validateTheaterScene(broken), false);
+
+  const noTranslation = {
+    ...scene,
+    beats: scene.beats.map((beat) => {
+      if (beat.type !== "user") return beat;
+      return {
+        ...beat,
+        reference_answers: beat.reference_answers.map((ref) => ({ ...ref, translation: "" })),
+      };
+    }),
+  };
+  assert.equal(validateTheaterScene(noTranslation), false);
+
+  const singleUser = {
+    ...scene,
+    beats: scene.beats.filter((beat) => beat.id !== "b4"),
+  };
+  assert.equal(validateTheaterScene(singleUser), false);
+});
+
+test("场景清洗会修正背景类型、统一角色引用并去掉空字节", () => {
+  const cleaned = sanitizeTheaterScene({
+    title: "  街角问路  ",
+    location: "老城区街角",
+    background: "unknown-place",
+    props: ["路牌", { name: "路灯" }, "路牌"],
+    characters: [
+      { id: "a", name: "Emma", role: "本地居民", gender: "female", look: "local" },
+      { id: "b", name: "Jack", role: "朋友", gender: "male", look: "friend" },
+    ],
+    beats: [
+      {
+        id: "b1",
+        type: "exchange",
+        lines: [
+          { speaker: "Emma", text: "Excuse me, are you lost?", translation: "打扰一下，你迷路了吗？", tone: "curious" },
+          { speaker: "b", text: "The station is near here.", translation: "车站在附近。", tone: "unknown" },
+        ],
+      },
+      {
+        id: "b2",
+        type: "user",
+        speaker: "a",
+        prompt_text: "Where are you going?",
+        prompt_translation: "你要去哪里？",
+        meaning: "说出目的地并问路",
+        reference_answers: [
+          { text: "I'm looking for the station.", translation: "我在找车站。", style: "标准" },
+          { text: "How do I get to the station?", translation: "去车站怎么走？", style: "自然" },
+        ],
+        hint: "Where is...?",
+      },
+      {
+        id: "b3",
+        type: "user",
+        speaker: "b",
+        prompt_text: "Do you see the bank?",
+        prompt_translation: "你看到银行了吗？",
+        meaning: "确认方向并道谢",
+        reference_answers: [
+          { text: "Yes, go straight and turn left. Thank you!", translation: "看到了，直走然后左转。谢谢！", style: "标准" },
+          { text: "Straight and left at the bank, thanks.", translation: "直走，在银行左转，谢谢。", style: "自然" },
+        ],
+      },
+    ],
+  }, { language: "en-US", level: "beginner" });
+  assert.equal(cleaned.title, "街角问路");
+  assert.equal(cleaned.background, "street");
+  assert.deepEqual(cleaned.props, ["路牌", "路灯"]);
+  assert.equal(cleaned.beats[0].lines[0].speaker, "a");
+  assert.equal(cleaned.beats[0].lines[1].tone, "neutral");
+  assert.equal(validateTheaterScene(cleaned), true);
+});
+
+test("语义判分：参考答案原句直接通过，空白回答直接拒绝，不依赖网络", async () => {
+  const scene = fallbackTheaterScenes("en-US", "beginner")[0];
+  const beat = scene.beats.find((item) => item.type === "user");
+  const exact = await evaluateTheaterAnswer({
+    language: "en-US",
+    level: "beginner",
+    scene,
+    beat,
+    answer: beat.reference_answers[0].text,
+    attempts: 1,
+  });
+  assert.equal(exact.correct, true);
+  assert.equal(exact.meaning_ok, true);
+  assert.ok(exact.feedback_zh.length > 0);
+
+  const empty = await evaluateTheaterAnswer({
+    language: "en-US",
+    level: "beginner",
+    scene,
+    beat,
+    answer: "   ",
+    attempts: 1,
+  });
+  assert.equal(empty.correct, false);
+  assert.equal(empty.source, "local");
+});

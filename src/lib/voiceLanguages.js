@@ -32,6 +32,8 @@ export function isLanguagePracticeBuddy(buddy) {
     .map((item) => (typeof item === "string" ? item : item?.key))
     .filter(Boolean);
   if (capabilityKeys.includes("language_practice") || home.kind === "language") return true;
+  const modules = Array.isArray(buddy.modules) ? buddy.modules : [];
+  if (modules.some((item) => item && typeof item === "object" && item.mode === "language")) return true;
   const corpus = [
     buddy.name,
     buddy.slogan,
@@ -45,6 +47,7 @@ export function isLanguagePracticeBuddy(buddy) {
     home.focus,
     ...(Array.isArray(home.scenarios) ? home.scenarios.flatMap((item) => [item?.title, item?.goal, item?.prompt]) : []),
     ...(Array.isArray(home.quick_actions) ? home.quick_actions.flatMap((item) => [item?.label, item?.prompt]) : []),
+    ...modules.filter((item) => item && typeof item === "object").flatMap((item) => [item.label, item.instructions]),
   ].filter(Boolean).join(" ");
   return /(口语|陪练|发音|朗读|外语|英语|日语|韩语|法语|西语|english|japanese|korean|french|spanish|pronunciation|language practice)/i.test(corpus);
 }

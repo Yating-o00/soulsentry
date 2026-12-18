@@ -1,4 +1,4 @@
-// 学习搭子第一栏：陪学对话 + 今日学习计划卡 / 打卡 / 成长对照；
+// 学习搭子第一栏：陪学对话 + 今日学习任务卡 / 打卡 / 成长对照；
 // 对话框里的番茄钟、任务打卡与灵活排期指令在本地直接落库，不走慢模型。
 import React, { useRef } from "react";
 import { toast } from "sonner";
@@ -28,7 +28,7 @@ export function StudyChatPanel({ buddy, profile, tint, projectTask = null, onOpe
       try {
         await patchAsync(command.patch);
       } catch (_error) {
-        return { handled: true, reply: "刚才没能保存这次调整，可以再发一次，或到学习计划页面手动调整。" };
+        return { handled: true, reply: "刚才没能保存这次调整，可以再发一次试试。" };
       }
     }
     if (command.kind === "timer_start" || command.kind === "timer_resume") {

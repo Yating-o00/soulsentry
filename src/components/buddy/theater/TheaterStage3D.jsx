@@ -3,41 +3,42 @@ import { cn } from "@/lib/utils";
 import { theaterLanguageMeta } from "@/lib/languageTheater";
 import "./theater.css";
 
+// 舞台与产品整体的冷调低饱和、品牌蓝 #384877 色系协调；不同场景只保留克制的冷暖环境差异。
 const STAGE_BACKDROPS = {
-  cafe: "linear-gradient(160deg,#3b2a24 0%,#8a5a3c 38%,#d6a36b 72%,#f1d2a6 100%)",
-  restaurant: "linear-gradient(160deg,#2b1e2a 0%,#6d3f4e 40%,#c07a63 74%,#efc49b 100%)",
-  hotel: "linear-gradient(160deg,#1f2a3a 0%,#3e5670 42%,#9a8f7a 76%,#e6d7bc 100%)",
-  airport: "linear-gradient(160deg,#17253a 0%,#355879 42%,#8cb4cf 76%,#e7f1f7 100%)",
-  street: "linear-gradient(160deg,#25313d 0%,#4d6274 38%,#b58a67 74%,#f0cfa5 100%)",
-  shop: "linear-gradient(160deg,#2d2438 0%,#5c4a6e 42%,#b68f7b 76%,#f1ddc7 100%)",
-  office: "linear-gradient(160deg,#1e2936 0%,#3e5468 44%,#8a9aa5 78%,#e2e8ec 100%)",
-  hospital: "linear-gradient(160deg,#1c3339 0%,#3f6b72 42%,#a8c6c4 76%,#eef5f4 100%)",
-  station: "linear-gradient(160deg,#1d2938 0%,#43536b 42%,#a08c72 76%,#ecdbbf 100%)",
-  park: "linear-gradient(160deg,#1d3427 0%,#3e6a4b 42%,#9bb77a 76%,#e9f0cf 100%)",
-  school: "linear-gradient(160deg,#24302b 0%,#486251 42%,#ad9670 76%,#eee0bf 100%)",
-  home: "linear-gradient(160deg,#2e2420 0%,#5d473d 42%,#b88669 76%,#f2d8bf 100%)",
-  generic: "linear-gradient(160deg,#231d33 0%,#3f3159 45%,#7f5a7a 78%,#e0b6a5 100%)",
+  cafe: "linear-gradient(160deg,#303a50 0%,#5c6a83 40%,#9aa0b0 74%,#e7e4df 100%)",
+  restaurant: "linear-gradient(160deg,#32364c 0%,#5b5874 42%,#9893ad 76%,#e4e1ec 100%)",
+  hotel: "linear-gradient(160deg,#24334b 0%,#4a5f7e 42%,#96a4b7 76%,#e8edf3 100%)",
+  airport: "linear-gradient(160deg,#20334a 0%,#476684 42%,#9fbcd0 76%,#edf4f9 100%)",
+  street: "linear-gradient(160deg,#2c3747 0%,#53647a 40%,#94a1ae 74%,#e7ecf1 100%)",
+  shop: "linear-gradient(160deg,#303452 0%,#555b82 42%,#9ca2bf 76%,#e9ebf4 100%)",
+  office: "linear-gradient(160deg,#26364b 0%,#4b6179 44%,#98a8b8 78%,#e9eef2 100%)",
+  hospital: "linear-gradient(160deg,#233b46 0%,#4a6f78 42%,#9bb6b8 76%,#edf4f4 100%)",
+  station: "linear-gradient(160deg,#293647 0%,#4f5e76 42%,#929daf 76%,#e8ebf0 100%)",
+  park: "linear-gradient(160deg,#29413a 0%,#4a6b5c 42%,#8ca995 76%,#e9f0e8 100%)",
+  school: "linear-gradient(160deg,#2e3b36 0%,#53675c 42%,#95a59a 76%,#ebeee8 100%)",
+  home: "linear-gradient(160deg,#333749 0%,#5d6076 42%,#9a9baa 76%,#ecebee 100%)",
+  generic: "linear-gradient(160deg,#27324b 0%,#44557a 45%,#8695b4 78%,#e7ecf6 100%)",
 };
 
 const ENV_COLORS = {
-  cafe: { floor: "#6f4c37", wall: "#5b4033", accent: "#f0b26b", wood: "#8b5e3c", metal: "#3b3f46" },
-  restaurant: { floor: "#5a3c3d", wall: "#442b36", accent: "#f7b27d", wood: "#7e4f3e", metal: "#38343a" },
-  hotel: { floor: "#5e5a52", wall: "#33465c", accent: "#f1d29b", wood: "#8a7256", metal: "#c9b17a" },
-  airport: { floor: "#5b6672", wall: "#3f6385", accent: "#bfe2ff", wood: "#8b96a1", metal: "#c8d3dc" },
-  street: { floor: "#5d5f64", wall: "#3f4d5f", accent: "#ffd596", wood: "#7c6a58", metal: "#4c5560" },
-  shop: { floor: "#6a5a63", wall: "#564465", accent: "#ffd3a1", wood: "#9a7b62", metal: "#55505a" },
-  office: { floor: "#56636d", wall: "#40546a", accent: "#c7e2ff", wood: "#8e7961", metal: "#4f5a63" },
-  hospital: { floor: "#617577", wall: "#3f686d", accent: "#c9f3ee", wood: "#a5b3b0", metal: "#d9e2e3" },
-  station: { floor: "#555a64", wall: "#3d4d64", accent: "#ffd79a", wood: "#8b755e", metal: "#77808c" },
-  park: { floor: "#4f6f48", wall: "#35573e", accent: "#f8df9c", wood: "#80674c", metal: "#4f5a54" },
-  school: { floor: "#5d6657", wall: "#3e5645", accent: "#f1d69a", wood: "#8f7756", metal: "#535c55" },
-  home: { floor: "#725a49", wall: "#5a4439", accent: "#ffd9a0", wood: "#8c6a4e", metal: "#4d4742" },
-  generic: { floor: "#4f4665", wall: "#382e4f", accent: "#ffd9a8", wood: "#7b6280", metal: "#8f7a9e" },
+  cafe: { floor: "#5d6677", wall: "#3f485a", accent: "#c7d5f0", wood: "#7b7776", metal: "#4d5666" },
+  restaurant: { floor: "#5b6072", wall: "#3f465b", accent: "#c9d3ee", wood: "#777478", metal: "#4c5365" },
+  hotel: { floor: "#5b6270", wall: "#36465e", accent: "#d3def2", wood: "#7b7d83", metal: "#b8c5da" },
+  airport: { floor: "#586575", wall: "#3b5775", accent: "#c2ddf5", wood: "#7a8490", metal: "#c4d0dc" },
+  street: { floor: "#5a6170", wall: "#3b4a5e", accent: "#c7d8f0", wood: "#757a84", metal: "#4a5566" },
+  shop: { floor: "#5f6074", wall: "#464b66", accent: "#d2daf2", wood: "#807a86", metal: "#4f5368" },
+  office: { floor: "#565f6c", wall: "#3c4f65", accent: "#c7def3", wood: "#7b7b7f", metal: "#4c5866" },
+  hospital: { floor: "#5d7076", wall: "#3d616b", accent: "#c7ece9", wood: "#9aa7ab", metal: "#d5dfe2" },
+  station: { floor: "#565d6b", wall: "#3b4c64", accent: "#cfdaee", wood: "#7b787d", metal: "#737f8e" },
+  park: { floor: "#4f685a", wall: "#355042", accent: "#d5e4c8", wood: "#73716a", metal: "#4d5954" },
+  school: { floor: "#59655e", wall: "#3a5046", accent: "#d8e1c2", wood: "#7e7a6e", metal: "#505b56" },
+  home: { floor: "#64646f", wall: "#474b5e", accent: "#d5d9ec", wood: "#787576", metal: "#4d4f5c" },
+  generic: { floor: "#4a5270", wall: "#343e5a", accent: "#ccd7f2", wood: "#6e7184", metal: "#7d86a3" },
 };
 
-const OUTFIT_PALETTE = ["#4f7c8a", "#c26a58", "#7d6ea8", "#5f8a63", "#b5844a", "#8a5d73"];
-const PANTS_PALETTE = ["#2f3644", "#3b3340", "#2d3c3a", "#3d342c"];
-const HAIR_PALETTE = ["#2c2320", "#4a3324", "#1f1e22", "#6a4a2f", "#3a2c3d"];
+const OUTFIT_PALETTE = ["#4f6690", "#657fa8", "#557b84", "#77749c", "#4f7a6e", "#7f7690"];
+const PANTS_PALETTE = ["#2e3a50", "#343d52", "#2f4550", "#3b3f50"];
+const HAIR_PALETTE = ["#2a2c3a", "#3c3341", "#232633", "#55453e", "#3a3145"];
 const SKIN_PALETTE = ["#f3c9aa", "#e8b48f", "#f6d6bc", "#d7a17c", "#efc09f"];
 
 function hashText(text) {
@@ -96,11 +97,11 @@ function createAvatar(THREE, character, index, sceneSeed) {
   const pants = createMat(THREE, PANTS_PALETTE[(seed + 1) % PANTS_PALETTE.length], { roughness: 0.82 });
   const hair = createMat(THREE, HAIR_PALETTE[(seed + 2) % HAIR_PALETTE.length], { roughness: 0.55 });
   const eyeMat = createMat(THREE, "#1d1818", { roughness: 0.25 });
-  const whiteMat = createMat(THREE, "#fffaf2", { roughness: 0.4 });
+  const whiteMat = createMat(THREE, "#f5f6fa", { roughness: 0.4 });
   const mouthMat = createMat(THREE, "#8f3d42", { roughness: 0.5 });
   const blushMat = createMat(THREE, "#e58f88", { roughness: 0.7, transparent: true, opacity: 0.45 });
-  const shoeMat = createMat(THREE, "#2b2623", { roughness: 0.8 });
-  const metallicMat = createMat(THREE, "#c9b17a", { roughness: 0.35, metalness: 0.5 });
+  const shoeMat = createMat(THREE, "#2a2e3b", { roughness: 0.8 });
+  const metallicMat = createMat(THREE, "#b9c6dc", { roughness: 0.35, metalness: 0.5 });
 
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -124,12 +125,12 @@ function createAvatar(THREE, character, index, sceneSeed) {
   torso.scale.set(isFemale ? 1.02 : 1.1, 1, 0.78);
   // 衣领 / 围裙
   if (wearsApron) {
-    const apronMat = createMat(THREE, isFemale ? "#f4e4c8" : "#3d5a52", { roughness: 0.8 });
+    const apronMat = createMat(THREE, isFemale ? "#e6eaf2" : "#3d5668", { roughness: 0.8 });
     box(THREE, body, [0.34, 0.44, 0.05], [0, 1.03, 0.21], apronMat);
     box(THREE, body, [0.045, 0.32, 0.03], [-0.12, 1.34, 0.22], apronMat, [0, 0, Math.PI * 0.06]);
     box(THREE, body, [0.045, 0.32, 0.03], [0.12, 1.34, 0.22], apronMat, [0, 0, -Math.PI * 0.06]);
   } else {
-    const collarMat = createMat(THREE, "#f5ead7", { roughness: 0.75 });
+    const collarMat = createMat(THREE, "#eef1f6", { roughness: 0.75 });
     box(THREE, body, [0.16, 0.07, 0.08], [0, 1.4, 0.18], collarMat, [0.22, 0, 0]);
   }
   // 脖子
@@ -215,7 +216,7 @@ function createAvatar(THREE, character, index, sceneSeed) {
     THREE,
     root,
     new THREE.CircleGeometry(0.36, 24),
-    new THREE.MeshBasicMaterial({ color: "#1a1410", transparent: true, opacity: 0.22, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: "#141824", transparent: true, opacity: 0.22, depthWrite: false }),
     [0, 0.012, 0],
     [-Math.PI / 2, 0, 0],
     [1, 1, 1],
@@ -256,16 +257,16 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
   woodDark.color.set(colors.wood).multiplyScalar(0.62);
   const metal = createMat(THREE, colors.metal, { roughness: 0.42, metalness: 0.4 });
   const accent = createMat(THREE, colors.accent, { roughness: 0.6, emissive: colors.accent, emissiveIntensity: 0.32 });
-  const white = createMat(THREE, "#f4efe6", { roughness: 0.68 });
-  const dark = createMat(THREE, "#26242b", { roughness: 0.8 });
-  const green = createMat(THREE, "#4d7d54", { roughness: 0.78 });
-  const greenDark = createMat(THREE, "#396143", { roughness: 0.8 });
+  const white = createMat(THREE, "#f1f3f7", { roughness: 0.68 });
+  const dark = createMat(THREE, "#252a36", { roughness: 0.8 });
+  const green = createMat(THREE, "#4e7466", { roughness: 0.78 });
+  const greenDark = createMat(THREE, "#3a5a50", { roughness: 0.8 });
   const floorMat = createMat(THREE, colors.floor, { roughness: 0.92 });
   const wallMat = createMat(THREE, colors.wall, { roughness: 0.95 });
-  const warmGlass = createMat(THREE, "#ffe1a8", { roughness: 0.3, emissive: "#ffd18c", emissiveIntensity: 0.7 });
-  const blueGlass = createMat(THREE, "#b8dcf5", { roughness: 0.25, emissive: "#7fb8dd", emissiveIntensity: 0.35 });
-  const redMat = createMat(THREE, "#c75a52", { roughness: 0.6 });
-  const creamMat = createMat(THREE, "#f0e2c8", { roughness: 0.8 });
+  const warmGlass = createMat(THREE, "#e8eef8", { roughness: 0.3, emissive: "#cbd7eb", emissiveIntensity: 0.5 });
+  const blueGlass = createMat(THREE, "#c7d8ee", { roughness: 0.25, emissive: "#8eaacb", emissiveIntensity: 0.35 });
+  const redMat = createMat(THREE, "#9c6b78", { roughness: 0.6 });
+  const creamMat = createMat(THREE, "#e6e9f0", { roughness: 0.8 });
 
   // 地面与背景墙
   const floor = addMesh(THREE, envGroup, new THREE.CircleGeometry(9, 40), floorMat, [0, -0.14, -0.4], [-Math.PI / 2, 0, 0], [1, 1, 1], false);
@@ -277,15 +278,15 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     THREE,
     envGroup,
     new THREE.CircleGeometry(2.42, 44),
-    new THREE.MeshStandardMaterial({ color: "#d9c6a6", roughness: 0.96, transparent: true, opacity: 0.3 }),
+    new THREE.MeshStandardMaterial({ color: "#cfd6e3", roughness: 0.96, transparent: true, opacity: 0.3 }),
     [0, 0.005, -0.15],
     [-Math.PI / 2, 0, 0],
     [1, 1, 1],
     false
   );
   // 悬吊小灯球（通用氛围）
-  const bulbMat = createMat(THREE, "#ffe9c4", { roughness: 0.25, emissive: "#ffd38a", emissiveIntensity: 1.2 });
-  const stringMat = createMat(THREE, "#2b2622", { roughness: 0.8 });
+  const bulbMat = createMat(THREE, "#f1f3f8", { roughness: 0.25, emissive: "#d9e2f2", emissiveIntensity: 0.9 });
+  const stringMat = createMat(THREE, "#2b3140", { roughness: 0.8 });
   const lightBulbs = [];
   for (let index = 0; index < 7; index += 1) {
     const x = -2.8 + index * 0.95;
@@ -297,7 +298,7 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
   }
 
   const plant = (x, z, scale = 1) => {
-    cylinder(THREE, envGroup, 0.17 * scale, 0.12 * scale, 0.32 * scale, [x, 0.02 + 0.16 * scale, z], createMat(THREE, "#b8775a", { roughness: 0.85 }), 12);
+    cylinder(THREE, envGroup, 0.17 * scale, 0.12 * scale, 0.32 * scale, [x, 0.02 + 0.16 * scale, z], createMat(THREE, "#7f8290", { roughness: 0.85 }), 12);
     cylinder(THREE, envGroup, 0.035 * scale, 0.045 * scale, 0.38 * scale, [x, 0.42 * scale, z], woodDark, 8);
     sphere(THREE, envGroup, 0.23 * scale, [x - 0.08 * scale, 0.68 * scale, z + 0.03 * scale], green, [1, 0.85, 1], 14);
     sphere(THREE, envGroup, 0.19 * scale, [x + 0.11 * scale, 0.74 * scale, z - 0.04 * scale], greenDark, [1, 0.9, 1], 14);
@@ -327,7 +328,7 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     // 吊灯
     for (const x of [-1.55, 0, 1.55]) {
       cylinder(THREE, envGroup, 0.015, 0.015, 1.05, [x, 2.75, -0.55], dark, 6, [0, 0, 0], false);
-      addMesh(THREE, envGroup, new THREE.ConeGeometry(0.26, 0.24, 16, 1, true), createMat(THREE, "#3b3029", { roughness: 0.6 }), [x, 2.2, -0.55], [0, 0, 0], [1, 1, 1], false);
+      addMesh(THREE, envGroup, new THREE.ConeGeometry(0.26, 0.24, 16, 1, true), createMat(THREE, "#333a4a", { roughness: 0.6 }), [x, 2.2, -0.55], [0, 0, 0], [1, 1, 1], false);
       sphere(THREE, envGroup, 0.08, [x, 2.11, -0.55], warmGlass, [1, 1, 1], 12, false);
     }
     plant(2.35, -0.6, 1.05);
@@ -336,7 +337,7 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     for (let index = 0; index < 3; index += 1) {
       const x = -1.8 + index * 1.8;
       cylinder(THREE, envGroup, 0.015, 0.015, 1.1, [x, 2.86, -0.7], dark, 6, [0, 0, 0], false);
-      addMesh(THREE, envGroup, new THREE.ConeGeometry(0.22, 0.2, 16, 1, true), createMat(THREE, "#3c2a2a", { roughness: 0.6 }), [x, 2.28, -0.7], [0, 0, 0], [1, 1, 1], false);
+      addMesh(THREE, envGroup, new THREE.ConeGeometry(0.22, 0.2, 16, 1, true), createMat(THREE, "#383c4f", { roughness: 0.6 }), [x, 2.28, -0.7], [0, 0, 0], [1, 1, 1], false);
       sphere(THREE, envGroup, 0.075, [x, 2.19, -0.7], warmGlass, [1, 1, 1], 12, false);
     }
     // 中央餐桌
@@ -354,24 +355,24 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     }
     plant(-2.4, -0.9, 1.1);
   } else if (background === "hotel") {
-    box(THREE, envGroup, [4.2, 1.05, 0.78], [0, 0.46, -1.9], createMat(THREE, "#d7c8b0", { roughness: 0.72 }));
+    box(THREE, envGroup, [4.2, 1.05, 0.78], [0, 0.46, -1.9], createMat(THREE, "#cfd4de", { roughness: 0.72 }));
     box(THREE, envGroup, [4.4, 0.1, 0.9], [0, 1.03, -1.9], woodDark);
     // 房卡读卡器、服务铃
     box(THREE, envGroup, [0.26, 0.18, 0.16], [-1.2, 1.18, -1.86], dark);
-    sphere(THREE, envGroup, 0.09, [0.35, 1.15, -1.86], createMat(THREE, "#dfc07e", { roughness: 0.3, metalness: 0.55 }), [1, 0.65, 1], 14);
+    sphere(THREE, envGroup, 0.09, [0.35, 1.15, -1.86], createMat(THREE, "#c9d3e4", { roughness: 0.3, metalness: 0.55 }), [1, 0.65, 1], 14);
     box(THREE, envGroup, [0.025, 0.2, 0.025], [0.35, 1.32, -1.86], metal);
     // 背后钥匙格
     box(THREE, envGroup, [2.0, 1.35, 0.1], [0, 2.05, -2.72], woodDark, [0, 0, 0], false);
     for (let row = 0; row < 3; row += 1) {
       for (let col = 0; col < 5; col += 1) {
-        box(THREE, envGroup, [0.28, 0.28, 0.05], [-0.8 + col * 0.4, 2.46 - row * 0.4, -2.65], createMat(THREE, "#3e3228", { roughness: 0.8 }), [0, 0, 0], false);
+        box(THREE, envGroup, [0.28, 0.28, 0.05], [-0.8 + col * 0.4, 2.46 - row * 0.4, -2.65], createMat(THREE, "#3b4052", { roughness: 0.8 }), [0, 0, 0], false);
         if ((row + col) % 3 !== 1) {
-          box(THREE, envGroup, [0.07, 0.17, 0.04], [-0.8 + col * 0.4, 2.46 - row * 0.4, -2.59], createMat(THREE, "#e8cf95", { roughness: 0.5 }), [0, 0, 0.2], false);
+          box(THREE, envGroup, [0.07, 0.17, 0.04], [-0.8 + col * 0.4, 2.46 - row * 0.4, -2.59], createMat(THREE, "#d7dfee", { roughness: 0.5 }), [0, 0, 0.2], false);
         }
       }
     }
     // 行李推车 / 行李
-    box(THREE, envGroup, [0.56, 0.72, 0.36], [2.0, 0.38, -0.7], createMat(THREE, "#8b5d4c", { roughness: 0.76 }));
+    box(THREE, envGroup, [0.56, 0.72, 0.36], [2.0, 0.38, -0.7], createMat(THREE, "#6d6f80", { roughness: 0.76 }));
     box(THREE, envGroup, [0.06, 0.88, 0.06], [2.0, 0.98, -0.78], metal);
     cylinder(THREE, envGroup, 0.11, 0.11, 0.46, [2.0, 1.44, -0.78], dark, 12, [0, 0, Math.PI / 2]);
     plant(-2.35, -0.7, 1.1);
@@ -399,9 +400,9 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
       box(THREE, envGroup, [0.06, 0.44, 0.06], [x, 0.25, 0.78], metal);
     }
     // 行李箱
-    box(THREE, envGroup, [0.46, 0.64, 0.3], [2.0, 0.34, 0.3], createMat(THREE, "#c9a06b", { roughness: 0.7 }));
+    box(THREE, envGroup, [0.46, 0.64, 0.3], [2.0, 0.34, 0.3], createMat(THREE, "#8793a8", { roughness: 0.7 }));
     box(THREE, envGroup, [0.06, 0.7, 0.06], [2.0, 0.95, 0.22], metal);
-    box(THREE, envGroup, [1.4, 0.08, 0.7], [0, 0.09, -0.15], createMat(THREE, "#6d7a87", { roughness: 0.8 }), [0, 0, 0], false);
+    box(THREE, envGroup, [1.4, 0.08, 0.7], [0, 0.09, -0.15], createMat(THREE, "#637389", { roughness: 0.8 }), [0, 0, 0], false);
   } else if (background === "street") {
     // 街景建筑剪影与路灯
     for (let index = 0; index < 5; index += 1) {
@@ -439,7 +440,7 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     for (let level = 0; level < 3; level += 1) {
       box(THREE, envGroup, [4.6, 0.1, 0.55], [0, 0.75 + level * 0.68, -2.05], shelfMat, [0, 0, 0], false);
     }
-    const productColors = ["#e0a35f", "#d77b6d", "#7fb0a1", "#d9c177", "#9a86c2", "#e4d7c4", "#b7705f"];
+    const productColors = ["#8fa3bf", "#a8b4cc", "#7f9aa8", "#b6bdd0", "#9b98bd", "#c9d0df", "#a98f9c"];
     let productIndex = 0;
     for (let level = 0; level < 3; level += 1) {
       for (let col = 0; col < 7; col += 1) {
@@ -454,7 +455,7 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     box(THREE, envGroup, [1.6, 0.08, 0.65], [1.9, 0.82, -1.25], woodDark);
     box(THREE, envGroup, [0.34, 0.3, 0.26], [2.15, 1.02, -1.25], dark);
     // 购物篮 / 纸袋
-    box(THREE, envGroup, [0.45, 0.46, 0.36], [-2.2, 0.22, 0.45], createMat(THREE, "#b97d4f", { roughness: 0.85 }));
+    box(THREE, envGroup, [0.45, 0.46, 0.36], [-2.2, 0.22, 0.45], createMat(THREE, "#6f7d94", { roughness: 0.85 }));
     box(THREE, envGroup, [0.08, 0.24, 0.04], [-2.2, 0.56, 0.45], dark);
     plant(2.42, -0.5, 0.9);
   } else if (background === "office") {
@@ -483,7 +484,7 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     box(THREE, envGroup, [0.14, 0.38, 0.08], [0, 2.35, -2.68], createMat(THREE, "#55a88e", { roughness: 0.5, emissive: "#3f8f77", emissiveIntensity: 0.25 }));
     // 药架
     box(THREE, envGroup, [1.6, 1.7, 0.35], [2.25, 1.25, -2.58], createMat(THREE, "#e7eeec", { roughness: 0.8 }), [0, 0, 0], false);
-    const medColors = ["#e3d5b7", "#bfd9d4", "#e9c9bf", "#d3dce6"];
+    const medColors = ["#d8dfea", "#bfd4dc", "#d9cbd4", "#c9d3e4"];
     for (let row = 0; row < 4; row += 1) {
       for (let col = 0; col < 4; col += 1) {
         box(THREE, envGroup, [0.24, 0.26, 0.2], [1.68 + col * 0.38, 1.82 - row * 0.36, -2.34], createMat(THREE, medColors[(row + col) % medColors.length], { roughness: 0.65 }), [0, 0, 0], false);
@@ -503,7 +504,7 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     box(THREE, envGroup, [2.3, 0.5, 0.08], [0, 2.55, -2.55], createMat(THREE, "#2f4c6b", { roughness: 0.5 }));
     box(THREE, envGroup, [1.4, 0.09, 0.02], [-0.2, 2.57, -2.5], white, [0, 0, 0], false);
     // 站台边缘黄色安全线
-    box(THREE, envGroup, [8, 0.02, 0.32], [0, -0.11, 1.8], createMat(THREE, "#e2b85c", { roughness: 0.7 }), [0, 0, 0], false);
+    box(THREE, envGroup, [8, 0.02, 0.32], [0, -0.11, 1.8], createMat(THREE, "#c7b884", { roughness: 0.7 }), [0, 0, 0], false);
     // 长椅
     box(THREE, envGroup, [1.6, 0.1, 0.5], [1.9, 0.48, -0.35], wood, [0, 0, 0]);
     box(THREE, envGroup, [1.6, 0.52, 0.1], [1.9, 0.78, -0.62], woodDark);
@@ -535,15 +536,15 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     sphere(THREE, envGroup, 0.15, [2.2, 2.68, -0.7], warmGlass, [1, 1.1, 1], 14, false);
     // 花丛
     for (let index = 0; index < 5; index += 1) {
-      sphere(THREE, envGroup, 0.12, [-2.4 + index * 0.28, 0.08, 0.9], createMat(THREE, ["#e8a0a0", "#f3d38a", "#d6a5de"][index % 3], { roughness: 0.7 }), [1, 0.7, 1], 10);
+      sphere(THREE, envGroup, 0.12, [-2.4 + index * 0.28, 0.08, 0.9], createMat(THREE, ["#d8c1cb", "#d9d5c0", "#c9c6dd"][index % 3], { roughness: 0.7 }), [1, 0.7, 1], 10);
     }
   } else if (background === "school") {
     // 黑板
-    box(THREE, envGroup, [4.3, 2.05, 0.12], [0, 2.0, -2.7], createMat(THREE, "#2f4a3a", { roughness: 0.85 }));
+    box(THREE, envGroup, [4.3, 2.05, 0.12], [0, 2.0, -2.7], createMat(THREE, "#314a49", { roughness: 0.85 }));
     box(THREE, envGroup, [4.5, 0.12, 0.22], [0, 3.08, -2.68], wood, [0, 0, 0], false);
     box(THREE, envGroup, [4.5, 0.1, 0.26], [0, 0.92, -2.68], wood, [0, 0, 0], false);
     for (let index = 0; index < 3; index += 1) {
-      box(THREE, envGroup, [1.4 - index * 0.22, 0.05, 0.02], [-1.0 + index * 0.25, 2.5 - index * 0.34, -2.62], createMat(THREE, "#e8e2cf", { roughness: 0.8 }), [0, 0, 0], false);
+      box(THREE, envGroup, [1.4 - index * 0.22, 0.05, 0.02], [-1.0 + index * 0.25, 2.5 - index * 0.34, -2.62], createMat(THREE, "#e4e7ee", { roughness: 0.8 }), [0, 0, 0], false);
     }
     // 讲台 & 课桌
     box(THREE, envGroup, [1.4, 0.85, 0.6], [0, 0.36, -1.3], wood);
@@ -554,12 +555,12 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     plant(-2.3, -0.5, 0.9);
   } else if (background === "home") {
     // 沙发
-    box(THREE, envGroup, [2.7, 0.52, 0.9], [0, 0.36, -1.5], createMat(THREE, "#6a7f78", { roughness: 0.86 }));
-    box(THREE, envGroup, [2.7, 0.78, 0.24], [0, 0.84, -1.94], createMat(THREE, "#5d716b", { roughness: 0.86 }));
-    box(THREE, envGroup, [0.24, 0.62, 0.9], [-1.48, 0.58, -1.5], createMat(THREE, "#5d716b", { roughness: 0.86 }));
-    box(THREE, envGroup, [0.24, 0.62, 0.9], [1.48, 0.58, -1.5], createMat(THREE, "#5d716b", { roughness: 0.86 }));
-    box(THREE, envGroup, [0.65, 0.5, 0.16], [-0.75, 0.85, -1.78], createMat(THREE, "#d5a26f", { roughness: 0.84 }));
-    box(THREE, envGroup, [0.65, 0.5, 0.16], [0.12, 0.85, -1.78], createMat(THREE, "#c98b7a", { roughness: 0.84 }));
+    box(THREE, envGroup, [2.7, 0.52, 0.9], [0, 0.36, -1.5], createMat(THREE, "#5b6f7b", { roughness: 0.86 }));
+    box(THREE, envGroup, [2.7, 0.78, 0.24], [0, 0.84, -1.94], createMat(THREE, "#50646f", { roughness: 0.86 }));
+    box(THREE, envGroup, [0.24, 0.62, 0.9], [-1.48, 0.58, -1.5], createMat(THREE, "#50646f", { roughness: 0.86 }));
+    box(THREE, envGroup, [0.24, 0.62, 0.9], [1.48, 0.58, -1.5], createMat(THREE, "#50646f", { roughness: 0.86 }));
+    box(THREE, envGroup, [0.65, 0.5, 0.16], [-0.75, 0.85, -1.78], createMat(THREE, "#8c9bb5", { roughness: 0.84 }));
+    box(THREE, envGroup, [0.65, 0.5, 0.16], [0.12, 0.85, -1.78], createMat(THREE, "#9c8aa0", { roughness: 0.84 }));
     // 茶几
     box(THREE, envGroup, [1.5, 0.08, 0.6], [0.2, 0.45, 0.1], wood);
     box(THREE, envGroup, [0.08, 0.4, 0.5], [-0.45, 0.23, 0.1], woodDark);
@@ -567,21 +568,21 @@ function buildEnvironment(THREE, scene3d, envGroup, background, colors) {
     cylinder(THREE, envGroup, 0.08, 0.06, 0.12, [0.45, 0.55, 0.1], white, 12);
     // 落地灯
     cylinder(THREE, envGroup, 0.03, 0.045, 1.6, [-2.15, 0.8, -1.5], metal, 8);
-    addMesh(THREE, envGroup, new THREE.ConeGeometry(0.32, 0.36, 18, 1, true), createMat(THREE, "#ead6b7", { roughness: 0.7 }), [-2.15, 1.65, -1.5], [0, 0, 0], [1, 1, 1], false);
+    addMesh(THREE, envGroup, new THREE.ConeGeometry(0.32, 0.36, 18, 1, true), createMat(THREE, "#dfe5f0", { roughness: 0.7 }), [-2.15, 1.65, -1.5], [0, 0, 0], [1, 1, 1], false);
     sphere(THREE, envGroup, 0.1, [-2.15, 1.58, -1.5], warmGlass, [1, 1, 1], 12, false);
     // 挂画
     box(THREE, envGroup, [1.15, 0.8, 0.07], [1.65, 2.15, -2.7], wood, [0, 0, 0], false);
-    box(THREE, envGroup, [0.96, 0.6, 0.03], [1.65, 2.15, -2.65], createMat(THREE, "#d9b88a", { roughness: 0.7 }), [0, 0, 0], false);
+    box(THREE, envGroup, [0.96, 0.6, 0.03], [1.65, 2.15, -2.65], createMat(THREE, "#98a8bf", { roughness: 0.7 }), [0, 0, 0], false);
     plant(2.25, -1.1, 1.0);
   } else {
     // 通用剧场：幕布、聚光灯、星尘
-    const curtainMat = createMat(THREE, "#5b2b46", { roughness: 0.88 });
+    const curtainMat = createMat(THREE, "#33446e", { roughness: 0.88 });
     for (let index = 0; index < 6; index += 1) {
       box(THREE, envGroup, [0.55, 4.6, 0.22], [-3.3 + index * 1.32, 2.3, -2.5], curtainMat, [0, 0, 0], false);
     }
-    box(THREE, envGroup, [8.8, 0.5, 0.4], [0, 3.65, -2.35], createMat(THREE, "#3e1d31", { roughness: 0.85 }), [0, 0, 0], false);
+    box(THREE, envGroup, [8.8, 0.5, 0.4], [0, 3.65, -2.35], createMat(THREE, "#232f4b", { roughness: 0.85 }), [0, 0, 0], false);
     for (const x of [-1.6, 1.6]) {
-      addMesh(THREE, envGroup, new THREE.ConeGeometry(1.15, 3.4, 20, 1, true), new THREE.MeshBasicMaterial({ color: "#ffe4b0", transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide }), [x, 3.1, 0], [0, 0, 0], [1, 1, 1], false);
+      addMesh(THREE, envGroup, new THREE.ConeGeometry(1.15, 3.4, 20, 1, true), new THREE.MeshBasicMaterial({ color: "#dbe5fb", transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide }), [x, 3.1, 0], [0, 0, 0], [1, 1, 1], false);
     }
     const stars = [];
     for (let index = 0; index < 26; index += 1) {
@@ -633,9 +634,9 @@ function createStage(THREE, container, scene, callbacks = {}) {
   camera.position.set(0, 1.92, 6.25);
   camera.lookAt(0, 1.02, -0.1);
 
-  const hemi = new THREE.HemisphereLight("#fff1d6", colors.floor, 1.35);
+  const hemi = new THREE.HemisphereLight("#eef2fb", colors.floor, 1.35);
   stage.add(hemi);
-  const keyLight = new THREE.DirectionalLight("#ffe4bd", 1.9);
+  const keyLight = new THREE.DirectionalLight("#f4f6fb", 1.9);
   keyLight.position.set(-2.8, 5.2, 4.6);
   if (renderer.shadowMap.enabled) {
     keyLight.castShadow = true;
@@ -676,9 +677,9 @@ function createStage(THREE, container, scene, callbacks = {}) {
   });
 
   // 用户站位光环
-  const userRingMat = new THREE.MeshBasicMaterial({ color: "#f0c681", transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+  const userRingMat = new THREE.MeshBasicMaterial({ color: "#bfd0f2", transparent: true, opacity: 0.55, side: THREE.DoubleSide });
   const userRing = addMesh(THREE, stage, new THREE.RingGeometry(0.34, 0.41, 32), userRingMat, [0, 0.03, 1.45], [-Math.PI / 2, 0, 0], [1, 1, 1], false);
-  const userDotMat = new THREE.MeshBasicMaterial({ color: "#fff0cf", transparent: true, opacity: 0.75, depthWrite: false });
+  const userDotMat = new THREE.MeshBasicMaterial({ color: "#eef3ff", transparent: true, opacity: 0.75, depthWrite: false });
   const userDot = sphere(THREE, stage, 0.055, [0, 0.2, 1.45], userDotMat, [1, 1, 1], 12, false);
 
   // 漂浮微尘
@@ -691,7 +692,7 @@ function createStage(THREE, container, scene, callbacks = {}) {
     dustPositions[index * 3 + 2] = -1.8 + ((index * 0.53) % 2.8);
   }
   dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPositions, 3));
-  const dustMat = new THREE.PointsMaterial({ color: "#ffe8c0", size: 0.028, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
+  const dustMat = new THREE.PointsMaterial({ color: "#dfe8ff", size: 0.028, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
   const dust = new THREE.Points(dustGeo, dustMat);
   stage.add(dust);
 
@@ -940,7 +941,7 @@ function createStage(THREE, container, scene, callbacks = {}) {
     const ringScale = 1 + (waiting ? Math.sin(t * 2.6) * 0.08 * motion : 0);
     userRing.scale.setScalar(ringScale);
     userRingMat.opacity = waiting ? 0.45 + Math.sin(t * 2.6) * 0.2 : 0.25;
-    userRingMat.color.set(mood === "correct" ? "#9fe0b0" : mood === "wrong" ? "#f0b3a3" : "#f0c681");
+    userRingMat.color.set(mood === "correct" ? "#9fe0b0" : mood === "wrong" ? "#f0b3a3" : "#bfd0f2");
     userDot.position.y = 0.2 + Math.sin(t * 1.8) * 0.035 * motion;
     userDotMat.opacity = waiting ? 0.85 : 0.45;
 
@@ -1054,8 +1055,8 @@ function CssStageFallback({ scene, speakingId, mood, language }) {
                 mood === "wrong" && "is-paused"
               )}
             >
-              <div className="relative flex h-20 w-20 items-center justify-center rounded-full border-2 border-white/35 bg-gradient-to-br from-[#f5d4b6] to-[#dca981] shadow-[0_12px_28px_rgba(0,0,0,0.32)] sm:h-24 sm:w-24">
-                <div className="absolute -top-2 left-2 right-2 h-9 rounded-t-full bg-[#3b2a25]" />
+              <div className="relative flex h-20 w-20 items-center justify-center rounded-full border-2 border-white/35 bg-gradient-to-br from-[#f1e0d0] to-[#cfb7a2] shadow-[0_12px_28px_rgba(0,0,0,0.32)] sm:h-24 sm:w-24">
+                <div className="absolute -top-2 left-2 right-2 h-9 rounded-t-full bg-[#2f3444]" />
                 <div className="mt-3 flex gap-2">
                   <span className="h-2 w-2 rounded-full bg-stone-900" />
                   <span className="h-2 w-2 rounded-full bg-stone-900" />

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { createPageUrl } from "@/utils";
@@ -8,7 +8,6 @@ import assistantPlanet from "@/assets/assistant-planet.png";
 import AssistantWidget from "@/components/assistant/AssistantWidget";
 import BuddyCompanions from "@/components/buddy/BuddyCompanions";
 import BuddyStoreStrip from "@/components/buddy/BuddyStoreStrip";
-import { StudyTodayBanner } from "@/components/study/StudyTodayCard";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
 import { PERSONAS, DEFAULT_PERSONA } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
@@ -24,7 +23,6 @@ const clip = (text, max = 14) => {
 };
 
 export default function Dashboard() {
-  const navigate = useNavigate();
   const [user, setUser] = useState(null);
 
   useEffect(() => {
@@ -68,10 +66,6 @@ export default function Dashboard() {
     () => getAllBuddies(mine).filter((b) => mine?.buddies?.[b.id]?.status === "active"),
     [mine]
   );
-  const studyProfile = mine?.buddies?.study || null;
-  const studyActive = Boolean(studyProfile && studyProfile.status === "active");
-  const openStudyModule = (tab) => navigate(`${createPageUrl("BuddySpace")}?buddy=study&tab=${encodeURIComponent(tab)}`);
-
   const hour = new Date().getHours();
   const dayGreeting = hour < 6 ? "夜深了" : hour < 12 ? "早上好" : hour < 18 ? "下午好" : "晚上好";
   const name = user?.full_name || user?.display_name || "";
@@ -171,19 +165,6 @@ export default function Dashboard() {
           </div>
           <img src={assistantPlanet} alt="心栈小助手" className="h-9 w-9 rounded-full object-cover md:h-11 md:w-11" />
         </header>
-
-        {/* 今日页面最上面：进行中的学习搭子今天要完成的学习任务，直接打卡或调整 */}
-        {studyActive && (
-          <div className="mt-4 px-1">
-            <StudyTodayBanner
-              active={studyActive}
-              profile={studyProfile}
-              allTasks={allTasks}
-              onOpenPlan={() => openStudyModule("学习计划")}
-              onOpenTimer={() => openStudyModule("番茄钟")}
-            />
-          </div>
-        )}
 
         {/* PC：左列对话层与右列按黄金比例分布，列宽可控不溢出；手机：保持纵向流 */}
         <div className="overflow-hidden lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-8 lg:items-start">

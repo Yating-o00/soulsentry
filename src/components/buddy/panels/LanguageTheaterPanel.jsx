@@ -49,20 +49,21 @@ import {
 } from "@/lib/languageTheater";
 import TheaterSession from "./TheaterSession";
 
+// 与产品整体的冷调低饱和 / 品牌蓝 #384877 色系统一，场景仅做克制的冷暖区分。
 const BACKGROUND_META = {
-  cafe: { Icon: Coffee, label: "咖啡店", soft: "#f6e4cb", ink: "#7c4f2d" },
-  restaurant: { Icon: Utensils, label: "餐厅", soft: "#f6dedd", ink: "#84424c" },
-  hotel: { Icon: BedDouble, label: "酒店", soft: "#e5e9f0", ink: "#3e5872" },
-  airport: { Icon: Plane, label: "机场", soft: "#dfeef7", ink: "#365f82" },
-  street: { Icon: MapPin, label: "街头", soft: "#e8e6df", ink: "#4a5a6a" },
-  shop: { Icon: ShoppingBag, label: "商店", soft: "#ece2f0", ink: "#624873" },
-  office: { Icon: Briefcase, label: "办公室", soft: "#e3ebef", ink: "#3f596b" },
-  hospital: { Icon: HeartPulse, label: "医院 / 药房", soft: "#e0efec", ink: "#387067" },
-  station: { Icon: TrainFront, label: "车站", soft: "#e6e8ee", ink: "#465469" },
-  park: { Icon: Trees, label: "公园", soft: "#e3eedc", ink: "#416b46" },
-  school: { Icon: School, label: "学校", soft: "#e9ecdf", ink: "#536342" },
-  home: { Icon: Home, label: "家里", soft: "#f1e5da", ink: "#775340" },
-  generic: { Icon: Theater, label: "剧场", soft: "#ece4f2", ink: "#5d4774" },
+  cafe: { Icon: Coffee, label: "咖啡店", soft: "#eef1f7", ink: "#4f6080" },
+  restaurant: { Icon: Utensils, label: "餐厅", soft: "#f0eef6", ink: "#5f5a7f" },
+  hotel: { Icon: BedDouble, label: "酒店", soft: "#eaf0f7", ink: "#40608a" },
+  airport: { Icon: Plane, label: "机场", soft: "#e8f2f8", ink: "#3d668a" },
+  street: { Icon: MapPin, label: "街头", soft: "#edf0f4", ink: "#4d6078" },
+  shop: { Icon: ShoppingBag, label: "商店", soft: "#f0eef6", ink: "#5a5682" },
+  office: { Icon: Briefcase, label: "办公室", soft: "#eaf0f5", ink: "#45627a" },
+  hospital: { Icon: HeartPulse, label: "医院 / 药房", soft: "#e9f2ef", ink: "#3d7368" },
+  station: { Icon: TrainFront, label: "车站", soft: "#edf0f5", ink: "#4c5f7a" },
+  park: { Icon: Trees, label: "公园", soft: "#ebf2ea", ink: "#4b7052" },
+  school: { Icon: School, label: "学校", soft: "#eef1ea", ink: "#5c6b4b" },
+  home: { Icon: Home, label: "家里", soft: "#f0eff3", ink: "#635a72" },
+  generic: { Icon: Theater, label: "剧场", soft: "#edf0f8", ink: "#4f5f8c" },
 };
 
 const CUSTOM_EXAMPLES = [
@@ -154,7 +155,7 @@ function SceneCard({ scene, onEnter, tint }) {
               </span>
             ))}
             {scene.custom_content && (
-              <span className="rounded-full bg-[#fbf3e5] px-2 py-0.5 text-[9px] text-[#7a5a32]">
+              <span className="rounded-full bg-[#eef2fb] px-2 py-0.5 text-[9px] text-[#4f6296]">
                 自定义：{scene.custom_content.slice(0, 14)}{scene.custom_content.length > 14 ? "…" : ""}
               </span>
             )}
@@ -167,7 +168,7 @@ function SceneCard({ scene, onEnter, tint }) {
                 <span
                   key={character.id || index}
                   className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-[9px] font-semibold text-white shadow-sm"
-                  style={{ background: index === 0 ? "#5d4d78" : "#9a6a4d" }}
+                  style={{ background: index === 0 ? "#384877" : "#6b7fa8" }}
                   title={`${character.name}${character.role ? ` · ${character.role}` : ""}`}
                 >
                   {String(character.name || "?").slice(0, 1)}
@@ -181,7 +182,7 @@ function SceneCard({ scene, onEnter, tint }) {
           <button
             type="button"
             onClick={() => onEnter(scene)}
-            className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full bg-[#2c2230] px-3 text-[11px] font-medium text-[#f7e7c6] transition-transform active:scale-95"
+            className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full bg-[#384877] px-3 text-[11px] font-medium text-[#ffffff] transition-transform active:scale-95"
           >
             进入剧场 <ArrowRight className="h-3 w-3" />
           </button>
@@ -613,14 +614,14 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
 
   return (
     <div className="space-y-4">
-      <section className="relative overflow-hidden rounded-[28px] border border-[#B89A6A]/25 bg-[linear-gradient(145deg,#1f192b_0%,#35293f_44%,#6b4a38_100%)] p-4 text-white shadow-[0_26px_64px_-38px_rgba(24,18,30,0.8)] sm:p-6">
-        <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[#f2d7a5]/15 blur-2xl" />
-        <div className="pointer-events-none absolute -bottom-24 -left-16 h-52 w-52 rounded-full bg-[#b07a5a]/25 blur-3xl" />
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#f2d7a5]/60 to-transparent" />
+      <section className="relative overflow-hidden rounded-[28px] border border-[#c9d5f2]/30 bg-[linear-gradient(145deg,#222d49_0%,#384877_48%,#56689a_100%)] p-4 text-white shadow-[0_26px_64px_-38px_rgba(30,45,78,0.55)] sm:p-6">
+        <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[#dbe5fb]/15 blur-2xl" />
+        <div className="pointer-events-none absolute -bottom-24 -left-16 h-52 w-52 rounded-full bg-[#5b6c9e]/30 blur-3xl" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#dbe5fb]/60 to-transparent" />
         <div className="relative">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#f2d7a5]/30 bg-white/10 px-2.5 py-1 text-[10px] tracking-[0.14em] text-[#f2d7a5]">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#dbe5fb]/30 bg-white/10 px-2.5 py-1 text-[10px] tracking-[0.14em] text-[#dbe5fb]">
                 <Clapperboard className="h-3 w-3" /> 口语剧场 · 3D 虚拟人
               </span>
               <h2 className="mt-2.5 text-lg font-semibold leading-snug sm:text-[22px]">
@@ -636,7 +637,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                 {languageMeta.native} · {languageMeta.label}
               </span>
               {completedCount > 0 && (
-                <span className="rounded-full border border-[#f2d7a5]/25 bg-[#f2d7a5]/10 px-2.5 py-1 text-[10px] text-[#f6dfb2]">
+                <span className="rounded-full border border-[#dbe5fb]/25 bg-[#dbe5fb]/10 px-2.5 py-1 text-[10px] text-[#e4ecfb]">
                   已完成 {completedCount} 场{avgAccuracy != null ? ` · 一次通过 ${avgAccuracy}%` : ""}
                 </span>
               )}
@@ -659,15 +660,15 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                     className={cn(
                       "rounded-2xl border px-2.5 py-2.5 text-left transition-all",
                       active
-                        ? "border-[#f2d7a5] bg-[#f2d7a5] text-[#2b2033] shadow-[0_8px_22px_-12px_rgba(242,215,165,0.8)]"
+                        ? "border-white bg-white text-[#2f3d66] shadow-[0_8px_22px_-12px_rgba(219,229,251,0.8)]"
                         : "border-white/12 bg-white/[0.07] text-white/80 hover:bg-white/[0.12]"
                     )}
                   >
                     <span className="flex items-baseline gap-1.5">
                       <span className="text-[12px] font-semibold">{item.label}</span>
-                      <span className={cn("text-[9px]", active ? "text-[#5b4630]" : "text-white/45")}>{item.cefr}</span>
+                      <span className={cn("text-[9px]", active ? "text-[#5b6c9e]" : "text-white/45")}>{item.cefr}</span>
                     </span>
-                    <span className={cn("mt-0.5 block truncate text-[9px]", active ? "text-[#5b4630]/80" : "text-white/50")}>
+                    <span className={cn("mt-0.5 block truncate text-[9px]", active ? "text-[#5b6c9e]/85" : "text-white/50")}>
                       {item.tagline}
                     </span>
                   </button>
@@ -692,7 +693,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
             <button
               type="button"
               onClick={openCustomForm}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#f2d7a5] px-3.5 text-[11px] font-semibold text-[#2b2033] transition-transform active:scale-[0.98]"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-3.5 text-[11px] font-semibold text-[#2f3d66] transition-colors hover:bg-[#eef2fb] active:scale-[0.98]"
             >
               <Wand2 className="h-3.5 w-3.5" /> 自定义场景
             </button>
@@ -708,8 +709,8 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
       )}
 
       {activeProgress && (
-        <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#B89A6A]/35 bg-[#fbf6ec] px-3.5 py-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2c2230] text-[#f7e7c6]">
+        <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#c9d5f2]/35 bg-[#f4f7fd] px-3.5 py-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#384877] text-[#ffffff]">
             <Clapperboard className="h-4 w-4" />
           </span>
           <div className="min-w-0 flex-1">
@@ -737,7 +738,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
             <button
               type="button"
               onClick={resumeActive}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-[#2c2230] px-3.5 text-[11px] font-medium text-[#f7e7c6] transition-transform active:scale-95"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-[#384877] px-3.5 text-[11px] font-medium text-[#ffffff] transition-transform active:scale-95"
             >
               继续演出 <ArrowRight className="h-3 w-3" />
             </button>
@@ -749,14 +750,14 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
         <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-700">
-              <Wand2 className="h-3.5 w-3.5 text-[#9a7a4d]" /> 我的自定义场景
+              <Wand2 className="h-3.5 w-3.5 text-[#5b6c9e]" /> 我的自定义场景
             </div>
             <span className="text-[10px] text-stone-400">{customBriefs.length} 个</span>
           </div>
           <div className="mt-2 space-y-2">
             {customBriefs.map((brief) => (
               <div key={brief.id} className="flex items-start gap-2.5 rounded-xl border border-stone-100 bg-[#FAF9F7] px-3 py-2.5">
-                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-[#7c5f3a] shadow-sm">
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-[#5b6c9e] shadow-sm">
                   <Theater className="h-3.5 w-3.5" />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -772,7 +773,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                     {brief.description}
                   </p>
                   {brief.custom_content && (
-                    <p className="mt-0.5 truncate text-[9px] text-[#8a6f48]">自定义内容：{brief.custom_content}</p>
+                    <p className="mt-0.5 truncate text-[9px] text-[#5b6c9e]">自定义内容：{brief.custom_content}</p>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
@@ -780,7 +781,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                     type="button"
                     onClick={() => enterSavedCustom(brief)}
                     disabled={Boolean(loadingCustomId)}
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-[#2c2230] px-2.5 text-[10px] font-medium text-[#f7e7c6] disabled:opacity-50"
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-[#384877] px-2.5 text-[10px] font-medium text-[#ffffff] disabled:opacity-50"
                   >
                     {loadingCustomId === brief.id ? (
                       <>
@@ -831,7 +832,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
             <button
               type="button"
               onClick={refreshCatalog}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#2c2230] px-4 py-2 text-[11px] font-medium text-[#f7e7c6]"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#384877] px-4 py-2 text-[11px] font-medium text-[#ffffff]"
             >
               <RefreshCw className="h-3 w-3" /> 重新编排场景
             </button>
@@ -842,7 +843,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
             <button
               type="button"
               onClick={openCustomForm}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#2c2230] px-4 py-2 text-[11px] font-medium text-[#f7e7c6]"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#384877] px-4 py-2 text-[11px] font-medium text-[#ffffff]"
             >
               <Wand2 className="h-3 w-3" /> 自定义场景
             </button>
@@ -872,14 +873,14 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
           <div className="mt-2 space-y-1.5">
             {history.slice(0, 4).map((item, index) => (
               <div key={`${item.id || item.completed_at || index}-${index}`} className="flex items-center gap-2 rounded-xl bg-[#FAF9F7] px-2.5 py-2">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-[10px] text-[#8a6f48]">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-[10px] text-[#5b6c9e]">
                   <Clapperboard className="h-3 w-3" />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-[11px] font-medium text-stone-700">{item.title || "口语场景"}</span>
                     {item.custom && (
-                      <span className="shrink-0 rounded-full bg-[#fbf3e5] px-1.5 py-0.5 text-[8px] text-[#7a5a32]">自定义</span>
+                      <span className="shrink-0 rounded-full bg-[#eef2fb] px-1.5 py-0.5 text-[8px] text-[#4f6296]">自定义</span>
                     )}
                   </div>
                   <div className="mt-0.5 text-[9px] text-stone-400">
@@ -896,7 +897,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
       {/* 自定义场景弹窗 */}
       {customOpen && (
         <div
-          className="fixed inset-0 z-[95] flex items-end justify-center bg-[#1b1424]/60 p-3 backdrop-blur-sm sm:items-center"
+          className="fixed inset-0 z-[95] flex items-end justify-center bg-[#1e2a48]/60 p-3 backdrop-blur-sm sm:items-center"
           onClick={() => { if (!generatingCustom) setCustomOpen(false); }}
         >
           <div
@@ -905,7 +906,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-[#fbf3e5] px-2 py-0.5 text-[9px] text-[#7a5a32]">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-[#eef2fb] px-2 py-0.5 text-[9px] text-[#4f6296]">
                   <Wand2 className="h-3 w-3" /> 自定义场景 · {levelMeta.label} {levelMeta.cefr} · {languageMeta.label}
                 </div>
                 <h3 className="mt-1.5 text-[16px] font-semibold text-stone-900">描述你想演的场景</h3>
@@ -931,7 +932,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                   onChange={(event) => setCustomForm((prev) => ({ ...prev, title: event.target.value.slice(0, 30) }))}
                   placeholder="例如：药妆店买感冒药"
                   disabled={generatingCustom}
-                  className="mt-1 w-full rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#B89A6A] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none"
                 />
               </div>
               <div>
@@ -944,7 +945,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                   placeholder="例如：我在东京的药妆店帮朋友买感冒药，想问店员有没有不含酒精的，并确认价格。"
                   rows={3}
                   disabled={generatingCustom}
-                  className="mt-1 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#B89A6A] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none"
                 />
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {CUSTOM_EXAMPLES.map((example) => (
@@ -968,7 +969,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                     onChange={(event) => setCustomForm((prev) => ({ ...prev, user_role: event.target.value.slice(0, 120) }))}
                     placeholder="例如：不太懂日语的游客"
                     disabled={generatingCustom}
-                    className="mt-1 w-full rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#B89A6A] focus:bg-white focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none"
                   />
                 </div>
                 <div>
@@ -978,7 +979,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                     onChange={(event) => setCustomForm((prev) => ({ ...prev, goal: event.target.value.slice(0, 200) }))}
                     placeholder="例如：买到合适的药并问清用法"
                     disabled={generatingCustom}
-                    className="mt-1 w-full rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#B89A6A] focus:bg-white focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -990,7 +991,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                   placeholder="会准确写进场景和参考答案，例如：指定要“无酒精”的儿童感冒药，预算 1500 日元，店员叫佐藤。"
                   rows={2}
                   disabled={generatingCustom}
-                  className="mt-1 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#B89A6A] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none"
                 />
               </div>
               <div>
@@ -1000,7 +1001,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                   onChange={(event) => setCustomForm((prev) => ({ ...prev, must_use: event.target.value.slice(0, 200) }))}
                   placeholder="例如：Do you have... without alcohol? / How much is it?"
                   disabled={generatingCustom}
-                  className="mt-1 w-full rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#B89A6A] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none"
                 />
               </div>
 
@@ -1022,7 +1023,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                 <button
                   type="submit"
                   disabled={generatingCustom || customForm.description.trim().length < 4}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#2c2230] px-4 text-[12px] font-semibold text-[#f7e7c6] transition-transform active:scale-[0.98] disabled:opacity-50"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#384877] px-4 text-[12px] font-semibold text-[#ffffff] transition-transform active:scale-[0.98] disabled:opacity-50"
                 >
                   {generatingCustom ? (
                     <>

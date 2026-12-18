@@ -1,4 +1,4 @@
-// 今日学习任务卡：学习搭子「今天」页顶部与首页（今日）最上面共用。
+// 今日学习任务卡：嵌在学习搭子「今天」页顶部；首页不再展示学习任务横幅。
 // 直接显示今天要完成的学习内容、进度、完成/部分/跳过打卡，以及快了提前、慢了一键顺延。
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -186,7 +186,7 @@ export default function StudyTodayCard({
             {isBanner && (
               <p className="mt-0.5 text-[10px] leading-relaxed text-stone-500">
                 {progress.total === 0
-                  ? "把学习计划传进来，今天要做什么直接摆在这里。"
+                  ? "今天要做什么会直接摆在这里。"
                   : pendingToday.length > 0
                     ? `接下来先完成 ${pendingToday.length} 项待办${nextUpcoming ? `，之后下一项在 ${nextUpcoming.date.slice(5)}` : ""}。`
                     : "今天安排的任务都处理完了，可以休息或提前下一项。"}
@@ -263,7 +263,7 @@ export default function StudyTodayCard({
               <p className="mt-0.5 text-[10px] text-stone-400">
                 {nextUpcoming
                   ? `下一项待办：${nextUpcoming.date} ${nextUpcoming.time || "自由时间"}「${nextUpcoming.title}」`
-                  : "上传文档、PDF 或照片，几秒生成整套学习计划；也可以直接跟我说“添加任务：……”"}
+                  : "可以直接在陪学对话框里说“添加任务：……”，把今天要学的内容记下来。"}
               </p>
             </div>
             {onOpenPlan && (

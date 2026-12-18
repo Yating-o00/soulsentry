@@ -451,7 +451,7 @@ export function getDefaultModules(buddy) {
       };
     })
     .filter(Boolean);
-  const base = isTutorBuddy(buddy) ? padTutorModules(buddy, modules) : modules;
+  const base = filterVisibleStudyModules(buddy, isTutorBuddy(buddy) ? padTutorModules(buddy, modules) : modules);
   return withLanguageTheaterDefaults(buddy, base);
 }
 
@@ -482,13 +482,13 @@ export function moduleCatalogFor(buddy) {
   const psychologyTemplates = isPsychologyBuddy(buddy)
     ? psychologyModuleTemplates().filter((def) => !existingIds.has(def.id) && !seenLabels.has(def.label))
     : [];
-  return [
+  return filterVisibleStudyModules(buddy, [
     ...defaults.map((item) => ({ ...item, hint: "" })),
     ...capabilityModules,
     ...parentingTemplates,
     ...psychologyTemplates,
     ...templates,
-  ];
+  ]);
 }
 
 function safeCustomModule(entry) {
@@ -793,7 +793,21 @@ function padTarotModules(buddy, modules) {
   return out.slice(0, MAX_BUDDY_MODULES);
 }
 
-/** 学习搭子保留原有布局时，把新加的「学习计划」「番茄钟」补进来（用户主动收起的除外）。 */
+// 学习计划暂时不上架：入口、旧布局里的模块与目录项都先隐藏，底层状态与代码保留，
+// 之后重新上架时只需恢复默认 sections 与这个过滤函数即可。
+const STUDY_PLAN_LISTED = false;
+
+export function isRetiredStudyModule(buddy, module) {
+  if (STUDY_PLAN_LISTED || buddy?.id !== "study" || !module || typeof module !== "object") return false;
+  return module.type === "study_plan" || module.id === "study_plan" || module.id === "学习计划" || module.label === "学习计划";
+}
+
+function filterVisibleStudyModules(buddy, modules = []) {
+  if (STUDY_PLAN_LISTED || buddy?.id !== "study") return modules;
+  return modules.filter((module) => !isRetiredStudyModule(buddy, module));
+}
+
+/** 学习搭子保留原有布局时补上「番茄钟」；已下架的学习计划入口会被移除。 */
 function padStudyModules(buddy, modules, profile = null) {
   if (buddy?.id !== "study") return modules;
   const archived = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
@@ -801,8 +815,8 @@ function padStudyModules(buddy, modules, profile = null) {
     typeof item === "string" ? item : item?.id,
     typeof item === "object" ? item?.type : "",
   ]).filter(Boolean));
-  const defaults = getDefaultModules(buddy).filter((item) => ["study_plan", "study_timer"].includes(item.type));
-  const out = [...modules];
+  const defaults = getDefaultModules(buddy).filter((item) => item.type === "study_timer");
+  const out = filterVisibleStudyModules(buddy, [...modules]);
   for (const item of defaults) {
     if (archivedKeys.has(item.id) || archivedKeys.has(item.type)) continue;
     if (out.some((module) => module.id === item.id || module.type === item.type)) continue;

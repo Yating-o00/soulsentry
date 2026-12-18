@@ -13,7 +13,7 @@ import {
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import {
   MAX_BUDDY_MODULES, archivedModulesFromProfile, createCustomModule, getDefaultModules,
-  moduleCatalogFor, moduleTypeLabel, resolveBuddyModules, serializeArchivedModules,
+  isRetiredStudyModule, moduleCatalogFor, moduleTypeLabel, resolveBuddyModules, serializeArchivedModules,
   serializeBuddyModules,
 } from "@/lib/buddyModules";
 
@@ -170,7 +170,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   useEffect(() => {
     if (!open) return;
     setModules(resolveBuddyModules(buddy, profile));
-    setArchived(archivedModulesFromProfile(profile));
+    setArchived(archivedModulesFromProfile(profile).filter((module) => !isRetiredStudyModule(buddy, module)));
     setCustomOpen(false);
     setCustomLabel("");
     setCustomType("checklist");

@@ -350,15 +350,15 @@ function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, on
           <button
             type="button"
             onClick={onOpenTheater}
-            className="group flex w-full items-center gap-2.5 rounded-xl border border-[#B89A6A]/35 bg-[linear-gradient(135deg,#2b2538_0%,#3f3552_55%,#6b4b36_100%)] px-3 py-2.5 text-left text-white shadow-sm transition-transform active:scale-[0.99]"
+            className="group flex w-full items-center gap-2.5 rounded-xl border border-[#c9d5f2] bg-[linear-gradient(135deg,#2d3a5f_0%,#384877_55%,#56689a_100%)] px-3 py-2.5 text-left text-white shadow-sm transition-transform active:scale-[0.99]"
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/12 text-[#F2D7A5]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/12 text-[#dbe5fb]">
               <Clapperboard className="h-4 w-4" />
             </span>
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5 text-[12px] font-semibold">
                 口语剧场
-                <span className="rounded-full bg-[#F2D7A5]/20 px-1.5 py-0.5 text-[8px] font-medium text-[#F2D7A5]">3D 虚拟人</span>
+                <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[8px] font-medium text-[#dbe5fb]">3D 虚拟人</span>
               </span>
               <span className="mt-0.5 block text-[9px] leading-relaxed text-white/70">
                 按你的基础选场景，说对意思虚拟人才会继续

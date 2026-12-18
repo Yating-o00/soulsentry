@@ -38,7 +38,7 @@ test("能力目录只列出进行中的搭子，并按搭子类型给出真实�
   assert.ok(tarot.capabilities.some((cap) => cap.key === "tarot_qa"));
 });
 
-test("学习搭子的主对话能力包含今日任务与番茄钟", () => {
+test("学习搭子的主对话能力保留番茄钟与进度，不展示今日任务与学习计划入口", () => {
   const meta = buildCompanionCapabilitiesForBuddy({
     id: "study",
     custom: null,
@@ -47,9 +47,12 @@ test("学习搭子的主对话能力包含今日任务与番茄钟", () => {
   });
   assert.equal(meta.kind, "study");
   const keys = meta.capabilities.map((item) => item.key);
-  assert.ok(keys.includes("study_today"));
   assert.ok(keys.includes("study_timer"));
-  assert.ok(keys.includes("study_plan"));
+  assert.ok(keys.includes("study_progress"));
+  assert.ok(keys.includes("study_solve"));
+  assert.ok(keys.includes("study_log"));
+  assert.equal(keys.includes("study_today"), false);
+  assert.equal(keys.includes("study_plan"), false);
 });
 
 test("自定义搭子的清单/笔记/追踪模块会成为主对话能力", () => {

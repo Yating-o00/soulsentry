@@ -590,11 +590,11 @@ export default function TheaterSession({
     const accuracy = completedSummary.accuracy;
     return (
       <div className="theater-feedback-in space-y-3">
-        <div className="relative overflow-hidden rounded-[28px] border border-[#B89A6A]/30 bg-[linear-gradient(150deg,#201a2c_0%,#3b2e4d_46%,#6d4d3a_100%)] p-5 text-white shadow-[0_24px_60px_-32px_rgba(28,25,23,0.7)] sm:p-7">
-          <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[#f2d7a5]/15 blur-2xl" />
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#f2d7a5]/60 to-transparent" />
+        <div className="relative overflow-hidden rounded-[28px] border border-[#c9d5f2]/30 bg-[linear-gradient(150deg,#222d49_0%,#384877_48%,#4f6296_100%)] p-5 text-white shadow-[0_24px_60px_-32px_rgba(30,45,78,0.55)] sm:p-7">
+          <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[#dbe5fb]/15 blur-2xl" />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#dbe5fb]/60 to-transparent" />
           <div className="relative">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#f2d7a5]/30 bg-white/10 px-2.5 py-1 text-[10px] text-[#f2d7a5]">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#dbe5fb]/30 bg-white/10 px-2.5 py-1 text-[10px] text-[#dbe5fb]">
               <Clapperboard className="h-3 w-3" /> 口语剧场 · 演出完成
             </div>
             <h3 className="mt-3 text-xl font-semibold leading-snug sm:text-2xl">{completedSummary.title}</h3>
@@ -604,17 +604,17 @@ export default function TheaterSession({
             <div className="mt-4 grid grid-cols-3 gap-2">
               <div className="rounded-2xl bg-white/10 px-2.5 py-2.5 text-center">
                 <div className="text-[10px] text-white/55">一次通过</div>
-                <div className="mt-1 text-lg font-semibold text-[#f2d7a5]">
+                <div className="mt-1 text-lg font-semibold text-[#dbe5fb]">
                   {completedSummary.first_try}/{totalUserBeats}
                 </div>
               </div>
               <div className="rounded-2xl bg-white/10 px-2.5 py-2.5 text-center">
                 <div className="text-[10px] text-white/55">一次通过率</div>
-                <div className="mt-1 text-lg font-semibold text-[#f2d7a5]">{accuracy}%</div>
+                <div className="mt-1 text-lg font-semibold text-[#dbe5fb]">{accuracy}%</div>
               </div>
               <div className="rounded-2xl bg-white/10 px-2.5 py-2.5 text-center">
                 <div className="text-[10px] text-white/55">用时</div>
-                <div className="mt-1 text-lg font-semibold text-[#f2d7a5]">{formatDuration(completedSummary.duration_sec)}</div>
+                <div className="mt-1 text-lg font-semibold text-[#dbe5fb]">{formatDuration(completedSummary.duration_sec)}</div>
               </div>
             </div>
             {(Array.isArray(scene?.key_phrases) ? scene.key_phrases : []).length > 0 && (
@@ -644,7 +644,7 @@ export default function TheaterSession({
               <button
                 type="button"
                 onClick={restartScene}
-                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#f2d7a5] px-4 text-[13px] font-semibold text-[#2c2230] transition-transform active:scale-[0.98]"
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-[13px] font-semibold text-[#2f3d66] transition-colors hover:bg-[#eef2fb] active:scale-[0.98]"
               >
                 <RotateCcw className="h-3.5 w-3.5" /> 再演一遍
               </button>
@@ -716,7 +716,7 @@ export default function TheaterSession({
 
   return (
     <div className="space-y-3">
-      <div className="relative overflow-hidden rounded-[28px] border border-[#2a2033]/40 bg-[#16111d] shadow-[0_26px_64px_-34px_rgba(24,18,30,0.82)]">
+      <div className="relative overflow-hidden rounded-[28px] border border-[#c9d5f2]/45 bg-[#1d2740] shadow-[0_26px_64px_-34px_rgba(30,45,78,0.55)]">
         <div className="relative h-[310px] sm:h-[360px] lg:h-[392px]">
           <TheaterStage3D
             scene={scene}
@@ -743,7 +743,7 @@ export default function TheaterSession({
               <div className="min-w-0 rounded-2xl border border-white/10 bg-black/25 px-3 py-1.5 backdrop-blur-md">
                 <div className="flex items-center gap-1.5 text-[12px] font-semibold leading-tight text-white">
                   <span className="truncate">{scene.title}</span>
-                  {scene.custom && <span className="shrink-0 rounded-full bg-[#f2d7a5]/20 px-1.5 py-0.5 text-[8px] text-[#f2d7a5]">自定义</span>}
+                  {scene.custom && <span className="shrink-0 rounded-full bg-[#dbe5fb]/20 px-1.5 py-0.5 text-[8px] text-[#dbe5fb]">自定义</span>}
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 text-[9px] text-white/55">
                   <span className="truncate">{scene.location}</span>
@@ -772,7 +772,7 @@ export default function TheaterSession({
                 className={cn(
                   "flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-md transition-colors",
                   autoRead
-                    ? "border-[#f2d7a5]/40 bg-[#f2d7a5]/20 text-[#f7e1b5]"
+                    ? "border-[#dbe5fb]/40 bg-[#dbe5fb]/20 text-[#dbe5fb]"
                     : "border-white/15 bg-black/30 text-white/55 hover:bg-black/45"
                 )}
                 aria-label={autoRead ? "关闭自动朗读" : "开启自动朗读"}
@@ -802,11 +802,11 @@ export default function TheaterSession({
                   className={cn(
                     "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] backdrop-blur-md transition-colors",
                     speaking
-                      ? "border-[#f2d7a5]/50 bg-black/45 text-white"
+                      ? "border-[#dbe5fb]/50 bg-black/45 text-white"
                       : "border-white/10 bg-black/20 text-white/60"
                   )}
                 >
-                  <span className={cn("h-1.5 w-1.5 rounded-full", speaking ? "bg-[#f2d7a5]" : "bg-white/30")} />
+                  <span className={cn("h-1.5 w-1.5 rounded-full", speaking ? "bg-[#dbe5fb]" : "bg-white/30")} />
                   <span className="font-medium">{character.name}</span>
                   {character.role && <span className="text-white/45">· {character.role}</span>}
                 </div>
@@ -831,10 +831,10 @@ export default function TheaterSession({
                 bubbleSide === "right" ? "flex justify-end" : "flex justify-start"
               )}
             >
-              <div className="max-w-[92%] rounded-2xl border border-white/15 bg-[#1b1424]/85 px-3.5 py-2.5 text-white shadow-[0_16px_38px_rgba(0,0,0,0.35)] backdrop-blur-md sm:max-w-[80%] sm:px-4 sm:py-3">
+              <div className="max-w-[92%] rounded-2xl border border-white/15 bg-[#1d2740]/88 px-3.5 py-2.5 text-white shadow-[0_16px_38px_rgba(0,0,0,0.35)] backdrop-blur-md sm:max-w-[80%] sm:px-4 sm:py-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-1.5 text-[10px] text-white/60">
-                    <span className="truncate font-medium text-[#f2d7a5]">{activeSpeakerMeta.name}</span>
+                    <span className="truncate font-medium text-[#dbe5fb]">{activeSpeakerMeta.name}</span>
                     {activeSpeakerMeta.role && <span className="truncate">· {activeSpeakerMeta.role}</span>}
                     {activeLine.tone && TONE_LABELS[activeLine.tone] && (
                       <span className="shrink-0 rounded-full bg-white/10 px-1.5 py-0.5 text-[8px] text-white/55">
@@ -842,7 +842,7 @@ export default function TheaterSession({
                       </span>
                     )}
                     {phase === "waiting" && (
-                      <span className="shrink-0 rounded-full bg-[#f2d7a5]/20 px-1.5 py-0.5 text-[8px] font-medium text-[#f7e1b5]">
+                      <span className="shrink-0 rounded-full bg-[#dbe5fb]/20 px-1.5 py-0.5 text-[8px] font-medium text-[#dbe5fb]">
                         轮到你 · 第 {userBeatOrdinal}/{totalUserBeats} 句
                       </span>
                     )}
@@ -873,7 +873,7 @@ export default function TheaterSession({
           {phase === "evaluating" && (
             <div className="pointer-events-none absolute inset-x-0 top-1/2 z-10 flex -translate-y-1/2 justify-center">
               <div className="flex items-center gap-2 rounded-full border border-white/15 bg-black/45 px-3.5 py-1.5 text-[11px] text-white/85 backdrop-blur-md">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f2d7a5]" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#dbe5fb]" />
                 正在理解你的意思…
               </div>
             </div>
@@ -887,7 +887,7 @@ export default function TheaterSession({
                 className={cn(
                   "h-1.5 rounded-full transition-all",
                   dot.user ? "w-4" : "w-1.5",
-                  dot.done ? "bg-[#f2d7a5]" : dot.current ? "bg-white/80" : "bg-white/25"
+                  dot.done ? "bg-[#dbe5fb]" : dot.current ? "bg-white/80" : "bg-white/25"
                 )}
               />
             ))}
@@ -1043,7 +1043,7 @@ export default function TheaterSession({
               </>
             ) : (
               <>
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#2c2230] text-[9px] font-semibold text-[#f7e7c6]">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#384877] text-[9px] font-semibold text-[#ffffff]">
                   你
                 </span>
                 <span className="truncate">
@@ -1060,7 +1060,7 @@ export default function TheaterSession({
                 className={cn(
                   "inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] transition-colors",
                   showHint
-                    ? "border-[#B89A6A]/50 bg-[#f7efe1] text-[#7b5f39]"
+                    ? "border-[#c9d5f2]/50 bg-[#eef2fb] text-[#384877]"
                     : "border-stone-200 bg-white text-stone-500 hover:border-stone-300"
                 )}
               >
@@ -1072,10 +1072,10 @@ export default function TheaterSession({
         </div>
 
         {showHint && isUserBeat && currentBeat?.hint && (
-          <div className="theater-feedback-in mt-2 rounded-xl border border-[#e7d8bf] bg-[#fbf6ec] px-2.5 py-2 text-[11px] leading-relaxed text-[#6f5533]">
+          <div className="theater-feedback-in mt-2 rounded-xl border border-[#c9d5f2] bg-[#f2f6fd] px-2.5 py-2 text-[11px] leading-relaxed text-[#4b5f8c]">
             <div>{currentBeat.hint}</div>
             {currentBeat.hint_translation && (
-              <div className="mt-1 text-[10px] text-[#8c6f48]">{currentBeat.hint_translation}</div>
+              <div className="mt-1 text-[10px] text-[#6b7fa8]">{currentBeat.hint_translation}</div>
             )}
           </div>
         )}
@@ -1095,7 +1095,7 @@ export default function TheaterSession({
             rows={2}
             placeholder={inputPlaceholder}
             aria-label="你的口语回应"
-            className="min-h-[64px] w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2.5 pr-12 text-[13px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#B89A6A] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-65"
+            className="min-h-[64px] w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2.5 pr-12 text-[13px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-65"
           />
           <button
             type="button"

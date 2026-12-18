@@ -156,7 +156,7 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(with
   admitConversationLatency("companion", "chat", getAiContext()?.requestId);
   const content = payload.data.content.trim();
   const attachments = Array.isArray(payload.data.attachments) ? payload.data.attachments : [];
-  const explicitMemory = content.match(/^(?:请)?(?:帮我)?记住[：:,，\s]*(.+)$/s);
+  const explicitMemory = payload.data.task_id ? null : content.match(/^(?:请)?(?:帮我)?记住[：:,，\s]*(.+)$/s);
   const memoryText = explicitMemory?.[1].trim().slice(0, 1000);
   if (memoryText) markConversationLatency({ path: "memory_write" });
 
@@ -173,10 +173,10 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(with
   const pendingSession = lastAssistant?.meta?.buddy_session;
   // 正在进行对话式搭子技能（如自我照见）时，用户的下一条回复默认继续当前练习；
   // 只有明确 @ 了其他搭子才切走。
-  if (!memoryText && !payload.data.buddy_id && pendingSession?.kind && pendingSession.buddy_id) {
+  if (!payload.data.task_id && !memoryText && !payload.data.buddy_id && pendingSession?.kind && pendingSession.buddy_id) {
     routedBuddyId = pendingSession.buddy_id;
     activeBuddySession = pendingSession;
-  } else if (!memoryText) {
+  } else if (!payload.data.task_id && !memoryText) {
     routedBuddyId = await timeLatencyStage("context", () => resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id, attachments), "buddy_routing");
   }
   if (routedBuddyId) {
@@ -227,13 +227,8 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(with
       ...(Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? { buddy_session: result.buddy_session } : {}),
       ...(result?.buddy_capability ? { buddy_capability: result.buddy_capability } : {}),
     };
-    const assistantMsg = await timeLatencyStage("persistence", () => persistAssistantResponse(req,userMsg,{
-        userId:req.user.id,role:"assistant",content:replyText,kind:"chat",meta:assistantMeta,
-      },{extracted:null,agent:null,actions:null,buddy:result?.buddy??null,capture:result?.capture??null,project_task:result?.project_task??null,proposal:result?.proposal??null,task:result?.task??null}),"assistant_message");
-    markConversationLatency({ outcome: result?.responseOutcome ?? (result?.reply && !result?.error ? "reply" : "fallback") });
-    return res.json({
-      message: serialize(userMsg),
-      reply: serialize(assistantMsg),
+    // The transaction and the HTTP response must retain the same buddy session and receipts.
+    const buddyResponse = {
       extracted: null,
       agent: null,
       actions: null,
@@ -247,7 +242,13 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(with
       buddy_updated: result?.buddy_updated || null,
       buddy_session: Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? result.buddy_session : undefined,
       buddy_capability: result?.buddy_capability || null,
-    });
+    };
+    const assistantMsg = await timeLatencyStage("persistence", () => persistAssistantResponse(req, userMsg, {
+      userId: req.user.id, role: "assistant", content: replyText, kind: "chat", meta: assistantMeta,
+    }, buddyResponse), "assistant_message");
+    markConversationLatency({ outcome: result?.responseOutcome ?? (result?.reply && !result?.error ? "reply" : "fallback") });
+    return res.json({ message: serialize(userMsg), reply: serialize(assistantMsg), ...buddyResponse });
+
   }
 
   const { userMsg, savedReply } = await timeLatencyStage("persistence", () => prisma.$transaction(async (tx) => {

@@ -938,3 +938,17 @@ test('large editable table reaches the model without duplicating cells in coordi
  const decide=createAssistantDecider({invoke:async options=>{called=true;assert.ok(options.prompt.length<200000);const wire=JSON.parse(options.prompt);assert.equal(wire.editCoordinates.rowIndices[0],0);assert.equal(wire.editCoordinates.rows,undefined);assert.deepEqual(wire.continuation.artifact.rows,table.rows);return {data:{type:'finish',kind:'content',reply:'更新',edits:[{row:0,column:0,value:'新值'}]},usage:null,model:'synthetic'};}});
  const result=await decide({input:'只修改第一行备注',continuation:{artifact:table},capabilities:[],observations:[]});assert.equal(called,true);assert.equal(result.edits[0].row,0);
 });
+
+test('an explicit historical edit stays with its workflow during a pending buddy session', async () => {
+  finish();
+  const { data: { workflow } } = await main(original);
+  await db.companionMessage.create({data: {
+    userId: user.id, role: 'assistant', kind: 'chat', content: '继续学习吗？',
+    createdAt: new Date("2099-01-01T00:00:00Z"),
+    meta: { buddy_session: { kind: 'practice', buddy_id: 'study' } },
+  }});
+  answers.push({data: {type: 'finish', kind: 'content', reply: '已更新草稿', edits: [{row: 0, column: 2, value: '用户品牌'}]}});
+  const edit = await main('把第一行品牌改为用户品牌', {task_id: workflow.taskId, expected_revision: workflow.revision});
+  assert.equal(edit.data.workflow?.artifact?.rows[0][2], '用户品牌');
+  assert.equal(edit.data.workflow.taskId, workflow.taskId);
+});

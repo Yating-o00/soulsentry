@@ -1,20 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BookOpen, BookOpenCheck, Clock3, History, Image as ImageIcon, Loader2, MessageCircle, PenLine, Plus, Sparkles, StickyNote, Trash2, X } from "lucide-react";
+import { BookOpen, BookOpenCheck, Clock3, History, Loader2, Sparkles, StickyNote, X } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { formatShanghai } from "@/lib/timeCore";
 import {
-  buildNoteRemovePatch,
   buildReadingNoteAddPatch,
-  buildShelfRemovePatch,
   cleanReadingThoughtText,
   readingInProgressBooks,
   shouldCaptureReadingThought,
 } from "@/lib/buddyCapturePatch";
+import { isDeepReadingExchange } from "@/lib/readingStudio";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
-import { PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
+import { ProgressBar, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
 
 const parseGoal = (mins) => parseInt(String(mins || "20"), 10) || 20;
@@ -213,6 +212,7 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   const createCheckin = useCreateCheckin(projectTask?.id || "");
   const [expanding, setExpanding] = useState(false);
   const [knowledge, setKnowledge] = useState(null);
+  const [pendingDialogue, setPendingDialogue] = useState(null);
   const [lastTalk, setLastTalk] = useState(() => {
     const notes = Array.isArray(state.notes) ? state.notes : [];
     const last = [...notes].reverse().find((note) => note?.reply);
@@ -240,6 +240,9 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   const pct = Math.min(100, Math.round((done / goal) * 100));
   // 换书后不要继续显示上一本书的回应
   const lastTalkForBook = lastTalk && (!lastTalk.book || lastTalk.book === book) ? lastTalk : null;
+  useEffect(() => {
+    setPendingDialogue(null);
+  }, [book]);
   const dailyQuestion = lastTalkForBook?.question || state.daily_question || `读完今天这段——《${book}》里哪个观点最戳你？`;
 
   const flushArchive = useCallback(async () => {
@@ -328,13 +331,13 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
     archiveFlushRef.current?.();
   }, []);
 
-  const addReadingNote = useCallback(({ text, reply = "", question = "", kind, source }) => {
+  const addReadingNote = useCallback(({ text, reply = "", question = "", kind, source, book: bookOverride = "" }) => {
     // 上一轮对话的 capture 可能已经追加了读书记录，从最新缓存取 notes，避免把新记录覆盖掉
     const latestMine = queryClient.getQueryData(["buddies", "mine"]);
     const latestState = latestMine?.buddies?.reading?.state || state;
     const result = buildReadingNoteAddPatch(
       latestState,
-      { text, book, day: today, reply, question, kind, source },
+      { text, book: bookOverride || book, day: today, reply, question, kind, source },
       today
     );
     if (!result) return null;
@@ -379,6 +382,30 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
       extraTags: ["对话随想"],
     });
     toast.success("已记进读书笔记");
+  };
+
+  const saveDeepDialogue = () => {
+    if (!pendingDialogue) return;
+    const record = addReadingNote({
+      text: pendingDialogue.userText,
+      reply: pendingDialogue.reply,
+      kind: "deep_dialogue",
+      source: "deep_dialogue",
+      book: pendingDialogue.book,
+    });
+    if (!record) {
+      toast.info("这段深度共读已经存入笔记了");
+      setPendingDialogue(null);
+      return;
+    }
+    syncNoteToJournal({
+      title: "深度共读",
+      content: `我的想法：${pendingDialogue.userText}\n\n搭子的回应：${pendingDialogue.reply}`,
+      scene: "深度共读",
+      extraTags: ["深度共读"],
+    });
+    toast.success("这段深度共读已存入笔记");
+    setPendingDialogue(null);
   };
 
   const logMinutes = (minutes) => {
@@ -444,28 +471,77 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
         tint={tint}
         projectTask={projectTask}
         artifacts={() => (
-          <ReadingArtifact
-            book={book}
-            done={done}
-            goal={goal}
-            page={currentPage}
-            totalPages={totalPages}
-            readingCount={readingBooks.length}
-            pct={pct}
-            tint={tint}
-            dailyQuestion={dailyQuestion}
-            checkinDone={Boolean(checkinData?.done_today)}
-            checkinPending={createCheckin.isPending}
-            onLogMinutes={logMinutes}
-            onSaveNote={saveQuickNote}
-            onExpand={expandKnowledge}
-            knowledge={knowledge?.book === book ? knowledge : null}
-            expanding={expanding}
-            onDismissKnowledge={() => setKnowledge(null)}
-            archiveCount={archiveCount}
-            archiveLoading={archiveLoading}
-            onOpenArchive={openArchive}
-          />
+          <div className="space-y-2">
+            {pendingDialogue && pendingDialogue.book === book && (
+              <section className="relative overflow-hidden rounded-2xl border border-[#d9cbe8] bg-[linear-gradient(135deg,#fbf8fe_0%,#f4edf8_60%,#fbf6f0_100%)] p-3 shadow-[0_8px_24px_-20px_rgba(64,45,80,0.45)]">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#5b4a76]">
+                      <Sparkles className="h-3.5 w-3.5" /> 把刚才这段深度共读存入笔记？
+                    </div>
+                    <p className="mt-0.5 text-[9px] text-stone-400">《{pendingDialogue.book}》· 存入后可以在读书笔记里继续评论、回顾</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDialogue(null)}
+                    aria-label="暂不保存这段对话"
+                    className="shrink-0 rounded-full p-1 text-stone-300 hover:bg-white/70 hover:text-stone-500"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                  <div className="rounded-xl bg-white/80 px-2.5 py-2">
+                    <div className="text-[8px] tracking-wider text-stone-400">我的想法</div>
+                    <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-relaxed text-stone-600">{pendingDialogue.userText}</p>
+                  </div>
+                  <div className="rounded-xl bg-white/80 px-2.5 py-2">
+                    <div className="text-[8px] tracking-wider text-stone-400">搭子的回应</div>
+                    <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-relaxed text-stone-600">{pendingDialogue.reply}</p>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={saveDeepDialogue}
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3.5 text-[10.5px] font-medium text-white transition-transform active:scale-95"
+                    style={{ background: tint?.[2] || "#5b4a76" }}
+                  >
+                    <BookOpenCheck className="h-3 w-3" /> 存入笔记
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDialogue(null)}
+                    className="text-[10px] text-stone-400 transition-colors hover:text-stone-600"
+                  >
+                    先不存，继续聊
+                  </button>
+                </div>
+              </section>
+            )}
+            <ReadingArtifact
+              book={book}
+              done={done}
+              goal={goal}
+              page={currentPage}
+              totalPages={totalPages}
+              readingCount={readingBooks.length}
+              pct={pct}
+              tint={tint}
+              dailyQuestion={dailyQuestion}
+              checkinDone={Boolean(checkinData?.done_today)}
+              checkinPending={createCheckin.isPending}
+              onLogMinutes={logMinutes}
+              onSaveNote={saveQuickNote}
+              onExpand={expandKnowledge}
+              knowledge={knowledge?.book === book ? knowledge : null}
+              expanding={expanding}
+              onDismissKnowledge={() => setKnowledge(null)}
+              archiveCount={archiveCount}
+              archiveLoading={archiveLoading}
+              onOpenArchive={openArchive}
+            />
+          </div>
         )}
         onAfterSend={({ text, reply, data }) => {
           if (!text || data?.buddy_receipt) return;
@@ -473,6 +549,17 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
           if (capture?.kind === "reading_log" && capture?.data) {
             const d = capture.data || {};
             if (String(d.summary || "").trim() || String(d.quote || "").trim() || String(d.note || "").trim()) return;
+          }
+          if (isDeepReadingExchange({ text, reply, data })) {
+            // 深度共读不自动写入笔记，交给用户决定是否把这一轮存入笔记。
+            setPendingDialogue({
+              id: `${Date.now()}`,
+              book,
+              userText: cleanReadingThoughtText(text).slice(0, 1200),
+              reply: String(reply || "").slice(0, 3000),
+              at: new Date().toISOString(),
+            });
+            return;
           }
           saveChatThought({ text, reply: data ? reply : "" });
         }}
@@ -540,461 +627,5 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
   );
 }
 
-/** 书架：在读 / 想读（可排队、可换读）/ 读完（毕业记录） */
-export function ShelfPanel({ profile, tint }) {
-  const { state, patch } = useBuddyState("reading");
-  const [wantInput, setWantInput] = useState("");
-
-  const cleanTitle = (value) => String(value || "").trim().replace(/[《》]/g, "").trim();
-  const readingBooks = readingInProgressBooks(state);
-  const current = cleanTitle(state.current_book);
-  const want = (Array.isArray(state.shelf_want) ? state.shelf_want : []).map(cleanTitle).filter(Boolean);
-  const doneList = Array.isArray(state.shelf_done) ? state.shelf_done.filter(Boolean) : [];
-  const doneTitles = new Set(doneList.map((item) => cleanTitle(item?.title || item)).filter(Boolean));
-  const progressMap = state.reading_progress && typeof state.reading_progress === "object" ? state.reading_progress : {};
-  const totalsMap = state.reading_totals && typeof state.reading_totals === "object" ? state.reading_totals : {};
-
-  const addWantTitle = (raw) => {
-    const title = cleanTitle(raw);
-    if (!title) return;
-    if (want.includes(title) || readingBooks.includes(title) || doneTitles.has(title)) {
-      toast.info(`《${title}》已经在书架里了`);
-      return;
-    }
-    patch({ shelf_want: [...want, title] });
-  };
-
-  const addWant = () => {
-    const title = cleanTitle(wantInput);
-    if (!title) return;
-    if (want.includes(title) || readingBooks.includes(title) || doneTitles.has(title)) {
-      toast.info(`《${title}》已经在书架里了`);
-      setWantInput("");
-      return;
-    }
-    patch({ shelf_want: [...want, title] });
-    setWantInput("");
-  };
-
-  const switchTo = (title) => {
-    const clean = cleanTitle(title);
-    if (!clean) return;
-    const nextReading = readingBooks.includes(clean) ? readingBooks : [...readingBooks, clean];
-    patch({
-      current_book: clean,
-      shelf_reading: nextReading,
-      shelf_want: want.filter((w) => w !== clean),
-      daily_question: null,
-    });
-    toast.success(`开始共读《${clean}》`);
-  };
-
-  const continueReading = (title) => {
-    const clean = cleanTitle(title);
-    if (!clean) return;
-    const nextReading = readingBooks.includes(clean) ? readingBooks : [...readingBooks, clean];
-    if (clean === current && nextReading.length === readingBooks.length) return;
-    patch({
-      current_book: clean,
-      shelf_reading: nextReading,
-      daily_question: null,
-    });
-    toast.success(`继续读《${clean}》`);
-  };
-
-  const removeBook = (title, section) => {
-    const clean = cleanTitle(title);
-    if (!clean) return;
-    if (!window.confirm(`从书架删除《${clean}》？读书笔记会保留。`)) return;
-    const nextPatch = buildShelfRemovePatch(state, clean, section);
-    if (!nextPatch) return;
-    patch(nextPatch);
-    toast.success(`已从书架删除《${clean}》`);
-  };
-
-  const finishBook = (title) => {
-    const clean = cleanTitle(title);
-    if (!clean) return;
-    const remainingReading = readingBooks.filter((item) => item !== clean);
-    const notesCount = (Array.isArray(state.notes) ? state.notes : []).filter((note) => cleanTitle(note?.book) === clean).length;
-    const nextDone = doneList.some((item) => cleanTitle(item?.title || item) === clean)
-      ? doneList
-      : [...doneList, { title: clean, finished_at: todayKey(), notes: notesCount }];
-    const active = current || readingBooks[0] || "";
-    let nextCurrent = active;
-    let nextWant = [...want];
-    let nextReading = remainingReading;
-    if (active === clean || !nextCurrent) {
-      if (remainingReading.length > 0) {
-        nextCurrent = remainingReading[0];
-      } else if (want[0]) {
-        nextCurrent = want[0];
-        nextReading = [want[0]];
-        nextWant = want.slice(1);
-      } else {
-        nextCurrent = null;
-      }
-    }
-    patch({
-      shelf_reading: nextReading,
-      shelf_done: nextDone,
-      current_book: nextCurrent,
-      ...(nextWant.length !== want.length ? { shelf_want: nextWant } : {}),
-      daily_question: null,
-    });
-    toast.success(`《${clean}》读完了，了不起`);
-  };
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <div className="flex items-baseline justify-between px-1">
-          <h3 className="text-[11px] tracking-widest text-stone-400">在读</h3>
-          <span className="text-[10px] text-stone-400">{readingBooks.length} 本 · 可同时读多本</span>
-        </div>
-        <div className="mt-2 space-y-2">
-          {readingBooks.length === 0 && (
-            <PanelCard>
-              <p className="text-xs leading-5 text-stone-400">
-                还没有在读的书。可以从下方「想读」选一本开始，或直接在对话里说「《书名》读到第几页」。
-              </p>
-            </PanelCard>
-          )}
-          {readingBooks.map((title) => {
-            const page = Math.max(0, Number(progressMap[title] ?? progressMap[cleanTitle(title)]) || 0);
-            const total = Math.max(0, Number(totalsMap[title] ?? totalsMap[cleanTitle(title)]) || 0);
-            const isActive = title === current;
-            return (
-              <PanelCard key={title}>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-stone-900">《{title}》</span>
-                      {isActive && (
-                        <span className="rounded-full px-2 py-0.5 text-[9px] font-medium text-white" style={{ background: tint[2] }}>
-                          当前对话
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-stone-400">
-                      {page > 0
-                        ? `读到第 ${page}${total > 0 ? ` / ${total}` : ""} 页`
-                        : "还没有记录页数"}
-                    </div>
-                    {page > 0 && total > 0 && (
-                      <div className="mt-1.5 h-1.5 w-32 overflow-hidden rounded-full bg-stone-100">
-                        <div
-                          className="h-full rounded-full"
-                          style={{ width: `${Math.min(100, Math.round((page / total) * 100))}%`, background: tint[1] }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                    {!isActive && (
-                      <button
-                        type="button"
-                        onClick={() => continueReading(title)}
-                        className="rounded-full border px-2.5 py-1 text-[10px]"
-                        style={{ borderColor: tint[2], color: tint[2] }}
-                      >
-                        继续读
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => finishBook(title)}
-                      className="rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[10px] text-stone-500 hover:border-stone-300 hover:text-stone-700"
-                    >
-                      读完了
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeBook(title, "reading")}
-                      aria-label={`从书架删除《${title}》`}
-                      title="从书架删除"
-                      className="rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </PanelCard>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        <h3 className="px-1 text-[11px] tracking-widest text-stone-400">想读 · 可同时排多本</h3>
-        <div className="mt-2 space-y-2">
-          {want.length === 0 && (
-            <PanelCard>
-              <p className="text-xs text-stone-400">搭子按你的偏好推荐，点一下就排进队列（示例）：</p>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {(profile?.answers?.genre === "商业成长"
-                  ? ["纳瓦尔宝典", "穷查理宝典", "原则"]
-                  : profile?.answers?.genre === "文学小说"
-                    ? ["活着", "百年孤独", "克拉拉与太阳"]
-                    : ["置身事内", "人类简史", "枪炮、病菌与钢铁"]
-                ).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => addWantTitle(t)}
-                    className="rounded-full border border-dashed px-3 py-1.5 text-xs transition-colors hover:bg-stone-50"
-                    style={{ borderColor: tint[1], color: tint[2] }}
-                  >
-                    ＋《{t}》
-                  </button>
-                ))}
-              </div>
-            </PanelCard>
-          )}
-          {want.map((title) => (
-            <PanelCard key={title}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 flex-1 truncate font-medium text-stone-900">《{title}》</span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button onClick={() => switchTo(title)} className="rounded-full border px-3 py-1 text-xs" style={{ borderColor: tint[2], color: tint[2] }}>
-                    开始读这本
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeBook(title, "want")}
-                    aria-label={`从书架删除《${title}》`}
-                    title="从书架删除"
-                    className="rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            </PanelCard>
-          ))}
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              addWant();
-            }}
-          >
-            <input
-              value={wantInput}
-              onChange={(e) => setWantInput(e.target.value)}
-              placeholder="想读的书，先排进队列…"
-              className="min-h-[44px] flex-1 rounded-full border border-stone-200 bg-white px-4 text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:border-stone-400"
-            />
-            <TintButton tint={tint} outline className="!px-4" disabled={!wantInput.trim()}>
-              <Plus className="w-4 h-4" />
-            </TintButton>
-          </form>
-        </div>
-      </div>
-
-      {doneList.length > 0 && (
-        <div>
-          <h3 className="px-1 text-[11px] tracking-widest text-stone-400">读完 · 可同时记录多本</h3>
-          <PanelCard>
-            {doneList.map((b) => {
-              const title = cleanTitle(b?.title || b);
-              return (
-                <div key={title} className="flex items-center justify-between gap-2 py-1">
-                  <span className="min-w-0 flex-1 truncate text-stone-700">《{title}》</span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="text-xs text-stone-400">读完 · 笔记 {b.notes ?? 0} 条</span>
-                    <button
-                      type="button"
-                      onClick={() => removeBook(title, "done")}
-                      aria-label={`从书架删除《${title}》`}
-                      title="从书架删除"
-                      className="rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </PanelCard>
-        </div>
-      )}
-    </div>
-  );
-}
-
-const noteBookTitle = (note) => String(note?.book || "").replace(/[《》]/g, "").trim() || "未归类";
-const noteDateLabel = (note) => {
-  const created = formatShanghai(note?.created_at, "M月d日");
-  if (created) return created;
-  const day = String(note?.day || "").trim();
-  const match = day.match(/^\d{4}-(\d{2})-(\d{2})$/);
-  return match ? `${Number(match[1])}月${Number(match[2])}日` : day;
-};
-function readingNoteMeta(note) {
-  if (note?.source === "page_image" || note?.image_url) return { label: "书页图片", Icon: ImageIcon };
-  if (note?.source === "chat_thought" || note?.kind === "thought") return { label: "对话随想", Icon: MessageCircle };
-  if (note?.kind === "quick_note" || note?.source === "quick_note") return { label: "随手记", Icon: StickyNote };
-  if (note?.reply) return { label: "共读对话", Icon: BookOpen };
-  return { label: "读书笔记", Icon: PenLine };
-}
-
-/** 读书笔记：书页识别、随手记与对话随想的沉淀 */
-export function ReadingNotesPanel({ tint }) {
-  const { state, patch } = useBuddyState("reading");
-  const [activeBook, setActiveBook] = useState("__all");
-  const rawNotes = Array.isArray(state.notes) ? state.notes : [];
-  const entries = rawNotes
-    .map((note, index) => ({ note, index }))
-    .filter(({ note }) => note && typeof note === "object")
-    .reverse();
-  const bookCounts = new Map();
-  entries.forEach(({ note }) => {
-    const title = noteBookTitle(note);
-    bookCounts.set(title, (bookCounts.get(title) || 0) + 1);
-  });
-  const books = [...bookCounts.entries()].sort((a, b) => b[1] - a[1]);
-  const filterBook = activeBook === "__all" || bookCounts.has(activeBook) ? activeBook : "__all";
-  const visibleEntries = filterBook === "__all"
-    ? entries
-    : entries.filter(({ note }) => noteBookTitle(note) === filterBook);
-
-  const removeNote = (index) => {
-    if (!window.confirm("删除这条读书笔记？删除后无法恢复。")) return;
-    const nextPatch = buildNoteRemovePatch(state, index);
-    if (!nextPatch) return;
-    patch(nextPatch);
-    toast.success("已删除这条笔记");
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-end justify-between gap-3 px-1">
-        <div>
-          <h2 className="text-[18px] font-semibold tracking-tight text-stone-900">读书笔记</h2>
-          <p className="mt-0.5 text-[11px] text-stone-400">
-            {entries.length > 0 ? `共 ${entries.length} 条想法` : "把读书时的想法留在这里"}
-          </p>
-        </div>
-      </div>
-
-      {books.length > 1 && (
-        <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {[{ key: "__all", label: "全部", count: entries.length }, ...books.map(([title, count]) => ({ key: title, label: title, count }))].map((item) => {
-            const active = filterBook === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setActiveBook(item.key)}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] transition-colors ${
-                  active
-                    ? "font-medium text-white shadow-sm"
-                    : "border border-stone-200 bg-white text-stone-500 hover:border-stone-300 hover:text-stone-700"
-                }`}
-                style={active ? { backgroundColor: tint[2] } : undefined}
-              >
-                {item.key === "__all" ? "全部" : `《${item.label}》`} {item.count}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {entries.length === 0 && (
-        <div className="rounded-2xl border border-dashed border-stone-200 bg-white/70 px-5 py-9 text-center">
-          <span
-            className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl"
-            style={{ backgroundColor: `${tint[1]}1a`, color: tint[2] }}
-          >
-            <StickyNote className="h-5 w-5" />
-          </span>
-          <p className="mt-3 text-sm font-medium text-stone-700">还没有读书笔记</p>
-          <p className="mx-auto mt-1 max-w-xs text-xs leading-5 text-stone-400">
-            在对话里聊聊书里的想法，或点「记下想法」随手记一句，都会沉淀在这里。
-          </p>
-        </div>
-      )}
-
-      {entries.length > 0 && visibleEntries.length === 0 && (
-        <div className="rounded-2xl border border-dashed border-stone-200 bg-white/70 px-5 py-7 text-center text-xs text-stone-400">
-          这本书还没有笔记
-        </div>
-      )}
-
-      <div className="space-y-3">
-        {visibleEntries.map(({ note: n, index }) => {
-          const { label, Icon } = readingNoteMeta(n);
-          const text = String(n.text || "").trim();
-          const quote = String(n.quote || "").trim();
-          const reply = String(n.reply || "").trim();
-          const question = String(n.question || "").trim();
-          const dateLabel = noteDateLabel(n);
-          return (
-            <article
-              key={n.id || index}
-              className="relative overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_1px_3px_rgba(28,25,23,0.04)] transition-colors hover:border-stone-300"
-            >
-              <span className="absolute inset-y-0 left-0 w-[3px]" style={{ background: tint[1] }} />
-              <div className="p-4 pl-5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <span
-                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium"
-                      style={{ backgroundColor: `${tint[1]}22`, color: tint[2] }}
-                    >
-                      <Icon className="h-3 w-3" /> {label}
-                    </span>
-                    <span className="truncate text-[11px] text-stone-400">《{noteBookTitle(n)}》</span>
-                    {dateLabel && <span className="text-[10px] text-stone-300">· {dateLabel}</span>}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => removeNote(index)}
-                    aria-label="删除这条读书笔记"
-                    title="删除笔记"
-                    className="-mr-1 -mt-1 shrink-0 rounded-full p-1.5 text-stone-300 transition-colors hover:bg-rose-50 hover:text-rose-500"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                {n.image_url && (
-                  <img
-                    src={n.image_url}
-                    alt={n.attachment_name || "书页图片"}
-                    className="mt-3 max-h-72 w-full rounded-xl border border-stone-100 bg-stone-50 object-contain"
-                  />
-                )}
-                {text && (
-                  <p className="mt-3 whitespace-pre-wrap text-[15px] leading-7 text-stone-800">{text}</p>
-                )}
-                {quote && quote !== text && (
-                  <blockquote
-                    className="mt-3 rounded-r-lg border-l-2 bg-[#FAF9F7] py-2 pl-3 pr-3"
-                    style={{ borderColor: tint[1] }}
-                  >
-                    <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-stone-500">{quote}</p>
-                  </blockquote>
-                )}
-                {reply && (
-                  <div className="mt-3 rounded-xl border border-stone-100 bg-[#FAF9F7]/80 px-3 py-2.5">
-                    <div className="flex items-center gap-1.5 text-[10px] font-medium" style={{ color: tint[2] }}>
-                      <Sparkles className="h-3 w-3" /> 搭子回应
-                    </div>
-                    <p className="mt-1 whitespace-pre-wrap text-[13px] leading-relaxed text-stone-600">{reply}</p>
-                    {question && (
-                      <p className="mt-2 border-t border-stone-200/70 pt-1.5 text-[11px] leading-relaxed text-stone-400">
-                        继续想想 · {question}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            </article>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+export { default as ShelfPanel } from "@/components/reading/ReadingLibrary";
+export { default as ReadingNotesPanel } from "@/components/reading/ReadingNotes";

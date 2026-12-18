@@ -384,10 +384,29 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       }
       if (state.daily_question) bits.push(`当前共读问题：${String(state.daily_question).slice(0, 80)}`);
       if (state.mins?.[today]) bits.push(`今日已读 ${state.mins[today]} 分钟`);
-      const lastTalk = [...(Array.isArray(state.notes) ? state.notes : [])].reverse().find((note) => note?.reply);
+      const readingNotes = Array.isArray(state.notes) ? state.notes : [];
+      const lastTalk = [...readingNotes].reverse().find((note) => note?.reply);
       if (lastTalk) {
         bits.push(`最近一次讲书：${String(lastTalk.text || "").slice(0, 60)}；搭子问：${String(lastTalk.question || "").slice(0, 60)}`);
       }
+      const recentReadingNotes = readingNotes
+        .filter((note) => note && (note.text || note.quote))
+        .slice(-4)
+        .reverse()
+        .map((note) => {
+          const excerpt = note.kind === "excerpt" || note.source === "page_image" || note.image_url;
+          const body = String(excerpt ? (note.quote || note.text || "") : (note.text || note.quote || "")).replace(/\s+/g, " ").slice(0, 46);
+          const latestComment = Array.isArray(note.comments) ? note.comments.filter((item) => item?.text).slice(-1)[0] : null;
+          return `《${String(note.book || "在读的书").slice(0, 18)}》${excerpt ? "摘抄" : "想法"}「${body}」${latestComment ? `（最新评论：${String(latestComment.text).slice(0, 28)}）` : ""}`;
+        });
+      if (recentReadingNotes.length > 0) {
+        bits.push(`最近的想法、摘抄与评论：${recentReadingNotes.join("；")}`);
+      }
+      const currentBookTitle = String(state.current_book || "").replace(/[《》]/g, "").trim();
+      const currentProfile = currentBookTitle && state.book_profiles && typeof state.book_profiles === "object"
+        ? state.book_profiles[currentBookTitle]
+        : null;
+      if (currentProfile?.summary) bits.push(`当前这本书的简介：${String(currentProfile.summary).slice(0, 160)}`);
     }
     if (buddy.id === "study") {
       const goal = state.study_goal && typeof state.study_goal === "object" ? state.study_goal : null;

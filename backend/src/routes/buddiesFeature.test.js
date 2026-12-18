@@ -512,7 +512,7 @@ test("所有搭子对话都注入领域专业知识和说人话的沟通要求",
   assert.match(reading.systemPrompt, /不要套「先肯定再提问」的讲书模板/);
   assert.match(reading.systemPrompt, /不要编造原文、页码或作者原话/);
   assert.match(reading.prompt, /真正的对话/);
-  assert.match(reading.prompt, /140-360 字/);
+  assert.match(reading.prompt, /160-400 字/);
   assert.match(reading.prompt, /不要套讲书模板/);
   assert.doesNotMatch(reading.systemPrompt, /先判断用户此刻的情绪/);
 });

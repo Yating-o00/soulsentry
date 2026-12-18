@@ -1,5 +1,6 @@
 // 搭子对话 capture 的纯数据变换：只处理 state patch，不依赖网络与浏览器环境，便于单测。
 // 由 buddyCapture.js 调用；协同 Agent 的书架写回在后端另有等价实现。
+import { sanitizeExcerptReply, sanitizeReadingComment } from "../../shared/readingStudio.js";
 
 export function toNumber(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -71,21 +72,41 @@ export function cleanReadingThoughtText(value) {
   return cleaned || raw;
 }
 
-/** 追加一条读书笔记（对话随想/随手记），同一天同一本书不重复写入。 */
+const cleanNoteMultiline = (value, max = 2400) => String(value ?? "")
+  .replace(/\r/g, "")
+  .split("\n")
+  .map((line) => line.replace(/[ \t]+/g, " ").trimEnd())
+  .join("\n")
+  .trim()
+  .slice(0, max);
+
+/** 追加一条读书笔记（写想法 / 存摘抄 / 深度共读），同一天同一本书同一内容不重复写入。 */
 export function buildReadingNoteAddPatch(state, note, today = "") {
-  const rawText = cleanText(note?.text, 1200);
+  const rawText = cleanNoteMultiline(note?.text ?? note?.quote, 2500);
   if (!rawText) return null;
-  const text = cleanReadingThoughtText(rawText);
   const book = cleanBook(note?.book) || cleanBook(state?.current_book) || "在读的书";
+  const kind = cleanText(note?.kind, 24);
+  const source = cleanText(note?.source, 24) || (kind === "excerpt" ? "excerpt_manual" : "chat_thought");
+  const isExcerpt = kind === "excerpt" || source.startsWith("excerpt") || source === "page_image";
+  const text = isExcerpt ? rawText : cleanReadingThoughtText(rawText).slice(0, 2400);
+  if (!text) return null;
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(note?.day || "")) ? String(note.day) : (today || "");
   const notes = Array.isArray(state?.notes) ? state.notes : [];
-  const duplicated = notes.some((item) => cleanText(item?.text, 1200) === text && cleanBook(item?.book) === book && (!day || item?.day === day));
+  const duplicated = notes.some((item) => cleanText(item?.text, 2500) === text && cleanBook(item?.book) === book && (!day || item?.day === day));
   if (duplicated) return null;
-  const reply = cleanText(note?.reply, 1600);
+  const reply = cleanNoteMultiline(note?.reply, 1800);
   const question = cleanText(note?.question, 160);
-  const quote = cleanText(note?.quote, 300);
-  const kind = cleanText(note?.kind, 24);
-  const source = cleanText(note?.source, 24) || "chat_thought";
+  const quote = cleanNoteMultiline(note?.quote, 2200);
+  const page = cleanText(note?.page, 20);
+  const imageUrl = cleanText(note?.image_url, 500);
+  const attachmentName = cleanText(note?.attachment_name, 120);
+  const aiReply = note?.ai_reply && typeof note.ai_reply === "object" ? sanitizeExcerptReply(note.ai_reply) : null;
+  const hasAiReply = aiReply && (aiReply.summary || aiReply.book_lens || aiReply.deeper_lens || aiReply.personal_link || aiReply.question);
+  const comments = (Array.isArray(note?.comments) ? note.comments : [])
+    .map((item) => sanitizeReadingComment(item))
+    .filter((item) => item.text)
+    .slice(-12);
+  const now = new Date().toISOString();
   const record = {
     id: cleanText(note?.id, 64) || `note_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     text,
@@ -96,9 +117,34 @@ export function buildReadingNoteAddPatch(state, note, today = "") {
     ...(reply ? { reply } : {}),
     ...(question ? { question } : {}),
     ...(quote ? { quote } : {}),
-    created_at: cleanText(note?.created_at, 40) || new Date().toISOString(),
+    ...(page ? { page } : {}),
+    ...(imageUrl ? { image_url: imageUrl } : {}),
+    ...(attachmentName ? { attachment_name: attachmentName } : {}),
+    ...(hasAiReply ? { ai_reply: aiReply } : {}),
+    ...(comments.length > 0 ? { comments } : {}),
+    created_at: cleanText(note?.created_at, 40) || now,
+    updated_at: now,
   };
   return { patch: { notes: [...notes, record].slice(-200) }, record };
+}
+
+/** 给一条笔记追加评论（用户再评论或搭子回顾），保留其他笔记不动。 */
+export function buildNoteCommentPatch(state, index, rawComment) {
+  const notes = Array.isArray(state?.notes) ? state.notes : [];
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= notes.length) return null;
+  const note = notes[i];
+  if (!note || typeof note !== "object") return null;
+  const comment = sanitizeReadingComment(rawComment);
+  if (!comment.text) return null;
+  const existing = Array.isArray(note.comments) ? note.comments.filter((item) => item && typeof item === "object") : [];
+  const comments = [...existing, comment].slice(-12);
+  const nextNote = { ...note, comments, updated_at: comment.at };
+  return {
+    patch: { notes: notes.map((item, idx) => (idx === i ? nextNote : item)) },
+    comment,
+    note: nextNote,
+  };
 }
 
 /** 删除指定下标的读书笔记（数组整体替换，避免误删其他笔记）。 */

@@ -43,6 +43,7 @@ import {
   generateTheaterScenes,
   isLanguagePracticeBuddyMeta,
 } from "../services/languageTheater.js";
+import { generateBookProfile, respondToReadingExcerpt, reviewReadingNote } from "../services/readingStudio.js";
 import { studyPlanContextSummary } from "../../../shared/studyPlan.js";
 import { detectTheaterLanguage } from "../../../shared/languageTheater.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
@@ -2753,6 +2754,180 @@ buddiesRouter.get("/:id/chat-archive", async (req, res) => {
   return res.json(result);
 });
 
+/* ---------- 读书工作台：书页摘抄识别、AI 专业回应、笔记回顾与书籍详情 ---------- */
+
+async function requireReadingProfile(req, res) {
+  if (req.params.id !== "reading") {
+    res.status(400).json({ error: "INVALID_INPUT", message: "只有读书搭子支持这项阅读工作台能力" });
+    return null;
+  }
+  const { profile } = await getActiveProfile(req.user.id, "reading");
+  if (!profile) {
+    res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+    return null;
+  }
+  return profile;
+}
+
+const readingExcerptExtractSchema = z.object({
+  attachment: z.object({
+    url: z.string().trim().min(1).max(600),
+    name: z.string().trim().max(200).optional().default(""),
+    type: z.string().trim().max(100).optional().default(""),
+  }),
+});
+
+// POST /api/buddies/:id/reading/excerpt/extract —— 上传书页照片，识别出摘抄文字
+buddiesRouter.post("/:id/reading/excerpt/extract", aiRequestContext, async (req, res) => {
+  const parsed = readingExcerptExtractSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先选择一张清晰的书页照片", details: parsed.error.flatten() });
+  }
+  const profile = await requireReadingProfile(req, res);
+  if (!profile) return;
+  try {
+    const attachment = parsed.data.attachment;
+    const extracted = await readAttachmentText({
+      url: attachment.url,
+      name: attachment.name,
+      type: attachment.type,
+      maxChars: 4000,
+      preserveLines: true,
+    });
+    const text = String(extracted || "")
+      .replace(/^【[^】]{1,160}】\s*\n?/, "")
+      .replace(/\r/g, "")
+      .split("\n")
+      .map((line) => line.replace(/[ \t\u00a0\u3000]+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n")
+      .trim()
+      .slice(0, 2500);
+    if (!text) {
+      return res.status(422).json({
+        error: "EMPTY_EXCERPT",
+        message: "没有从图片里识别出清晰文字，可以重拍一张更正、更完整的书页，或直接写下摘抄内容。",
+      });
+    }
+    const pageMatch = text.match(/(?:第\s*)?(\d{1,5})\s*页/);
+    const bookMatch = text.match(/《([^》]{1,40})》/);
+    return res.json({
+      text,
+      page: pageMatch?.[1] || "",
+      book: String(bookMatch?.[1] || "").replace(/[《》]/g, "").trim(),
+      chars: text.length,
+    });
+  } catch (error) {
+    console.warn("[buddies/reading] 书页摘抄识别失败:", error?.message || error);
+    return res.status(error?.status || 502).json({
+      error: "EXCERPT_EXTRACT_FAILED",
+      message: error?.message || "书页上的文字暂时没识别出来，可以重拍一张更清晰的照片，或手动写下摘抄。",
+    });
+  }
+});
+
+const readingExcerptRespondSchema = z.object({
+  book: z.string().trim().max(60).optional().default(""),
+  quote: z.string().trim().min(2).max(2500),
+  page: z.string().trim().max(20).optional().default(""),
+  thought: z.string().trim().max(500).optional().default(""),
+});
+
+// POST /api/buddies/:id/reading/excerpt/respond —— 结合书与读者档案，给出摘抄的专业回应
+buddiesRouter.post("/:id/reading/excerpt/respond", aiRequestContext, async (req, res) => {
+  const parsed = readingExcerptRespondSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "摘抄内容至少需要几个字", details: parsed.error.flatten() });
+  }
+  const profile = await requireReadingProfile(req, res);
+  if (!profile) return;
+  try {
+    const result = await respondToReadingExcerpt({
+      state: profile.state && typeof profile.state === "object" ? profile.state : {},
+      answers: profile.answers && typeof profile.answers === "object" ? profile.answers : {},
+      book: parsed.data.book,
+      quote: parsed.data.quote,
+      page: parsed.data.page,
+      thought: parsed.data.thought,
+    });
+    return res.json(result);
+  } catch (error) {
+    console.warn("[buddies/reading] 摘抄回应失败:", error?.message || error);
+    return res.status(error?.status || 500).json({
+      error: "EXCERPT_RESPOND_FAILED",
+      message: error?.message || "搭子暂时没能回应这段摘抄，请稍后再试",
+    });
+  }
+});
+
+const readingNoteReviewSchema = z.object({
+  note: z.object({
+    book: z.string().max(60).optional().default(""),
+    kind: z.string().max(24).optional().default(""),
+    source: z.string().max(32).optional().default(""),
+    text: z.string().max(2500).optional().default(""),
+    quote: z.string().max(2500).optional().default(""),
+    page: z.string().max(20).optional().default(""),
+    reply: z.string().max(3000).optional().default(""),
+    comments: z.array(z.object({
+      role: z.enum(["user", "buddy"]).optional().default("user"),
+      text: z.string().max(600).optional().default(""),
+    })).max(12).optional().default([]),
+  }),
+});
+
+// POST /api/buddies/:id/reading/notes/review —— 对一条笔记（及评论）再次回顾、给出新的回应
+buddiesRouter.post("/:id/reading/notes/review", aiRequestContext, async (req, res) => {
+  const parsed = readingNoteReviewSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "没有收到可回顾的笔记", details: parsed.error.flatten() });
+  }
+  const profile = await requireReadingProfile(req, res);
+  if (!profile) return;
+  try {
+    const result = await reviewReadingNote({
+      state: profile.state && typeof profile.state === "object" ? profile.state : {},
+      answers: profile.answers && typeof profile.answers === "object" ? profile.answers : {},
+      note: parsed.data.note,
+    });
+    return res.json(result);
+  } catch (error) {
+    console.warn("[buddies/reading] 笔记回顾失败:", error?.message || error);
+    return res.status(error?.status || 500).json({
+      error: "NOTE_REVIEW_FAILED",
+      message: error?.message || "搭子暂时没能回顾这条笔记，请稍后再试",
+    });
+  }
+});
+
+const readingBookProfileSchema = z.object({
+  book: z.string().trim().min(1).max(60),
+});
+
+// POST /api/buddies/:id/reading/book-profile —— 图书馆里每本书的详情与摘要
+buddiesRouter.post("/:id/reading/book-profile", aiRequestContext, async (req, res) => {
+  const parsed = readingBookProfileSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先告诉我书名" });
+  }
+  const profile = await requireReadingProfile(req, res);
+  if (!profile) return;
+  try {
+    const result = await generateBookProfile({
+      state: profile.state && typeof profile.state === "object" ? profile.state : {},
+      answers: profile.answers && typeof profile.answers === "object" ? profile.answers : {},
+      book: parsed.data.book,
+    });
+    return res.json(result);
+  } catch (error) {
+    console.warn("[buddies/reading] 书籍详情生成失败:", error?.message || error);
+    return res.status(error?.status || 500).json({
+      error: "BOOK_PROFILE_FAILED",
+      message: error?.message || "暂时没能读到这本书的简介，请稍后再试",
+    });
+  }
+});
+
 /* ---------- 命理搭子：确定性排盘 → 情境 Agent → 解读 Agent → 知识库 ---------- */
 
 const destinyBirthSchema = z.object({
@@ -3569,7 +3744,7 @@ const BUDDY_EXPERTISE = {
   travel:
     "你是资深旅行策划师：擅长弹性行程、目的地攻略、避坑提示、预算与体力管理。给具体可执行的建议（时间、地点、怎么订、注意什么），不说正确的废话。",
   reading:
-    "你是阅读方法专家，也是共读者：擅长选书建议、阅读节奏、讲书式提问、笔记沉淀。聊书时有自己的观点，能和用户真正讨论内容。",
+    "你是读书搭子，也是用户长期的共读伙伴：你熟悉书，也认真了解这位读者（书架、进度、想法、摘抄与评论）。你擅长把一句话读深：既站在书的角度——作者意图、写作语境、全书论证/叙事结构与局限；也站在更高维度——普遍问题、跨学科视角、反例与张力；再把这些思考与用户的个人经验连接起来。聊书时有自己的观点，能真正与读者对话，而不是做讲书考官或客服。",
   morning:
     "你是睡眠与作息科学专家：擅长渐进式早起、睡眠卫生、习惯链设计、破功后的温柔修复。懂生理节律，给的建议科学且可执行。",
   running:
@@ -4345,11 +4520,11 @@ ${parentingSourcesPrompt()}
         : "";
       const isReading = buddyId === "reading" || (!isPsychology && /(读书|阅读)/.test(String(buddyName || "")));
       const readingRule = isReading
-        ? "这是共读场景：你和用户正在围绕书架里在读的书自由聊书。用户可能谈书里的观点、人物、概念，也会聊由书延伸出的联想、疑问，甚至更高层面的思考（时间、空间、记忆、自我、社会、人生等）。你要真正参与讨论，而不是做讲书考官：先抓住用户这次表达里最具体的洞察、前提或矛盾，用自己的话回应；再给出你的独立判断或延伸——可以赞同并补充，可以提出不同角度或反例，也可以联系书中主题、其他思想家或现实经验，把讨论往深处推一层。不要复述书里的内容或只夸用户讲得好，不要套「先肯定再提问」的讲书模板，不要每轮列行动清单、给打卡任务或客服式总结。自然分段，通常 2-4 段、140-360 字；用户只是随口一句短随想时，用 60-150 字自然接住。不要编造原文、页码或作者原话；不确定是不是书中原话时，明确说这是你的理解。只在自然需要时提出一个真正有张力的问题，不要为了提问而提问。"
+        ? "这是深度共读场景：你和用户正在围绕书架里在读的书交流。用户可能谈书里的观点、人物、概念，也可能由书延伸到个人经历、疑问与更高层面的思考（时间、空间、记忆、自我、社会、人生等）。你要与读者产生真正的深度链接，不要做讲书考官或客服：每次回应尽量完成四层——①先接住用户这次表达里最具体的洞察、前提、疑问或矛盾，用自己的话把它说清楚；②站在书的角度：从作者的写作意图、所处语境、全书论证/叙事结构或人物弧光，说明这段话/这个问题为什么出现、它在回应什么、可能有什么局限；③站在更高维度：把它从书里抽离出来，联系更普遍的问题、跨学科视角、时代背景或反例，指出洞见与张力，把思考推深一层；④与这位读者连接：结合上下文里 ta 的阅读进度、书架、以前写下的想法、摘抄与评论，说明为什么这段话可能在此刻与 ta 有关，或用一个真正有张力的问题把 ta 的个人经验带进来；上下文不足时不要硬套或编造 ta 的经历。要给出你的独立判断或延伸——可以赞同并补充，也可以提出不同角度、保留不确定；不要复述书里的内容、不要只夸用户讲得好、不要套「先肯定再提问」的讲书模板、不要每轮列行动清单/打卡任务/客服式总结。自然分段，通常 2-4 段、160-400 字；用户只发来一句很短的随想时，用 60-150 字自然接住。不要编造原文、页码或作者原话；不确定是不是书中原话时，明确说这是你的理解。若上下文里已有最近的读书笔记/摘抄/评论，至少自然呼应其中一处真实内容，让用户感到你记得 ta 读到过什么。"
         : "";
       return {
-        systemPrompt: `${base}${expertise}${readingRule}${tarotRule}${familyDoctorRule}${destinyRule}${psychologyRule}${avoidanceRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}${isReading ? "围绕用户此刻的分享继续共读对话；专业判断自然融入，不要写成讲书模板、辅导方案或行动清单。" : isPsychology ? "先自然回应对方此刻说的内容；专业判断藏在心里，不要写成框架清单或说教；只有对方需要时再给一个具体小步。" : "先判断用户此刻的情绪（焦虑/犹豫/挫败/兴奋/防备）和真实诉求（想被听见/要答案/要方案/做决定/练习），用一句自然的话回应情绪；再判断问题处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；结合用户的具体处境给一个专业判断、1-3 个关键点和一个今天就能做的最小动作，拒绝空泛的正确话和模板。"}如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
-        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（${isReading ? "围绕用户此刻提到的书、观点或联想展开真正的对话：先回应用户最具体的那个点，再给出你的判断、补充或延伸，把思考往深处带一层；不要复述书的内容、不要套讲书模板、不要写行动清单、不要客服腔；自然分段，通常 2-4 段、140-360 字；用户只说了很短一句随想时，60-150 字自然接住；不要编造原文或页码" : isPsychology ? "像真实聊天一样：先回应对方刚说的具体内容，用自己的话接住感受；需要时再轻轻区分事实和猜测，不评判、不写成分析报告；不要写标题、编号或总结，不要解释你用了什么心理学框架，不要每轮都给建议或行动清单；1-4 句自然的话即可，对方问怎么办时再给一个具体小步" : "普通闲聊 80-150 字，自然接话，可以带一点自己的观察，不要客服腔；用户提出具体问题、需要解释或方案时 180-320 字：先回应情绪和真实诉求，再给一个核心判断、1-3 个关键点和一个今天能做的下一步，结合用户的具体处境，不要套模板"}）：${isReading ? "先回应用户这次说出的具体想法，再推进讨论；有值得落地的方法时轻轻带一句即可，不要每轮给建议或任务。" : isPsychology ? "先回应对方刚说的内容；有真实进展时可以轻轻看见，不必每轮都肯定或给建议；涉及情绪先接住再引导。" : "先结合上下文里的真实进展和这次问题的具体细节做个性化回应；有可肯定的具体行动时自然带一句，不用每轮刻意夸奖；先接住情绪，再理性地解决问题。"}\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [], Boolean(buddyMeta.parenting), buddyMeta.modules || [], Boolean(buddyMeta.family_doctor))}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
+        systemPrompt: `${base}${expertise}${readingRule}${tarotRule}${familyDoctorRule}${destinyRule}${psychologyRule}${avoidanceRule}用户此刻的真实上下文：${context || "（暂无）"}。${languageRule}${ledgerContext ? `\n${ledgerContext}\n` : ""}${isReading ? "围绕用户此刻的分享继续深度共读：站在书的角度与更高维度回应，并与这位读者真实的进度、想法、摘抄和评论连接；不要写成讲书模板、辅导方案或行动清单。" : isPsychology ? "先自然回应对方此刻说的内容；专业判断藏在心里，不要写成框架清单或说教；只有对方需要时再给一个具体小步。" : "先判断用户此刻的情绪（焦虑/犹豫/挫败/兴奋/防备）和真实诉求（想被听见/要答案/要方案/做决定/练习），用一句自然的话回应情绪；再判断问题处在「目标设定 / 执行卡点 / 复盘调整」哪一阶段；结合用户的具体处境给一个专业判断、1-3 个关键点和一个今天就能做的最小动作，拒绝空泛的正确话和模板。"}如果用户想成立小组、拉伙伴一起做某件事（如「成立一个专门考公的学习小组」），不要只给建议：在 proposal 里给出可确认的协同小组提案（type=create_collab，title=小组名，goal=一句话目标，scenario=friends），reply 里说明确认后会创建；普通问题 proposal 为 null。如果用户明确要你建一条具体的执行任务/提醒/待办（如「帮我建一条今晚 9 点刷题的任务」），在 task 里给出 {"title":"任务标题（20字内）","description":"一句话说明","due_at":"带时区的 ISO 时间或null"}，reply 里说明确认后会创建；普通建议或讲解不要输出 task。用户可能随消息发来图片或文件，附件会以识别后的文本提供给你，必须结合附件内容回答。`,
+        prompt: `以下是用户与${buddyName}的最近对话：\n${history}\n${attachmentText ? `\n用户这条消息附带的图片/文件内容（已识别）：\n${attachmentText}\n` : ""}\n以${buddyName}的身份回复最后一条用户消息（${isReading ? "围绕用户此刻提到的书、观点或联想展开真正的对话：四层推进——①接住用户最具体的洞察/疑问；②站在书的角度，从作者意图、语境、全书论证或人物弧光解释它为何出现、在回应什么、有何局限；③站在更高维度，联系更普遍的问题、跨学科视角或反例，把思考推深一层；④与读者连接，结合上下文里ta的阅读进度、想法、摘抄、评论，说明这段内容为什么可能在此刻与ta有关，或提出一个真正有张力的问题把ta的经验带进来。可以提出不同角度，允许保留不确定；不要复述书、不要套讲书模板、不要写行动清单、不要客服腔；自然分段，通常 2-4 段、160-400 字；用户只说了很短一句随想时，60-150 字自然接住；不要编造原文、页码或作者原话" : isPsychology ? "像真实聊天一样：先回应对方刚说的具体内容，用自己的话接住感受；需要时再轻轻区分事实和猜测，不评判、不写成分析报告；不要写标题、编号或总结，不要解释你用了什么心理学框架，不要每轮都给建议或行动清单；1-4 句自然的话即可，对方问怎么办时再给一个具体小步" : "普通闲聊 80-150 字，自然接话，可以带一点自己的观察，不要客服腔；用户提出具体问题、需要解释或方案时 180-320 字：先回应情绪和真实诉求，再给一个核心判断、1-3 个关键点和一个今天能做的下一步，结合用户的具体处境，不要套模板"}）：${isReading ? "先回应用户这次说出的具体想法，再推进讨论；有值得落地的方法时轻轻带一句即可，不要每轮给建议或任务。" : isPsychology ? "先回应对方刚说的内容；有真实进展时可以轻轻看见，不必每轮都肯定或给建议；涉及情绪先接住再引导。" : "先结合上下文里的真实进展和这次问题的具体细节做个性化回应；有可肯定的具体行动时自然带一句，不用每轮刻意夸奖；先接住情绪，再理性地解决问题。"}\n${buildCaptureSpec(buddyId, Boolean(buddyMeta.custom), buddyMeta.capabilities || [], Boolean(buddyMeta.parenting), buddyMeta.modules || [], Boolean(buddyMeta.family_doctor))}\n${buildHandoffSpec(buddyMeta.handoffTargets)}\n只输出 JSON：{"reply":"...","proposal":null,"task":null,"capture":{"kind":"none"},"handoff":null}；需要创建小组时 proposal 输出 {"type":"create_collab","title":"...","goal":"...","scenario":"friends"}；用户明确要你建任务时才输出 task；有可落库数据时按上面的 capture 规范输出；有合适的搭子接力时按 handoff 规范输出。`,
       };
     }
     default:
@@ -4573,10 +4748,16 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
       if (todayMins > 0) lines.push(`今日已读 ${todayMins} 分钟`);
       const recentNotes = (Array.isArray(st.notes) ? st.notes : [])
         .filter((n) => n && (n.text || n.quote))
-        .slice(-3)
+        .slice(-5)
         .reverse()
-        .map((n) => `《${String(n.book || "在读的书").slice(0, 20)}》${String(n.text || n.quote).slice(0, 30)}`);
-      if (recentNotes.length > 0) lines.push(`最近读书笔记：${recentNotes.join("；")}`);
+        .map((n) => {
+          const book = String(n.book || "在读的书").slice(0, 20);
+          const kind = n.kind === "excerpt" || n.source === "page_image" || n.image_url ? "摘抄" : "想法";
+          const body = String(n.kind === "excerpt" || n.source === "page_image" ? (n.quote || n.text || "") : (n.text || n.quote || "")).replace(/\s+/g, " ").slice(0, 46);
+          const comments = Array.isArray(n.comments) ? n.comments.filter((item) => item?.text).slice(-1)[0] : null;
+          return `《${book}》${kind}「${body}」${comments ? `（最新评论：${String(comments.text).replace(/\s+/g, " ").slice(0, 30)}）` : ""}`;
+        });
+      if (recentNotes.length > 0) lines.push(`最近想法、摘抄与评论：${recentNotes.join("；")}`);
     }
 
     if (buddyId === "study" && profile?.state?.weekly && typeof profile.state.weekly === "object") {

@@ -17,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { useBuddyState, todayKey } from "@/components/buddy/panels/shared";
+import { VoiceInputButton, appendVoiceText } from "@/components/buddy/panels/VoiceInput";
 import { buildShelfRemovePatch, cleanBook, readingInProgressBooks } from "@/lib/buddyCapturePatch";
 import { classifyReadingNote, readingProgressPct } from "@/lib/readingStudio";
 import BookCover from "./BookCover";
@@ -725,12 +726,21 @@ export default function ReadingLibrary({ profile, tint }) {
             addWant();
           }}
         >
-          <input
-            value={wantInput}
-            onChange={(event) => setWantInput(event.target.value)}
-            placeholder="想读的书，先排进书架…"
-            className="min-h-[42px] min-w-0 flex-1 rounded-full border border-[#e2d9ea] bg-[#fbf9fd] px-4 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#b7a6cc] focus:bg-white focus:outline-none"
-          />
+          <div className="relative min-w-0 flex-1">
+            <input
+              value={wantInput}
+              onChange={(event) => setWantInput(event.target.value)}
+              placeholder="想读的书，先排进书架…"
+              className="min-h-[42px] w-full rounded-full border border-[#e2d9ea] bg-[#fbf9fd] pl-4 pr-11 text-[12px] text-stone-800 placeholder:text-stone-400 focus:border-[#b7a6cc] focus:bg-white focus:outline-none"
+            />
+            <VoiceInputButton
+              iconOnly
+              onText={(spoken) => setWantInput((current) => appendVoiceText(current, spoken, 40))}
+              size="md"
+              labels={{ idle: "语音输入书名", recording: "停止录音", transcribing: "识别中…" }}
+              className="absolute right-1 top-1/2 -translate-y-1/2"
+            />
+          </div>
           <button
             type="submit"
             disabled={!wantInput.trim()}

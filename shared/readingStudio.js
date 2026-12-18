@@ -103,6 +103,29 @@ export function composeExcerptReplyText(response) {
   return parts.join("\n\n").slice(0, 1800);
 }
 
+export function composeThoughtFeedbackText(response) {
+  const safe = sanitizeExcerptReply(response);
+  const parts = [];
+  if (safe.summary) parts.push(`想法的回声：${safe.summary}`);
+  if (safe.book_lens) parts.push(`书会怎样回应：${safe.book_lens}`);
+  if (safe.deeper_lens) parts.push(`再往高处想：${safe.deeper_lens}`);
+  if (safe.personal_link) parts.push(`与你此刻的连接：${safe.personal_link}`);
+  if (safe.question) parts.push(`留给你的问题：${safe.question}`);
+  return parts.join("\n\n").slice(0, 1800);
+}
+
+export function fallbackThoughtFeedback({ book = "", thought = "" } = {}) {
+  const title = cleanBookName(book) || "这本书";
+  const snippet = clean(thought, 34);
+  return {
+    summary: snippet ? `这个念头里有一个值得停一停的角度：${snippet}${snippet.length >= 34 ? "…" : ""}` : "这个念头值得再停一停。",
+    book_lens: `把《${title}》放回这句话旁边看：你的想法已经碰到了书里关心的主题。不妨想想书里会赞同哪一部分，又可能从什么角度补充或提出不同意见；如果具体的章节你还没读到，就把它当作接下来阅读时留意的一条线索，不必急着替书下结论。`,
+    deeper_lens: `再往更高处看，这个想法背后还有一个更普遍的问题：我们如何确认自己理解的是作者的意思，而不是自己已有的经验？把个人判断和书里的论证放在一起对照，看看彼此照亮了什么，又漏掉了什么。`,
+    personal_link: `你在读《${title}》时愿意把这个念头写下来，说明它和你的真实经验有连接。可以回想是哪一个细节触发了它，再和你之前写下的想法或摘抄放在一起看，也许会连成一条自己的阅读线索。`,
+    question: "如果作者听到这个想法，你觉得 ta 会先赞同什么，又会追问什么？",
+  };
+}
+
 export function fallbackExcerptReply({ book = "", quote = "", page = "" } = {}) {
   const title = cleanBookName(book) || "这本书";
   const snippet = clean(quote, 36);

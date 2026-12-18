@@ -175,3 +175,24 @@ test("图书馆封面与进度辅助保持稳定", () => {
   assert.equal(readingProgressPct(0, 0), 0);
   assert.equal(readingProgressPct(500, 400), 100);
 });
+
+test("写想法反馈会生成想法的回声、书的回应与追问", async () => {
+  const mod = await import("./readingStudio.js");
+  assert.equal(typeof mod.composeThoughtFeedbackText, "function");
+  const response = mod.sanitizeExcerptReply({
+    summary: "你注意到故事塑造了欲望",
+    book_lens: "书中把想象秩序与欲望连在一起，作者可能会赞同并补充这一点。",
+    deeper_lens: "更高处看，这是自由意志与集体叙事的问题。",
+    personal_link: "你正在读这一章，这个念头和你的消费经验有关。",
+    question: "哪个故事最常影响你的选择？",
+  });
+  const text = mod.composeThoughtFeedbackText(response);
+  assert.match(text, /想法的回声/);
+  assert.match(text, /书会怎样回应/);
+  assert.match(text, /再往高处想/);
+  assert.match(text, /与你此刻的连接/);
+  const fallback = mod.fallbackThoughtFeedback({ book: "人类简史", thought: "语言让陌生人合作" });
+  assert.match(fallback.book_lens, /人类简史/);
+  assert.ok(fallback.deeper_lens.length > 20);
+  assert.ok(fallback.summary.includes("语言让陌生人合作"));
+});

@@ -614,42 +614,42 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
 
   return (
     <div className="space-y-4">
-      <section className="relative overflow-hidden rounded-[28px] border border-[#c9d5f2]/30 bg-[linear-gradient(145deg,#222d49_0%,#384877_48%,#56689a_100%)] p-4 text-white shadow-[0_26px_64px_-38px_rgba(30,45,78,0.55)] sm:p-6">
+      <section className="relative overflow-hidden rounded-[24px] border border-[#c9d5f2]/30 bg-[linear-gradient(145deg,#222d49_0%,#384877_48%,#56689a_100%)] p-3.5 text-white shadow-[0_26px_64px_-38px_rgba(30,45,78,0.55)] sm:rounded-[28px] sm:p-6">
         <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-[#dbe5fb]/15 blur-2xl" />
         <div className="pointer-events-none absolute -bottom-24 -left-16 h-52 w-52 rounded-full bg-[#5b6c9e]/30 blur-3xl" />
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#dbe5fb]/60 to-transparent" />
         <div className="relative">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#dbe5fb]/30 bg-white/10 px-2.5 py-1 text-[10px] tracking-[0.14em] text-[#dbe5fb]">
-                <Clapperboard className="h-3 w-3" /> 口语剧场 · 3D 虚拟人
+          <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+            <div className="w-full min-w-0 md:flex-1">
+              <span className="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border border-[#dbe5fb]/30 bg-white/10 px-2.5 py-1 text-[9.5px] tracking-[0.1em] text-[#dbe5fb] sm:text-[10px] sm:tracking-[0.14em]">
+                <Clapperboard className="h-3 w-3 shrink-0" /> 口语剧场 · 3D 虚拟人
               </span>
-              <h2 className="mt-2.5 text-lg font-semibold leading-snug sm:text-[22px]">
+              <h2 className="mt-2 text-[19px] font-semibold leading-snug sm:mt-2.5 sm:text-[22px]">
                 选一个场景，把口语演进真实对话
               </h2>
-              <p className="mt-1.5 max-w-xl text-[11px] leading-relaxed text-white/70 sm:text-[12px]">
+              <p className="mt-1.5 text-[11px] leading-relaxed text-white/72 sm:max-w-xl sm:text-[12px]">
                 两位 3D 虚拟人会先用{languageMeta.label}互相交流、把你带入情境；
                 轮到你时，只要表达出相对正确的意思，他们的互动才会继续。
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <span className="rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] text-white/80">
+            <div className="flex w-full flex-wrap items-center gap-1.5 md:w-auto md:shrink-0 md:justify-end md:gap-2">
+              <span className="whitespace-nowrap rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] text-white/80">
                 {languageMeta.native} · {languageMeta.label}
               </span>
               {completedCount > 0 && (
-                <span className="rounded-full border border-[#dbe5fb]/25 bg-[#dbe5fb]/10 px-2.5 py-1 text-[10px] text-[#e4ecfb]">
+                <span className="whitespace-nowrap rounded-full border border-[#dbe5fb]/25 bg-[#dbe5fb]/10 px-2.5 py-1 text-[10px] text-[#e4ecfb]">
                   已完成 {completedCount} 场{avgAccuracy != null ? ` · 一次通过 ${avgAccuracy}%` : ""}
                 </span>
               )}
             </div>
           </div>
 
-          <div className="mt-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] tracking-[0.14em] text-white/45">按你的基础选择场景难度</span>
-              <span className="text-[10px] text-white/45">难度越合适，越容易开口</span>
+          <div className="mt-3.5 sm:mt-4">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span className="text-[9.5px] tracking-[0.1em] text-white/50 sm:text-[10px] sm:tracking-[0.14em]">按你的基础选择场景难度</span>
+              <span className="hidden text-[10px] text-white/45 sm:inline">难度越合适，越容易开口</span>
             </div>
-            <div className="mt-2 grid grid-cols-3 gap-2">
+            <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
               {THEATER_LEVELS.map((item) => {
                 const active = item.id === level;
                 return (
@@ -658,17 +658,17 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                     type="button"
                     onClick={() => changeLevel(item.id)}
                     className={cn(
-                      "rounded-2xl border px-2.5 py-2.5 text-left transition-all",
+                      "min-w-0 rounded-xl border px-2 py-2 text-left transition-all sm:rounded-2xl sm:px-2.5 sm:py-2.5",
                       active
                         ? "border-white bg-white text-[#2f3d66] shadow-[0_8px_22px_-12px_rgba(219,229,251,0.8)]"
                         : "border-white/12 bg-white/[0.07] text-white/80 hover:bg-white/[0.12]"
                     )}
                   >
-                    <span className="flex items-baseline gap-1.5">
-                      <span className="text-[12px] font-semibold">{item.label}</span>
-                      <span className={cn("text-[9px]", active ? "text-[#5b6c9e]" : "text-white/45")}>{item.cefr}</span>
+                    <span className="flex flex-wrap items-baseline gap-x-1 gap-y-0.5">
+                      <span className="text-[11.5px] font-semibold sm:text-[12px]">{item.label}</span>
+                      <span className={cn("text-[8px] sm:text-[9px]", active ? "text-[#5b6c9e]" : "text-white/45")}>{item.cefr}</span>
                     </span>
-                    <span className={cn("mt-0.5 block truncate text-[9px]", active ? "text-[#5b6c9e]/85" : "text-white/50")}>
+                    <span className={cn("mt-0.5 block truncate text-[8.5px] sm:text-[9px]", active ? "text-[#5b6c9e]/85" : "text-white/50")}>
                       {item.tagline}
                     </span>
                   </button>
@@ -680,22 +680,22 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
             </p>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-2">
+          <div className="mt-3.5 grid grid-cols-2 gap-2 sm:mt-4 sm:flex sm:flex-wrap">
             <button
               type="button"
               onClick={refreshCatalog}
               disabled={catalogRefreshing || catalogLoading}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 text-[11px] font-medium text-white/85 backdrop-blur-sm transition-colors hover:bg-white/15 disabled:opacity-50"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-2.5 text-[10.5px] font-medium text-white/85 backdrop-blur-sm transition-colors hover:bg-white/15 disabled:opacity-50 sm:w-auto sm:px-3.5 sm:text-[11px]"
             >
-              <RefreshCw className={cn("h-3.5 w-3.5", catalogRefreshing && "animate-spin")} />
-              {catalogRefreshing ? "正在换一批…" : "换一批场景"}
+              <RefreshCw className={cn("h-3.5 w-3.5 shrink-0", catalogRefreshing && "animate-spin")} />
+              <span className="truncate">{catalogRefreshing ? "正在换一批…" : "换一批场景"}</span>
             </button>
             <button
               type="button"
               onClick={openCustomForm}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-white px-3.5 text-[11px] font-semibold text-[#2f3d66] transition-colors hover:bg-[#eef2fb] active:scale-[0.98]"
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full bg-white px-2.5 text-[10.5px] font-semibold text-[#2f3d66] transition-colors hover:bg-[#eef2fb] active:scale-[0.98] sm:w-auto sm:px-3.5 sm:text-[11px]"
             >
-              <Wand2 className="h-3.5 w-3.5" /> 自定义场景
+              <Wand2 className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">自定义场景</span>
             </button>
           </div>
         </div>

@@ -11,10 +11,11 @@ import {
   readingInProgressBooks,
   shouldCaptureReadingThought,
 } from "@/lib/buddyCapturePatch";
-import { isDeepReadingExchange } from "@/lib/readingStudio";
+import { composeThoughtFeedbackText, fallbackThoughtFeedback, isDeepReadingExchange, sanitizeExcerptReply } from "@/lib/readingStudio";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { ProgressBar, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
+import { VoiceInputButton, appendVoiceText } from "./VoiceInput";
 
 const parseGoal = (mins) => parseInt(String(mins || "20"), 10) || 20;
 
@@ -25,13 +26,20 @@ function ReadingArtifact({
 }) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
-  const saveNote = (event) => {
+  const [savingNote, setSavingNote] = useState(false);
+  const saveNote = async (event) => {
     event.preventDefault();
     const text = noteText.trim();
-    if (!text) return;
-    onSaveNote?.(text);
-    setNoteText("");
-    setNoteOpen(false);
+    if (!text || savingNote) return;
+    setSavingNote(true);
+    try {
+      const saved = await onSaveNote?.(text);
+      if (saved === false) return;
+      setNoteText("");
+      setNoteOpen(false);
+    } finally {
+      setSavingNote(false);
+    }
   };
 
   return (
@@ -91,30 +99,46 @@ function ReadingArtifact({
           <Clock3 className="h-3 w-3" /> 再记 10 分钟
         </button>
         {noteOpen ? (
-          <form onSubmit={saveNote} className="col-span-2 flex items-center gap-1.5">
+          <form onSubmit={saveNote} className="col-span-2 space-y-1.5">
             <input
               autoFocus
               value={noteText}
-              onChange={(event) => setNoteText(event.target.value)}
+              onChange={(event) => setNoteText(event.target.value.slice(0, 500))}
               placeholder="一句话记下此刻的想法…"
               maxLength={500}
-              className="h-9 min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-3 text-[16px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-stone-400 sm:text-[11px]"
+              disabled={savingNote}
+              className="h-10 w-full rounded-xl border border-stone-200 bg-white px-3 text-[16px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-stone-400 disabled:opacity-60 sm:text-[11px]"
             />
-            <button
-              type="submit"
-              disabled={!noteText.trim()}
-              className="h-9 shrink-0 rounded-full px-2.5 text-[10px] font-medium text-white disabled:opacity-40"
-              style={{ background: tint[2] }}
-            >
-              存下
-            </button>
-            <button
-              type="button"
-              onClick={() => { setNoteOpen(false); setNoteText(""); }}
-              className="h-9 shrink-0 px-1 text-[10px] text-stone-400"
-            >
-              取消
-            </button>
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <VoiceInputButton
+                  onText={(spoken) => setNoteText((current) => appendVoiceText(current, spoken, 500))}
+                  disabled={savingNote}
+                  size="md"
+                  labels={{ idle: "语音", recording: "停止录音", transcribing: "识别中…" }}
+                />
+                <span className="truncate text-[9px] text-stone-400">{noteText.length}/500</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => { setNoteOpen(false); setNoteText(""); }}
+                  disabled={savingNote}
+                  className="h-9 shrink-0 px-1 text-[10px] text-stone-400 disabled:opacity-40"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={!noteText.trim() || savingNote}
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-2.5 text-[10px] font-medium text-white disabled:opacity-50"
+                  style={{ background: tint[2] }}
+                >
+                  {savingNote && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {savingNote ? "搭子回应中…" : "存下"}
+                </button>
+              </div>
+            </div>
           </form>
         ) : (
           <button
@@ -331,13 +355,13 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
     archiveFlushRef.current?.();
   }, []);
 
-  const addReadingNote = useCallback(({ text, reply = "", question = "", kind, source, book: bookOverride = "" }) => {
+  const addReadingNote = useCallback(({ text, reply = "", question = "", kind, source, ai_reply = null, book: bookOverride = "" }) => {
     // 上一轮对话的 capture 可能已经追加了读书记录，从最新缓存取 notes，避免把新记录覆盖掉
     const latestMine = queryClient.getQueryData(["buddies", "mine"]);
     const latestState = latestMine?.buddies?.reading?.state || state;
     const result = buildReadingNoteAddPatch(
       latestState,
-      { text, book: bookOverride || book, day: today, reply, question, kind, source },
+      { text, book: bookOverride || book, day: today, reply, question, kind, source, ...(ai_reply ? { ai_reply } : {}) },
       today
     );
     if (!result) return null;
@@ -421,16 +445,36 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
     toast.success(`已记录阅读 ${amount} 分钟`);
   };
 
-  const saveQuickNote = (text) => {
+  const saveQuickNote = async (text) => {
     const content = cleanReadingThoughtText(text).slice(0, 500);
-    if (!content) return;
-    const record = addReadingNote({ text: content, kind: "quick_note", source: "quick_note" });
+    if (!content) return false;
+    let response = null;
+    let source = "ai";
+    try {
+      const result = await httpRequest("/api/buddies/reading/thought/respond", {
+        method: "POST",
+        body: { book, thought: content },
+      });
+      response = sanitizeExcerptReply(result?.response);
+      source = result?.source || "ai";
+      if (!response.book_lens && !response.deeper_lens && !response.personal_link) {
+        response = fallbackThoughtFeedback({ book, thought: content });
+        source = "fallback";
+      }
+    } catch (_error) {
+      response = fallbackThoughtFeedback({ book, thought: content });
+      source = "fallback";
+      toast.info("搭子的回应慢了一点，先用参考回应记下，稍后可以再回顾");
+    }
+    const reply = composeThoughtFeedbackText(response) || response.summary || "";
+    const record = addReadingNote({ text: content, kind: "quick_note", source: "quick_note", reply, ai_reply: response });
     if (!record) {
       toast.info("这条想法已经在笔记里了");
-      return;
+      return false;
     }
-    syncNoteToJournal({ title: "读书笔记", content, scene: "随手笔记" });
-    toast.success("已存进读书笔记");
+    syncNoteToJournal({ title: "读书笔记", content: `${content}${reply ? `\n\n${reply}` : ""}`, scene: "随手笔记" });
+    toast.success(source === "ai" ? "已存进读书笔记，搭子也写下了回应" : "已存进读书笔记并附上参考回应");
+    return true;
   };
 
   const expandKnowledge = async () => {

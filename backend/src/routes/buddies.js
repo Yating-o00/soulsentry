@@ -43,7 +43,7 @@ import {
   generateTheaterScenes,
   isLanguagePracticeBuddyMeta,
 } from "../services/languageTheater.js";
-import { generateBookProfile, respondToReadingExcerpt, reviewReadingNote } from "../services/readingStudio.js";
+import { generateBookProfile, respondToReadingExcerpt, respondToReadingThought, reviewReadingNote } from "../services/readingStudio.js";
 import { studyPlanContextSummary } from "../../../shared/studyPlan.js";
 import { detectTheaterLanguage } from "../../../shared/languageTheater.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
@@ -2856,6 +2856,36 @@ buddiesRouter.post("/:id/reading/excerpt/respond", aiRequestContext, async (req,
     return res.status(error?.status || 500).json({
       error: "EXCERPT_RESPOND_FAILED",
       message: error?.message || "搭子暂时没能回应这段摘抄，请稍后再试",
+    });
+  }
+});
+
+const readingThoughtRespondSchema = z.object({
+  book: z.string().trim().max(60).optional().default(""),
+  thought: z.string().trim().min(2).max(1200),
+});
+
+// POST /api/buddies/:id/reading/thought/respond —— 写下的每条想法都得到结合书与读者的深度反馈
+buddiesRouter.post("/:id/reading/thought/respond", aiRequestContext, async (req, res) => {
+  const parsed = readingThoughtRespondSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "想法内容至少需要几个字", details: parsed.error.flatten() });
+  }
+  const profile = await requireReadingProfile(req, res);
+  if (!profile) return;
+  try {
+    const result = await respondToReadingThought({
+      state: profile.state && typeof profile.state === "object" ? profile.state : {},
+      answers: profile.answers && typeof profile.answers === "object" ? profile.answers : {},
+      book: parsed.data.book,
+      thought: parsed.data.thought,
+    });
+    return res.json(result);
+  } catch (error) {
+    console.warn("[buddies/reading] 想法回应失败:", error?.message || error);
+    return res.status(error?.status || 500).json({
+      error: "THOUGHT_RESPOND_FAILED",
+      message: error?.message || "搭子暂时没能回应这条想法，请稍后再试",
     });
   }
 });

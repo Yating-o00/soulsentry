@@ -9,6 +9,12 @@ const SIZE_CLASSES = {
   md: { btn: "min-h-[34px] px-2.5 text-[10px] gap-1", icon: "h-3.5 w-3.5" },
 };
 
+const ICON_ONLY_CLASSES = {
+  xs: "h-6 w-6 p-0",
+  sm: "h-7 w-7 p-0",
+  md: "h-8 w-8 p-0",
+};
+
 function appendText(current, addition, maxLength) {
   const prefix = String(current || "");
   const value = String(addition || "").trim();
@@ -17,11 +23,21 @@ function appendText(current, addition, maxLength) {
   return maxLength ? next.slice(0, maxLength) : next;
 }
 
+/** 语音识别结果追加到已有文本后：中文标点结尾不额外加空格，英文按词隔开。 */
+export function appendVoiceText(current, spoken, maxLength) {
+  const prefix = String(current || "").trimEnd();
+  const addition = String(spoken || "").trim();
+  if (!addition) return prefix;
+  const next = `${prefix}${prefix ? (/[，。！？；：,.!?;:]$/.test(prefix) ? "" : " ") : ""}${addition}`;
+  return maxLength ? next.slice(0, maxLength) : next;
+}
+
 /**
  * 语音输入按钮。
  * onText: 识别到文本后的回调（追加模式由调用方决定）。
+ * iconOnly: 只显示麦克风图标，适合嵌在输入框右侧。
  */
-export function VoiceInputButton({ onText, size = "sm", className, disabled = false }) {
+export function VoiceInputButton({ onText, size = "sm", className, disabled = false, labels = null, iconOnly = false }) {
   const voice = useSpeechRecorder({
     onText: (spoken) => {
       const value = String(spoken || "").trim();
@@ -30,19 +46,26 @@ export function VoiceInputButton({ onText, size = "sm", className, disabled = fa
   });
 
   const s = SIZE_CLASSES[size] || SIZE_CLASSES.sm;
+  const iconOnlyClass = ICON_ONLY_CLASSES[size] || ICON_ONLY_CLASSES.sm;
+  const title = voice.recording
+    ? (labels?.recording || "点击停止")
+    : (voice.transcribing ? (labels?.transcribing || "识别中") : (labels?.idle || "语音输入"));
 
   return (
     <button
       type="button"
       onClick={voice.toggle}
       disabled={disabled || voice.transcribing || !voice.supported}
-      title={voice.recording ? "点击停止" : "语音输入"}
+      title={title}
+      aria-label={iconOnly ? title : undefined}
+      aria-pressed={iconOnly ? voice.recording : undefined}
       className={cn(
         "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border transition-colors disabled:opacity-40",
+        iconOnly && "justify-center",
         voice.recording
           ? "border-rose-300 bg-rose-50 text-rose-600"
           : "border-stone-200 text-stone-500 hover:border-[#cbbfd6] hover:text-[#6b5a77]",
-        s.btn,
+        iconOnly ? iconOnlyClass : s.btn,
         className
       )}
     >
@@ -51,7 +74,13 @@ export function VoiceInputButton({ onText, size = "sm", className, disabled = fa
       ) : (
         <Mic className={s.icon} />
       )}
-      {voice.transcribing ? "识别中" : voice.recording ? "停止" : "语音"}
+      {!iconOnly && (
+        voice.transcribing
+          ? (labels?.transcribing || "识别中")
+          : voice.recording
+            ? (labels?.recording || "停止")
+            : (labels?.idle || "语音")
+      )}
     </button>
   );
 }

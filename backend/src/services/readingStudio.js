@@ -9,9 +9,11 @@ import {
   classifyReadingNote,
   cleanBookName,
   composeExcerptReplyText,
+  composeThoughtFeedbackText,
   fallbackBookProfile,
   fallbackExcerptReply,
   fallbackNoteReview,
+  fallbackThoughtFeedback,
   readingCleanMultiline,
   readingCleanText,
   sanitizeBookProfile,
@@ -98,6 +100,67 @@ export async function respondToReadingExcerpt({
     return {
       response: fallback,
       reply: composeExcerptReplyText(fallback),
+      source: "fallback",
+    };
+  }
+}
+
+function buildThoughtPrompt({ state, answers, book, thought }) {
+  const title = cleanBookName(book) || cleanBookName(state?.current_book) || "在读的书";
+  const userContext = summarizeReadingUserContext({ state, answers });
+  const previousNotes = recentBookNotes(state, title, 4);
+  return `读者与阅读档案：${userContext || "（暂无更多档案）"}
+${previousNotes ? `读者在《${title}》留下的内容：${previousNotes}\n` : ""}当前书籍：《${title}》
+读者刚刚写下的想法：
+「${readingCleanMultiline(thought, 1200)}」
+
+请给这条想法一个真诚、有深度、且真正读过这本书的回应。不要空泛夸奖，也不要只复述读者的原话，分五层输出：
+1. summary（想法的回声）：用自己的话点出这个念头里最有价值的洞察、隐含前提或还可以再往前推一步的地方（30-45字）。
+2. book_lens（书会怎样回应）：站在《${title}》的角度，这个想法和书里的主题、论证、人物或写作语境如何呼应、补充或分歧？如果作者在场，ta 可能赞同什么、补充什么、又会提出什么反问？要具体贴合这条想法；基于可靠常识与文本本身分析，绝不编造原文、页码、情节或作者原话，不确定时明确说这是你的理解。
+3. deeper_lens（再往高处想）：把这条想法从书里抽离出来，联系更普遍的问题、另一种视角、反例或跨学科思考，指出其中的洞见与张力，把思考再推深一层（100-170字）。
+4. personal_link（与你此刻的连接）：结合这位读者的书架、阅读进度、阅读偏好、过往想法/摘抄/评论，说明这个念头为什么值得继续追、为什么可能在此刻出现；档案不足时从想法本身切入，不要硬套或编造读者的经历。
+5. question（留给你的问题）：一个能继续追问、真正有张力的开放问题（30字内）。
+语气像一个真正读过很多书、也认真听读者说话的朋友；不堆术语，不写行动打卡清单。长度：summary 30-45字，book_lens 90-150字，deeper_lens 100-170字，personal_link 70-130字，question 15-30字。
+
+只输出严格 JSON：
+{"summary":"...","book_lens":"...","deeper_lens":"...","personal_link":"...","question":"..."}`;
+}
+
+export async function respondToReadingThought({
+  state = {},
+  answers = {},
+  book = "",
+  thought = "",
+} = {}) {
+  const safeThought = readingCleanMultiline(thought, 1200);
+  const safeBook = cleanBookName(book) || cleanBookName(state?.current_book) || "在读的书";
+  const fallback = fallbackThoughtFeedback({ book: safeBook, thought: safeThought });
+  try {
+    const result = await invokeKimiText({
+      systemPrompt: SYSTEM_PROMPT,
+      prompt: buildThoughtPrompt({ state, answers, book: safeBook, thought: safeThought }),
+      responseJsonSchema: true,
+      models: FAST_TEXT_MODELS,
+      maxTokens: 2200,
+      fetchTimeout: 30000,
+    });
+    const response = sanitizeExcerptReply(result);
+    if (!response.book_lens && !response.deeper_lens && !response.personal_link) throw new Error("想法回应内容为空");
+    if (!response.book_lens) response.book_lens = fallback.book_lens;
+    if (!response.deeper_lens) response.deeper_lens = fallback.deeper_lens;
+    if (!response.personal_link) response.personal_link = fallback.personal_link;
+    if (!response.summary) response.summary = fallback.summary;
+    if (!response.question) response.question = fallback.question;
+    return {
+      response,
+      reply: composeThoughtFeedbackText(response),
+      source: "ai",
+    };
+  } catch (error) {
+    console.warn("[reading-studio] 想法回应降级为本地参考:", error?.message || error);
+    return {
+      response: fallback,
+      reply: composeThoughtFeedbackText(fallback),
       source: "fallback",
     };
   }
@@ -203,4 +266,4 @@ export async function generateBookProfile({ state = {}, answers = {}, book = "" 
   }
 }
 
-export { buildExcerptPrompt, buildNoteReviewPrompt, buildBookProfilePrompt };
+export { buildExcerptPrompt, buildNoteReviewPrompt, buildBookProfilePrompt, buildThoughtPrompt };

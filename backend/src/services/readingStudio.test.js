@@ -4,6 +4,7 @@ import {
   buildBookProfilePrompt,
   buildExcerptPrompt,
   buildNoteReviewPrompt,
+  buildThoughtPrompt,
   generateBookProfile,
 } from "./readingStudio.js";
 
@@ -78,4 +79,21 @@ test("生成书籍详情时空书名直接报错，不进入模型调用", async
     () => generateBookProfile({ book: "   ", state, answers: {} }),
     (error) => error.status === 400
   );
+});
+
+test("写想法回应提示词要求结合书与读者给出五层深度反馈", () => {
+  const prompt = buildThoughtPrompt({
+    state,
+    answers: { genre: "社科历史" },
+    book: "人类简史",
+    thought: "语言让陌生人之间可以协作，但前提是相信同一个故事。",
+  });
+  assert.match(prompt, /《人类简史》/);
+  assert.match(prompt, /语言让陌生人之间可以协作/);
+  assert.match(prompt, /想法的回声/);
+  assert.match(prompt, /书会怎样回应/);
+  assert.match(prompt, /再往高处想/);
+  assert.match(prompt, /personal_link/);
+  assert.match(prompt, /阅读偏好：社科历史/);
+  assert.match(prompt, /绝不编造原文、页码、情节或作者原话/);
 });

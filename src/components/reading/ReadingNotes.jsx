@@ -19,6 +19,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { useBuddyState, todayKey } from "@/components/buddy/panels/shared";
+import { VoiceInputButton, appendVoiceText } from "@/components/buddy/panels/VoiceInput";
 import { formatShanghai } from "@/lib/timeCore";
 import {
   buildNoteCommentPatch,
@@ -30,8 +31,10 @@ import {
 import {
   classifyReadingNote,
   composeExcerptReplyText,
+  composeThoughtFeedbackText,
   fallbackExcerptReply,
   fallbackNoteReview,
+  fallbackThoughtFeedback,
   readingNoteTypeLabel,
   sanitizeExcerptReply,
   sanitizeNoteReview,
@@ -111,23 +114,34 @@ function NoteComments({ note, index, tint, draft, onDraft, onComment, onReview, 
         </div>
       )}
       <div className="mt-2 flex items-end gap-1.5">
-        <input
-          value={draft}
-          onChange={(event) => onDraft(event.target.value.slice(0, 600))}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              onComment(note, index);
-            }
-          }}
-          placeholder="再写一句评论或重读时的想法…"
-          className="min-h-[34px] min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-3 text-[11px] text-stone-700 placeholder:text-stone-400 focus:border-[#b7a6cc] focus:outline-none"
-        />
+        <div className="relative min-w-0 flex-1">
+          <input
+            value={draft}
+            onChange={(event) => onDraft(event.target.value.slice(0, 600))}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                onComment(note, index);
+              }
+            }}
+            placeholder="再写一句评论或重读时的想法…"
+            disabled={commenting}
+            className="min-h-[40px] w-full rounded-full border border-stone-200 bg-white pl-3 pr-11 text-[11px] text-stone-700 placeholder:text-stone-400 focus:border-[#b7a6cc] focus:outline-none disabled:opacity-60"
+          />
+          <VoiceInputButton
+            iconOnly
+            onText={(spoken) => onDraft(appendVoiceText(draft, spoken, 600))}
+            disabled={commenting}
+            size="md"
+            labels={{ idle: "语音输入评论", recording: "停止录音", transcribing: "识别中…" }}
+            className="absolute right-1 top-1/2 -translate-y-1/2"
+          />
+        </div>
         <button
           type="button"
           onClick={() => onComment(note, index)}
           disabled={!String(draft || "").trim() || commenting}
-          className="inline-flex h-[34px] shrink-0 items-center gap-1 rounded-full px-3 text-[10px] font-medium text-white transition-transform active:scale-95 disabled:opacity-40"
+          className="inline-flex h-[40px] shrink-0 items-center gap-1 rounded-full px-3 text-[10px] font-medium text-white transition-transform active:scale-95 disabled:opacity-40"
           style={{ background: accent }}
         >
           {commenting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />} 评论
@@ -239,12 +253,14 @@ function ReadingNoteCard({
           </>
         )}
 
-        {/* AI 专业回应 / 共读回应 */}
-        {isExcerpt && hasAiReply ? (
+        {/* AI 专业回应 / 想法深度反馈 / 共读回应 */}
+        {hasAiReply ? (
           <div className="mt-3 overflow-hidden rounded-2xl border border-[#e8dff0] bg-[linear-gradient(160deg,#fcfaff_0%,#f8f4fb_100%)]">
             <div className="flex items-center gap-1.5 border-b border-[#eee6f4] px-3 py-2 text-[10px] font-semibold text-[#5b4a76]">
-              <Sparkles className="h-3.5 w-3.5" /> 搭子的专业回应
-              <span className="ml-auto text-[8px] font-normal text-stone-400">结合这本书与你的阅读档案</span>
+              <Sparkles className="h-3.5 w-3.5" /> {isExcerpt ? "搭子的专业回应" : "搭子对这条想法的回应"}
+              <span className="ml-auto text-[8px] font-normal text-stone-400">
+                {isExcerpt ? "结合这本书与你的阅读档案" : "结合这本书与你的阅读轨迹"}
+              </span>
             </div>
             <div className="space-y-2.5 px-3 py-3">
               {aiReply.summary && (
@@ -252,13 +268,17 @@ function ReadingNoteCard({
               )}
               {aiReply.book_lens && (
                 <div>
-                  <div className="text-[9px] font-medium tracking-wider text-[#786491]">站在书的角度</div>
+                  <div className="text-[9px] font-medium tracking-wider text-[#786491]">
+                    {isExcerpt ? "站在书的角度" : "书会怎样回应"}
+                  </div>
                   <p className="mt-0.5 whitespace-pre-wrap text-[11.5px] leading-[1.8] text-stone-600">{aiReply.book_lens}</p>
                 </div>
               )}
               {aiReply.deeper_lens && (
                 <div>
-                  <div className="text-[9px] font-medium tracking-wider text-[#786491]">再往更高维度想</div>
+                  <div className="text-[9px] font-medium tracking-wider text-[#786491]">
+                    {isExcerpt ? "再往更高维度想" : "再往高处想"}
+                  </div>
                   <p className="mt-0.5 whitespace-pre-wrap text-[11.5px] leading-[1.8] text-stone-600">{aiReply.deeper_lens}</p>
                 </div>
               )}
@@ -311,16 +331,26 @@ function BookSelect({ value, options, onChange, disabled = false, id }) {
   const opts = options.includes(value) ? options : [value, ...options].filter(Boolean);
   return (
     <>
-      <input
-        id={id}
-        list={listId}
-        value={value}
-        onChange={(event) => onChange(cleanBook(event.target.value) || event.target.value.slice(0, 40))}
-        disabled={disabled}
-        maxLength={40}
-        placeholder="书名（可输入或选择）"
-        className="min-h-[34px] w-[132px] max-w-full rounded-xl border border-stone-200 bg-white px-2.5 text-[11px] text-stone-700 placeholder:text-stone-400 outline-none focus:border-[#b7a6cc] disabled:opacity-60"
-      />
+      <div className="relative w-[148px] max-w-full">
+        <input
+          id={id}
+          list={listId}
+          value={value}
+          onChange={(event) => onChange(cleanBook(event.target.value) || event.target.value.slice(0, 40))}
+          disabled={disabled}
+          maxLength={40}
+          placeholder="书名（可输入或选择）"
+          className="min-h-[40px] w-full rounded-xl border border-stone-200 bg-white pl-2.5 pr-11 text-[11px] text-stone-700 placeholder:text-stone-400 outline-none focus:border-[#b7a6cc] disabled:opacity-60"
+        />
+        <VoiceInputButton
+          iconOnly
+          onText={(spoken) => onChange(cleanBook(spoken) || String(spoken || "").slice(0, 40))}
+          disabled={disabled}
+          size="md"
+          labels={{ idle: "语音输入书名", recording: "停止录音", transcribing: "识别中…" }}
+          className="absolute right-1 top-1/2 -translate-y-1/2"
+        />
+      </div>
       <datalist id={listId}>
         {opts.map((title) => (
           <option key={title} value={title} />
@@ -418,11 +448,32 @@ export default function ReadingNotes({ tint }) {
   const [thoughtText, setThoughtText] = useState("");
   const [savingThought, setSavingThought] = useState(false);
 
-  const saveThought = () => {
+  const saveThought = async () => {
     const content = thoughtText.trim();
     if (!content || savingThought) return;
     setSavingThought(true);
+    let response = null;
+    let source = "ai";
     try {
+      try {
+        const result = await httpRequest("/api/buddies/reading/thought/respond", {
+          method: "POST",
+          body: { book: effectiveFormBook, thought: content },
+        });
+        response = sanitizeExcerptReply(result?.response);
+        source = result?.source || "ai";
+        if (!response.book_lens && !response.deeper_lens && !response.personal_link) {
+          response = fallbackThoughtFeedback({ book: effectiveFormBook, thought: content });
+          source = "fallback";
+        }
+      } catch (_error) {
+        response = fallbackThoughtFeedback({ book: effectiveFormBook, thought: content });
+        source = "fallback";
+        toast.info("搭子的回应慢了一点，先用参考回应记下，稍后可以再回顾");
+      }
+      const reply = composeThoughtFeedbackText(response)
+        || response.summary
+        || "这条想法已经为你记下。";
       const result = buildReadingNoteAddPatch(
         latestState(),
         {
@@ -431,6 +482,8 @@ export default function ReadingNotes({ tint }) {
           day: todayKey(),
           kind: "thought",
           source: "quick_thought",
+          reply,
+          ai_reply: response,
         },
         todayKey()
       );
@@ -439,11 +492,16 @@ export default function ReadingNotes({ tint }) {
         return;
       }
       patch(result.patch);
-      syncNoteToJournal({ title: "写想法", content, scene: "读书笔记 · 写想法", extraTags: ["写想法"] });
+      syncNoteToJournal({
+        title: "写想法",
+        content: `${content}\n\n${reply}`,
+        scene: "读书笔记 · 写想法",
+        extraTags: ["写想法"],
+      });
       setThoughtText("");
       setTab("thought");
       setActiveBook("__all");
-      toast.success("灵感已存进「写想法」");
+      toast.success(source === "ai" ? "想法已存入，搭子也写下了回应" : "想法已存入并附上参考回应");
     } finally {
       setSavingThought(false);
     }
@@ -703,7 +761,7 @@ export default function ReadingNotes({ tint }) {
               </span>
               <div>
                 <div className="text-[12px] font-semibold text-stone-800">写想法</div>
-                <div className="text-[9px] text-stone-400">灵感瞬间先记下来，不用等想完整</div>
+                <div className="text-[9px] text-stone-400">灵感瞬间先记下来，可以打字或点语音说，存入后会得到搭子的回应</div>
               </div>
             </div>
             <BookSelect value={effectiveFormBook} options={bookOptions} onChange={updateFormBook} disabled={savingThought} />
@@ -715,17 +773,26 @@ export default function ReadingNotes({ tint }) {
             placeholder="例如：这里说的“记忆的容器”让我想到外婆家的院子……"
             className="mt-2.5 w-full resize-none rounded-xl border border-[#e2d9ea] bg-white/90 px-3 py-2.5 text-[12.5px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#b7a6cc] focus:bg-white focus:outline-none"
           />
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-[9px] text-stone-400">{thoughtText.length}/1200 · 存入后可以继续评论和回顾</span>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <VoiceInputButton
+                onText={(spoken) => setThoughtText((current) => appendVoiceText(current, spoken, 1200))}
+                disabled={savingThought}
+                size="md"
+                labels={{ idle: "语音记录", recording: "停止录音", transcribing: "识别中…" }}
+                className="border-[#d9cbe8] bg-white text-[#5b4a76] hover:border-[#b7a6cc] hover:text-[#4b3b62]"
+              />
+              <span className="truncate text-[9px] text-stone-400">{thoughtText.length}/1200</span>
+            </div>
             <button
               type="button"
               onClick={saveThought}
               disabled={!thoughtText.trim() || savingThought}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-[11px] font-medium text-white transition-transform active:scale-95 disabled:opacity-40"
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-medium text-white transition-transform active:scale-95 disabled:opacity-40"
               style={{ background: accent }}
             >
               {savingThought ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <StickyNote className="h-3.5 w-3.5" />}
-              存进想法
+              {savingThought ? "搭子正在读你的想法…" : "存进想法"}
             </button>
           </div>
         </section>
@@ -740,8 +807,8 @@ export default function ReadingNotes({ tint }) {
                 <Quote className="h-3.5 w-3.5" />
               </span>
               <div>
-                <div className="text-[12px] font-semibold text-stone-800">存摘抄</div>
-                <div className="text-[9px] text-stone-400">拍照识别书页，或写明书的页面；存入后会得到搭子的专业回应</div>
+                <div className="text-[12px] font-semibold text-stone-800">写笔记 · 存摘抄</div>
+                <div className="text-[9px] text-stone-400">拍照识别书页、语音或手写记录页面；存入后会得到搭子的专业回应</div>
               </div>
             </div>
             <div className="flex rounded-full border border-[#e7e0ec] bg-white p-0.5">
@@ -863,14 +930,23 @@ export default function ReadingNotes({ tint }) {
           )}
 
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[9px] leading-relaxed text-stone-400">
-              存入后会结合这本书和你的阅读档案，生成站在书的角度、更高维度与你的连接上的回应。
-            </span>
+            <div className="flex min-w-0 items-center gap-2">
+              <VoiceInputButton
+                onText={(spoken) => setQuote((current) => appendVoiceText(current, spoken, 2500))}
+                disabled={Boolean(excerptBusy)}
+                size="md"
+                labels={{ idle: "语音记录", recording: "停止录音", transcribing: "识别中…" }}
+                className="border-[#d9cbe8] bg-white text-[#5b4a76] hover:border-[#b7a6cc] hover:text-[#4b3b62]"
+              />
+              <span className="truncate text-[9px] text-stone-400">
+                {quote.trim().length > 0 ? `${quote.trim().length}/2500` : "可以口述书页上的那段话"}
+              </span>
+            </div>
             <button
               type="button"
               onClick={submitExcerpt}
               disabled={Boolean(excerptBusy) || quote.trim().length < 2}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[11px] font-medium text-white transition-transform active:scale-95 disabled:opacity-40"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-medium text-white transition-transform active:scale-95 disabled:opacity-40"
               style={{ background: accent }}
             >
               {excerptBusy === "respond" ? (
@@ -880,6 +956,9 @@ export default function ReadingNotes({ tint }) {
               )}
             </button>
           </div>
+          <p className="mt-2 text-[9px] leading-relaxed text-stone-400">
+            存入后会结合这本书和你的阅读档案，生成站在书的角度、更高维度与你的连接上的回应。
+          </p>
         </section>
       )}
 

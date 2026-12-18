@@ -9,6 +9,7 @@ import { base44 } from "@/api/base44Client";
 import { Plus, X, MapPin, User, Loader2, Sparkles } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/use-toast";
+import { parseAsShanghai, toShanghaiDateTimeLocal } from "@/lib/timeCore";
 
 const MEMORY_TYPES = [
   { value: "work", label: "工作" },
@@ -33,7 +34,7 @@ export default function AddMemoryDialog({ open, onOpenChange, relationships }) {
   const [aiLoading, setAiLoading] = useState(false);
   const [form, setForm] = useState({
     title: "", content: "", memory_type: "personal", emotion: "neutral",
-    event_date: new Date().toISOString().slice(0, 16),
+    event_date: toShanghaiDateTimeLocal(),
     people: [], locations: [], tags: [],
   });
   const [personInput, setPersonInput] = useState("");
@@ -97,12 +98,12 @@ export default function AddMemoryDialog({ open, onOpenChange, relationships }) {
     try {
       await base44.entities.MemoryRecord.create({
         ...form,
-        event_date: new Date(form.event_date).toISOString(),
+        event_date: (parseAsShanghai(form.event_date) || new Date()).toISOString(),
       });
       queryClient.invalidateQueries({ queryKey: ["memories"] });
       toast({ title: "记忆已保存" });
       onOpenChange(false);
-      setForm({ title: "", content: "", memory_type: "personal", emotion: "neutral", event_date: new Date().toISOString().slice(0, 16), people: [], locations: [], tags: [] });
+      setForm({ title: "", content: "", memory_type: "personal", emotion: "neutral", event_date: toShanghaiDateTimeLocal(), people: [], locations: [], tags: [] });
     } catch (e) {
       console.error(e);
     } finally {

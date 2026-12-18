@@ -2,6 +2,7 @@ import { Router } from "express";
 import { aiRequestContext, aiTrace } from "../lib/aiContext.js";
 import { requireAuth } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
+import { chinaParts } from "../lib/chinaTime.js";
 import { invokeKimiText, invokeKimiWebSearch, callKimiChat, parseModelJson, DASHBOARD_TEXT_MODELS } from "../lib/kimi.js";
 import { env } from "../config/env.js";
 import { analyzeIntentWithKimi } from "../services/analyzeIntent.js";
@@ -182,9 +183,9 @@ function getTaskSpatiotemporal(task) {
 // 复合条件 time_gate：{ start_hm, end_hm, days:[0-6] }（可选），按北京时间校验
 function timeGateAllows(gate) {
   if (!gate || typeof gate !== "object") return true;
-  const bj = new Date(Date.now() + 8 * 3600 * 1000);
-  const hm = `${String(bj.getUTCHours()).padStart(2, "0")}:${String(bj.getUTCMinutes()).padStart(2, "0")}`;
-  const day = bj.getUTCDay();
+  const now = chinaParts();
+  const hm = now.time;
+  const day = now.weekdayDow;
   if (Array.isArray(gate.days) && gate.days.length > 0 && !gate.days.map(Number).includes(day)) return false;
   if (gate.start_hm && hm < String(gate.start_hm)) return false;
   if (gate.end_hm && String(gate.end_hm) !== "23:59" && hm > String(gate.end_hm)) return false;
@@ -523,7 +524,7 @@ function buildRuleAiNote(task, subtasks, autoExec) {
     return `到达 ${location} 附近时可以顺手处理这个约定。`;
   }
   if (task.priority === "urgent" || task.priority === "high") {
-    const hour = new Date().getHours();
+    const hour = Number(chinaParts().hour);
     if (hour >= 9 && hour < 12) return "上午是你的高产时段，这种高优先级约定通常推进得最快。";
     return "这个约定优先级较高，建议先安排一个完整的时间段。";
   }

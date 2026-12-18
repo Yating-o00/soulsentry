@@ -2,6 +2,7 @@ import { invokeDashboardAi } from "../lib/dashboardAi.js";
 import { runTaskHarness, suggestWeeklySlots, validateScheduledSessions } from "./taskHarness.js";
 import { timeLatencyStage } from "./conversationLatency.js";
 import { renderMemoryContext } from "./memoryContext.js";
+import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 
 // 智能约定规划：把「一类要做的事」（如"两周的健身计划"）落成母约定 + 逐日子约定。
 // 架构：AI 只生成 2-5 个「日型模板」（工作日/周末/饮食等），服务端本地展开为逐日计划——
@@ -14,14 +15,13 @@ const PRIORITIES = ["high", "medium", "low"];
 const DAY_MS = 86400000;
 const MIN_SLOT_MS = 30 * 60000; // 今天第一条至少排在 now+30min，给创建/提醒链路留余量
 
-// 北京时区日期/时刻（用户语境全部按 +08:00）
+// 北京时区日期/时刻（统一走 chinaTime）
 function chinaToday(offsetDays = 0) {
-  const d = new Date(Date.now() + 8 * 3600 * 1000 + offsetDays * DAY_MS);
-  return d.toISOString().slice(0, 10);
+  return chinaDate(new Date(), offsetDays);
 }
 
 function chinaNowTime() {
-  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(11, 16);
+  return chinaTime(new Date());
 }
 
 function clampInt(value, min, max, fallback) {
@@ -38,7 +38,7 @@ function roundUp5(ms) {
 }
 
 function hm(ms) {
-  return new Date(ms + 8 * 3600 * 1000).toISOString().slice(11, 16);
+  return chinaTime(new Date(ms));
 }
 
 // 模型偶尔不照 schema 返回：解包常见包装形态，尽量抢救出内容
@@ -749,12 +749,11 @@ export function resolvePlanAdjustments({ modelAdjustments = null, textAdjustment
 // 从已确认规划的子约定反推日型模板：确认后提案卡清空，多轮调整改以库里的活跃规划为准。
 // 按 组+标题+时刻+时长 聚类，适用日由子约定实际出现的星期反推；时刻/时长优先取 reminderTime/endTime 列。
 export function rebuildPatternsFromChildren(children) {
-  const cn = (d) => new Date(new Date(d).getTime() + 8 * 3600 * 1000).toISOString();
   const groups = new Map();
   for (const c of Array.isArray(children) ? children : []) {
     if (!c?.reminderTime) continue;
-    const date = cn(c.reminderTime).slice(0, 10);
-    const startTime = cn(c.reminderTime).slice(11, 16);
+    const date = chinaDate(c.reminderTime);
+    const startTime = chinaTime(c.reminderTime);
     if (!TIME_RE.test(startTime)) continue;
     const meta = c.metadata && typeof c.metadata === "object" ? c.metadata : {};
     const extra = meta._extraFields && typeof meta._extraFields === "object" ? meta._extraFields : meta;

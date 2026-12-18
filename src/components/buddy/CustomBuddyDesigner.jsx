@@ -17,14 +17,12 @@ const EXAMPLES = [
   "健身搭子：每周练三次，根据我的状态调整强度，别让我硬撑",
 ];
 
-const MATERIAL_ACCEPT = ".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp";
-const MATERIAL_LIMIT = 5;
+const MATERIAL_ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 const MATERIAL_MAX_SIZE = 20 * 1024 * 1024;
 
 function DesignMaterials({ materials, existingCount = 0, uploading, onAdd, onRemove, className = "" }) {
   const inputRef = useRef(null);
   const total = existingCount + materials.length;
-  const full = total >= MATERIAL_LIMIT;
   return (
     <div className={`rounded-2xl border border-stone-200 bg-white p-3 ${className}`}>
       <div className="flex items-center justify-between gap-2">
@@ -32,7 +30,7 @@ function DesignMaterials({ materials, existingCount = 0, uploading, onAdd, onRem
           <FileText className="h-3.5 w-3.5 text-stone-400" />
           给它几份参考资料（可选）
         </div>
-        <span className="text-[10px] tabular-nums text-stone-400">{total}/{MATERIAL_LIMIT}</span>
+        <span className="text-[10px] tabular-nums text-stone-400">{total} 份</span>
       </div>
       <p className="mt-1 text-[10px] leading-relaxed text-stone-400">
         比如菜谱、营养笔记、你的做菜心得。心栈会先读一遍，把里面的方法和标准融进它的专业能力。
@@ -74,11 +72,11 @@ function DesignMaterials({ materials, existingCount = 0, uploading, onAdd, onRem
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        disabled={uploading || full}
+        disabled={uploading}
         className="mt-2 flex min-h-[32px] w-full items-center justify-center gap-1.5 rounded-full border border-dashed border-stone-300 text-[11px] text-stone-500 hover:border-[#384877] hover:text-[#384877] disabled:opacity-50"
       >
         {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-        {uploading ? "正在读资料…" : full ? `最多 ${MATERIAL_LIMIT} 份资料` : "添加资料"}
+        {uploading ? "正在读资料…" : "添加资料"}
       </button>
     </div>
   );
@@ -106,8 +104,38 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
   const [materialUploading, setMaterialUploading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // 手机键盘弹出时 visualViewport 会缩小；用它约束弹层高度，保证底部操作始终能滚到。
+  const [mobileViewport, setMobileViewport] = useState(null);
   const hasSaved = Boolean(activeId);
   const shouldClaim = createdNow || !claimed;
+
+  useEffect(() => {
+    if (!open) {
+      setMobileViewport(null);
+      return;
+    }
+    const visual = typeof window !== "undefined" ? window.visualViewport : null;
+    if (!visual) return;
+    const sync = () => {
+      if (window.innerWidth >= 640) {
+        setMobileViewport(null);
+        return;
+      }
+      setMobileViewport({
+        top: Math.round(visual.offsetTop || 0),
+        height: Math.round(visual.height || window.innerHeight),
+      });
+    };
+    sync();
+    visual.addEventListener("resize", sync);
+    visual.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      visual.removeEventListener("resize", sync);
+      visual.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -136,12 +164,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
   }, [open, editingBuddy]);
 
   const addMaterials = async (fileList) => {
-    const room = MATERIAL_LIMIT - existingMaterials.length - materials.length;
-    if (room <= 0) {
-      toast.info(`最多 ${MATERIAL_LIMIT} 份参考资料`);
-      return;
-    }
-    const files = Array.from(fileList || []).slice(0, room);
+    const files = Array.from(fileList || []);
     if (files.length === 0) return;
     setMaterialUploading(true);
     const added = [];
@@ -167,7 +190,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
         toast.error(error?.message || `「${file.name}」没能读出来`);
       }
     }
-    if (added.length > 0) setMaterials((current) => [...current, ...added].slice(0, MATERIAL_LIMIT));
+    if (added.length > 0) setMaterials((current) => [...current, ...added]);
     setMaterialUploading(false);
   };
 
@@ -260,13 +283,27 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
   );
   const previewPlan = (value) =>
     String(value || "").replace(/\{([a-z0-9_]+)\}/gi, (_, key) => sampleAnswers[key] || "你的计划");
+  const capabilityLabel = (key) =>
+    (buddy?.capabilities || []).find((item) => item.key === key)?.label || key;
+  // 每条能力/动作都标出它由哪个真实入口承接：能力模块，或专业对话本身。
+  const deliveryTag = (text) => {
+    const item = (buddy?.ability_delivery || []).find((entry) => entry.text === text);
+    if (!item) return null;
+    if (item.delivery === "chat") return "专业对话";
+    return item.capabilities.slice(0, 2).map(capabilityLabel).join(" · ");
+  };
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-end justify-center bg-[#384877]/45 p-0 sm:items-center sm:p-5" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-[95] flex items-end justify-center bg-[#384877]/45 p-0 sm:items-center sm:p-5"
+      style={mobileViewport ? { top: mobileViewport.top, height: mobileViewport.height, bottom: "auto" } : undefined}
+      onClick={onClose}
+    >
       <div
-        className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-[#FAF9F7] p-5 sm:rounded-3xl"
+        className="flex h-full max-h-full w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-[#FAF9F7] sm:h-auto sm:max-h-[92vh] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="shrink-0 border-b border-stone-100 px-4 pb-2.5 pt-[max(0.9rem,env(safe-area-inset-top))] sm:border-0 sm:px-5 sm:pt-5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
             {buddy && !hasSaved && (
@@ -294,18 +331,19 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
           </div>
           <button type="button" onClick={onClose} className="text-sm text-stone-400 hover:text-stone-600">关闭</button>
         </div>
+        </div>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3 touch-pan-y [-webkit-overflow-scrolling:touch] sm:px-5 sm:pb-5">
         {/* 描述 / 生成 */}
         {!buddy && (
           <div className="mt-4 space-y-3">
             <textarea
-              autoFocus
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={5}
               maxLength={1200}
               placeholder="比如：我想要一个厨房搭子，帮我规划一周健康饮食，教我用冰箱里现有的食材做菜；我有些菜谱和营养笔记，也可以给它参考。"
-              className="w-full resize-none rounded-2xl border border-stone-200 bg-white p-4 text-sm leading-relaxed text-stone-800 outline-none focus:border-[#384877]"
+              className="w-full resize-none rounded-2xl border border-stone-200 bg-white p-4 text-[16px] leading-relaxed text-stone-800 outline-none focus:border-[#384877] sm:text-sm"
             />
             <div className="flex flex-wrap gap-1.5">
               {EXAMPLES.map((example) => (
@@ -336,7 +374,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
               {loading ? "正在理解你的想法…" : "让心栈设计"}
             </button>
             <p className="text-center text-[10px] leading-relaxed text-stone-400">
-              心栈会按这个领域真正要做的事，设计它的专业能力、计划和对话方式；生成后可以继续调整，确认后才上架。
+              心栈会按这个领域真正要做的事，设计它的专业能力、陪伴计划、聊天框首页和对话方式；生成后可以继续调整，确认后才上架。
             </p>
           </div>
         )}
@@ -379,27 +417,89 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
                   <div>
                     <span className="text-[10px] tracking-widest text-stone-400">它能帮你</span>
                     <ul className="mt-1 space-y-1">
-                      {(buddy.abilities || []).map((ability) => (
-                        <li key={ability} className="flex items-start gap-1.5 text-stone-700">
-                          <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint[1] }} />
-                          {ability}
-                        </li>
-                      ))}
+                      {(buddy.abilities || []).map((ability) => {
+                        const tag = deliveryTag(ability);
+                        return (
+                          <li key={ability} className="flex items-start gap-1.5 text-stone-700">
+                            <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint[1] }} />
+                            <span className="min-w-0 flex-1">{ability}</span>
+                            {tag && (
+                              <span className={`mt-0.5 max-w-[44%] shrink-0 truncate rounded-full px-1.5 py-0.5 text-[9px] ${
+                                tag === "专业对话"
+                                  ? "bg-stone-100 text-stone-400"
+                                  : "bg-[#eef2ff] text-[#384877]/70"
+                              }`}>
+                                {tag}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}
                 <div>
                   <span className="text-[10px] tracking-widest text-stone-400">陪伴动作</span>
                   <ul className="mt-1 space-y-1">
-                    {(buddy.actions || []).map((action) => (
-                      <li key={action} className="flex items-start gap-1.5 text-stone-600">
-                        <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint[2] }} />
-                        {action}
-                      </li>
-                    ))}
+                    {(buddy.actions || []).map((action) => {
+                      const tag = deliveryTag(action);
+                      return (
+                        <li key={action} className="flex items-start gap-1.5 text-stone-600">
+                          <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full" style={{ background: tint[2] }} />
+                          <span className="min-w-0 flex-1">{action}</span>
+                          {tag && (
+                            <span className={`mt-0.5 max-w-[44%] shrink-0 truncate rounded-full px-1.5 py-0.5 text-[9px] ${
+                              tag === "专业对话"
+                                ? "bg-stone-100 text-stone-400"
+                                : "bg-[#eef2ff] text-[#384877]/70"
+                            }`}>
+                              {tag}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                {(buddy.capabilities || []).length > 0 && (
+                  <div className="rounded-xl border border-[#dbe3f2] bg-[#f6f8fd] p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[10px] tracking-widest text-[#384877]/70">
+                        <Check className="h-3 w-3" /> 能力落地
+                      </span>
+                      <span className="text-[9px] text-[#384877]/50">
+                        {buddy.modules?.length ? `${buddy.modules.length} 个模块入口` : "聊天/任务入口"}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 space-y-1.5">
+                      {(buddy.capabilities || []).map((capability) => (
+                        <div key={capability.key} className="flex items-start gap-2">
+                          <span className="mt-1 h-1 w-1 shrink-0 rounded-full" style={{ background: tint[2] }} />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-baseline gap-1">
+                              <span className="text-[11px] font-medium text-[#384877]">{capability.label}</span>
+                              <span className="rounded-full bg-white px-1.5 py-0.5 text-[9px] text-[#384877]/50">
+                                {capability.entry}
+                              </span>
+                            </div>
+                            <p className="text-[10px] leading-4 text-stone-500">{capability.description}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {buddy.modules?.length > 0 && (
+                      <p className="mt-1.5 text-[9px] leading-4 text-[#384877]/50">
+                        配套模块：{buddy.modules.map((module) => module.label).join("、")}（可在「模块」里按需添加）
+                      </p>
+                    )}
+                    {buddy.ability_delivery?.some((item) => item.delivery === "chat") && (
+                      <p className="mt-1.5 text-[9px] leading-4 text-amber-700/80">
+                        部分表述通过专业对话提供；如需固定入口，可以继续用一句自然语言调整。
+                      </p>
+                    )}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="rounded-xl bg-[#FAF9F7] p-2.5">
                     <div className="text-[10px] text-stone-400">它会记住</div>
                     <p className="mt-0.5 text-[11px] text-stone-600">{buddy.memory}</p>
@@ -423,6 +523,42 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
                         <li key={line} className="text-[10px] text-stone-500">· {previewPlan(line)}</li>
                       ))}
                     </ul>
+                  </div>
+                )}
+                {buddy.home && typeof buddy.home === "object" && (
+                  <div className="rounded-xl border" style={{ borderColor: tint[1], background: `${tint[0]}66` }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[10px] tracking-widest text-stone-400">
+                        <Sparkles className="h-3 w-3" /> 聊天框首页
+                      </span>
+                      <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-[9px] text-stone-500">
+                        {({ language: "口语训练", checklist: "今日清单", tracker: "状态追踪", notes: "随手记录" })[buddy.home.kind] || "练习入口"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[12px] font-medium text-stone-700">{previewPlan(buddy.home.title)}</p>
+                    <p className="mt-0.5 text-[10px] leading-relaxed text-stone-500">{previewPlan(buddy.home.subtitle)}</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {buddy.home.level && (
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[9px] text-stone-500">
+                          水平 · {previewPlan(buddy.home.level)}
+                        </span>
+                      )}
+                      {(buddy.home.scenarios || []).slice(0, 3).map((scenario, index) => (
+                        <span key={`${scenario.title}-${index}`} className="rounded-full bg-white px-2 py-0.5 text-[9px] text-stone-500">
+                          {previewPlan(scenario.title)}
+                        </span>
+                      ))}
+                      {(buddy.home.quick_actions || []).slice(0, 3).map((action, index) => (
+                        <span key={`${action.label}-${index}`} className="rounded-full bg-white px-2 py-0.5 text-[9px] text-stone-500">
+                          {previewPlan(action.label)}
+                        </span>
+                      ))}
+                    </div>
+                    {(buddy.home.checklist || []).length > 0 && (
+                      <p className="mt-1 line-clamp-2 text-[9px] leading-relaxed text-stone-400">
+                        今日步骤：{(buddy.home.checklist || []).slice(0, 3).map(previewPlan).join(" · ")}
+                      </p>
+                    )}
                   </div>
                 )}
                 {(buddy.questions || []).length > 0 && (
@@ -458,7 +594,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
                 rows={2}
                 maxLength={600}
                 placeholder="比如：名字再温柔一点；不要每天提醒；加一个「每周复盘」的动作；把计划改成 14 天…"
-                className="mt-2 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] p-3 text-[12px] leading-relaxed text-stone-700 outline-none focus:border-[#384877]"
+                className="mt-2 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] p-3 text-[16px] leading-relaxed text-stone-700 outline-none focus:border-[#384877] sm:text-[12px]"
               />
               <button
                 type="button"
@@ -512,6 +648,7 @@ export default function CustomBuddyDesigner({ open, onClose, editingBuddy = null
             )}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

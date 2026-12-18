@@ -1,32 +1,21 @@
 import { httpRequest } from "@/api/httpClient";
 import { buildRunningLogPatch, buildRunnerProfile, formatPace, todayKeyBJ } from "@/lib/running";
+import { buildFamilyHealthPatch, buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch, cleanText, toNumber } from "./buddyCapturePatch.js";
 
 /**
  * 搭子对话里的「随口记录」落到真实数据：
  * - 跑步：识别出的跑量写进 state.logs（与手动记录、截图识别同一条数据链）
+ * - 育儿：身高体重写进 state.parenting.growth，和手动记录共用同一条成长曲线
+ * - 自定义搭子：明确指定数值追踪模块时写进 state.module_data，否则进 state.captures
  * - 读书：今日分钟数、读书笔记、读完状态、想读队列，并在每天的读书打卡约定上自动打卡
  * - 学习 / 早起：写进 state.captures，并在对应打卡约定上自动打卡
- * - 旅行 / 自定义搭子：写进 state.captures，保留可回看的日常记录
+ * - 旅行：写进 state.captures，保留可回看的日常记录
  *
  * 后端只负责从对话里提取 capture（见 buildCaptureSpec），这里统一做校验和落库，
  * 返回 { patch, receipt }：patch 交给 useBuddyState 一次性合并，receipt 作为对话里的回执卡片。
  */
 
 const MIN_CONFIDENCE = 0.6;
-
-function toNumber(value) {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-function cleanText(value, max = 120) {
-  return String(value ?? "").trim().slice(0, max);
-}
-
-function cleanBook(value) {
-  return cleanText(value, 40).replace(/^《|》$/g, "").trim();
-}
 
 function normalizeCapture(capture) {
   let raw = capture;
@@ -82,76 +71,6 @@ function appendCapture(state, record) {
   return [...list, record].slice(-60);
 }
 
-/** 读书：分钟数 / 笔记 / 读完 / 换读，一次合并成一个 state patch */
-function buildReadingPatch(state, data, today) {
-  const patch = {};
-  const details = [];
-  const book = cleanBook(data.book);
-  const currentBook = book || cleanBook(state.current_book) || "在读的书";
-
-  const minutes = Math.max(0, Math.min(600, toNumber(data.minutes) ?? 0));
-  const pages = Math.max(0, Math.min(2000, toNumber(data.pages_read) ?? 0));
-  if (minutes > 0) {
-    const prev = Math.max(0, toNumber(state.mins?.[today]) ?? 0);
-    patch.mins = { [today]: Math.round((prev + minutes) * 10) / 10 };
-    details.push(`+${minutes} 分钟`);
-  }
-  if (pages > 0) details.push(`${pages} 页`);
-
-  if (book) {
-    if (book !== cleanBook(state.current_book)) {
-      patch.current_book = book;
-      patch.daily_question = null;
-    }
-    details.unshift(`《${book}》`);
-  }
-
-  const noteText = cleanText(data.summary, 80) || cleanText(data.quote, 120);
-  if (noteText) {
-    const notes = Array.isArray(state.notes) ? state.notes : [];
-    const last = notes[notes.length - 1];
-    const duplicated = last && last.day === today && last.text === noteText;
-    if (!duplicated) {
-      patch.notes = [
-        ...notes,
-        {
-          text: noteText,
-          ...(cleanText(data.quote, 120) ? { quote: cleanText(data.quote, 120) } : {}),
-          book: currentBook,
-          day: today,
-          reply: "",
-          question: "",
-          source: "chat",
-        },
-      ].slice(-200);
-      details.push("已存入读书笔记");
-    }
-  }
-
-  if (data.finished === true && book) {
-    const doneList = Array.isArray(state.shelf_done) ? state.shelf_done : [];
-    if (!doneList.some((item) => cleanBook(item?.title) === book)) {
-      const noteCount = (Array.isArray(state.notes) ? state.notes : []).filter(
-        (note) => cleanBook(note?.book) === book
-      ).length;
-      patch.shelf_done = [
-        ...doneList,
-        { title: book, finished_at: today, notes: noteCount + (noteText ? 1 : 0) },
-      ];
-      details.push("已读完");
-    }
-    const want = Array.isArray(state.shelf_want) ? state.shelf_want : [];
-    const readingSameBook = !state.current_book || cleanBook(state.current_book) === book;
-    if (readingSameBook && want[0]) {
-      patch.current_book = want[0];
-      patch.shelf_want = want.slice(1);
-      patch.daily_question = null;
-    }
-  }
-
-  return { patch, details };
-}
-
 function buildRunningPatch(state, profile, data, today) {
   const distance = Math.max(0, toNumber(data.distance_km) ?? 0);
   const duration = Math.max(0, toNumber(data.duration_min) ?? 0);
@@ -175,7 +94,7 @@ function buildRunningPatch(state, profile, data, today) {
   const { log } = result;
   const pace = log.distance_km > 0 ? formatPace((log.duration_min * 60) / log.distance_km) : null;
   const detail = `${log.date} · ${log.distance_km} km · ${log.duration_min} 分钟${pace ? ` · ${pace}` : ""}`;
-  return { patch: result.patchData, detail };
+  return { patch: result.patchData, detail, log };
 }
 
 /**
@@ -183,6 +102,7 @@ function buildRunningPatch(state, profile, data, today) {
  */
 export async function applyBuddyCapture({
   buddyId,
+  buddy = null,
   capture,
   state = {},
   profile,
@@ -198,15 +118,44 @@ export async function applyBuddyCapture({
   let patch = {};
   let title = "已记入日常记录";
   let detail = parsed.summary;
+  let runningLog = null;
+  // 自定义搭子的数值追踪：只在模块确实存在且是 tracker 时写入，防止模型编造模块 id。
+  const trackerModule = parsed.kind === "module_entry"
+    ? (Array.isArray(buddy?.modules) ? buddy.modules : []).find(
+        (module) => module?.id === data.module_id && module.type === "tracker"
+      )
+    : null;
+  const moduleEntry = trackerModule ? buildModuleEntryPatch(state, trackerModule, data) : null;
 
-  if (buddyId === "running") {
+  if (parsed.kind === "parenting_growth") {
+    const applied = buildParentingGrowthPatch(state, data, today);
+    if (!applied) return null;
+    patch = applied.patch;
+    title = "已同步到成长曲线";
+    detail = applied.detail;
+  } else if (parsed.kind === "family_health_record") {
+    const applied = buildFamilyHealthPatch(state, data, today);
+    if (!applied) return null;
+    patch = applied.patch;
+    title = "已记入健康档案";
+    detail = applied.detail;
+  } else if (moduleEntry) {
+    patch = moduleEntry.patch;
+    title = `已记入${trackerModule.label || "数值记录"}`;
+    detail = moduleEntry.detail;
+  } else if (buddyId === "running") {
     const applied = buildRunningPatch(state, profile, data, today);
     if (!applied) return null;
     patch = applied.patch;
     title = "已同步到跑步记录";
     detail = applied.detail;
+    runningLog = applied.log;
   } else if (buddyId === "reading") {
-    const applied = buildReadingPatch(state, data, today);
+    // 认领时填过的书可能还没写进 state.current_book，去重时把它当成在读，避免又排进想读。
+    const readingState = state.current_book
+      ? state
+      : { ...state, current_book: profile?.answers?.book || "" };
+    const applied = buildReadingPatch(readingState, data, today);
     patch = applied.patch;
     const hasSomething =
       Object.keys(patch).length > 0 ||
@@ -242,30 +191,36 @@ export async function applyBuddyCapture({
     }
   }
 
-  // 今日打卡：只对「每天打卡」的项目约定生效（读书 / 学习 / 早起），跑步和普通项目不写打卡
+  // 今日打卡：读书 / 学习 / 早起按「每天打卡」约定走；跑步只要今天记了真实跑量，
+  // 也顺手打卡——跑步搭子的打卡需要能同步给协同伙伴，而不只存在跑步记录里。
   let checkinState = null;
-  if (projectTask?.id && projectTask.category === "checkin") {
-    const shouldCheckin =
-      parsed.checkin ||
-      (buddyId === "reading" && ((toNumber(data.minutes) ?? 0) > 0 || (toNumber(data.pages_read) ?? 0) > 0));
-    if (shouldCheckin) {
-      const photo = attachments.find((att) => String(att?.type || "").startsWith("image/"));
-      try {
-        await httpRequest(`/api/tasks/${projectTask.id}/checkins`, {
-          method: "POST",
-          body: {
-            note: cleanText(parsed.summary || data.note, 200) || `来自${buddyId === "reading" ? "读书" : ""}搭子的对话记录`,
-            ...(photo?.url ? { photo_url: photo.url } : {}),
-            source: "buddy_chat",
-          },
-        });
-        checkinState = "done";
-        queryClient?.invalidateQueries({ queryKey: ["checkins", projectTask.id] });
-        queryClient?.invalidateQueries({ queryKey: ["tasks"] });
-      } catch (error) {
-        checkinState =
-          error?.status === 409 || error?.data?.error === "ALREADY_CHECKED_TODAY" ? "already" : "failed";
-      }
+  const isRunningToday = buddyId === "running" && runningLog?.date === today;
+  const shouldCheckin =
+    Boolean(projectTask?.id) &&
+    (isRunningToday ||
+      (projectTask.category === "checkin" &&
+        (parsed.checkin ||
+          (buddyId === "reading" && ((toNumber(data.minutes) ?? 0) > 0 || (toNumber(data.pages_read) ?? 0) > 0)))));
+  if (shouldCheckin) {
+    const photo = attachments.find((att) => String(att?.type || "").startsWith("image/"));
+    const runningNote = isRunningToday
+      ? `完成跑步：${runningLog.distance_km} km${runningLog.duration_min ? ` / ${runningLog.duration_min} 分钟` : ""}`
+      : "";
+    try {
+      await httpRequest(`/api/tasks/${projectTask.id}/checkins`, {
+        method: "POST",
+        body: {
+          note: runningNote || cleanText(parsed.summary || data.note, 200) || `来自${buddyId === "reading" ? "读书" : ""}搭子的对话记录`,
+          ...(photo?.url ? { photo_url: photo.url } : {}),
+          source: "buddy_chat",
+        },
+      });
+      checkinState = "done";
+      queryClient?.invalidateQueries({ queryKey: ["checkins", projectTask.id] });
+      queryClient?.invalidateQueries({ queryKey: ["tasks"] });
+    } catch (error) {
+      checkinState =
+        error?.status === 409 || error?.data?.error === "ALREADY_CHECKED_TODAY" ? "already" : "failed";
     }
   }
 

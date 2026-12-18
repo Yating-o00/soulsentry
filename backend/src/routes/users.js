@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
+import { hasDeploymentLogAccess } from "../services/deploymentAccess.js";
 
 export const usersRouter = Router();
 
@@ -94,6 +95,7 @@ usersRouter.get("/me", async (req, res) => {
     display_name: req.user.displayName,
     avatar_url: getAvatarUrl(req.user.preferences),
     role: req.user.role.toLowerCase(),
+    deployment_log_access: hasDeploymentLogAccess(req.user),
     subscription_plan: req.user.subscriptionPlan,
     ai_credits: req.user.aiCredits,
     theme_preferences: req.user.themePreferences,

@@ -319,8 +319,8 @@ export function renderReportHtml(category, data) {
   const title = String(data?.title || "研究报告").trim();
   const summary = String(data?.summary || "").trim();
   const generatedAt = data?.generatedAt
-    ? new Date(data.generatedAt).toLocaleString("zh-CN", { hour12: false })
-    : new Date().toLocaleString("zh-CN", { hour12: false });
+    ? new Date(data.generatedAt).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" })
+    : new Date().toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
   const source = String(data?.sourceInput || "").trim().slice(0, 80);
 
   return `<!DOCTYPE html>

@@ -3,7 +3,14 @@
 // 适合自己场景的专业模块（清单 / 笔记 / 数值追踪）。
 // 首页聊天永远第一栏，协同永远第二栏，其余模块由用户安排。
 
-export const MAX_BUDDY_MODULES = 6;
+import { isParentingBuddy } from "./parentingBuddy.js";
+import { isFamilyDoctorBuddy } from "./familyDoctor.js";
+import { isDestinyBuddy } from "./destinyBuddy.js";
+import { isTarotBuddy, tarotModules, tarotModuleTemplates } from "./tarotBuddy.js";
+import { isPsychologyBuddy, psychologyModuleTemplates } from "./psychologyBuddy.js";
+import { isTutorBuddy } from "./tutorBuddy.js";
+
+export const MAX_BUDDY_MODULES = 8;
 
 const BUILTIN_ICONS = {
   今日: "sun",
@@ -23,18 +30,58 @@ const BUILTIN_ICONS = {
   记录: "clipboard-list",
   身体: "heart-pulse",
   "装备与知识": "backpack",
+  学习计划: "calendar-days",
+  番茄钟: "timer",
   资料: "folder-open",
+  作业: "clipboard-list",
+  答疑: "messages-square",
+  互动: "sparkles",
+  积分: "trophy",
+  成长: "trophy",
+  目标: "target",
+  思辨: "brain",
+  社团: "users",
+  心理测试: "clipboard-list",
+  心理阅读: "book-open",
+  阅读与照见: "book-open",
+  自我照见: "sparkles",
+  倾诉与回应: "messages-square",
+  塔罗: "sparkles",
+  牌阵方案: "layout-grid",
+  塔罗解答: "messages-square",
 };
 
 const BUILTIN_RENDER = {
-  study: { 解题: "solve", 周报: "weekly" },
+  study: { 解题: "solve", 周报: "weekly", 学习计划: "study_plan", 番茄钟: "study_timer" },
   travel: { 清单: "checklist", 灵感: "inspiration" },
   reading: { 书架: "shelf", 笔记: "reading_notes" },
   morning: { 习惯: "habit_chain" },
   running: { 记录: "running_log", 身体: "running_body", "装备与知识": "running_gear" },
+  psychology: { 今日: "psych_today", 心理测试: "psych_test", 自我照见: "psych_reflect", 倾诉与回应: "psych_listen" },
+  tutor: {
+    今天: "tutor_today", 今日: "tutor_today",
+    目标: "tutor_goal", 思辨: "tutor_mind", 社团: "tutor_clubs",
+    作业: "tutor_homework", 答疑: "tutor_qa", 互动: "tutor_growth",
+    积分: "tutor_points", 成长: "tutor_points",
+  },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer"]);
+
+const TUTOR_MODULES = [
+  { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
+  { id: "作业", label: "作业", type: "tutor_homework", icon: "clipboard-list", hint: "录入作业、估时、番茄钟、拍照检查与错题集" },
+  { id: "思辨", label: "思辨", type: "tutor_mind", icon: "brain", hint: "每天换一批：人文素养、独立思考、爱与表达、全球议题" },
+  { id: "社团", label: "社团", type: "tutor_clubs", icon: "users", hint: "戏剧、民乐、科创、体育、阅读，每天换活动" },
+  { id: "答疑", label: "答疑", type: "tutor_qa", icon: "messages-square", hint: "拍照/文件/语音提问，先思路后答案" },
+  { id: "互动", label: "互动", type: "tutor_growth", icon: "sparkles", hint: "每天换一批自然、阅读、双语、编程、AI 与亲子互动" },
+  { id: "积分", label: "成长", type: "tutor_points", icon: "trophy", hint: "勋章、积分、实际数据与家长管理" },
+];
+
+const RETIRED_TUTOR_MODULES = new Set(["今日", "今天", "tutor_today"]);
+
+const TUTOR_MODULE_INDEX = new Map(TUTOR_MODULES.map((module, index) => [module.id, index]));
+for (const module of TUTOR_MODULES) TUTOR_MODULE_INDEX.set(module.type, TUTOR_MODULES.indexOf(module));
 
 const PRO_TEMPLATES = {
   travel: [
@@ -253,6 +300,28 @@ const TYPE_LABELS = {
   notes: "笔记",
   tracker: "追踪",
   assistant: "智能功能",
+  parenting_growth: "成长曲线",
+  parenting_archive: "成长档案",
+  family_doctor: "家庭医生",
+  destiny: "命理排盘",
+  tutor_today: "今日陪学",
+  tutor_goal: "目标",
+  tutor_mind: "思辨",
+  tutor_clubs: "社团",
+  tutor_homework: "作业",
+  tutor_qa: "答疑",
+  tutor_growth: "互动拓展",
+  tutor_points: "成长",
+  psych_today: "今日状态",
+  psych_test: "心理测试",
+  psych_reading: "阅读与照见",
+  psych_reflect: "自我照见",
+  psych_listen: "倾诉与回应",
+  tarot: "塔罗占卜",
+  tarot_spreads: "牌阵方案",
+  tarot_answer: "塔罗解答",
+  study_plan: "学习计划",
+  study_timer: "番茄钟",
   upcoming: "预告",
 };
 
@@ -261,44 +330,117 @@ export function moduleTypeLabel(type) {
 }
 
 export function builtinModuleType(buddy, label, index) {
+  const renderMap = BUILTIN_RENDER[buddy?.id]
+    || (isPsychologyBuddy(buddy) ? BUILTIN_RENDER.psychology : null)
+    || (isTutorBuddy(buddy) ? BUILTIN_RENDER.tutor : null);
+  const specialized = renderMap?.[label];
+  if (specialized) return specialized;
+  if (isTarotBuddy(buddy) && /^塔罗/.test(String(label || ""))) return "tarot";
+  if (isPsychologyBuddy(buddy) && label === "今天") return "psych_today";
   if (index === 0) return "chat";
   if (label === "协同") return "collab";
   if (label === "画像") return "profile";
   if (label === "资料") return buddy?.custom ? "custom_materials" : "upcoming";
-  return BUILTIN_RENDER[buddy?.id]?.[label] || "upcoming";
+  if (/健康观察|观察清单|健康清单/.test(label)) return "parenting_archive";
+  if (/生长曲线|身高体重|成长曲线|发育曲线/.test(label)) return "parenting_growth";
+  return renderMap?.[label] || "upcoming";
+}
+
+/** 教陪搭子按 v4 七栏补齐：目标、作业、思辨、社团、答疑、互动、成长。 */
+function padTutorModules(buddy, modules) {
+  if (!isTutorBuddy(buddy)) return modules;
+  let out = modules
+    .filter((module) => !RETIRED_TUTOR_MODULES.has(module?.id) && !RETIRED_TUTOR_MODULES.has(module?.type))
+    .map((module) => {
+      if (module?.id === "积分" || module?.type === "tutor_points") return { ...module, label: "成长" };
+      return module;
+    });
+  const has = (def) => out.some((module) => module.id === def.id || module.type === def.type);
+  for (const def of TUTOR_MODULES) {
+    if (has(def)) continue;
+    if (out.length >= MAX_BUDDY_MODULES) break;
+    const targetIndex = TUTOR_MODULE_INDEX.get(def.id);
+    const insertAt = out.findIndex((module) => {
+      const currentIndex = TUTOR_MODULE_INDEX.get(module.id) ?? TUTOR_MODULE_INDEX.get(module.type);
+      return currentIndex !== undefined && currentIndex > targetIndex;
+    });
+    const entry = { ...def, builtin: true, locked: false };
+    if (insertAt >= 0) out.splice(insertAt, 0, entry);
+    else out.push(entry);
+  }
+  return out.slice(0, MAX_BUDDY_MODULES);
 }
 
 /** 当前搭子的默认页面（来自 buddy.sections），首页 / 协同固定在前两栏 */
 export function getDefaultModules(buddy) {
+  if (isTarotBuddy(buddy)) return tarotModules();
+  if (isDestinyBuddy(buddy)) return destinyModules();
+  if (isTutorBuddy(buddy)) {
+    return TUTOR_MODULES.map((module, index) => ({
+      ...module,
+      builtin: true,
+      locked: index < 2,
+    }));
+  }
   const sections = Array.isArray(buddy?.sections) && buddy.sections.length > 0
     ? buddy.sections
     : ["今天"];
   const seen = new Set();
-  return sections
+  const modules = sections
     .map((value, index) => {
-      const label = String(value || "").trim().slice(0, 12);
-      if (!label || seen.has(label)) return null;
+      const rawLabel = String(value || "").trim().slice(0, 12);
+      if (!rawLabel || seen.has(rawLabel)) return null;
+      const legacyPsychologyToday = isPsychologyBuddy(buddy) && rawLabel === "今天";
+      const psychologyReading = isPsychologyBuddy(buddy) && (rawLabel === "心理阅读" || rawLabel === "阅读与照见");
+      const label = legacyPsychologyToday ? "今日" : psychologyReading ? "阅读与照见" : rawLabel;
+      if (seen.has(label)) return null;
       seen.add(label);
       return {
-        id: label,
+        id: legacyPsychologyToday ? "今天" : rawLabel,
         label,
-        type: builtinModuleType(buddy, label, index),
+        type: builtinModuleType(buddy, rawLabel, index),
         icon: BUILTIN_ICONS[label] || "circle",
         builtin: true,
         locked: index < 2,
       };
     })
     .filter(Boolean);
+  return isTutorBuddy(buddy) ? padTutorModules(buddy, modules) : modules;
 }
 
 /** 内置板块 + 该搭子的专业模块目录（不含已经添加的模块，由界面筛选） */
 export function moduleCatalogFor(buddy) {
+  if (isTarotBuddy(buddy)) return tarotModules().map((item) => ({ ...item, hint: "" }));
   const defaults = getDefaultModules(buddy);
   const key = buddy?.custom ? "custom" : buddy?.id;
-  const templates = PRO_TEMPLATES[key] || [];
+  const existingIds = new Set(defaults.map((item) => item.id));
+  const seenLabels = new Set(defaults.map((item) => item.label));
+  // 设计阶段生成的能力模块优先于通用模板：同名时保留带真实配置的那个。
+  const capabilityModules = (Array.isArray(buddy?.modules) ? buddy.modules : [])
+    .map(safeCustomModule)
+    .filter((module) => {
+      if (!module || existingIds.has(module.id) || seenLabels.has(module.label)) return false;
+      seenLabels.add(module.label);
+      return true;
+    });
+  const templates = (PRO_TEMPLATES[key] || [])
+    .filter((item) => !seenLabels.has(item.label))
+    .map((item) => ({ ...item, items: Array.isArray(item.items) ? [...item.items] : undefined }));
+  // 育儿搭子：成长曲线 / 成长档案即使被收起，也能从模块面板重新加回。
+  const parentingTemplates = isParentingBuddy(buddy)
+    ? PARENTING_MODULE_DEFS
+        .filter((def) => !existingIds.has(def.id) && !seenLabels.has(def.label))
+        .map((def) => ({ ...def, builtin: false, locked: false }))
+    : [];
+  const psychologyTemplates = isPsychologyBuddy(buddy)
+    ? psychologyModuleTemplates().filter((def) => !existingIds.has(def.id) && !seenLabels.has(def.label))
+    : [];
   return [
     ...defaults.map((item) => ({ ...item, hint: "" })),
-    ...templates.map((item) => ({ ...item, items: Array.isArray(item.items) ? [...item.items] : undefined })),
+    ...capabilityModules,
+    ...parentingTemplates,
+    ...psychologyTemplates,
+    ...templates,
   ];
 }
 
@@ -330,7 +472,7 @@ function safeCustomModule(entry) {
     placeholder: String(entry.placeholder || "").slice(0, 60),
     ...(type === "assistant" ? {
       web_research: entry.web_research !== false,
-      mode: entry.mode === "language" ? "language" : "guide",
+      mode: inferAssistantMode(entry, `${label} ${entry.hint || ""} ${entry.instructions || ""}`),
     } : {}),
     ...(items ? { items } : {}),
     ...(examples ? { examples } : {}),
@@ -343,12 +485,335 @@ function safeCustomModule(entry) {
  * 读取用户保存的布局；旧数据 / 未知模块自动回退。
  * 首页和协同无论用户怎么排都固定在前面，避免两个核心入口被误删。
  */
+const PARENTING_MODULE_DEFS = [
+  {
+    id: "parenting_growth",
+    label: "成长曲线",
+    type: "parenting_growth",
+    icon: "ruler",
+    hint: "记录身高体重，按趋势生成本周食谱、健康指导与急救要点",
+  },
+  {
+    id: "parenting_archive",
+    label: "成长档案",
+    type: "parenting_archive",
+    icon: "baby",
+    hint: "用照片和时间线记录成长，AI 会温暖回应；可分享给协同家长",
+  },
+];
+
+const PARENTING_GROWTH_RE = /生长曲线|生长|身高体重|成长曲线|发育|growth/i;
+const PARENTING_ARCHIVE_RE = /健康观察|观察清单|健康清单|成长档案|成长记录|成长相册|archive/i;
+
+function padParentingModules(buddy, modules, profile) {
+  const hasParentingModule = [
+    ...(Array.isArray(buddy?.modules) ? buddy.modules : []),
+    ...modules,
+    ...(Array.isArray(profile?.layout?.modules) ? profile.layout.modules : []),
+  ].some((module) => {
+    const label = String(module?.label || "");
+    return PARENTING_GROWTH_RE.test(label) || PARENTING_ARCHIVE_RE.test(label);
+  });
+  if (!isParentingBuddy(buddy) && !hasParentingModule && !profile?.state?.parenting) return modules;
+  const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
+  const archivedIds = new Set(
+    archivedEntries
+      .map((item) => (typeof item === "string" ? item : item?.id))
+      .filter(Boolean)
+  );
+  const out = [];
+  const seen = new Set();
+  for (const module of modules) {
+    if (!module?.id) continue;
+    let next = module;
+    const label = String(module.label || "");
+    if (module.type === "checklist" && PARENTING_ARCHIVE_RE.test(label)) {
+      next = {
+        ...module,
+        type: "parenting_archive",
+        label: "成长档案",
+        icon: "baby",
+        hint: PARENTING_MODULE_DEFS[1].hint,
+      };
+    } else if (module.type === "tracker" && PARENTING_GROWTH_RE.test(label)) {
+      next = {
+        ...module,
+        type: "parenting_growth",
+        label: "成长曲线",
+        icon: "ruler",
+        hint: PARENTING_MODULE_DEFS[0].hint,
+      };
+    }
+    if (seen.has(next.id)) continue;
+    seen.add(next.id);
+    out.push(next);
+  }
+  const hasType = (type) => out.some((module) => module.type === type);
+  const wasArchived = (def, type) =>
+    archivedIds.has(def.id)
+    || archivedEntries.some((item) => {
+      if (!item || typeof item !== "object") return false;
+      return item.type === type || (type === "parenting_growth" ? PARENTING_GROWTH_RE.test(item.label) : PARENTING_ARCHIVE_RE.test(item.label));
+    });
+  for (const def of PARENTING_MODULE_DEFS) {
+    if (hasType(def.type) || wasArchived(def, def.type)) continue;
+    // 育儿核心模块固定在协同之后，避免普通用户误删后成长数据入口消失。
+    const module = { ...def, builtin: false, locked: true };
+    const collabIndex = out.findIndex((item) => item.type === "collab" || item.id === "协同");
+    if (collabIndex >= 0) out.splice(collabIndex + 1, 0, module);
+    else out.splice(Math.min(1, out.length), 0, module);
+  }
+  const seenType = new Set();
+  const unique = out.filter((module, index, list) => {
+    if (list.findIndex((item) => item.id === module.id) !== index) return false;
+    if (module.type === "parenting_growth" || module.type === "parenting_archive") {
+      if (seenType.has(module.type)) return false;
+      seenType.add(module.type);
+      // 系统自带的育儿入口固定展示；从原清单升级来的模块保留用户原来的管理权限。
+      if (module.id === "parenting_growth" || module.id === "parenting_archive") module.locked = true;
+    }
+    return true;
+  });
+  return unique.slice(0, MAX_BUDDY_MODULES);
+}
+
+const FAMILY_DOCTOR_MODULE_DEF = {
+  id: "family_doctor",
+  label: "家庭医生",
+  type: "family_doctor",
+  icon: "heart-pulse",
+  hint: "家庭健康档案、轻护理、轻问诊、用药管理与报告解读",
+};
+const FAMILY_DOCTOR_RE = /家庭医生|健康管家|健康档案|家庭健康|用药管理|报告评估|体检报告/;
+
+/** 家庭医生搭子固定带一个健康管理入口：档案 / 护理 / 问诊 / 用药 / 报告。 */
+function padFamilyDoctorModule(buddy, modules, profile) {
+  const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
+  const archived = archivedEntries.some((item) => {
+    if (!item || typeof item !== "object") return false;
+    return item.type === "family_doctor" || FAMILY_DOCTOR_RE.test(String(item.label || ""));
+  });
+  const hasState = Boolean(profile?.state?.family_doctor);
+  const detected = isFamilyDoctorBuddy(buddy);
+  const hasType = modules.some((module) => module.type === "family_doctor");
+  const hasFamilyLabel = modules.some((module) => FAMILY_DOCTOR_RE.test(String(module.label || "")));
+  if (!detected && !hasType && !hasState && !hasFamilyLabel) return modules;
+
+  let upgraded = false;
+  const out = [];
+  for (const module of modules) {
+    if (!module?.id) continue;
+    let next = module;
+    if (!hasType && !upgraded && (detected || hasFamilyLabel) && ["checklist", "notes", "tracker", "upcoming"].includes(module.type) && FAMILY_DOCTOR_RE.test(String(module.label || ""))) {
+      next = {
+        ...module,
+        type: "family_doctor",
+        label: "家庭医生",
+        icon: "heart-pulse",
+        hint: FAMILY_DOCTOR_MODULE_DEF.hint,
+      };
+      upgraded = true;
+    }
+    if (next.type === "family_doctor") {
+      next = { ...next, builtin: false, locked: true, label: "家庭医生", icon: "heart-pulse", hint: next.hint || FAMILY_DOCTOR_MODULE_DEF.hint };
+    }
+    out.push(next);
+  }
+
+  if (!out.some((module) => module.type === "family_doctor") && !archived) {
+    const module = { ...FAMILY_DOCTOR_MODULE_DEF, builtin: false, locked: true };
+    const collabIndex = out.findIndex((item) => item.type === "collab" || item.id === "协同");
+    if (collabIndex >= 0) out.splice(collabIndex + 1, 0, module);
+    else out.splice(Math.min(1, out.length), 0, module);
+  }
+
+  const seen = new Set();
+  return out.filter((module) => {
+    if (!module?.id || seen.has(module.id)) return false;
+    seen.add(module.id);
+    return true;
+  }).slice(0, MAX_BUDDY_MODULES);
+}
+
+const DESTINY_MODULES = [
+  {
+    id: "destiny_auspicious",
+    label: "今日",
+    type: "destiny",
+    view: "auspicious",
+    icon: "calendar-check",
+    hint: "通胜、马前课与轻量文化提示",
+  },
+  {
+    id: "destiny_chart",
+    label: "命盘",
+    type: "destiny",
+    view: "chart",
+    icon: "compass",
+    hint: "出生信息建档、简化四柱、紫微/八字/奇门排盘、流年与合盘",
+  },
+  {
+    id: "destiny_ask",
+    label: "问事",
+    type: "destiny",
+    view: "ask",
+    icon: "sparkles",
+    hint: "梅花易数、大六壬、命盘问事与六爻金钱卦",
+  },
+  {
+    id: "collab",
+    label: "协同",
+    type: "collab",
+    icon: "users",
+    hint: "和搭子、朋友一起推进约定，资料与进展同步",
+    builtin: true,
+  },
+  {
+    id: "destiny_knowledge",
+    label: "知识库",
+    type: "destiny",
+    view: "knowledge",
+    icon: "book-open",
+    hint: "干支易象词典、关系图谱与命理概念出处",
+  },
+  {
+    id: "destiny_history",
+    label: "记录",
+    type: "destiny",
+    view: "history",
+    icon: "history",
+    hint: "回看梅花、大六壬、命盘与六爻的问事记录",
+  },
+];
+
+/** 命理搭子的默认目录顺序：今日、命盘、问事、协同、知识库、记录。 */
+export function destinyModules() {
+  // 今日、命盘固定在前两项；其余入口允许用户在「调整页面模块」里增删、排序。
+  return DESTINY_MODULES.map((module) => ({
+    ...module,
+    builtin: true,
+    locked: module.id === "destiny_chart" || module.type === "collab",
+  }));
+}
+
+/** 已保存的自定义布局由 resolveBuddyModules 正常读取。 */
+function padDestinyModule(buddy, modules) {
+  return modules;
+}
+
+/** 心理搭子栏目顺序：倾诉与回应紧跟自我照见，协同固定放在最后。 */
+function orderPsychologyModules(modules) {
+  const collab = modules.find((module) => module.type === "collab" || module.id === "协同");
+  const rest = modules.filter((module) => module !== collab);
+  const reflectIndex = rest.findIndex((module) => module.type === "psych_reflect" || module.label === "自我照见");
+  const listenIndex = rest.findIndex((module) => module.type === "psych_listen" || module.label === "倾诉与回应");
+  if (reflectIndex >= 0 && listenIndex >= 0) {
+    const [listen] = rest.splice(listenIndex, 1);
+    const nextReflectIndex = rest.findIndex((module) => module.type === "psych_reflect" || module.label === "自我照见");
+    rest.splice(nextReflectIndex + 1, 0, listen);
+  }
+  return collab ? [...rest, collab] : rest;
+}
+
+/** 自建心理/情绪搭子补上三件套；用户已经保存过专业布局时不强行改回。 */
+function padPsychologyModules(buddy, modules, profile) {
+  const deduped = modules
+    .filter((module) => module?.type !== "psych_reading" && module?.label !== "心理阅读" && module?.label !== "阅读与照见")
+    .filter((module, index, list) => module?.type !== "psych_today" || list.findIndex((item) => item?.type === "psych_today") === index);
+  if (!isPsychologyBuddy(buddy)) return deduped;
+  modules = deduped;
+  const missing = psychologyModuleTemplates().filter((module) => !modules.some((item) => item.type === module.type || item.label === module.label));
+  if (missing.length === 0) return orderPsychologyModules(modules).slice(0, MAX_BUDDY_MODULES);
+  const out = [...modules];
+  const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
+  const insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
+  out.splice(insertAt, 0, ...missing);
+  return orderPsychologyModules(out).slice(0, MAX_BUDDY_MODULES);
+}
+
+/** 塔罗搭子补上核心塔罗模块；已有聊天/协同/画像等入口保持不动。 */
+function padTarotModules(buddy, modules) {
+  if (!isTarotBuddy(buddy)) return modules;
+  const deduped = modules.filter((module, index, list) => (
+    module?.type !== "tarot" || list.findIndex((item) => item?.type === "tarot") === index
+  ));
+  if (deduped.some((module) => module?.type === "tarot")) return deduped.slice(0, MAX_BUDDY_MODULES);
+  const entry = { ...tarotModuleTemplates()[0], builtin: false, locked: false };
+  const out = [...deduped];
+  const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
+  const insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
+  out.splice(insertAt, 0, entry);
+  return out.slice(0, MAX_BUDDY_MODULES);
+}
+
+/** 学习搭子保留原有布局时，把新加的「学习计划」「番茄钟」补进来（用户主动收起的除外）。 */
+function padStudyModules(buddy, modules, profile = null) {
+  if (buddy?.id !== "study") return modules;
+  const archived = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
+  const archivedKeys = new Set(archived.flatMap((item) => [
+    typeof item === "string" ? item : item?.id,
+    typeof item === "object" ? item?.type : "",
+  ]).filter(Boolean));
+  const defaults = getDefaultModules(buddy).filter((item) => ["study_plan", "study_timer"].includes(item.type));
+  const out = [...modules];
+  for (const item of defaults) {
+    if (archivedKeys.has(item.id) || archivedKeys.has(item.type)) continue;
+    if (out.some((module) => module.id === item.id || module.type === item.type)) continue;
+    const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
+    const insertAt = collabIndex >= 0 ? collabIndex : Math.min(1, out.length);
+    out.splice(insertAt, 0, item);
+  }
+  return out.slice(0, MAX_BUDDY_MODULES);
+}
+
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
+  if (isTarotBuddy(buddy)) return tarotModules();
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;
-  if (!saved || saved.length === 0) return defaults;
+  // 早期命理搭子保存的是「今天/资料/画像」等旧布局，识别不了新功能项时回到六项默认。
+  if (isDestinyBuddy(buddy) && saved && saved.length > 0) {
+    const fixedIds = new Set(defaults.map((module) => module.id));
+    const isLegacyDestinyModule = (entry) => (
+      entry
+      && typeof entry === "object"
+      && (entry.id === "destiny" || entry.label === "命理排盘" || (entry.type === "destiny" && !entry.view))
+    );
+    const hasRecognized = saved.some((entry) => {
+      const id = typeof entry === "string" ? entry : entry?.id;
+      if (isLegacyDestinyModule(entry)) return false;
+      return fixedIds.has(id) || Boolean(safeCustomModule(entry));
+    });
+    if (!hasRecognized) return defaults;
+  }
+  if (!saved || saved.length === 0) {
+    // 还没自定义布局时，把设计阶段生成的能力模块接在「协同」后面：
+    // 清单/追踪/笔记/查资料/生成方案等能力一认领就能用，而不是只写在介绍里。
+    // 只填进剩余坑位，不挤掉「资料」「画像」等默认入口；没放下的仍可在模块面板里添加。
+    const capabilityModules = (Array.isArray(buddy?.modules) ? buddy.modules : [])
+      .map(safeCustomModule)
+      .filter(Boolean)
+      .slice(0, Math.max(0, MAX_BUDDY_MODULES - defaults.length));
+    if (capabilityModules.length === 0) return padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile), profile), profile)), profile);
+    const result = [];
+    let inserted = false;
+    for (const item of defaults) {
+      result.push(item);
+      if (!inserted && (item.type === "collab" || item.id === "协同")) {
+        result.push(...capabilityModules);
+        inserted = true;
+      }
+    }
+    if (!inserted) result.splice(1, 0, ...capabilityModules);
+    const seen = new Set();
+    const merged = result.filter((item) => {
+      if (!item?.id || seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+    return padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile), profile), profile)), profile);
+  }
 
   const byId = new Map(defaults.map((item) => [item.id, item]));
   const picked = [];
@@ -356,10 +821,20 @@ export function resolveBuddyModules(buddy, profile) {
   for (const entry of saved) {
     const id = typeof entry === "string" ? entry : String(entry?.id || "").trim();
     if (!id || seen.has(id)) continue;
-    const builtin = byId.get(id);
+    if (isTutorBuddy(buddy) && (RETIRED_TUTOR_MODULES.has(id) || entry?.type === "tutor_today")) continue;
+    let builtin = byId.get(id);
+    if (!builtin && isPsychologyBuddy(buddy) && id === "今天") {
+      builtin = defaults.find((module) => module.type === "psych_today");
+    }
     if (builtin) {
       picked.push(builtin);
       seen.add(id);
+      continue;
+    }
+    if (entry && typeof entry === "object" && (entry.id === "destiny" || entry.label === "命理排盘" || (entry.type === "destiny" && !entry.view))) {
+      continue;
+    }
+    if (isTarotBuddy(buddy) && entry && typeof entry === "object" && entry.type === "destiny") {
       continue;
     }
     const custom = safeCustomModule(entry);
@@ -369,6 +844,14 @@ export function resolveBuddyModules(buddy, profile) {
     }
   }
 
+  // 命理搭子的目录顺序由默认顺序或用户自定义布局决定，不再强制把「命盘/协同」提到最前。
+  if (isDestinyBuddy(buddy)) {
+    const savedIds = saved.map((entry) => (typeof entry === "string" ? entry : String(entry?.id || ""))).filter(Boolean);
+    const legacyOrder = ["destiny_chart", "collab", "destiny_ask", "destiny_auspicious", "destiny_knowledge", "destiny_history"];
+    const isLegacyDefault = savedIds.length === legacyOrder.length && savedIds.every((id, index) => id === legacyOrder[index]);
+    const ordered = isLegacyDefault ? defaults : (picked.length > 0 ? picked : defaults);
+    return ordered.slice(0, MAX_BUDDY_MODULES);
+  }
   const home = defaults[0];
   const collab = defaults.find((item) => item.type === "collab");
   const result = [];
@@ -379,7 +862,21 @@ export function resolveBuddyModules(buddy, profile) {
     result.push(item);
     if (result.length >= MAX_BUDDY_MODULES) break;
   }
-  return result.length > 0 ? result : defaults;
+  const base = result.length > 0 ? result : defaults;
+  const withTutor = isTutorBuddy(buddy) ? padTutorModules(buddy, base) : base;
+  return padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, withTutor, profile), profile), profile), profile)), profile);
+}
+
+// 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，
+// 让已有搭子也能直接进入双栏论文工作台，而不必让用户重新建功能。
+const PAPER_FEATURE_RE = /论文(修改|润色|编辑|写作|工作稿)|修改论文|(paper|thesis).*(edit|revis|writ)|左侧上传论文|逐句.*(文献|改写)/i;
+const LANGUAGE_FEATURE_RE = /(口语|陪练|发音|朗读|英语对话|日语对话|韩语对话|法语对话|西语对话|english speaking|pronunciation|language practice)/i;
+
+function inferAssistantMode(entry, text) {
+  if (["language", "paper"].includes(entry?.mode)) return entry.mode;
+  if (PAPER_FEATURE_RE.test(text)) return "paper";
+  if (LANGUAGE_FEATURE_RE.test(text)) return "language";
+  return "guide";
 }
 
 /** 只把配置发给服务端；内置模块传 id，专业模块保留轻量定义 */
@@ -442,7 +939,7 @@ export function createCustomModule({
     items: type === "checklist" ? [] : undefined,
     ...(type === "assistant" ? {
       web_research: webResearch !== false,
-      mode: featureMode === "language" ? "language" : "guide",
+      mode: ["language", "paper"].includes(featureMode) ? featureMode : "guide",
     } : {}),
     ...(type === "assistant" && cleanExamples.length > 0 ? { examples: cleanExamples } : {}),
     builtin: false,

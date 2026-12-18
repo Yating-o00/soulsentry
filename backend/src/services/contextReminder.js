@@ -209,6 +209,8 @@ export async function maybeSendArrivalReminder(user, location, topTasks, lastRep
     preferences: user.preferences,
     payload,
     task: topTasks[0],
+    userEmail: user.email || null,
+    trigger: "arrival",
     logPrefix: `arrival-reminder location=${location.id}`,
     budgetAware: false
   });
@@ -274,6 +276,8 @@ export async function maybeSendPoiReminder(user, { poiName, poiType }) {
       preferences,
       payload,
       task: matched[0],
+      userEmail: user.email || null,
+      trigger: "poi",
       logPrefix: `poi-reminder rule=${rule.key}`,
       budgetAware: false // 地理情境触发，不占每日主动提醒预算（同 arrival）
     });
@@ -367,6 +371,8 @@ export async function maybeSendExitReminder(user, task, reminder, { locationName
     preferences: prefs,
     payload,
     task,
+    userEmail: user.email || null,
+    trigger: "exit",
     logPrefix: `exit-reminder task=${task.id}`,
     budgetAware: false // 地理情境触发，不占每日主动提醒预算（同 arrival）
   });
@@ -430,6 +436,8 @@ export async function maybeSendOnTheWayReminder(user, task, reminder, { distance
     preferences: prefs,
     payload,
     task,
+    userEmail: user.email || null,
+    trigger: "ontheway",
     logPrefix: `ontheway-reminder task=${task.id}`,
     budgetAware: false // 地理情境触发，不占每日主动提醒预算（同 arrival）
   });

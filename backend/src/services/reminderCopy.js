@@ -3,7 +3,7 @@ import { invokeKimiText } from "../lib/kimi.js";
 // 提醒文案统一走这里：先尝试用 AI 理解约定内容生成温柔的自然语言提醒，
 // 失败则退回暖色兜底文案。文案原则：帮助想起、给一点动力，不催促、不制造焦虑。
 
-const KIND_LABEL = { reminder: "开始提醒", follow_up: "到时跟进", forget: "遗忘唤醒", snooze_comeback: "稍后唤回", recurring_checkback: "打卡唤回", evening_review: "晚间回顾" };
+const KIND_LABEL = { reminder: "开始提醒", advance: "提前提醒", persistent: "持续提醒", follow_up: "到时跟进", forget: "遗忘唤醒", snooze_comeback: "稍后唤回", recurring_checkback: "打卡唤回", evening_review: "晚间回顾" };
 
 const CATEGORY_LABEL = {
   work: "工作", personal: "个人", health: "健康", study: "学习",
@@ -46,6 +46,25 @@ function warmFallback(task, kind, context) {
   const title = String(task?.title || "这件事").trim();
   const short = title.length > 12 ? `${title.slice(0, 12)}…` : title;
   const weather = weatherSentence(context?.weather);
+
+  // 提前提醒：用户主动在基础设置里勾了提前量，语气是「先打个招呼」，不是催
+  if (kind === "advance") {
+    const minutes = Number(context?.advanceMinutes || 0);
+    const ahead = minutes >= 60 ? `${Math.round(minutes / 60)} 小时` : `${minutes} 分钟`;
+    const timeMatch = context?.timeText ? String(context.timeText).match(/(\d{1,2}:\d{2})(?::\d{2})?\s*$/) : null;
+    const hour = timeMatch ? timeMatch[1] : "";
+    return {
+      title: `「${short}」快到了`,
+      body: `还有${ahead}${hour ? `到 ${hour}` : ""}。先跟你打个招呼，方便的话可以提前准备一下。${weather}`
+    };
+  }
+  // 持续提醒：用户勾了「过期后持续提醒」，仍然保持陪伴口吻，不制造压迫
+  if (kind === "persistent") {
+    return {
+      title: `「${short}」还在等你`,
+      body: `这件事还没完成，不急，按你的节奏来；如果暂时做不了，改个时间也完全可以。${weather}`
+    };
+  }
 
   // 重复约定的打卡核对：提醒已送达但还没勾选，轻轻问一句，给台阶、不指责
   if (kind === "recurring_checkback") {
@@ -112,6 +131,8 @@ export async function buildReminderCopy({ task, kind, context = {} }) {
   try {
     const contextLines = [
       context.days ? `这条约定已经被搁置约 ${context.days} 天。` : "",
+      context.advanceMinutes ? `这是用户自己设置的「提前提醒」：距离约定还有约 ${context.advanceMinutes} 分钟。请写成提前打个招呼的语气——帮助用户想起并留出准备时间，不要变成催促。` : "",
+      context.persistent ? "这是用户勾选「持续提醒」后的又一次轻提醒：约定已经过期但还没完成。请保持陪伴和理解，允许用户改时间或放下，不要施压。" : "",
       context.isRecurring ? "这是一条周期性重复的约定（如每天吃药、每周锻炼），这是其中一次的提醒。请写得像一个老朋友在固定时刻的轻轻招呼：理解用户可能会忙、可能会忘，提醒TA这是你们之间的小约定，方便时做一下、做完打个卡就好，忙也可以点「稍后」；不要让它听起来像必须完成的任务。" : "",
       context.evening ? "这是当天最后一次跟进（晚间回顾）：告诉用户今天到这里就好，不用挂心，下一次提醒会照常来。" : "",
       context.checkback ? "这是一次重复约定的「打卡核对」：本期提醒已送达，但用户还没有勾选完成。请写得像朋友轻轻问一句『做了吗』——不带指责、不翻旧账，明确告诉TA没做也没关系、下一次提醒会照常来，并轻轻请TA方便时顺手勾选。绝不能出现质问或催促的语气。" : "",

@@ -1,4 +1,5 @@
 import { memoryTopicFor } from "./memoryLearning.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { isTrainingGoal, validateTrainingSessions } from "./trainingWorkflow.js";
 
 /** Run a bounded drafting workflow. Validation errors are returned to the
@@ -102,7 +103,7 @@ export function resolvePlanningRequest(request, messages, memories, now = new Da
     delete constraints.sessionMinutes;
     constraints.maxSessionMinutes = selected.minutes;
   }
-  constraints.startDate = new Date(now.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+  constraints.startDate = chinaDate(now);
   constraints.horizonDays = resolved.horizon_days;
   constraints.checkWindows = true;
   constraints.durationSource = selected?.id ? "memory" : selected ? "user" : "model";
@@ -203,7 +204,7 @@ export function planningConstraints({ goal, horizonDays, sessionMinutes, context
   const noWeekdayEvenings = !override && (unavailable.test(String(context || ""))
     || memories.some(({ title, content }) => unavailable.test(content || title || "")));
   return {
-    ...(frequency && horizonDays ? { sessionsPerWeek: frequency, sessionMinutes, horizonDays, startDate: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10) } : {}),
+    ...(frequency && horizonDays ? { sessionsPerWeek: frequency, sessionMinutes, horizonDays, startDate: chinaDate() } : {}),
     ...(isTrainingGoal(goal) ? { training: true } : {}),
     ...(noWeekdayEvenings ? { noWeekdayEvenings: true } : {}),
   };

@@ -3,6 +3,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useCheckins } from "@/components/checkins/useCheckins";
 import { PanelCard, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
+import { shanghaiWeekStartKey, toShanghaiDateStr } from "@/lib/timeCore";
 
 /**
  * 周报（学习搭子）：真实数据驱动——项目约定打卡记录算 7 日赴约曲线，
@@ -27,7 +28,7 @@ export default function WeekPanel({ tint, projectTask }) {
           const raw = it.created_at || it.created_date || it.createdAt;
           const t = new Date(raw);
           if (!raw || Number.isNaN(t.getTime())) return null;
-          return new Date(t.getTime() + 8 * 3600000).toISOString().slice(0, 10);
+          return toShanghaiDateStr(t);
         })
         .filter(Boolean)
     );
@@ -53,10 +54,8 @@ export default function WeekPanel({ tint, projectTask }) {
   const report = state.weekly?.week_stamp === weekStamp() ? state.weekly : null;
 
   function weekStamp() {
-    // 本周一的日期作为一周标识
-    const now = new Date(Date.now() + 8 * 3600000);
-    const dow = (now.getUTCDay() + 6) % 7;
-    return todayKey(-dow);
+    // 本周一的日期作为一周标识（按北京时间自然周）
+    return shanghaiWeekStartKey();
   }
 
   const generate = async () => {

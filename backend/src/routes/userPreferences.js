@@ -39,7 +39,7 @@ function getPreferenceExtraFields(payload = {}) {
   );
 }
 
-function mergePreferenceMetadata(existingMetadata, nextMetadata, extraFields = {}) {
+export function mergePreferenceMetadata(existingMetadata, nextMetadata, extraFields = {}) {
   const baseMetadata = nextMetadata === undefined ? existingMetadata : nextMetadata;
   const normalized = isPlainObject(baseMetadata)
     ? { ...baseMetadata }
@@ -47,14 +47,24 @@ function mergePreferenceMetadata(existingMetadata, nextMetadata, extraFields = {
       ? {}
       : { _value: baseMetadata };
 
-  const previousExtraFields = isPlainObject(normalized._extraFields)
-    ? normalized._extraFields
+  const existingNormalized = isPlainObject(existingMetadata) ? existingMetadata : {};
+  const previousExtraFields = isPlainObject(existingNormalized._extraFields)
+    ? existingNormalized._extraFields
     : {};
+  const nextExtraFields = isPlainObject(normalized._extraFields) ? normalized._extraFields : {};
 
   normalized._extraFields = {
     ...previousExtraFields,
+    ...nextExtraFields,
     ...extraFields
   };
+
+  // permissions 是服务端管理字段（例如上线日志协作权限），用户不能通过偏好设置自行写入。
+  if (previousExtraFields.permissions !== undefined) {
+    normalized._extraFields.permissions = previousExtraFields.permissions;
+  } else {
+    delete normalized._extraFields.permissions;
+  }
 
   return normalized;
 }

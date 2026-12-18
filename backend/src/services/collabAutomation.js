@@ -6,6 +6,7 @@ import { schedule } from "node-cron";
 import { prisma } from "../lib/prisma.js";
 import { callKimiChat, FAST_TEXT_MODELS, parseModelJson } from "../lib/kimi.js";
 import { collectSubtasks } from "./collabSpace.js";
+import { chinaDayRange, chinaParts } from "../lib/chinaTime.js";
 import { formatSpaceData, loadSpaceSnapshot, postAgentMessage } from "./collabAgent.js";
 
 export const COLLAB_LANGUAGES = [
@@ -239,10 +240,9 @@ export function buildCheckinDigest({ task, members, checkins = [], date, setting
 }
 
 function beijingDayRange(now) {
-  const bj = new Date(now.getTime() + 8 * 3600 * 1000);
-  const date = bj.toISOString().slice(0, 10);
-  const start = new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate()) - 8 * 3600 * 1000);
-  return { date, start, end: new Date(start.getTime() + 86400000), minutes: bj.getUTCHours() * 60 + bj.getUTCMinutes() };
+  const p = chinaParts(now);
+  const [start, end] = chinaDayRange(p.date);
+  return { date: p.date, start, end, minutes: Number(p.hour) * 60 + Number(p.minute) };
 }
 
 export async function sendCheckinDigestForTask(task, now = new Date()) {
@@ -269,8 +269,6 @@ export async function sendCheckinDigestForTask(task, now = new Date()) {
   const subtasks = await collectSubtasks(task.id);
   const spaceTasks = [task, ...subtasks];
   const checkinTasks = spaceTasks.filter((item) => item.category === "checkin");
-  if (checkinTasks.length === 0) return { sent: false, reason: "no_checkin_tasks" };
-
   const checkins = await prisma.checkin.findMany({
     where: {
       taskId: { in: spaceTasks.map((item) => item.id) },
@@ -278,6 +276,11 @@ export async function sendCheckinDigestForTask(task, now = new Date()) {
     },
     orderBy: { createdAt: "asc" },
   });
+  // 论文 / 跑步搭子的项目任务分类可能是 personal，但每日打卡会直接落在项目约定上；
+  // 只要今天确实有打卡，也应该生成协同打卡小结。
+  if (checkinTasks.length === 0 && checkins.length === 0) {
+    return { sent: false, reason: "no_checkin_tasks" };
+  }
   const digest = buildCheckinDigest({ task, members, checkins, date, settings });
   await postAgentMessage(task.id, {
     content: digest.content,
@@ -457,17 +460,16 @@ export async function parseCustomRuleWithAI(text, { task, settings } = {}) {
 }
 
 function beijingRuleParts(now) {
-  const bj = new Date(now.getTime() + 8 * 3600 * 1000);
-  const date = bj.toISOString().slice(0, 10);
-  const weekday = ((bj.getUTCDay() + 6) % 7) + 1; // 周一=1
-  const monday = new Date(Date.UTC(bj.getUTCFullYear(), bj.getUTCMonth(), bj.getUTCDate() - (weekday - 1)));
+  const p = chinaParts(now);
+  const weekday = ((p.weekdayDow + 6) % 7) + 1; // 周一=1
+  const monday = new Date(Date.UTC(p.year, p.month - 1, p.day - (weekday - 1)));
   return {
-    date,
-    month: date.slice(0, 7),
+    date: p.date,
+    month: p.date.slice(0, 7),
     weekday,
     mondayKey: monday.toISOString().slice(0, 10),
-    day: bj.getUTCDate(),
-    minutes: bj.getUTCHours() * 60 + bj.getUTCMinutes(),
+    day: p.day,
+    minutes: Number(p.hour) * 60 + Number(p.minute),
   };
 }
 

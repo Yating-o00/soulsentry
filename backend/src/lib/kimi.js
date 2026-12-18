@@ -1,4 +1,5 @@
 import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
+import { withChinaTimeContext } from "./chinaTime.js";
 
 const DEFAULT_BASE_URL = "https://api.moonshot.cn/v1";
 const DEFAULT_FALLBACK_BASE_URL = "https://api.moonshot.ai/v1";
@@ -19,6 +20,13 @@ export const STRUCTURED_TEXT_MODELS = String(process.env.STRUCTURED_TEXT_MODELS 
   .split(",")
   .map((m) => m.trim())
   .filter(Boolean);
+// 智能功能的 JSON 结果：先走 K2.7 code-highspeed（结构化输出实测 6-12 秒），
+// 失败再切 K3。功能结果动辄几千字，若直接上 K3 常要 20-40 秒，
+// 反而更容易在超时前拿不到完整 JSON，最后退化成兜底结果。
+export const FEATURE_TEXT_MODELS = String(process.env.FEATURE_TEXT_MODELS || "kimi-k2.7-code-highspeed,kimi-k3")
+  .split(",")
+  .map((m) => m.trim())
+  .filter(Boolean);
 // 今日页小助手对话：优先 Kimi K2.7 code-highspeed（实测 1-3 秒返回），
 // 再由 callKimiChat 自动切 DeepSeek 兜底。K3 虽然质量更稳，但对话首包常要 15-30 秒，
 // 首页连续问答体感太慢；规划器仍单独使用 K3 保证复杂计划质量。
@@ -27,6 +35,51 @@ export const DASHBOARD_TEXT_MODELS = String(process.env.DASHBOARD_TEXT_MODELS ||
   .map((m) => m.trim())
   .filter(Boolean);
 const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
+// Kimi K3 / K2.7 / K2.6 都是推理模型，reasoning_tokens 也计入 max_tokens。
+// 实测 1500/2500 预算下模型会 finish_reason=length 且 content 为空（账号本身正常）。
+// 给 Kimi 一个最小输出预算；调用方仍可以传更大的值。
+const KIMI_MIN_MAX_TOKENS = Math.max(1024, Number(process.env.KIMI_MIN_MAX_TOKENS) || 4096);
+// 连续失败后会短暂熔断 Kimi，文本请求直接走 DeepSeek，避免每次都等 3 个 Kimi 模型超时。
+const KIMI_FAILURE_THRESHOLD = Math.max(1, Number(process.env.KIMI_FAILURE_THRESHOLD) || 2);
+const KIMI_COOLDOWN_MS = Math.max(60_000, (Number(process.env.KIMI_COOLDOWN_MINUTES) || 10) * 60_000);
+let kimiTextFailureStreak = 0;
+let kimiTextCooldownUntil = 0;
+let kimiVisionFailureStreak = 0;
+let kimiVisionCooldownUntil = 0;
+
+function noteKimiFailure(reason, vision = false) {
+  if (vision) {
+    kimiVisionFailureStreak += 1;
+    if (kimiVisionFailureStreak >= KIMI_FAILURE_THRESHOLD) {
+      kimiVisionCooldownUntil = Date.now() + KIMI_COOLDOWN_MS;
+      console.warn(`[callKimiChat] Kimi 视觉连续失败 ${kimiVisionFailureStreak} 次（${reason}），${Math.round(KIMI_COOLDOWN_MS / 60_000)} 分钟内图片识别直接走 OCR`);
+    }
+    return;
+  }
+  kimiTextFailureStreak += 1;
+  if (kimiTextFailureStreak >= KIMI_FAILURE_THRESHOLD) {
+    kimiTextCooldownUntil = Date.now() + KIMI_COOLDOWN_MS;
+    console.warn(`[callKimiChat] Kimi 连续失败 ${kimiTextFailureStreak} 次（${reason}），${Math.round(KIMI_COOLDOWN_MS / 60_000)} 分钟内文本请求直接走 DeepSeek`);
+  }
+}
+
+function noteKimiSuccess(vision = false) {
+  if (vision) {
+    kimiVisionFailureStreak = 0;
+    kimiVisionCooldownUntil = 0;
+    return;
+  }
+  kimiTextFailureStreak = 0;
+  kimiTextCooldownUntil = 0;
+}
+
+function isKimiCoolingDown(vision = false) {
+  return Date.now() < (vision ? kimiVisionCooldownUntil : kimiTextCooldownUntil);
+}
+
+function canSkipKimiForFallback(hasImage, tools) {
+  return !hasImage && !(Array.isArray(tools) && tools.length > 0);
+}
 
 function getEndpointConfigs(allowDeepSeekFallback) {
   const primaryApiKey = process.env.KIMI_API_KEY || process.env.MOONSHOT_API_KEY;
@@ -144,16 +197,44 @@ async function callKimiChatInContext({
   endpointFetchTimeouts = null,
   signal,
   singleAttempt = false,
-  allowDeepSeekFallback = true
+  allowDeepSeekFallback = true,
+  preferDeepSeek = false
 }) {
   activateAiContext();
+  // 所有模型调用都带同一份北京时间上下文，生成计划/日期/提醒等不再错位。
+  const chatMessages = withChinaTimeContext(messages);
   let endpoints = getEndpointConfigs(allowDeepSeekFallback);
-  const hasImage = messages?.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url"));
+  const hasImage = chatMessages?.some((m) => Array.isArray(m.content) && m.content.some((part) => part.type === "image_url"));
   if (getAiContext()?.provider === "deepseek" && allowDeepSeekFallback && !tools?.length && !hasImage) {
     endpoints = endpoints.filter((endpoint) => endpoint.label === "deepseek");
     if (!endpoints.length) throw new Error("DEEPSEEK_API_KEY is not configured");
   }
   if (hasImage || tools?.length) endpoints = endpoints.filter((endpoint) => endpoint.label !== "deepseek");
+
+  // Kimi 熔断期间：文本请求直接使用 DeepSeek，避免固定等 3 个 Kimi 模型各超时一次。
+  // 图片/联网工具请求无法交给 DeepSeek，仍保留 Kimi 尝试。
+  if (hasImage && isKimiCoolingDown(true)) {
+    const error = new Error("Kimi 视觉识别冷却中，跳过图片模型");
+    error.code = "KIMI_VISION_COOLDOWN";
+    error.status = 503;
+    throw error;
+  }
+  const textFallbackAvailable = canSkipKimiForFallback(hasImage, tools)
+    && endpoints.some((endpoint) => endpoint.label === "deepseek");
+  if (textFallbackAvailable && isKimiCoolingDown()) {
+    console.log(`[callKimiChat] Kimi 冷却中，直接使用 DeepSeek（剩余 ${Math.ceil((kimiTextCooldownUntil - Date.now()) / 1000)}s）`);
+    endpoints = endpoints.filter((endpoint) => endpoint.label === "deepseek");
+  }
+
+  // 语音校准等延迟敏感的小任务可以直接走 DeepSeek，省掉 Kimi 推理模型的等待。
+  if (preferDeepSeek && canSkipKimiForFallback(hasImage, tools)) {
+    const deepseekOnly = endpoints.filter((endpoint) => endpoint.label === "deepseek");
+    if (deepseekOnly.length > 0) {
+      console.log("[callKimiChat] preferDeepSeek=true，直接使用 DeepSeek");
+      endpoints = deepseekOnly;
+    }
+  }
+
   const candidateModels = Array.isArray(models) && models.length > 0
     ? models
     : model
@@ -164,22 +245,46 @@ async function callKimiChatInContext({
   let lastErrorText = "";
   let lastError = null;
 
-  console.log(`[callKimiChat] start: models=${candidateModels.join(",")}, endpoints=${endpoints.map((e) => e.label).join(",")}, timeout=${fetchTimeout}ms, msgCount=${messages?.length || 0}`);
+  console.log(`[callKimiChat] start: models=${candidateModels.join(",")}, endpoints=${endpoints.map((e) => e.label).join(",")}, timeout=${fetchTimeout}ms, msgCount=${chatMessages?.length || 0}`);
 
   // singleAttempt 只限制每个端点只试一个模型（控制计划类请求的延迟），
   // 不能把后续端点一起砍掉——Kimi 欠费/故障时仍必须轮到 DeepSeek 兜底。
   for (const endpoint of endpoints) {
+    // Kimi 在本次请求中途熔断时，不再继续试剩下的 Kimi 模型，直接轮到 DeepSeek。
+    if (
+      endpoint.label !== "deepseek"
+      && canSkipKimiForFallback(hasImage, tools)
+      && isKimiCoolingDown(hasImage)
+      && endpoints.some((item) => item.label === "deepseek")
+    ) {
+      console.log("[callKimiChat] Kimi 冷却中，跳过剩余 Kimi 模型");
+      continue;
+    }
     // DeepSeek 等兜底端点自带模型列表，不沿用 Kimi 候选模型
     const modelsForEndpoint = Array.isArray(endpoint.models) && endpoint.models.length > 0 ? endpoint.models : candidateModels;
     const modelsToTry = singleAttempt ? modelsForEndpoint.slice(0, 1) : modelsForEndpoint;
 
     for (const candidateModel of modelsToTry) {
       signal?.throwIfAborted();
+      if (
+        endpoint.label !== "deepseek"
+        && canSkipKimiForFallback(hasImage, tools)
+        && isKimiCoolingDown(hasImage)
+        && endpoints.some((item) => item.label === "deepseek")
+      ) {
+        console.log("[callKimiChat] Kimi 刚触发冷却，停止本轮剩余 Kimi 模型");
+        break;
+      }
+      // Kimi 推理 token 也占输出预算；低于下限时极易返回 finish_reason=length 的空内容。
+      const isKimiModel = /^kimi-/i.test(String(candidateModel || ""));
+      const effectiveMaxTokens = endpoint.label !== "deepseek" && isKimiModel
+        ? Math.max(maxTokens, KIMI_MIN_MAX_TOKENS)
+        : maxTokens;
       const body = {
         model: candidateModel,
-        messages,
+        messages: chatMessages,
         temperature: normalizeTemperature(candidateModel, temperature),
-        max_tokens: maxTokens
+        max_tokens: effectiveMaxTokens
       };
 
       if (responseJsonSchema) {
@@ -230,6 +335,7 @@ async function callKimiChatInContext({
               lastStatus = 200;
               lastErrorText = "RESPONSE_EMPTY";
               attempt.reason = "empty_response";
+              if (endpoint.label !== "deepseek") noteKimiFailure("empty_response", hasImage);
               console.log(`[callKimiChat] empty content: endpoint=${endpoint.label}, model=${candidateModel}, duration=${duration}ms, finish=${data.choices?.[0]?.finish_reason}`);
               continue;
             }
@@ -239,10 +345,12 @@ async function callKimiChatInContext({
               lastStatus = 200;
               lastErrorText = "RESPONSE_NOT_JSON";
               attempt.reason = "invalid_json";
+              if (endpoint.label !== "deepseek") noteKimiFailure("invalid_json", hasImage);
               console.log(`[callKimiChat] invalid json: endpoint=${endpoint.label}, model=${candidateModel}, duration=${duration}ms`);
               continue;
             }
           }
+          if (endpoint.label !== "deepseek") noteKimiSuccess(hasImage);
           attempt.outcome = "success";
           console.log(`[callKimiChat] success: endpoint=${endpoint.label}, model=${candidateModel}, duration=${duration}ms`);
           return {
@@ -260,6 +368,7 @@ async function callKimiChatInContext({
         attempt.status = response.status;
         lastErrorText = await response.text();
         Object.assign(attempt, upstreamErrorDetails(response, lastErrorText));
+        if (endpoint.label !== "deepseek") noteKimiFailure(`http_${lastStatus}`, hasImage);
         console.log(`[callKimiChat] http error: endpoint=${endpoint.label}, model=${candidateModel}, status=${lastStatus}, duration=${duration}ms, reason=${attempt.reason}`);
         lastError = null;
 
@@ -274,6 +383,9 @@ async function callKimiChatInContext({
         attempt.reason ||= classifyAiError({ error });
         lastStatus = error?.status || 0;
         lastErrorText = error?.message || "Unknown request failure";
+        if (endpoint.label !== "deepseek" && !signal?.aborted) {
+          noteKimiFailure(attempt.reason || "exception", hasImage);
+        }
         console.log(`[callKimiChat] exception: endpoint=${endpoint.label}, model=${candidateModel}, duration=${duration}ms, reason=${attempt.reason}`);
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
@@ -316,7 +428,8 @@ export async function invokeKimiText({
   signal,
   singleAttempt,
   withUsage = false,
-  allowDeepSeekFallback = true
+  allowDeepSeekFallback = true,
+  preferDeepSeek = false
 }) {
   const messages = [];
   if (systemPrompt) {
@@ -335,7 +448,8 @@ export async function invokeKimiText({
     endpointFetchTimeouts,
     signal,
     singleAttempt,
-    allowDeepSeekFallback
+    allowDeepSeekFallback,
+    preferDeepSeek
   });
 
   const usage = result.raw?.usage || null;
@@ -358,10 +472,36 @@ export async function invokeKimiWebSearch(options = {}) {
   return runAiTaskContext("model.web_search", () => invokeKimiWebSearchInContext(options));
 }
 
-async function invokeKimiWebSearchInContext({ query, language = "zh", maxRounds = 6, fetchTimeout } = {}) {
+/** 从检索答案里再捞一层链接：工具 refs 有时只给栏目页，答案正文反而带具体详情页。 */
+function extractContentReferences(content) {
+  const text = String(content || "");
+  const refs = [];
+  const markdownRe = /\[([^\]]{1,120})\]\((https?:\/\/[^\s)]+)\)/g;
+  let match;
+  while ((match = markdownRe.exec(text)) !== null) {
+    if (match[2]) refs.push({ title: match[1].trim(), url: match[2].trim() });
+  }
+  const bareRe = /https?:\/\/[^\s<>"'）】」，。；)\]]+/g;
+  while ((match = bareRe.exec(text)) !== null) {
+    const url = match[0].replace(/[.,;:]+$/, "");
+    if (url && !refs.some((ref) => ref.url === url)) refs.push({ title: "", url });
+  }
+  return refs;
+}
+
+async function invokeKimiWebSearchInContext({
+  query,
+  language = "zh",
+  maxRounds = 6,
+  fetchTimeout,
+  // 整段联网检索的总时限：到点就带着已收集的来源返回，避免功能请求被检索拖死。
+  totalTimeout,
+  // 检索本身也优先走快速模型；K3 只作为该轮内的备选。
+  models,
+} = {}) {
   const systemPrompt = language === "en"
-    ? "You are a research assistant. Use the builtin web search tool to answer with concise, up-to-date information. End with references."
-    : "你是一名联网研究助手。请使用内置联网搜索工具检索最新信息后作答，回答简洁并附上参考链接。";
+    ? "You are a research assistant. Use the builtin web search tool to answer with concise, up-to-date information. End with references. Prefer direct links to the specific document/detail page; never use homepages, category pages, search-result pages, or database entry pages as a source."
+    : "你是一名联网研究助手。请使用内置联网搜索工具检索最新信息后作答，回答简洁并附上参考链接。优先给出能直接打开原文/详情页的具体链接；不要用首页、栏目页、搜索结果页或数据库入口页充当来源。";
 
   const tools = [
     {
@@ -378,15 +518,36 @@ async function invokeKimiWebSearchInContext({ query, language = "zh", maxRounds 
   const references = [];
   let finalContent = "";
   const rounds = Math.min(6, Math.max(1, Number(maxRounds) || 6));
+  const deadline = Number(totalTimeout) > 0 ? Date.now() + Number(totalTimeout) : 0;
 
   for (let i = 0; i < rounds; i += 1) {
-    const result = await callKimiChat({
-      messages,
-      tools,
-      temperature: 0.2,
-      maxTokens: 3000,
-      ...(fetchTimeout ? { fetchTimeout } : {})
-    });
+    if (deadline && Date.now() >= deadline) break;
+    const remaining = deadline ? deadline - Date.now() : 0;
+    const callTimeout = fetchTimeout
+      ? (deadline ? Math.min(fetchTimeout, remaining) : fetchTimeout)
+      : (deadline ? remaining : undefined);
+    // AbortSignal 限制的是整轮耗时，防止 callKimiChat 在多个模型间把总时间拖长。
+    const controller = deadline ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), Math.max(1, remaining)) : null;
+    let result;
+    try {
+      result = await callKimiChat({
+        messages,
+        tools,
+        temperature: 0.2,
+        maxTokens: 3000,
+        ...(models && models.length > 0 ? { models } : {}),
+        ...(callTimeout ? { fetchTimeout: callTimeout } : {}),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+    } catch (error) {
+      // 总时限用完，或已经拿到来源但后续总结失败时，保留已收集的来源（参考链接仍然可用），
+      // 不把异常继续抛给功能主流程。
+      if (controller?.signal.aborted || (deadline && Date.now() >= deadline) || references.length > 0) break;
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
 
     const message = result.message;
     if (!message) break;
@@ -427,8 +588,19 @@ async function invokeKimiWebSearchInContext({ query, language = "zh", maxRounds 
     break;
   }
 
+  for (const ref of extractContentReferences(finalContent)) {
+    if (ref.url) references.push({ title: ref.title || ref.url, url: ref.url });
+  }
+
+  const seen = new Set();
+  const uniqueReferences = references.filter((ref) => {
+    if (!ref?.url || seen.has(ref.url)) return false;
+    seen.add(ref.url);
+    return true;
+  });
+
   return {
     answer: finalContent,
-    references: references.slice(0, 10)
+    references: uniqueReferences.slice(0, 20)
   };
 }

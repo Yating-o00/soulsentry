@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
-import { LayoutDashboard, ListTodo, Calendar, User, Bell, StickyNote, Users, Languages, Heart, ChevronLeft, BarChart3, Store } from "lucide-react";
+import { LayoutDashboard, ListTodo, Calendar, User, Bell, StickyNote, Users, Languages, Heart, ChevronLeft, BarChart3, Store, Rocket, Sparkles } from "lucide-react";
 // 旧版右下角助手已移除：统一由 App.jsx 的 AssistantWidget（机器人形象）提供入口
 import { TranslationProvider, useTranslation } from "@/components/TranslationContext";
 import MobileNavigation from "./components/mobile/MobileNavigation";
@@ -10,7 +10,7 @@ import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { useQuery } from "@tanstack/react-query";
 import { getCachedUser } from "@/lib/userCache";
-import { useAuth } from "@/lib/AuthContext";
+import { isPublicSharePage, useAuth } from "@/lib/AuthContext";
 import {
   Sidebar,
   SidebarContent,
@@ -42,6 +42,7 @@ const OnTheWayReminderHost = React.lazy(() => import("./components/location/OnTh
 const DeviceHeartbeat = React.lazy(() => import("./components/devices/DeviceHeartbeat"));
 const FeedbackDialog = React.lazy(() => import("@/components/feedback/FeedbackDialog"));
 const GlobalSearch = React.lazy(() => import("@/components/search/GlobalSearch"));
+const StudyPomodoroWatcher = React.lazy(() => import("./components/buddy/StudyPomodoroWatcher"));
 
 const getNavigationItems = (t) => [
   {
@@ -92,7 +93,31 @@ const getNavigationItems = (t) => [
     icon: BarChart3,
     page: "AdminStats",
   },
+  {
+    title: "运营团队",
+    url: createPageUrl("AdminOps"),
+    icon: Sparkles,
+    page: "AdminOps",
+  },
+  {
+    title: "上线日志",
+    url: createPageUrl("AdminDeployments"),
+    icon: Rocket,
+    page: "AdminDeployments",
+  },
 ];
+
+// 数据看板暂只对管理员开放；上线日志可以由管理员单独添加协作成员，不授予管理员身份。
+const ADMIN_ONLY_PAGES = new Set(["AdminStats", "AdminOps"]);
+const DEPLOYMENT_LOG_PAGES = new Set(["AdminDeployments"]);
+
+function canSeeAdminPage(page, user) {
+  if (ADMIN_ONLY_PAGES.has(page)) return user?.role === "admin";
+  if (DEPLOYMENT_LOG_PAGES.has(page)) {
+    return user?.role === "admin" || user?.deployment_log_access === true;
+  }
+  return true;
+}
 
 function AppSidebar({ setSearchOpen, setFeedbackOpen, onNavigate }) {
   const location = useLocation();
@@ -110,9 +135,7 @@ function AppSidebar({ setSearchOpen, setFeedbackOpen, onNavigate }) {
   });
   const hasUnreadMention = Boolean(mentionStatus?.has_unread);
   const notificationUrl = createPageUrl("Notifications");
-  const navigationItems = getNavigationItems(t).filter(
-    (item) => item.title !== "数据看板" || user?.role === "admin"
-  );
+  const navigationItems = getNavigationItems(t).filter((item) => canSeeAdminPage(item.page, user));
 
   const currentPath = normalizedPath(location.pathname).replace(/\/+$/, "") || "/";
 
@@ -285,6 +308,8 @@ const MOBILE_PAGE_TITLES = {
   "/onboarding": "开始使用",
   "/pricing": "会员",
   "/adminstats": "数据看板",
+  "/adminops": "运营团队",
+  "/admindeployments": "上线日志",
   "/invitecollabpreview": "协同邀请",
 };
 
@@ -358,7 +383,9 @@ function LayoutContent({ children }) {
   const isBareMobilePage =
     currentPath === "/collabspace" ||
     currentPath.startsWith("/share/") ||
-    currentPath.startsWith("/invite/");
+    currentPath.startsWith("/invite/") ||
+    currentPath.startsWith("/buddy-preview/");
+  const isPublicPage = isPublicSharePage();
   // 搭子空间在手机端使用自己的场景化底部标签（今日/解题/协同…），不再叠加全局底部导航
   const hideGlobalMobileNav = currentPath === "/buddyspace";
   
@@ -458,11 +485,13 @@ function LayoutContent({ children }) {
       .bg-blue-100 { background-color: rgba(var(--primary-main), 0.1) !important; }
       `}</style>
         
-        <AppSidebar
-          setSearchOpen={setSearchOpen}
-          setFeedbackOpen={setFeedbackOpen}
-          onNavigate={scrollContentToTop}
-        />
+        {!isPublicPage && (
+          <AppSidebar
+            setSearchOpen={setSearchOpen}
+            setFeedbackOpen={setFeedbackOpen}
+            onNavigate={scrollContentToTop}
+          />
+        )}
 
         <React.Suspense fallback={null}>
           <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
@@ -476,6 +505,7 @@ function LayoutContent({ children }) {
           <SentinelGeoWatcher />
           <OnTheWayReminderHost />
           <DeviceHeartbeat />
+          <StudyPomodoroWatcher />
         </React.Suspense>
 
         {/* 离线状态提示 */}
@@ -510,6 +540,12 @@ function LayoutContent({ children }) {
     export default function Layout({ children }) {
   const location = useLocation();
   const isStandalonePricingPage = [createPageUrl("Pricing"), "/Pricing"].includes(location.pathname);
+
+  // 公开邀请/分享页是独立落地页：不加载侧边栏、通知、定位、设备心跳等应用壳，
+  // 避免访客打开邀请时触发 demo 自动登录和多组受保护请求。
+  if (isPublicSharePage()) {
+    return <TranslationProvider>{children}</TranslationProvider>;
+  }
 
       return (
         <TranslationProvider>

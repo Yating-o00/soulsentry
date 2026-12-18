@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
 import { base44 } from "@/api/base44Client";
 import { BuddyMsg, PanelCard, TintButton, useBuddyAgent } from "./shared";
+import { useIsMobile } from "@/hooks/use-mobile";
 
 /**
  * 引导式解题（学习搭子核心板块）：
@@ -23,7 +24,9 @@ export default function SolvePanel({ tint, persona, projectTask = null }) {
   const [sediment, setSediment] = useState(false);
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
+  const isMobile = useIsMobile();
   const fileRef = useRef(null);
+  const cameraRef = useRef(null);
 
   const reset = () => {
     setStage("idle");
@@ -36,10 +39,11 @@ export default function SolvePanel({ tint, persona, projectTask = null }) {
     setSediment(false);
     setAttachments([]);
     if (fileRef.current) fileRef.current.value = "";
+    if (cameraRef.current) cameraRef.current.value = "";
   };
 
-  // 粘贴/选择题目图片 → 上传 → 服务端 OCR 后进入解题链路
-  const handleImage = async (file) => {
+  // 粘贴/选择题目图片 → 上传 → 服务端 OCR 后进入解题链路；手机拍题上传后直接开始解题
+  const handleImage = async (file, { autoSolve = false } = {}) => {
     if (!file || uploading) return;
     if (!(file.type || "").startsWith("image/")) {
       toast.error("请粘贴或上传题目图片");
@@ -50,22 +54,29 @@ export default function SolvePanel({ tint, persona, projectTask = null }) {
       return;
     }
     setUploading(true);
+    let uploaded = null;
     try {
       const formData = new FormData();
       formData.append("file", file);
       const res = await httpRequest("/api/uploads", { method: "POST", body: formData });
-      setAttachments([{
+      uploaded = {
         url: res.file_url,
         name: res.file_name,
         type: res.file_type,
         size: res.file_size,
-      }]);
-      toast.success("图片已准备好，发给搭子开始解题");
+      };
+      setAttachments([uploaded]);
+      if (autoSolve) toast.success("题目已拍好，正在开始解题");
+      else toast.success("图片已准备好，发给搭子开始解题");
     } catch (error) {
       toast.error(error?.message || "图片上传失败");
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
+      if (cameraRef.current) cameraRef.current.value = "";
+    }
+    if (uploaded && autoSolve) {
+      await locate({ attachments: [uploaded], problem });
     }
   };
 
@@ -81,13 +92,15 @@ export default function SolvePanel({ tint, persona, projectTask = null }) {
     }
   };
 
-  const locate = () =>
+  const locate = (override = {}) =>
     run(async () => {
+      const activeProblem = typeof override.problem === "string" ? override.problem : problem;
+      const activeAttachments = Array.isArray(override.attachments) ? override.attachments : attachments;
       const data = await call({
         mode: "solve_locate",
         payload: {
-          problem,
-          ...(attachments.length > 0 ? { attachments } : {}),
+          problem: activeProblem,
+          ...(activeAttachments.length > 0 ? { attachments: activeAttachments } : {}),
         },
       });
       const recognized = String(data?.problem_text || "")
@@ -95,7 +108,7 @@ export default function SolvePanel({ tint, persona, projectTask = null }) {
         .trim();
       if (recognized) {
         setProblem((prev) => (prev.trim() ? `${prev.trim()}\n\n【图片识别】\n${recognized}` : recognized));
-      } else if (!problem.trim() && attachments.length > 0) {
+      } else if (!activeProblem.trim() && activeAttachments.length > 0) {
         toast.error("没识别到题目文字，换一张清晰一点的图片，或直接输入题目");
         return;
       }
@@ -218,11 +231,21 @@ export default function SolvePanel({ tint, persona, projectTask = null }) {
             </button>
             <TintButton
               tint={tint}
-              onClick={locate}
-              disabled={(!problem.trim() && attachments.length === 0) || busy || uploading}
+              onClick={() => {
+                if (problem.trim() || attachments.length > 0) {
+                  locate();
+                  return;
+                }
+                if (isMobile) {
+                  cameraRef.current?.click();
+                  return;
+                }
+                toast.info("先把题目打进来，或上传题目图片");
+              }}
+              disabled={busy || uploading || (!isMobile && !problem.trim() && attachments.length === 0)}
               className="flex-1"
             >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : (
+              {busy || uploading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : (
                 <span className="inline-flex items-center gap-1.5"><Camera className="w-4 h-4" /> 发给搭子，开始解题</span>
               )}
             </TintButton>
@@ -233,6 +256,17 @@ export default function SolvePanel({ tint, persona, projectTask = null }) {
             accept="image/*"
             className="hidden"
             onChange={(e) => handleImage(e.target.files?.[0])}
+          />
+          <input
+            ref={cameraRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleImage(file, { autoSolve: true });
+            }}
           />
         </PanelCard>
       )}

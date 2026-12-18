@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { createPageUrl } from "@/utils";
@@ -8,6 +8,7 @@ import assistantPlanet from "@/assets/assistant-planet.png";
 import AssistantWidget from "@/components/assistant/AssistantWidget";
 import BuddyCompanions from "@/components/buddy/BuddyCompanions";
 import BuddyStoreStrip from "@/components/buddy/BuddyStoreStrip";
+import { StudyTodayBanner } from "@/components/study/StudyTodayCard";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
 import { PERSONAS, DEFAULT_PERSONA } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
@@ -23,6 +24,7 @@ const clip = (text, max = 14) => {
 };
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const [user, setUser] = useState(null);
 
   useEffect(() => {
@@ -66,6 +68,9 @@ export default function Dashboard() {
     () => getAllBuddies(mine).filter((b) => mine?.buddies?.[b.id]?.status === "active"),
     [mine]
   );
+  const studyProfile = mine?.buddies?.study || null;
+  const studyActive = Boolean(studyProfile && studyProfile.status === "active");
+  const openStudyModule = (tab) => navigate(`${createPageUrl("BuddySpace")}?buddy=study&tab=${encodeURIComponent(tab)}`);
 
   const hour = new Date().getHours();
   const dayGreeting = hour < 6 ? "夜深了" : hour < 12 ? "早上好" : hour < 18 ? "下午好" : "晚上好";
@@ -167,6 +172,19 @@ export default function Dashboard() {
           <img src={assistantPlanet} alt="心栈小助手" className="h-9 w-9 rounded-full object-cover md:h-11 md:w-11" />
         </header>
 
+        {/* 今日页面最上面：进行中的学习搭子今天要完成的学习任务，直接打卡或调整 */}
+        {studyActive && (
+          <div className="mt-4 px-1">
+            <StudyTodayBanner
+              active={studyActive}
+              profile={studyProfile}
+              allTasks={allTasks}
+              onOpenPlan={() => openStudyModule("学习计划")}
+              onOpenTimer={() => openStudyModule("番茄钟")}
+            />
+          </div>
+        )}
+
         {/* PC：左列对话层与右列按黄金比例分布，列宽可控不溢出；手机：保持纵向流 */}
         <div className="overflow-hidden lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-8 lg:items-start">
           {/* 通用 Agent 对话层：内容输入的第一板块——说事、记事、办事，确认后落库。
@@ -182,21 +200,21 @@ export default function Dashboard() {
 
           <div className="min-w-0 lg:mt-4">
             {/* 今日印记（真实数据的一行播报；问候语由上方对话层承载，不重复） */}
-            <div className="mx-1 mt-3 lg:mt-0 flex items-center gap-3 rounded-2xl bg-[#FFFFFF] px-4 py-3 shadow-[0_1px_2px_rgba(36,36,36,0.06)] border border-stone-200/60">
-              <img src={assistantPlanet} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-relaxed text-[#a8a29e] md:text-xs">
+            <div className="mx-1 mt-3 lg:mt-0 flex items-center gap-2 rounded-2xl bg-[#FFFFFF] px-2.5 py-2.5 shadow-[0_1px_2px_rgba(36,36,36,0.06)] border border-stone-200/60 sm:gap-3 sm:px-4 sm:py-3">
+              <img src={assistantPlanet} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover sm:h-7 sm:w-7" />
+              <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis text-[10px] leading-4 text-[#a8a29e] sm:text-[11px] md:text-xs">
                 <span>今日印记</span>
-                <span className="text-stone-300">·</span>
-                <Link to={createPageUrl("Tasks")} className="hover:text-[#384877]">
-                  {imprint.todayPending} 条今日待赴约
+                <span className="mx-1 text-stone-300">·</span>
+                <Link to={createPageUrl("Tasks")} className="inline tabular-nums hover:text-[#384877]">
+                  待赴约 {imprint.todayPending}
                 </Link>
-                <span className="text-stone-300">·</span>
-                <Link to={createPageUrl("Tasks")} className="hover:text-[#384877]">
-                  {imprint.guarding} 条守护中
+                <span className="mx-1 text-stone-300">·</span>
+                <Link to={createPageUrl("Tasks")} className="inline tabular-nums hover:text-[#384877]">
+                  守护中 {imprint.guarding}
                 </Link>
-                <span className="text-stone-300">·</span>
-                <Link to={createPageUrl("Notes")} className="hover:text-[#384877]">
-                  {imprint.notes} 条心签
+                <span className="mx-1 text-stone-300">·</span>
+                <Link to={createPageUrl("Notes")} className="inline tabular-nums hover:text-[#384877]">
+                  心签 {imprint.notes}
                 </Link>
               </div>
             </div>

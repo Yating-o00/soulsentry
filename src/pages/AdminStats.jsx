@@ -1,6 +1,9 @@
 import React, { useMemo } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { httpRequest } from "@/api/httpClient";
+import { createPageUrl } from "@/utils";
+import AdminMembersCard from "@/components/admin/AdminMembersCard";
 import { useAuth } from "@/lib/AuthContext";
 import ConversationLatencyPanel from "@/components/admin/ConversationLatencyPanel";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -30,6 +33,7 @@ import {
   BarChart3,
   Clock3,
   Filter,
+  Rocket,
 } from "lucide-react";
 
 const BRAND = "#384877";
@@ -190,9 +194,17 @@ export default function AdminStats() {
   return (
     <div className="min-h-screen bg-[#EEF2FF]/40 px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl space-y-6">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[#384877]">数据看板</h1>
-          <p className="mt-1 text-sm text-[#384877]/60">30 秒自动刷新</p>
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-[#384877]">数据看板</h1>
+            <p className="mt-1 text-sm text-[#384877]/60">仅管理员可见 · 30 秒自动刷新</p>
+          </div>
+          <Link
+            to={createPageUrl("AdminDeployments")}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#c9d5ef] bg-white px-3 py-2 text-xs font-medium text-[#384877] transition-colors hover:bg-[#F4F6FB]"
+          >
+            <Rocket className="h-3.5 w-3.5" /> 上线日志
+          </Link>
         </div>
 
         {overviewQuery.isError && <ErrorBar message={overviewQuery.error?.message} onRetry={() => overviewQuery.refetch()} />}
@@ -473,6 +485,8 @@ export default function AdminStats() {
             )}
           </CardContent>
         </Card>
+
+        <AdminMembersCard />
       </div>
     </div>
   );

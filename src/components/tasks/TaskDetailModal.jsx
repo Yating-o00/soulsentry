@@ -69,6 +69,7 @@ function CommentCount({ taskId }) {
 import { Link as LinkIcon, BrainCircuit } from "lucide-react";
 import ReminderStrategyEditor from "./ReminderStrategyEditor";
 import LocationReminderSettings from "@/components/notifications/LocationReminderSettings";
+import ReminderPlanPreview from "@/components/notifications/ReminderPlanPreview";
 import ReactMarkdown from "react-markdown";
 import { useTaskOperations } from "@/components/hooks/useTaskOperations";
 import { invokeAI } from "@/components/utils/aiHelper";
@@ -905,6 +906,13 @@ export default function TaskDetailModal({ task: initialTaskData, open, onClose, 
 
               {/* Reminders Tab */}
               <TabsContent value="reminders" className="space-y-4">
+                  <ReminderPlanPreview
+                      task={task}
+                      channels={task.notification_channels}
+                      advanceReminders={task.advance_reminders}
+                      persistentReminder={task.persistent_reminder}
+                      notificationInterval={task.notification_interval}
+                  />
                   <div className="grid md:grid-cols-2 gap-4">
                       {/* Sound & Persistence */}
                       <div className="space-y-4 bg-slate-50 p-4 rounded-xl border border-slate-100">

@@ -1,5 +1,6 @@
 import { activateAiContext, classifyAiError, getAiContext, recordAiAttempt, runAiTaskContext, upstreamErrorDetails } from "./aiContext.js";
 import { invokeKimiText, parseModelJson } from "./kimi.js";
+import { withChinaTimeContext } from "./chinaTime.js";
 
 // Internal default for companion chat, planning and memory jobs. Only trusted
 // server-side callers or the gated, validated chat experiment can override it.
@@ -26,9 +27,9 @@ async function invokeDashboardAiInContext(options, { provider: internalProvider,
   if (!key) throw new Error("DEEPSEEK_API_KEY is not configured");
   const model = internalModel ?? (process.env.DEEPSEEK_MODEL?.trim() || "deepseek-chat");
   const baseUrl = (process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com/v1").replace(/\/+$/, "");
-  const messages = [];
-  if (options.systemPrompt) messages.push({ role: "system", content: options.systemPrompt });
-  messages.push({ role: "user", content: options.prompt });
+  const messages = withChinaTimeContext(options.systemPrompt
+    ? [{ role: "system", content: options.systemPrompt }, { role: "user", content: options.prompt }]
+    : [{ role: "user", content: options.prompt }]);
 
   const startedAt = Date.now();
   const attempt = { provider: "deepseek", endpoint: "deepseek", model, outcome: "pending" };

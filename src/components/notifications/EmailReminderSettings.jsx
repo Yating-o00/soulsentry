@@ -19,11 +19,20 @@ export default function EmailReminderSettings({ taskDefaults, onUpdate, userEmai
 
   const handleToggle = (enabled) => {
     setEmailEnabled(enabled);
+    // 邮件开关与「基础设置」的渠道保持一致：开启即加入 email 渠道，关闭即移除
+    const currentChannels = Array.isArray(taskDefaults?.notification_channels)
+      ? taskDefaults.notification_channels
+      : ["in_app", "browser"];
+    const nextChannels = enabled
+      ? [...new Set([...currentChannels, "email"])]
+      : currentChannels.filter((channel) => channel !== "email");
     onUpdate?.({
       email_reminder: {
         enabled,
+        recipient_email: settings.recipient_email || userEmail || "",
         ...settings
-      }
+      },
+      notification_channels: nextChannels
     });
   };
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import crypto from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth, optionalAuth } from "../middleware/auth.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { rejectIfRisky } from "../services/contentSecurity.js";
 import { countedCheckinsWhere, VISITOR_CHECKIN_SOURCE } from "../lib/checkinStats.js";
 import { logBehavior } from "../lib/behavior.js";
@@ -37,7 +38,7 @@ function serializeTask(task) {
     progress: task.progress,
     completed_at: task.completedAt,
     // 重复约定：今天是否已打卡（按北京日期），与主站 serializeTask 口径一致
-    done_today: extraFields.recurrence_last_done === new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10),
+    done_today: extraFields.recurrence_last_done === chinaDate(),
     deleted_at: task.deletedAt,
     tags: task.tags,
     reminder_strategy: task.reminderStrategy,

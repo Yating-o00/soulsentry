@@ -1,23 +1,98 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
 import { httpRequest } from "@/api/httpClient";
-import { Sparkles, Plus, Pencil, Trash2, Loader2 } from "lucide-react";
+import { Sparkles, Plus, Pencil, Trash2, Loader2, Share2, QrCode } from "lucide-react";
 import { toast } from "sonner";
+import { preloadPage } from "@/lib/pagePreload";
 import Orb from "@/components/buddy/Orb";
 import { BUDDY_TINTS, personaName } from "@/lib/buddies";
 import { getAllBuddies } from "@/lib/customBuddies";
+import { withBuddyStoreCopy } from "@/lib/buddyStoreCopy";
 import CustomBuddyDesigner from "@/components/buddy/CustomBuddyDesigner";
+import BuddyShareDialog from "@/components/buddy/BuddyShareDialog";
+import BuddyQrScannerDialog from "@/components/buddy/BuddyQrScannerDialog";
 
 // 搭子Store —— 货架上卖的不是一次性 Agent，而是一段长期关系（六要素知情认领）
 export default function BuddyStore() {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
+  const refCode = (() => {
+    const value = String(new URLSearchParams(location.search).get("ref") || "").trim();
+    return /^[a-z0-9]{4,32}$/i.test(value) ? value : "";
+  })();
   const [designerOpen, setDesignerOpen] = useState(false);
   const [editingBuddy, setEditingBuddy] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [shareBuddy, setShareBuddy] = useState(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [claimingId, setClaimingId] = useState("");
+
+  const warmBuddySpace = () => {
+    preloadPage("BuddySpace");
+    preloadPage("BuddyClaim");
+  };
+
+  // Store 页面挂载后就把搭子空间的代码块预加载好，点击时不再等待懒加载。
+  useEffect(() => {
+    const timer = window.setTimeout(warmBuddySpace, 30);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // 运营 Agent 投放追踪链接带来的落地访问（同一会话只记一次，不采集个人身份）
+  useEffect(() => {
+    if (!refCode) return;
+    try {
+      const key = `ss_ops_visit_${refCode}`;
+      if (window.sessionStorage.getItem(key)) return;
+      window.sessionStorage.setItem(key, "1");
+    } catch (_error) {
+      // 隐私模式无法用 sessionStorage 时仍允许上报一次
+    }
+    httpRequest("/api/ops/event", { method: "POST", body: { code: refCode, event: "visit" } }).catch(() => {});
+  }, [refCode]);
+
+  const enterBuddy = async (buddy, claimed) => {
+    warmBuddySpace();
+    const spaceUrl = `${createPageUrl("BuddySpace")}?buddy=${encodeURIComponent(buddy.id)}`;
+    if (claimed) {
+      navigate(spaceUrl);
+      return;
+    }
+    if (claimingId) return;
+    setClaimingId(buddy.id);
+    try {
+      // 取消仍在路上的 mine 请求，避免旧数据在认领后覆盖缓存
+      await queryClient.cancelQueries({ queryKey: ["buddies", "mine"] });
+      const claimedResult = await httpRequest(`/api/buddies/${buddy.id}/claim`, {
+        method: "POST",
+        body: { answers: {} },
+      });
+      if (claimedResult?.profile) {
+        queryClient.setQueryData(["buddies", "mine"], (old) => ({
+          ...(old || {}),
+          buddies: { ...(old?.buddies || {}), [buddy.id]: claimedResult.profile },
+        }));
+      }
+      if (refCode) {
+        httpRequest("/api/ops/event", { method: "POST", body: { code: refCode, event: "claim" } }).catch(() => {});
+      }
+      queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      navigate(`${spaceUrl}&onboarding=1`);
+    } catch (error) {
+      if (error?.status === 409 || error?.data?.error === "ALREADY_CLAIMED") {
+        queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+        navigate(spaceUrl);
+        return;
+      }
+      toast.error(error?.data?.message || error?.message || "认领暂时没有完成，再试一次");
+    } finally {
+      setClaimingId("");
+    }
+  };
   const closeDesigner = () => {
     setDesignerOpen(false);
     setEditingBuddy(null);
@@ -69,14 +144,24 @@ export default function BuddyStore() {
     queryFn: () => httpRequest("/api/buddies/mine"),
   });
   const profiles = mine?.buddies || {};
-  const buddies = useMemo(() => getAllBuddies(mine), [mine]);
+  const buddies = useMemo(() => getAllBuddies(mine).map(withBuddyStoreCopy), [mine]);
 
   return (
     <div className="max-w-3xl lg:max-w-5xl mx-auto px-4 py-6 md:py-10">
       <h1 className="hidden text-xl font-bold text-stone-900 lg:block lg:text-2xl">搭子Store</h1>
       <p className="text-[13px] leading-relaxed text-stone-500 md:mt-1.5 md:text-sm">
-        每颗搭子都有自己的专业、记忆和陪伴时长，认领后常驻首页。
+        每颗搭子都有自己的专业、记忆和陪伴时长，认领后直接进入空间。在首页对话里告诉它你的情况和目的，方案会按你的目标定制；不想回答的问题可以跳过。
       </p>
+
+      {/* 扫码添加：朋友分享的搭子会生成二维码，扫码后进入邀请或认领流程 */}
+      <button
+        type="button"
+        onClick={() => setScannerOpen(true)}
+        className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#384877] px-4 py-2 text-[13px] font-medium text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#2e3a62]"
+      >
+        <QrCode className="h-4 w-4" />
+        扫码添加搭子
+      </button>
 
       <div className="mt-5 space-y-4 lg:mt-6 lg:grid lg:grid-cols-2 lg:gap-5 lg:space-y-0 lg:items-start">
         {buddies.map((buddy) => {
@@ -86,6 +171,8 @@ export default function BuddyStore() {
           return (
             <article
               key={buddy.id}
+              onPointerEnter={warmBuddySpace}
+              onTouchStart={warmBuddySpace}
               className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-[0_1px_3px_rgba(36,36,36,0.05)]"
             >
               {/* 头部：主张 */}
@@ -104,7 +191,7 @@ export default function BuddyStore() {
                     )}
                     {buddy.custom && (
                       <span className="rounded-full bg-[#eef2ff] px-2 py-0.5 text-[10px] font-medium text-[#384877]">
-                        我的设计
+                        {buddy.shared_from ? "共享搭子" : "我的设计"}
                       </span>
                     )}
                     {profile?.status === "graduated" && (
@@ -114,6 +201,9 @@ export default function BuddyStore() {
                     )}
                   </div>
                   <p className="mt-0.5 text-sm leading-snug text-stone-500">{buddy.slogan}</p>
+                  {buddy.shared_from?.owner_name && (
+                    <p className="mt-1 text-[10px] text-stone-400">来自 {buddy.shared_from.owner_name} 的协同分享</p>
+                  )}
                 </div>
               </div>
 
@@ -169,43 +259,67 @@ export default function BuddyStore() {
               </div>
 
               <div className="px-5 pb-5">
-                {buddy.custom && (
-                  <div className="mb-2 flex items-center justify-center gap-4 py-1 text-[12px] text-stone-400">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingBuddy(buddy);
-                        setDesignerOpen(true);
-                      }}
-                      className="flex items-center gap-1.5 transition-colors hover:text-[#384877]"
-                    >
-                      <Pencil className="h-3 w-3" />
-                      调整设计
-                    </button>
-                    <span className="h-3 w-px bg-stone-200" />
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(buddy)}
-                      className="flex items-center gap-1.5 transition-colors hover:text-rose-500"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      删除搭子
-                    </button>
-                  </div>
-                )}
+                {/* 每颗搭子都能分享：内置搭子分享认领链接，自定义搭子分享共享副本邀请 */}
+                <div className="mb-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 py-1 text-[12px] text-stone-400">
+                  {buddy.custom && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingBuddy(buddy);
+                          setDesignerOpen(true);
+                        }}
+                        className="flex items-center gap-1.5 transition-colors hover:text-[#384877]"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        调整设计
+                      </button>
+                      <span className="h-3 w-px bg-stone-200" />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShareBuddy(buddy)}
+                    className="flex items-center gap-1.5 transition-colors hover:text-[#384877]"
+                  >
+                    <Share2 className="h-3 w-3" />
+                    分享搭子
+                  </button>
+                  {buddy.custom && (
+                    <>
+                      <span className="h-3 w-px bg-stone-200" />
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(buddy)}
+                        className="flex items-center gap-1.5 transition-colors hover:text-rose-500"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        删除搭子
+                      </button>
+                    </>
+                  )}
+                </div>
                 {claimed ? (
                   <button
-                    onClick={() => navigate(`${createPageUrl("BuddySpace")}?buddy=${buddy.id}`)}
+                    onClick={() => enterBuddy(buddy, true)}
+                    onPointerEnter={warmBuddySpace}
+                    onTouchStart={warmBuddySpace}
                     className="min-h-[46px] w-full rounded-full bg-[#384877] text-sm font-medium text-[#FAF9F7] transition-transform active:scale-[0.98]"
                   >
                     进入{buddy.name}的空间
                   </button>
                 ) : (
                   <button
-                    onClick={() => navigate(`${createPageUrl("BuddyClaim")}?buddy=${buddy.id}`)}
-                    className="min-h-[46px] w-full rounded-full border border-stone-900 text-sm font-medium text-stone-900 transition-colors hover:bg-[#384877] hover:text-[#FAF9F7] active:scale-[0.98]"
+                    onClick={() => enterBuddy(buddy, false)}
+                    onPointerEnter={warmBuddySpace}
+                    onTouchStart={warmBuddySpace}
+                    disabled={claimingId === buddy.id}
+                    className="inline-flex min-h-[46px] w-full items-center justify-center gap-1.5 rounded-full border border-stone-900 text-sm font-medium text-stone-900 transition-colors hover:bg-[#384877] hover:text-[#FAF9F7] active:scale-[0.98] disabled:cursor-wait disabled:opacity-70"
                   >
-                    {profile?.status === "graduated" ? "再认领一次" : "认领这颗搭子"}
+                    {claimingId === buddy.id && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {claimingId === buddy.id
+                      ? "正在进入空间…"
+                      : profile?.status === "graduated" ? "再认领一次" : "认领并进入空间"}
                   </button>
                 )}
               </div>
@@ -245,6 +359,26 @@ export default function BuddyStore() {
         editingBuddy={editingBuddy}
         claimed={Boolean(editingBuddy && profiles[editingBuddy.id]?.status === "active")}
         onClose={closeDesigner}
+      />
+
+      <BuddyShareDialog
+        buddy={shareBuddy}
+        open={Boolean(shareBuddy)}
+        onClose={() => setShareBuddy(null)}
+      />
+
+      <BuddyQrScannerDialog
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onScan={(target) => {
+          setScannerOpen(false);
+          if (target.type === "preview" || target.type === "claim") {
+            // 扫码认领直接进空间首聊，不再停在预览/问卷页
+            navigate(`${createPageUrl("BuddyClaim")}?buddy=${encodeURIComponent(target.buddyId)}`);
+            return;
+          }
+          navigate(`/invite/${encodeURIComponent(target.code)}${target.preview ? "/preview" : ""}`);
+        }}
       />
 
       {deleteTarget && (

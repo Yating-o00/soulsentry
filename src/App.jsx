@@ -24,6 +24,7 @@ const SharePage = Pages.Share;
 const OnboardingHost = React.lazy(() => import("@/components/onboarding/OnboardingHost"));
 const AssistantWidget = React.lazy(() => import("@/components/assistant/AssistantWidget"));
 const InviteLanding = React.lazy(() => import("./pages/InviteLanding"));
+const BuddyPreview = React.lazy(() => import("./pages/BuddyPreview"));
 const InviteCollabPreview = React.lazy(() => import("./pages/InviteCollabPreview"));
 
 setupIframeMessaging();
@@ -47,6 +48,7 @@ const AuthenticatedApp = () => {
   const hideFloatingAssistant =
     normalizedPath.startsWith("/share/") ||
     normalizedPath.startsWith("/invite/") ||
+    normalizedPath.startsWith("/buddy-preview/") ||
     [
       "/",
       "/dashboard",
@@ -59,6 +61,15 @@ const AuthenticatedApp = () => {
       "/trash",
       "/pricing",
     ].includes(normalizedPath);
+
+  // 公开分享页依赖页面级纵向滚动。全局给 body 关掉了 overscroll，
+  // 在移动端会和 html/body/#root 的 overflow-x: hidden 一起锁住页面滚动，
+  // 所以只在公开落地页恢复纵向滚动，不影响应用内的滚动容器。
+  useEffect(() => {
+    const isPublic = isPublicSharePage();
+    document.body.classList.toggle("public-share-page", isPublic);
+    return () => document.body.classList.remove("public-share-page");
+  }, [location.pathname]);
 
   // 行为埋点：每个浏览器会话上报一次应用打开（驱动 admin 看板的活跃口径）
   useEffect(() => {
@@ -104,6 +115,8 @@ const AuthenticatedApp = () => {
         <Route path="/" element={<MainPage />} />
         <Route path="/share/:token" element={<SharePage />} />
         <Route path="/invite/:code/collab" element={<React.Suspense fallback={null}><InviteCollabPreview /></React.Suspense>} />
+        <Route path="/invite/:code/preview" element={<React.Suspense fallback={null}><BuddyPreview mode="invite" /></React.Suspense>} />
+        <Route path="/buddy-preview/:buddyId" element={<React.Suspense fallback={null}><BuddyPreview mode="builtin" /></React.Suspense>} />
         <Route path="/invite/:code" element={<React.Suspense fallback={null}><InviteLanding /></React.Suspense>} />
         {Object.entries(Pages).flatMap(([path, Page]) => {
           const normalizedPath = createPageUrl(path);

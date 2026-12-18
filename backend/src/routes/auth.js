@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from "../lib/password.js";
 import { requireAuth } from "../middleware/auth.js";
 import { sendVerificationSms } from "../lib/sms.js";
 import { code2Session } from "../lib/wechatAccessToken.js";
+import { hasDeploymentLogAccess } from "../services/deploymentAccess.js";
 
 export const authRouter = Router();
 
@@ -60,6 +61,7 @@ function serializeUser(user) {
     phone: user.phone,
     display_name: user.displayName,
     role: user.role.toLowerCase(),
+    deployment_log_access: hasDeploymentLogAccess(user),
     subscription_plan: user.subscriptionPlan,
     ai_credits: user.aiCredits,
     theme_preferences: user.themePreferences,
@@ -167,7 +169,8 @@ authRouter.post("/login", async (req, res) => {
     const { email, password } = payload.data;
 
     const user = await prisma.user.findUnique({
-      where: { email }
+      where: { email },
+      include: { preferences: true }
     });
 
     if (!user || !user.passwordHash) {
@@ -202,7 +205,8 @@ authRouter.post("/login", async (req, res) => {
     }
 
     let user = await prisma.user.findUnique({
-      where: { phone }
+      where: { phone },
+      include: { preferences: true }
     });
 
     const isNewUser = !user;

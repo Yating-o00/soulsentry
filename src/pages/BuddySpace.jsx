@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft, Check, Footprints, GraduationCap, Loader2, Users2, Sparkles, Trash2, Pencil,
-  LayoutGrid,
+  LayoutGrid, Share2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
@@ -11,18 +11,39 @@ import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
 import Orb from "@/components/buddy/Orb";
-import { BUDDY_TINTS, DEFAULT_PERSONA, personaName } from "@/lib/buddies";
+import { BUDDY_STYLES, BUDDY_TINTS, DEFAULT_PERSONA, personaName } from "@/lib/buddies";
 import { getBuddyFromMine } from "@/lib/customBuddies";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import CollabCreateDialog from "@/components/tasks/CollabCreateDialog";
 import BuddyCollabPanel from "@/components/collab/BuddyCollabPanel";
 import CustomBuddyDesigner from "@/components/buddy/CustomBuddyDesigner";
+import BuddyShareDialog from "@/components/buddy/BuddyShareDialog";
+import BuddyOnboardingCard from "@/components/buddy/BuddyOnboardingCard";
 import SolvePanel from "@/components/buddy/panels/SolvePanel";
 import CustomMaterialsPanel from "@/components/buddy/panels/CustomMaterialsPanel";
 import WeekPanel from "@/components/buddy/panels/WeekPanel";
 import { TravelChatPanel, InspirationPanel } from "@/components/buddy/panels/TravelPanels";
 import { StudyChatPanel } from "@/components/buddy/panels/StudyPanels";
+import StudyPlanPanel from "@/components/buddy/panels/StudyPlanPanel";
+import StudyTimerPanel from "@/components/buddy/panels/StudyTimerPanel";
 import { ReadingChatPanel, ShelfPanel, ReadingNotesPanel } from "@/components/buddy/panels/ReadingPanels";
+import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/panels/ParentingPanels";
+import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
+import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
+import TarotPanel from "@/components/buddy/panels/TarotPanel";
+import TarotAnswerPanel from "@/components/buddy/panels/TarotAnswerPanel";
+import PsychologyTestPanel from "@/components/buddy/panels/PsychologyTestPanel";
+import PsychologyTodayPanel from "@/components/buddy/panels/PsychologyTodayPanel";
+import PsychologyCompanionCard from "@/components/buddy/panels/PsychologyCompanionCard";
+import TutorGoalPanel from "@/components/buddy/panels/TutorGoalPanel";
+import TutorMindPanel from "@/components/buddy/panels/TutorMindPanel";
+import TutorClubsPanel from "@/components/buddy/panels/TutorClubsPanel";
+import TutorHomeworkPanel from "@/components/buddy/panels/TutorHomeworkPanel";
+import TutorAskPanel from "@/components/buddy/panels/TutorAskPanel";
+import TutorGrowthPanel from "@/components/buddy/panels/TutorGrowthPanel";
+import TutorPointsPanel from "@/components/buddy/panels/TutorPointsPanel";
+import PsychologySelfReflection from "@/components/buddy/panels/PsychologySelfReflection";
+import PsychologyListeningPanel from "@/components/buddy/panels/PsychologyListeningPanel";
 import { MorningChatPanel, HabitChainPanel } from "@/components/buddy/panels/MorningPanels";
 import {
   RunningChatPanel,
@@ -37,6 +58,10 @@ import BuddyModuleManager from "@/components/buddy/BuddyModuleManager";
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import BuddyModulePanel from "@/components/buddy/panels/BuddyModulePanel";
 import BuddyFeaturePanel from "@/components/buddy/panels/BuddyFeaturePanel";
+import BuddyPaperPanel from "@/components/buddy/panels/BuddyPaperPanel";
+import PanelErrorBoundary from "@/components/buddy/panels/PanelErrorBoundary";
+import TutorPomodoroWatcher from "@/components/buddy/TutorPomodoroWatcher";
+import { isTutorBuddy } from "@/lib/tutorBuddy";
 import { useBuddyState } from "@/components/buddy/panels/shared";
 import { useListSubtasks } from "@/components/buddy/useListSubtasks";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
@@ -61,7 +86,7 @@ export default function BuddySpace() {
   const guestBuddyName = (searchParams.get("buddyName") || "").slice(0, 20);
   const requestedCollabId = searchParams.get("collab") || "";
 
-  const { data: mine, isLoading } = useQuery({
+  const { data: mine, isLoading, isFetching } = useQuery({
     queryKey: ["buddies", "mine"],
     queryFn: () => httpRequest("/api/buddies/mine"),
   });
@@ -72,6 +97,19 @@ export default function BuddySpace() {
   const persona = profile?.persona || buddy?.defaultPersona || mine?.persona || DEFAULT_PERSONA;
   // 页面模块由用户在该搭子下保存的布局决定；首页聊天和协同始终固定在前面。
   const modules = useMemo(() => resolveBuddyModules(buddy, profile), [buddy, profile]);
+  // 认领后先进空间，再用首聊补画像；已有回答的老搭子不会被打扰。
+  // 只决定一次：方案生成后档案会标记完成，但卡片要继续留着让用户看到方案。
+  useEffect(() => {
+    if (onboardingDecidedRef.current || profile?.status !== "active") return;
+    onboardingDecidedRef.current = true;
+    const requested = new URLSearchParams(location.search).get("onboarding") === "1";
+    const answerCount = profile.answers && typeof profile.answers === "object"
+      ? Object.keys(profile.answers).length
+      : 0;
+    if (!profile.onboarding_completed && (requested || answerCount === 0)) {
+      setOnboardingOpen(true);
+    }
+  }, [profile, location.search]);
 
   const { data: allTasks = [], isLoading: tasksLoading, isFetching: tasksFetching } = useQuery({
     queryKey: ["tasks", "with-subs"],
@@ -98,14 +136,20 @@ export default function BuddySpace() {
     );
   }, [allTasks, profile, buddyId]);
 
-  // 本搭子名下的所有顶层项目/协同小组（主项目 + 子项目 + 协同小组）
+  // 本搭子名下的所有顶层项目/协同小组（主项目 + 子项目 + 协同小组）。
+  // 共享副本还要把分享人的源搭子协同一起带进来，这样被分享者认领后
+  // 能直接在「协同」里看到分享人并继续沟通。
+  const sourceBuddyId = buddy?.shared_from?.buddy_id || "";
+  const sourceTaskId = buddy?.shared_from?.task_id || "";
   const buddyTasks = useMemo(() => {
     const list = allTasks
       .filter(
         (t) =>
           !t.deleted_at &&
           !t.parent_task_id &&
-          t.metadata?._extraFields?.buddy_id === buddyId
+          (t.metadata?._extraFields?.buddy_id === buddyId
+            || (sourceBuddyId && t.metadata?._extraFields?.buddy_id === sourceBuddyId)
+            || (sourceTaskId && t.id === sourceTaskId))
       )
       .sort((a, b) => {
         if (a.id === projectTask?.id) return -1;
@@ -114,7 +158,7 @@ export default function BuddySpace() {
       });
     if (projectTask && !list.some((t) => t.id === projectTask.id)) list.unshift(projectTask);
     return list;
-  }, [allTasks, buddyId, projectTask]);
+  }, [allTasks, buddyId, projectTask, sourceBuddyId, sourceTaskId]);
 
   // 支持从全屏协同退回来时直接落在「协同」页（?tab=协同）
   const [tab, setTab] = useState(() => new URLSearchParams(location.search).get("tab") || null);
@@ -134,19 +178,28 @@ export default function BuddySpace() {
   const [designOpen, setDesignOpen] = useState(false);
   const [designBuddy, setDesignBuddy] = useState(null);
   const [modulesOpen, setModulesOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const onboardingDecidedRef = useRef(false);
+  // 心理搭子「今日」：状态和晚间复盘保存后，把记录作为一条消息送进上方陪伴对话，
+  // 让搭子基于用户刚写下的内容回应；对话仍然是默认不保存的隐私模式。
+  const psychChatRef = useRef(null);
+  // 在同一颗搭子空间内切换栏目时，陪伴对话的消息与草稿只保存在这里；
+  // 离开搭子空间后随组件卸载一起清空，不落库。
+  const psychChatSessionRef = useRef({ chat: [], input: "", attachments: [], chatSaved: false });
 
   // 用户收起当前板块或保存布局后，回到首页，避免停在一个已经不存在的标签上。
+  // tab 既可能是模块 id，也可能是旧链接里的中文标签（协同/命盘…）。
   const moduleSignature = modules.map((module) => module.id).join("|");
   useEffect(() => {
     if (!tab || !moduleSignature) return;
-    if (!moduleSignature.split("|").includes(tab)) setTab(null);
-  }, [moduleSignature, tab]);
+    if (!modules.some((module) => module.id === tab || module.label === tab)) setTab(null);
+  }, [moduleSignature, tab, modules]);
 
   if (!buddy && isLoading) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-16 text-center text-stone-400">
-        <Loader2 className="mx-auto h-5 w-5 animate-spin" />
-        <p className="mt-2 text-sm">正在打开搭子空间…</p>
+      <div className="max-w-xl mx-auto px-4 py-16 text-center text-sm text-stone-400">
+        正在打开搭子空间…
       </div>
     );
   }
@@ -175,7 +228,7 @@ export default function BuddySpace() {
             type="button"
             onClick={() => navigate(createPageUrl("Tasks"))}
             aria-label="返回约定列表"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-stone-100"
+            className="buddy-btn-ghost"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -217,6 +270,15 @@ export default function BuddySpace() {
   }
 
   if (!isLoading && profile?.status !== "active") {
+    // 刚认领完跳进来时，旧缓存可能还停在「已毕业」；等档案刷新成 active 再决定，
+    // 不要先闪一下毕业提示。
+    if (isFetching) {
+      return (
+        <div className="max-w-xl mx-auto px-4 py-16 text-center text-sm text-stone-400">
+          正在打开搭子空间…
+        </div>
+      );
+    }
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center">
         <Orb size={72} tint={tint} />
@@ -233,8 +295,9 @@ export default function BuddySpace() {
     );
   }
 
-  const activeTab = tab && modules.some((module) => module.id === tab) ? tab : modules[0]?.id;
-  const activeModule = modules.find((module) => module.id === activeTab) || modules[0];
+  // 兼容旧链接里的 tab=协同/命盘 等中文标签，也接受模块 id。
+  const activeModule = (tab && modules.find((module) => module.id === tab || module.label === tab)) || modules[0];
+  const activeTab = activeModule?.id;
 
   const graduate = async () => {
     if (graduating) return;
@@ -321,21 +384,34 @@ export default function BuddySpace() {
     }
   };
 
+  const buddyStyle = BUDDY_STYLES[buddyId] || BUDDY_STYLES.study;
+
   return (
-    <div className="max-w-xl md:max-w-3xl lg:max-w-4xl mx-auto px-3 pt-2 md:px-4 md:pt-10 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-10">
+    <div
+      data-buddy-id={buddy.id}
+      className={cn(
+        "buddy-room-bg mx-auto px-3 pt-2 md:px-4 md:pt-10 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-10",
+        // 论文修改是双栏工作台，需要比普通搭子页面更宽；其他模块保持原来的阅读宽度。
+        activeModule?.mode === "paper" ? "max-w-7xl" : "max-w-xl md:max-w-3xl lg:max-w-4xl"
+      )}
+      style={{ "--buddy-accent": buddyStyle.accent, "--buddy-radius": buddyStyle.radius }}
+    >
+      {isTutorBuddy(buddy) && profile?.status === "active" && (
+        <TutorPomodoroWatcher buddyId={buddyId} />
+      )}
       {/* 页眉：搭子头 + 人格化问候（手机端返回按钮由全局页眉提供；
           协同页把空间让给对话框，手机端隐藏这一行） */}
-      <header className={cn("items-center gap-3", activeModule?.type === "collab" ? "hidden md:flex" : "flex")}>
+      <header className={cn("items-center gap-2 md:gap-3", activeModule?.type === "collab" ? "hidden md:flex" : "flex")}>
         <button
           onClick={() => navigate(createPageUrl("Dashboard"))}
           aria-label="返回"
-          className="hidden h-9 w-9 items-center justify-center rounded-full text-stone-500 transition-colors hover:bg-stone-100 lg:flex"
+          className="buddy-btn-ghost hidden lg:flex"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
         <Orb size={48} tint={tint} />
         <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-bold text-stone-900 md:text-xl">{buddy.name}</h1>
+          <h1 className="truncate whitespace-nowrap text-base font-bold text-stone-900 sm:text-lg md:text-xl">{buddy.name}</h1>
           <p className="mt-0.5 truncate text-[12px] text-stone-500 md:text-[13px]">
             {buddy.greeting[persona] || buddy.greeting.gentle}
           </p>
@@ -348,23 +424,33 @@ export default function BuddySpace() {
             }}
             aria-label="调整搭子"
             title="用自然语言调整这颗搭子"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877]"
+            className="buddy-btn-ghost"
           >
             <Pencil className="w-5 h-5" />
+          </button>
+        )}
+        {profile?.status === "active" && (
+          <button
+            onClick={() => setShareOpen(true)}
+            aria-label="分享搭子"
+            title="分享这颗搭子给朋友"
+            className="buddy-btn-ghost"
+          >
+            <Share2 className="w-5 h-5" />
           </button>
         )}
         <button
           onClick={() => setModulesOpen(true)}
           aria-label="调整页面模块"
           title="按需要调整页面模块"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-[#384877]"
+          className="buddy-btn-ghost"
         >
           <LayoutGrid className="w-5 h-5" />
         </button>
         <button
           onClick={() => setGraduateOpen(true)}
-          title="结束陪伴：毕业或先收起（内容会沉淀）"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700"
+          title="结束陪伴"
+          className="buddy-btn-ghost hover:text-stone-700"
         >
           <GraduationCap className="w-5 h-5" />
         </button>
@@ -392,6 +478,26 @@ export default function BuddySpace() {
 
       {/* 板块内容：按用户在该搭子下保存的模块配置渲染 */}
       <div className="mt-3 md:mt-5">
+        {/* 首聊画像卡只出现在第一个页面；切走时用 hidden 保留输入/方案状态，
+            生成方案后收成方案卡，点「开启陪伴」即收起 */}
+        {onboardingOpen && (
+          <div className={cn("mb-3", activeModule?.id === modules[0]?.id ? "" : "hidden")}>
+            <BuddyOnboardingCard
+              buddy={buddy}
+              profile={profile}
+              tint={tint}
+              onComplete={() => {
+                setOnboardingOpen(false);
+                const params = new URLSearchParams(location.search);
+                params.delete("onboarding");
+                const query = params.toString();
+                navigate(`${location.pathname}${query ? `?${query}` : ""}`, { replace: true });
+                queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+                queryClient.invalidateQueries({ queryKey: ["tasks"] });
+              }}
+            />
+          </div>
+        )}
         {activeModule?.type === "chat" && buddy?.custom && (
           <div className="space-y-3">
             {/* 自定义搭子第一栏只留聊天：关键信息由对话生成，整理进聊天里的手记卡 */}
@@ -401,7 +507,7 @@ export default function BuddySpace() {
         {activeModule?.type === "chat" && buddyId === "study" && (
           <div className="space-y-3">
             {/* 学习第一栏只留聊天：打卡、周进度、本周小结都放进聊天里的学习卡 */}
-            <StudyChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
+            <StudyChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} onOpenModule={setTab} />
           </div>
         )}
         {activeModule?.type === "chat" && buddyId === "travel" && (
@@ -425,12 +531,76 @@ export default function BuddySpace() {
         {activeModule?.type === "chat" && buddyId === "running" && (
           <div className="space-y-3">
             {/* 跑步第一栏只留聊天：今日课表/周进度/身体信号都放进聊天里的训练卡 */}
-            <RunningChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
+            <RunningChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} allTasks={allTasks} />
           </div>
         )}
+        {activeModule?.type === "psych_today" && (
+          <div className="space-y-3">
+            <BuddyChatPanel
+              buddy={buddy}
+              profile={profile}
+              tint={tint}
+              projectTask={projectTask}
+              ephemeral
+              ephemeralSession={psychChatSessionRef}
+              artifacts={({ send, prefill, focusChat, scrollChat }) => {
+                psychChatRef.current = { send, prefill, focusChat, scrollChat };
+                return (
+                  <PsychologyCompanionCard
+                    buddy={buddy}
+                    tint={tint}
+                    send={send}
+                    prefill={prefill}
+                    focusChat={focusChat}
+                  />
+                );
+              }}
+            />
+            <PsychologyTodayPanel
+              buddy={buddy}
+              tint={tint}
+              onRecord={(prompt) => {
+                psychChatRef.current?.send?.(prompt);
+                window.setTimeout(() => psychChatRef.current?.scrollChat?.(), 180);
+              }}
+            />
+          </div>
+        )}
+        {activeModule?.type === "tutor_goal" && <TutorGoalPanel buddy={buddy} profile={profile} tint={tint} onOpenModule={setTab} />}
+        {activeModule?.type === "tutor_mind" && <TutorMindPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "tutor_clubs" && <TutorClubsPanel buddy={buddy} />}
+        {activeModule?.type === "tutor_homework" && <TutorHomeworkPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "tutor_qa" && <TutorAskPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "tutor_growth" && <TutorGrowthPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "tutor_points" && <TutorPointsPanel buddy={buddy} profile={profile} tint={tint} />}
+        {activeModule?.type === "psych_test" && <PsychologyTestPanel buddy={buddy} tint={tint} />}
+        {activeModule?.type === "psych_reflect" && <PsychologySelfReflection buddy={buddy} tint={tint} />}
+        {activeModule?.type === "psych_listen" && <PsychologyListeningPanel buddy={buddy} tint={tint} />}
+        {activeModule?.type === "parenting_growth" && (
+          <ParentingGrowthPanel buddy={buddy} profile={profile} mine={mine} tint={tint} />
+        )}
+        {activeModule?.type === "parenting_archive" && (
+          <ParentingArchivePanel buddy={buddy} profile={profile} tint={tint} />
+        )}
+        {activeModule?.type === "family_doctor" && (
+          <FamilyDoctorPanel buddy={buddy} mine={mine} tint={tint} />
+        )}
+        {activeModule?.type === "destiny" && (
+          <DestinyPanel key={activeModule.id} buddy={buddy} tint={tint} view={activeModule.view} />
+        )}
+        {activeModule?.type === "tarot" && (
+          <TarotPanel buddy={buddy} profile={profile} tint={tint} />
+        )}
+        {activeModule?.type === "tarot_answer" && (
+          <TarotAnswerPanel buddy={buddy} />
+        )}
+        {activeModule?.type === "study_plan" && (
+          <StudyPlanPanel tint={tint} projectTask={projectTask} />
+        )}
+        {activeModule?.type === "study_timer" && <StudyTimerPanel tint={tint} />}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}
-        {activeModule?.type === "running_log" && <RunningLogPanel profile={profile} tint={tint} />}
+        {activeModule?.type === "running_log" && <RunningLogPanel profile={profile} tint={tint} projectTask={projectTask} />}
         {activeModule?.type === "running_body" && <RunningBodyPanel profile={profile} tint={tint} />}
         {activeModule?.type === "running_gear" && <RunningGearPanel profile={profile} tint={tint} />}
         {activeModule?.type === "inspiration" && (
@@ -471,8 +641,13 @@ export default function BuddySpace() {
         {activeModule && !activeModule.builtin && ["checklist", "notes", "tracker"].includes(activeModule.type) && (
           <BuddyModulePanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />
         )}
-        {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && (
-          <BuddyFeaturePanel key={activeModule.id} module={activeModule} buddy={buddy} tint={tint} />
+        {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode === "paper" && (
+          <PanelErrorBoundary key={activeModule.id} title="论文工作台">
+            <BuddyPaperPanel module={activeModule} buddy={buddy} tint={tint} />
+          </PanelErrorBoundary>
+        )}
+        {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode !== "paper" && (
+          <BuddyFeaturePanel key={activeModule.id} module={activeModule} buddy={buddy} mine={mine} tint={tint} />
         )}
         {activeModule?.type === "upcoming" && (
           <UpcomingSection buddy={buddy} tab={activeModule.label} tint={tint} />
@@ -511,6 +686,13 @@ export default function BuddySpace() {
         onClose={() => setDesignOpen(false)}
       />
 
+      {/* 搭子空间内分享：内置搭子生成认领链接，自定义搭子生成共享副本邀请 */}
+      <BuddyShareDialog
+        buddy={buddy}
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+      />
+
       {/* 新建子项目：同一颗搭子下并行推进多条线 */}
       {newProjectOpen && (
         <div
@@ -522,9 +704,6 @@ export default function BuddySpace() {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-semibold text-stone-900">新建子项目</h3>
-            <p className="mt-1 text-xs leading-relaxed text-stone-400">
-              在{buddy.name}下并行推进另一条线，比如「数学」「英语」。
-            </p>
             <input
               value={newProjectTitle}
               onChange={(e) => setNewProjectTitle(e.target.value)}
@@ -543,14 +722,14 @@ export default function BuddySpace() {
             <div className="mt-4 flex gap-2">
               <button
                 onClick={() => setNewProjectOpen(false)}
-                className="flex-1 rounded-full border border-stone-200 py-2.5 text-sm text-stone-600"
+                className="buddy-btn-secondary flex-1"
               >
                 取消
               </button>
               <button
                 onClick={createProject}
                 disabled={!newProjectTitle.trim() || creatingProject}
-                className="flex-1 rounded-full bg-[#384877] py-2.5 text-sm text-white disabled:opacity-50"
+                className="buddy-btn-primary flex-1"
               >
                 {creatingProject ? "创建中…" : "创建"}
               </button>
@@ -573,13 +752,13 @@ export default function BuddySpace() {
           >
             <h3 className="text-lg font-semibold text-stone-900">删除协同小组？</h3>
             <p className="mt-1.5 text-[13px] leading-relaxed text-stone-500">
-              「{deleteCollabTarget.title}」的讨论、子约定、执行节点和沉淀会一起删除，且无法恢复。
+              「{deleteCollabTarget.title}」及其所有内容将被删除，无法恢复。
             </p>
             <div className="mt-5 flex gap-2">
               <button
                 onClick={() => setDeleteCollabTarget(null)}
                 disabled={deletingCollab}
-                className="flex-1 rounded-full border border-stone-200 py-2.5 text-sm text-stone-600 disabled:opacity-50"
+                className="buddy-btn-secondary flex-1"
               >
                 取消
               </button>
@@ -610,35 +789,30 @@ export default function BuddySpace() {
             </div>
             <p className="mt-4 text-[12px] tracking-[.3em] text-stone-400">毕 业 仪 式</p>
             <p className="mt-2 text-[15px] leading-relaxed text-stone-700">
-              这段「{profile?.plan_title || buddy.name}」的陪伴要走完了。
-              毕业后约定会保留，{buddy.name}回到货架，随时可以再认领。
+              「{buddy.name}」的陪伴要结束了。约定与心签会保留，随时可以再认领。
             </p>
             <div className="mt-6 flex items-center justify-center gap-3">
               <button
                 onClick={graduate}
                 disabled={graduating || stopping}
-                className="rounded-full px-6 py-3 text-sm text-white bg-[#384877] disabled:opacity-50"
+                className="buddy-btn-primary disabled:opacity-50"
               >
                 {graduating ? "珍重…" : "毕业快乐"}
               </button>
               <button
                 onClick={() => setGraduateOpen(false)}
-                className="text-[13px] text-stone-400 hover:text-stone-600 px-2 py-3"
+                className="buddy-btn-secondary border-transparent text-stone-400 hover:text-stone-600 hover:bg-transparent"
               >
                 再陪陪我
               </button>
             </div>
             <div className="mt-5 border-t border-stone-100 pt-4">
-              <p className="text-[11px] leading-relaxed text-stone-400">
-                还没走完也可以先收起：会把这段陪伴按主题沉淀成一条「陪伴小结」心签，
-                约定、子约定和心签全部保留，下次重新认领接着用。
-              </p>
               <button
                 onClick={stopCompanionship}
                 disabled={stopping || graduating}
-                className="mt-2.5 text-[13px] text-stone-500 underline underline-offset-4 hover:text-stone-700 disabled:opacity-50"
+                className="text-[13px] text-stone-500 underline underline-offset-4 hover:text-stone-700 disabled:opacity-50"
               >
-                {stopping ? "正在沉淀…" : "先收起搭子（沉淀为心签）"}
+                {stopping ? "正在沉淀…" : "先收起为心签"}
               </button>
             </div>
           </div>
@@ -734,9 +908,9 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
   };
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-5">
+    <section className="buddy-card">
       <div className="flex items-baseline justify-between gap-3">
-        <div className="text-[11px] tracking-widest text-stone-400">项目与小组</div>
+        <div className="buddy-section-label">项目与小组</div>
         <span className="shrink-0 text-xs text-stone-400">{tasks.length} 个</span>
       </div>
 
@@ -761,7 +935,11 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
                   </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-stone-400">
-                  {done ? "已完成" : `${t.progress || 0}% · ${isCollab ? "多人协作中" : "进行中"}`}
+                  {done
+                    ? "已完成"
+                    : t.category === "checkin"
+                      ? `每日打卡 · ${isCollab ? "多人协作中" : "进行中"}`
+                      : `${t.progress > 0 ? `${t.progress}% · ` : "刚起步 · "}${isCollab ? "多人协作中" : "进行中"}`}
                 </p>
               </div>
               {isCollab && (
@@ -801,15 +979,15 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
         <button
           type="button"
           onClick={onCreateProject}
-          className="flex-1 rounded-full border border-stone-200 px-3 py-2 text-xs text-stone-600 transition-colors hover:bg-stone-50"
+          className="buddy-btn-secondary-sm flex-1"
         >
           ＋ 新建子项目
         </button>
         <button
           type="button"
           onClick={onCreateCollab}
-          className="flex-1 rounded-full px-3 py-2 text-xs font-medium text-white"
-          style={{ background: tint[2] }}
+          className="buddy-btn-primary-sm flex-1"
+          style={{ backgroundColor: tint[2] }}
         >
           ＋ 新建协同小组
         </button>
@@ -824,9 +1002,6 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
             <h3 className="text-lg font-semibold text-stone-900">
               重命名{renameTarget.metadata?.collab ? "协同小组" : "项目"}
             </h3>
-            <p className="mt-1 text-xs leading-relaxed text-stone-400">
-              只改变显示名称，讨论、子约定和进度都会保留。
-            </p>
             <input
               autoFocus
               value={renameTitle}
@@ -844,14 +1019,14 @@ function BuddyProjectsSection({ buddy, tint, primaryTask, tasks = [], onSelectCo
               <button
                 onClick={() => setRenameTarget(null)}
                 disabled={renaming}
-                className="flex-1 rounded-full border border-stone-200 py-2.5 text-sm text-stone-600 disabled:opacity-50"
+                className="buddy-btn-secondary flex-1"
               >
                 取消
               </button>
               <button
                 onClick={submitRename}
                 disabled={!renameTitle.trim() || renaming}
-                className="flex-1 rounded-full bg-[#384877] py-2.5 text-sm text-white disabled:opacity-50"
+                className="buddy-btn-primary flex-1"
               >
                 {renaming ? "保存中…" : "保存"}
               </button>
@@ -875,11 +1050,16 @@ function CollabSection({
   const [enabling, setEnabling] = useState(false);
   const [createdCollabId, setCreatedCollabId] = useState(null);
   const [createdOpened, setCreatedOpened] = useState(false);
+  const sharedSourceBuddyId = buddy?.shared_from?.buddy_id || "";
+  const sharedSourceTaskId = buddy?.shared_from?.task_id || "";
   const isMine = (t) =>
     t?.metadata?.collab &&
     !t.deleted_at &&
     !t.parent_task_id &&
-    (t.id === projectTask?.id || t.metadata?._extraFields?.buddy_id === buddy.id);
+    (t.id === projectTask?.id
+      || t.id === sharedSourceTaskId
+      || t.metadata?._extraFields?.buddy_id === buddy.id
+      || (sharedSourceBuddyId && t.metadata?._extraFields?.buddy_id === sharedSourceBuddyId));
   const myCollabs = allTasks
     .filter(isMine)
     .sort((a, b) => new Date(b.created_date || 0) - new Date(a.created_date || 0));
@@ -991,7 +1171,7 @@ function CollabSection({
           </button>
         </div>
         <BuddyCollabPanel key={activeCollab.id} taskId={activeCollab.id} buddy={buddy} tint={tint} profile={profile} />
-        {activeTask && activeTask.id !== projectTask?.id && !activeTask.shared_role && (
+        {activeTask && activeTask.id !== projectTask?.id && activeTask.id !== sharedSourceTaskId && !activeTask.shared_role && (
           <div className="flex justify-end">
             <button
               type="button"
@@ -1020,8 +1200,8 @@ function CollabSection({
 
       {/* 本搭子的其他协同约定 */}
       {myCollabs.length > 0 && (
-        <section className="rounded-2xl border border-stone-200 bg-white p-5">
-          <div className="text-[11px] tracking-widest text-stone-400">本搭子的协同约定</div>
+        <section className="buddy-card">
+          <div className="buddy-section-label">本搭子的协同约定</div>
           <ul className="mt-3 space-y-2">
             {myCollabs.map((t) => (
               <li key={t.id}>
@@ -1044,25 +1224,22 @@ function CollabSection({
       )}
 
       {/* 新建协同 */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-5 text-center">
-        <p className="text-[15px] font-medium text-stone-800">拉个伙伴，一起推进</p>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-stone-500">
-          发邀请给朋友，大家和{buddy.name}在同一个讨论区聊，子约定和沉淀由 ta 维护。
-        </p>
+      <section className="buddy-card text-center">
+        <p className="text-[15px] font-medium text-stone-800">和伙伴一起推进</p>
         <button
           onClick={enableCollab}
           disabled={enabling}
-          className="mt-4 min-h-[44px] w-full rounded-full text-sm font-medium text-white disabled:opacity-50 inline-flex items-center justify-center gap-2"
-          style={{ background: tint[2] }}
+          className="buddy-btn-primary mt-4 w-full"
+          style={{ backgroundColor: tint[2] }}
         >
           {enabling && <Loader2 className="w-4 h-4 animate-spin" />}
-          {enabling ? "正在开启…" : "一键开启协同约定"}
+          {enabling ? "正在开启…" : "开启协同约定"}
         </button>
         <button
           onClick={onCreateCollab}
           className="mt-2.5 block w-full text-xs text-[#384877] hover:underline underline-offset-2"
         >
-          或者新建一个独立的协同小组 →
+          新建独立协同小组 →
         </button>
       </section>
     </div>
@@ -1077,8 +1254,8 @@ function ProfileSection({ buddy, profile, tint, projectTask }) {
   return (
     <div className="space-y-4">
       {/* 陪伴统计（真实数据） */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-5">
-        <div className="text-[11px] tracking-widest text-stone-400">陪伴统计</div>
+      <section className="buddy-card">
+        <div className="buddy-section-label">陪伴统计</div>
         <div className="mt-3 grid grid-cols-3 gap-3 text-center">
           <div>
             <div className="text-xl font-bold" style={{ color: tint[2] }}>
@@ -1102,8 +1279,8 @@ function ProfileSection({ buddy, profile, tint, projectTask }) {
       </section>
 
       {/* 领域档案：这颗搭子记住的你（仅本搭子可见） */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-5">
-        <div className="text-[11px] tracking-widest text-stone-400">领域档案 · 仅{buddy.name}可见</div>
+      <section className="buddy-card">
+        <div className="buddy-section-label">领域档案 · 仅{buddy.name}可见</div>
         {profile?.answers && Object.keys(profile.answers).length > 0 ? (
           <div className="mt-2.5 flex flex-wrap gap-2">
             {Object.entries(profile.answers).map(([k, v]) => (
@@ -1161,9 +1338,9 @@ function ChecklistSection({ items, tint, projectTask = null }) {
   };
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-5">
+    <section className="buddy-card">
       <div className="flex items-baseline justify-between">
-        <div className="text-[11px] tracking-widest text-stone-400">行前清单</div>
+        <div className="buddy-section-label">行前清单</div>
         <span className="text-xs text-stone-400">{`${doneCount}/${all.length}`}</span>
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100">
@@ -1204,46 +1381,32 @@ function ChecklistSection({ items, tint, projectTask = null }) {
           );
         })}
       </ul>
-      {projectTask ? (
+      {projectTask && (
         <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-stone-400">
           <span>
-            {autoError
-              ? "清单同步没完成，点右侧重试。"
-              : missingCount > 0 || syncing
-                ? "正在把清单逐项列为子约定…"
-                : "已全部列为子约定，勾选会同步到约定列表。"}
+            {autoError ? "同步未完成" : missingCount > 0 || syncing ? "同步到约定列表…" : "已同步到约定列表"}
           </span>
           {autoError && (
             <button
               onClick={() => syncNow({ notify: true }).catch(() => {})}
               className="shrink-0 underline underline-offset-2 hover:text-stone-600"
             >
-              重试同步
+              重试
             </button>
           )}
         </div>
-      ) : (
-        <p className="mt-3 text-xs text-stone-400">认领项目约定后，清单会自动逐项列为子约定，方便在约定列表勾选。</p>
       )}
-      <p className="mt-3 text-xs text-stone-400">
-        出发前一晚 21:00，我会逐项跟你核对——勾选云端同步，换设备也不丢。
-        {projectTask && (
-          <Link to={createPageUrl("Tasks")} className="ml-1 text-[#384877] hover:underline">
-            去约定列表勾选 →
-          </Link>
-        )}
-      </p>
     </section>
   );
 }
 
 /* ---------- 预告板块 ---------- */
 const UPCOMING_DESC = {
-  解题: "拍照解题：分层提示，直到你自己做出来——引导式，绝不直接给答案。",
-  周报: "每周一张学习小报：掌握度曲线、错因分布、下周建议。",
-  灵感: "目的地灵感库：体验、美食、景点，按你的风格筛选。",
-  书架: "在读 / 想读 / 读完，每一本的进度和弃书率都在这。",
-  笔记: "摘抄和讲书自动成笔记，月底生成你的读书小报。",
+  解题: "拍照解题，引导你自己做出来。",
+  周报: "每周学习小报：掌握度、错因、建议。",
+  灵感: "按你的风格筛选目的地体验。",
+  书架: "在读书目与进度追踪。",
+  笔记: "摘抄与讲书自动生成笔记。",
 };
 
 function UpcomingSection({ buddy, tab, tint }) {
@@ -1302,14 +1465,14 @@ function ProjectTaskCard({ task, tint }) {
   };
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-5">
-      <div className="text-[11px] tracking-widest text-stone-400">项目约定 · 同步在约定页</div>
+    <section className="buddy-card">
+      <div className="buddy-section-label">项目约定</div>
       <div className="mt-3 flex items-center gap-3">
         <button
           type="button"
           onClick={isCheckin ? doCheckin : toggleComplete}
           disabled={completing || (isCheckin && (todayDone || createCheckin.isPending))}
-          title={isCheckin ? (todayDone ? "今日已赴约" : "打卡：记录这次赴约") : taskDone ? "恢复为未完成" : "完成约定"}
+          title={isCheckin ? (todayDone ? "今日已赴约" : "打卡") : taskDone ? "恢复" : "完成"}
           className={cn(
             "w-11 h-11 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-colors",
             taskDone ? "border-transparent text-white" : "border-stone-300 text-stone-500 hover:border-stone-500"
@@ -1331,13 +1494,13 @@ function ProjectTaskCard({ task, tint }) {
           <p className="mt-0.5 text-xs text-stone-400">
             {isCheckin
               ? todayDone
-                ? `今日已赴约 · 累计 ${total} 次`
+                ? `已赴约 · 累计 ${total} 次`
                 : total > 0
-                  ? `已打卡 ${total} 次，今天继续`
-                  : "今天第一次赴约，点左边圆钮打卡"
+                  ? `累计 ${total} 次`
+                  : "今日待打卡"
               : taskDone
-                ? "已完成，点圆钮可恢复"
-                : "完成后点左边圆钮打勾"}
+                ? "已完成"
+                : "进行中"}
           </p>
         </div>
       </div>

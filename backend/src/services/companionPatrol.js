@@ -11,6 +11,7 @@ import { runAiTaskContext } from "../lib/aiContext.js";
 import { prisma } from "../lib/prisma.js";
 import { collectSubtasks } from "./collabSpace.js";
 import { invokeKimiText } from "../lib/kimi.js";
+import { chinaDate, chinaParts } from "../lib/chinaTime.js";
 
 const SWEEP_INTERVAL_MS = 15 * 60 * 1000;
 const GLOBAL_COOLDOWN_MS = 6 * 3600 * 1000; // 全局冷却：上一条主动消息 6 小时内不再打扰
@@ -19,16 +20,12 @@ const ACTIVE_WINDOW_DAYS = 14;
 const SILENCE_DAYS = 3;
 const MAX_USERS_PER_SWEEP = 500;
 
-function chinaNow() {
-  return new Date(Date.now() + 8 * 3600 * 1000);
-}
-
 function chinaDateKey(d = new Date()) {
-  return new Date(d.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  return chinaDate(d);
 }
 
 function inQuietHours() {
-  const h = chinaNow().getUTCHours();
+  const h = Number(chinaParts().hour);
   return h >= 23 || h < 7;
 }
 
@@ -189,7 +186,7 @@ async function triggerCollabPending(user, now) {
 
 // 3. 晚间提醒：20:00–22:30，今天到期的约定还没完成
 async function triggerEvening(user, now) {
-  const h = chinaNow().getUTCHours();
+  const h = Number(chinaParts().hour);
   if (h < 20 || h >= 22.5) return null;
   const todayKey = chinaDateKey(now);
   const tasks = await prisma.task.findMany({

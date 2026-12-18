@@ -2,6 +2,7 @@ import { Router } from "express";
 import { prisma } from "../lib/prisma.js";
 import { env } from "../config/env.js";
 import { requireAuth } from "../middleware/auth.js";
+import { chinaDate, chinaDayRange } from "../lib/chinaTime.js";
 import {
   getWeatherForCoords,
   buildWeatherNotice,
@@ -14,10 +15,7 @@ weatherRouter.use(requireAuth);
 
 // 中国时区（UTC+8，无夏令时）下的今天起止
 function chinaTodayRange() {
-  const cn = new Date(Date.now() + 8 * 3600 * 1000);
-  const ymd = cn.toISOString().slice(0, 10);
-  const start = new Date(`${ymd}T00:00:00+08:00`);
-  const end = new Date(start.getTime() + 24 * 3600 * 1000);
+  const [start, end] = chinaDayRange(chinaDate());
   return { start, end };
 }
 

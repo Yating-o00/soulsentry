@@ -1,9 +1,9 @@
 // 跑步搭子领域引擎：目标 → 周期化周课表 → 动态调整 → 记录统计 / 能力画像。
 // 规则先行：周跑量增幅 ≤10%、每第 4 周减量、缺跑不补课、疼痛先停跑；
 // LLM 只负责对话、截图识别与复盘文案，不直接生成可能冒进的跑量。
+import { shanghaiTodayKey, toShanghaiDateStr } from "./timeCore.js";
 
 const DAY_MS = 86400000;
-const BJ_OFFSET = 8 * 3600000;
 const WEEK_LABELS = ["一", "二", "三", "四", "五", "六", "日"];
 
 export const RUNNING_KNOWLEDGE = [
@@ -141,8 +141,7 @@ const SESSION_META = {
 /* ---------- 日期工具（北京时间） ---------- */
 
 export function todayKeyBJ(offsetDays = 0) {
-  const d = new Date(Date.now() + offsetDays * DAY_MS + BJ_OFFSET);
-  return d.toISOString().slice(0, 10);
+  return shanghaiTodayKey(new Date(Date.now() + offsetDays * DAY_MS));
 }
 
 export function addDays(key, n) {
@@ -172,7 +171,7 @@ function isoToBeijingDateKey(iso) {
   if (!iso) return todayKeyBJ();
   const t = new Date(iso);
   if (Number.isNaN(t.getTime())) return todayKeyBJ();
-  return new Date(t.getTime() + BJ_OFFSET).toISOString().slice(0, 10);
+  return toShanghaiDateStr(t);
 }
 
 /* ---------- 建档解析 ---------- */

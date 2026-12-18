@@ -12,6 +12,7 @@ import { collectSubtasks, logCollabChange } from "../services/collabSpace.js";
 import { syncParentProgress } from "./tasks.js";
 import { loadSpaceSnapshot, buildSystem, postAgentMessage } from "../services/collabAgent.js";
 import { loadOwnerBuddyPersona } from "../services/buddyPersona.js";
+import { loadCustomBuddySharePreview, shareCustomBuddyWithUser } from "../services/customBuddySharing.js";
 import { callKimiChat, FAST_TEXT_MODELS } from "../lib/kimi.js";
 import { assertAICredits, chargeAICredits } from "../services/aiCredits.js";
 import { AI_CALL_COSTS } from "../config/aiCosts.js";
@@ -283,11 +284,13 @@ collabInviteRouter.get("/invite/:code", optionalAuth, async (req, res) => {
   }));
   const buddyId = task.metadata?._extraFields?.buddy_id || null;
   const buddyName = task.metadata?._extraFields?.buddy_name || null;
+  const sharedBuddy = await loadCustomBuddySharePreview(task, { inviterId: invite.inviterId });
   return res.json({
     invite: serializeInvite(invite),
     task_id: task.id,
     buddy_id: buddyId,
     buddy_name: buddyName,
+    shared_buddy: sharedBuddy,
     pact: {
       title: task.title,
       goal: collab.goal || "",
@@ -333,7 +336,7 @@ collabInviteRouter.post("/invite/:code/respond", requireAuth, async (req, res) =
   }
   const invite = await prisma.collabInvite.findUnique({
     where: { code: req.params.code },
-    include: { task: { include: { members: true } } }
+    include: { task: { include: { members: true, user: true } } }
   });
   if (!invite || !invite.task?.metadata?.collab) {
     return res.status(404).json({ error: "NOT_FOUND", message: "邀请不存在或已失效" });
@@ -354,6 +357,7 @@ collabInviteRouter.post("/invite/:code/respond", requireAuth, async (req, res) =
     data: { status, responseMsg: message || null, respondedBy: req.user.id, respondedAt: new Date() }
   });
 
+  let sharedBuddy = null;
   if (action === "accept") {
     // 加入成员（发起人除外）+ 成为绑定子约定的负责人
     if (task.userId !== req.user.id) {
@@ -373,6 +377,15 @@ collabInviteRouter.post("/invite/:code/respond", requireAuth, async (req, res) =
         data: { metadata: { ...(sub.metadata || {}), collab: { ...meta, assignee: req.user.id } } }
       });
     }
+    // 所有者发起的协同邀请：受邀者同时获得这颗自定义搭子的共享副本。
+    sharedBuddy = await shareCustomBuddyWithUser({
+      task,
+      recipientUserId: req.user.id,
+      sharedByUserId: invite.inviterId,
+    }).catch((error) => {
+      console.warn("[collab/invite] 共享自定义搭子失败:", error?.message || error);
+      return null;
+    });
     await logCollabChange(req.user.id, task, "collab_invite_accepted", [
       { field: "invitee", field_label: "受邀者", new_value: actorName(req.user) },
       { field: "todos", field_label: "认领待办", new_value: `${boundIds.length} 项` }
@@ -410,7 +423,8 @@ collabInviteRouter.post("/invite/:code/respond", requireAuth, async (req, res) =
     invite: serializeInvite(updated),
     task_id: task.id,
     buddy_id: task.metadata?._extraFields?.buddy_id || null,
-    buddy_name: task.metadata?._extraFields?.buddy_name || null
+    buddy_name: task.metadata?._extraFields?.buddy_name || null,
+    shared_buddy: sharedBuddy,
   });
 });
 

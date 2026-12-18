@@ -1,4 +1,5 @@
 import { invokeDashboardAi } from "../lib/dashboardAi.js";
+import { chinaDate, chinaDateTime, chinaTime } from "../lib/chinaTime.js";
 import { DASHBOARD_TEXT_MODELS } from "../lib/kimi.js";
 import { chargeAICredits, usageCost } from "./aiCredits.js";
 import { startStandaloneBrowserExecution } from "./autoAutomation.js";
@@ -27,10 +28,9 @@ const PRESSURE_WORDS = /必须|赶紧|马上做|再不|来不及了|惩罚|后�
 const URL_RE = /https?:\/\/[^\s"'，。）)]+/i;
 
 function chinaNow() {
-  const cn = new Date(Date.now() + 8 * 3600 * 1000);
   return {
-    date: cn.toISOString().slice(0, 10),
-    dateTime: cn.toISOString().slice(0, 16).replace("T", " ")
+    date: chinaDate(),
+    dateTime: chinaDateTime()
   };
 }
 
@@ -501,7 +501,7 @@ async function loadActivePlanFromDb({ userId, prisma }) {
       orderBy: { createdAt: "desc" },
       take: 15
     });
-    const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    const today = chinaDate();
     let best = null;
     for (const p of parents) {
       const planKids = p.children.filter((c) => {
@@ -511,7 +511,7 @@ async function loadActivePlanFromDb({ userId, prisma }) {
       });
       if (planKids.length < 3) continue;
       const future = planKids.filter((c) =>
-        new Date(new Date(c.reminderTime).getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10) >= today
+        chinaDate(c.reminderTime) >= today
       ).length;
       const score = future * 100 + planKids.length;
       if (!best || score > best.score) best = { parent: p, kids: planKids, score };
@@ -520,7 +520,7 @@ async function loadActivePlanFromDb({ userId, prisma }) {
     const patterns = rebuildPatternsFromChildren(best.kids);
     if (patterns.length === 0) return null;
     const cnDates = best.kids
-      .map((c) => new Date(new Date(c.reminderTime).getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10))
+      .map((c) => chinaDate(c.reminderTime))
       .sort();
     const horizonDays = Math.min(90, Math.max(2, Math.round(
       (new Date(`${cnDates[cnDates.length - 1]}T00:00:00+08:00`).getTime() - new Date(`${today}T00:00:00+08:00`).getTime()) / 86400000
@@ -674,7 +674,7 @@ async function loadPersonaTone({ userId, prisma }) {
   }
 }
 
-const BUDDY_NAME_ZH = { study: "学习搭子", travel: "旅游搭子", reading: "读书搭子", morning: "早起搭子", running: "跑步搭子" };
+const BUDDY_NAME_ZH = { study: "学习搭子", travel: "旅游搭子", reading: "读书搭子", morning: "早起搭子", running: "跑步搭子", tutor: "教陪搭子" };
 
 /**
  * 小助手对话的真实数据上下文：主档案 + 在岗搭子 + 未完成约定 + 最近心签。
@@ -723,8 +723,7 @@ async function loadDialogueContext({ userId, prisma }) {
 
     const fmtTime = (d) => {
       if (!d) return "";
-      const t = new Date(new Date(d).getTime() + 8 * 3600 * 1000);
-      return `${t.toISOString().slice(5, 10)} ${t.toISOString().slice(11, 16)}`;
+      return `${chinaDate(d).slice(5)} ${chinaTime(d)}`;
     };
     if (tasks.length > 0) {
       lines.push(
@@ -1044,9 +1043,8 @@ export async function runFlowChat({ messages, lastExtracted = null, userId = nul
         } else {
         if (planRun) constraints.busy = await timeLatencyStage("context", () => loadPlanningBusy(prisma, userId, constraints), "busy_windows");
         const horizon = req.horizon_days || 7;
-        const dayMs = 86400000;
-        const start = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
-        const end = new Date(Date.now() + 8 * 3600 * 1000 + (horizon + 1) * dayMs).toISOString().slice(0, 10);
+        const start = chinaDate();
+        const end = chinaDate(new Date(), horizon + 1);
         const rangeStart = new Date(`${start}T00:00:00+08:00`);
         const rangeEnd = new Date(`${end}T00:00:00+08:00`);
         const busyTasks = await timeLatencyStage("context", () => prisma.task.findMany({
@@ -1062,12 +1060,11 @@ export async function runFlowChat({ messages, lastExtracted = null, userId = nul
           select: { title: true, reminderTime: true, endTime: true, dueAt: true },
           take: 50
         }), "existing_tasks");
-        const toCn = (d) => new Date(d.getTime() + 8 * 3600 * 1000).toISOString();
         const existing = busyTasks
           .map((t) => ({
-            date: (t.reminderTime || t.dueAt) ? toCn(t.reminderTime || t.dueAt).slice(0, 10) : null,
-            start: t.reminderTime ? toCn(t.reminderTime).slice(11, 16) : null,
-            end: t.endTime ? toCn(t.endTime).slice(11, 16) : null,
+            date: (t.reminderTime || t.dueAt) ? chinaDate(t.reminderTime || t.dueAt) : null,
+            start: t.reminderTime ? chinaTime(t.reminderTime) : null,
+            end: t.endTime ? chinaTime(t.endTime) : null,
             title: String(t.title || "").slice(0, 30)
           }))
           .filter((b) => b.date);

@@ -3,11 +3,13 @@ import { WebSocketServer } from "ws";
 import { app } from "./app.js";
 import { env } from "./config/env.js";
 import { ensureDemoUser } from "./lib/ensureDemoUser.js";
+import { ensureDemoBuddies } from "./lib/demoBuddies.js";
 import { startReminderCron } from "./services/reminderCron.js";
 import { startStatsCron } from "./services/statsRollup.js";
 import { startCollabNudgeSweep } from "./services/collabNudge.js";
 import { startCollabCheckinDigestCron, startCollabCustomRuleCron } from "./services/collabAutomation.js";
 import { startCompanionPatrol } from "./services/companionPatrol.js";
+import { startOpsAutopilot } from "./services/opsAutopilot.js";
 import { sweepStaleBrowserExecutions } from "./services/browserAgent.js";
 import { attachAgentStream } from "./services/agentStream.js";
 import { prisma } from "./lib/prisma.js";
@@ -23,7 +25,9 @@ process.on("unhandledRejection", (reason) => {
   console.error("[unhandledRejection]", reason);
 });
 
-await ensureDemoUser();
+const demoUser = await ensureDemoUser();
+// Demo 货架：只补齐缺失的心理/命理搭子，已有搭子、认领关系和数据全部保留
+await ensureDemoBuddies(demoUser?.id);
 // 冒烟/测试环境可用 DISABLE_REMINDER_CRON=1 关闭定时提醒，避免与手动验证互相干扰
 if (process.env.DISABLE_REMINDER_CRON !== "1") startReminderCron();
 // 协同约定停滞推动轮询（10min）：成员久未推进时 Agent 主动出面
@@ -36,6 +40,8 @@ startCollabCustomRuleCron();
 startCompanionPatrol();
 // 数据看板日汇总：每天 03:07 滚昨天，启动后回补缺失日期（独立于提醒开关）
 startStatsCron();
+// 运营 Agent 团队自治运行：按工作区设置定时推进搭子洞察、情报、方案、文案、投放准备、触达草稿与反馈推送
+startOpsAutopilot();
 startConversationLatencyCleanup(prisma.conversationLatency);
 startMemoryWorker(prisma);
 sweepStaleBrowserExecutions(prisma);

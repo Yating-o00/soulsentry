@@ -153,6 +153,9 @@ export default function CollabInviteDialog({ task, members = [], subtasks = [], 
 
   const ownerMember = members.find((m) => m.role === "owner");
   const isOwner = Boolean(currentUser?.id && ownerMember?.user_id === currentUser.id);
+  const taskBuddyId = task?.metadata?._extraFields?.buddy_id || "";
+  const taskBuddyName = task?.metadata?._extraFields?.buddy_name || "这颗搭子";
+  const sharesCustomBuddy = Boolean(taskBuddyId.startsWith("custom_") && isOwner);
 
   // 剪贴板写入：优先现代 API，失败（权限/非安全上下文）回退隐藏 textarea 方案，确保一定有反馈
   const copyText = async (text) => {
@@ -353,10 +356,11 @@ export default function CollabInviteDialog({ task, members = [], subtasks = [], 
             ? { phone: value }
             : { user_id: value };
       const result = await httpRequest(`/api/collab/${task.id}/members`, { method: "POST", body });
+      const sharedSuffix = result?.shared_buddy?.status === "shared" ? `，并共享了「${result.shared_buddy.name}」` : "";
       toast.success(
         result?.already_member
-          ? `${result?.member?.display_name || "对方"} 已是成员`
-          : `已邀请 ${result?.member?.display_name || "对方"} 加入协同约定`
+          ? `${result?.member?.display_name || "对方"} 已是成员${sharedSuffix}`
+          : `已邀请 ${result?.member?.display_name || "对方"} 加入协同约定${sharedSuffix}`
       );
       setMentionText("");
       setMentionSelected(null);
@@ -540,6 +544,12 @@ export default function CollabInviteDialog({ task, members = [], subtasks = [], 
             已有 {members.length} 人参与{ownerMember ? ` · 发起人 ${ownerMember.display_name}` : ""}
           </span>
         </div>
+
+        {sharesCustomBuddy && (
+          <div className="rounded-xl border border-[#c9d5ef] bg-[#f6f8fd] px-3 py-2 text-[11px] leading-relaxed text-[#4d6180]">
+            接受邀请后，伙伴会同时获得「{taskBuddyName}」的共享版，可在自己的搭子 Store 里认领使用；聊天、个人数据和专属资料不会共享。
+          </div>
+        )}
 
         {/* ① 邀请卡片 */}
         {tab === "card" && (

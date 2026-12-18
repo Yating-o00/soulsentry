@@ -1,16 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
   Camera,
+  CalendarCheck,
   Check,
   ChevronDown,
+  ExternalLink,
   Footprints,
+  HeartPulse,
   Loader2,
   Medal,
   Moon,
+  PlayCircle,
   Plus,
   RefreshCw,
+  Share2,
   Shield,
   Sparkles,
   Timer,
@@ -21,10 +27,12 @@ import {
 import { toast } from "sonner";
 import { base44 } from "@/api/base44Client";
 import { httpRequest } from "@/api/httpClient";
+import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { cn } from "@/lib/utils";
-import { BuddyMsg, PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey } from "./shared";
+import { BuddyMsg, PanelCard, ProgressBar, TintButton, useBuddyAgent, useBuddyState, todayKey, weekDays } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
 import {
+  RUNNING_GOALS,
   RUNNING_KNOWLEDGE,
   activeInjuries,
   addDays,
@@ -63,6 +71,11 @@ function shortDate(key) {
   return parts.length === 3 ? `${Number(parts[1])}/${Number(parts[2])}` : key;
 }
 
+// 用户在首页调整过的计划参数优先于认领时填写的内容，只覆盖本搭子，不改原始档案。
+function runningAnswers(profile, state) {
+  return { ...(profile?.answers || {}), ...(state?.plan_custom || {}) };
+}
+
 function logPace(log) {
   const km = Number(log?.distance_km) || 0;
   const min = Number(log?.duration_min) || 0;
@@ -84,27 +97,290 @@ function runnerGreeting(persona, session) {
    今日课表（首页）：周期化周课表 + 今日卡 + 动态调整 + 打卡记录
    ===================================================================== */
 
-function RunningArtifact({ status, stats, injuries, body, tint, onSoften, onRest, onKnee }) {
+const PLAN_TIMES = ["晨跑", "夜跑", "午休", "不固定"];
+const PLAN_LEVELS = ["几乎不跑", "能连续跑 15 分钟", "能连续跑 30 分钟", "10 公里没问题"];
+const PLAN_TERRAINS = ["操场/公园", "路跑", "跑步机", "混合"];
+
+// 训练参考：用搜索链接而不是写死某个视频，内容不会随单个视频下架而失效。
+function trainingRefs(session) {
+  const type = session?.type || "easy";
+  const refs = {
+    easy: [
+      ["轻松跑姿势示范", "轻松跑 跑姿 教学"],
+      ["跑前动态热身", "跑步 动态热身 教学"],
+    ],
+    walk_run: [
+      ["跑走结合示范", "跑走结合 跑步 教学"],
+      ["跑前动态热身", "跑步 动态热身 教学"],
+    ],
+    interval: [
+      ["间歇跑训练示范", "间歇跑 训练 教学"],
+      ["间歇后放松", "跑步 间歇 放松 拉伸"],
+    ],
+    tempo: [
+      ["节奏跑训练示范", "节奏跑 训练 教学"],
+      ["跑姿与呼吸", "跑步 呼吸 节奏 教学"],
+    ],
+    long: [
+      ["长距离跑法示范", "长距离跑 训练 教学"],
+      ["长距离补给参考", "跑步 长距离 补给"],
+    ],
+    strength: [
+      ["臀腿力量训练", "跑步 力量训练 臀腿 核心"],
+      ["核心稳定训练", "跑步 核心 稳定 训练"],
+    ],
+    rest: [
+      ["跑后拉伸与恢复", "跑步 跑后拉伸 恢复"],
+      ["泡沫轴放松", "泡沫轴 腿部 放松"],
+    ],
+  };
+  return (refs[type] || refs.easy).map(([label, query]) => ({
+    label,
+    url: `https://search.bilibili.com/all?keyword=${encodeURIComponent(query)}`,
+  }));
+}
+
+function buildHealthAssessment({ status, stats, injuries, body, doneToday }) {
+  const lastLog = stats.lastLog;
+  const rpe = Number(lastLog?.rpe) || 0;
+  const weekPct = status.plannedKm > 0 ? (status.doneKm / status.plannedKm) * 100 : 0;
+  const tired = Boolean(body && (Number(body.fatigue) >= 4 || (Number(body.sleep_h) > 0 && Number(body.sleep_h) < 6)));
+  const empty = !lastLog && (stats.totalRuns || 0) === 0;
+
+  if (injuries.length > 0) {
+    return {
+      level: "恢复优先",
+      tone: "amber",
+      note: `正在跟踪${injuries.map((item) => item.area).join("、")}。疼痛消失前不排跑课，先做游泳、骑行或椭圆机这类零冲击活动。`,
+    };
+  }
+  if (tired) {
+    return {
+      level: "疲劳偏高",
+      tone: "amber",
+      note: "最近睡眠不足或疲劳偏高。今天不适合硬顶强度，主动降级或休息，恢复也是训练的一部分。",
+      action: doneToday ? null : "soften",
+    };
+  }
+  if (empty) {
+    return {
+      level: "等待数据",
+      tone: "stone",
+      note: "还没有跑步记录。直接说跑了多少、用时和体感，或上传运动截图，我会开始跟踪负荷与恢复。",
+    };
+  }
+  if (weekPct >= 120) {
+    return {
+      level: "负荷偏高",
+      tone: "rose",
+      note: `本周已完成计划的 ${Math.round(weekPct)}%。接下来别再加量，把轻松的课跑轻松，给身体留出吸收训练的时间。`,
+    };
+  }
+  if (rpe >= 4 || /很累/.test(String(lastLog?.feel || ""))) {
+    return {
+      level: "恢复优先",
+      tone: "amber",
+      note: "最近一次跑完体感偏累。下一课先降一档强度，睡眠和腿部反馈比配速更重要。",
+      action: doneToday ? null : "soften",
+    };
+  }
+  if (status.missed.length >= 2) {
+    return {
+      level: "节奏偏紧",
+      tone: "stone",
+      note: `本周有 ${status.missed.length} 次没跑。缺跑不补课，把余下的课跑轻松，别用补偿性加量追进度。`,
+    };
+  }
+  if (weekPct >= 40) {
+    return {
+      level: "负荷合适",
+      tone: "green",
+      note: `本周已完成 ${Math.round(status.doneKm)} / ${Math.round(status.plannedKm)} km，节奏正常。保持轻松跑能说完整句子，长距离留有余力。`,
+    };
+  }
+  return {
+    level: "状态平稳",
+    tone: "green",
+    note: status.runner.goalLabel
+      ? `按「${status.runner.goalLabel}」的节奏推进，今天先完成当前课表；跑完把体感告诉我，再决定下一步。`
+      : "按当前课表推进，跑完把体感和数据告诉我，再决定下一步。",
+  };
+}
+
+function RunningArtifact({
+  status, stats, injuries, body, tint, answers = {}, projectTask = null, collabTask = null,
+  onSoften, onRest, onKnee, onSavePlan,
+}) {
   const session = status.todaySession || {};
   const doneToday = (status.logsToday || []).length > 0;
   const weekPct = status.plannedKm > 0 ? Math.min(100, Math.round((status.doneKm / status.plannedKm) * 100)) : 0;
   const weekSessions = Object.values(status.schedule || {}).sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  const bodyTired = Boolean(
-    body && (Number(body.fatigue) >= 4 || (Number(body.sleep_h) > 0 && Number(body.sleep_h) < 6))
-  );
   const lastLog = stats.lastLog;
   const restDay = !session.planned || session.type === "rest";
+  const refs = useMemo(() => trainingRefs(session), [session]);
+  const health = useMemo(
+    () => buildHealthAssessment({ status, stats, injuries, body, doneToday }),
+    [status, stats, injuries, body, doneToday]
+  );
+  const [editingPlan, setEditingPlan] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [draftGoal, setDraftGoal] = useState(status.runner.goalKey);
+  const [draftLevel, setDraftLevel] = useState(status.runner.levelLabel);
+  const [draftDays, setDraftDays] = useState(status.runner.daysPerWeek);
+  const [draftTime, setDraftTime] = useState(status.runner.preferredTime);
+  const [draftTerrain, setDraftTerrain] = useState(status.runner.terrain);
+  const [draftInjury, setDraftInjury] = useState(status.runner.injuryText);
+
+  const openPlanEditor = () => {
+    setDraftGoal(status.runner.goalKey);
+    setDraftLevel(status.runner.levelLabel);
+    setDraftDays(status.runner.daysPerWeek);
+    setDraftTime(status.runner.preferredTime);
+    setDraftTerrain(status.runner.terrain);
+    setDraftInjury(status.runner.injuryText);
+    setEditingPlan(true);
+  };
+
+  const savePlan = () => {
+    const goal = RUNNING_GOALS[draftGoal] || RUNNING_GOALS.first_5k;
+    onSavePlan?.({
+      goal: goal.label,
+      level: draftLevel,
+      days: `${Math.max(2, Math.min(5, Number(draftDays) || 3))} 天`,
+      time: draftTime,
+      terrain: draftTerrain,
+      injury: draftInjury.trim() || "没有伤",
+    });
+    setEditingPlan(false);
+  };
+
+  const planMeta = [
+    status.runner.levelLabel,
+    status.runner.terrain,
+    status.runner.injuryText ? `留意${status.runner.injuryText}` : "",
+  ].filter(Boolean);
 
   return (
     <div className="rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] tracking-widest text-stone-400">今日课表</span>
-        <span className="text-[10px] text-stone-400">
-          {doneToday ? "今天已跑" : restDay ? "休息日" : "待出发"}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-stone-400">
+            {doneToday ? "今天已跑" : restDay ? "休息日" : "待出发"}
+          </span>
+          <button
+            type="button"
+            onClick={editingPlan ? () => setEditingPlan(false) : openPlanEditor}
+            className="rounded-full border border-stone-200 px-2 py-0.5 text-[9px] text-stone-500 transition-colors hover:border-stone-300 hover:text-stone-700"
+          >
+            {editingPlan ? "收起" : "设置方案"}
+          </button>
+        </div>
       </div>
 
-      <div className="mt-2 max-h-[min(260px,30dvh)] space-y-2 overflow-y-auto pr-1">
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] text-stone-500">
+        <span className="font-medium text-stone-600">{status.runner.goalLabel}</span>
+        <span>每周 {status.runner.daysPerWeek} 天</span>
+        <span>{status.runner.preferredTime}</span>
+        <span>· 第 {Math.min(status.weekIndex + 1, status.totalWeeks)}/{status.totalWeeks} 周</span>
+      </div>
+      {planMeta.length > 0 && (
+        <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[8px] text-stone-400">
+          {planMeta.map((item) => <span key={item}>{item}</span>)}
+        </div>
+      )}
+
+      {editingPlan && (
+        <div className="mt-2 rounded-xl border border-stone-200 bg-[#FAF9F7] p-2.5">
+          <div className="text-[9px] leading-relaxed text-stone-400">
+            按你的目标、基础和可跑时间重排周期化课表：周跑量增幅 ≤10%，每第 4 周自动减量。
+          </div>
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="text-[9px] text-stone-400">
+              目标
+              <select
+                value={draftGoal}
+                onChange={(event) => setDraftGoal(event.target.value)}
+                className="mt-1 h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-[11px] text-stone-700 outline-none focus:border-[#384877]"
+              >
+                {Object.values(RUNNING_GOALS).map((goal) => (
+                  <option key={goal.key} value={goal.key}>{goal.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[9px] text-stone-400">
+              当前基础
+              <select
+                value={draftLevel}
+                onChange={(event) => setDraftLevel(event.target.value)}
+                className="mt-1 h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-[11px] text-stone-700 outline-none focus:border-[#384877]"
+              >
+                {(PLAN_LEVELS.includes(draftLevel) ? PLAN_LEVELS : [...PLAN_LEVELS, draftLevel]).map((level) => (
+                  <option key={level} value={level}>{level}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[9px] text-stone-400">
+              每周跑几天
+              <select
+                value={draftDays}
+                onChange={(event) => setDraftDays(Number(event.target.value))}
+                className="mt-1 h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-[11px] text-stone-700 outline-none focus:border-[#384877]"
+              >
+                {[2, 3, 4, 5].map((day) => (
+                  <option key={day} value={day}>{day} 天</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[9px] text-stone-400">
+              偏好时间
+              <select
+                value={draftTime}
+                onChange={(event) => setDraftTime(event.target.value)}
+                className="mt-1 h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-[11px] text-stone-700 outline-none focus:border-[#384877]"
+              >
+                {PLAN_TIMES.map((time) => (
+                  <option key={time} value={time}>{time}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[9px] text-stone-400">
+              常跑场地
+              <select
+                value={draftTerrain}
+                onChange={(event) => setDraftTerrain(event.target.value)}
+                className="mt-1 h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-[11px] text-stone-700 outline-none focus:border-[#384877]"
+              >
+                {(PLAN_TERRAINS.includes(draftTerrain) ? PLAN_TERRAINS : [...PLAN_TERRAINS, draftTerrain]).map((terrain) => (
+                  <option key={terrain} value={terrain}>{terrain}</option>
+                ))}
+              </select>
+            </label>
+            <label className="text-[9px] text-stone-400">
+              需要留意的旧伤
+              <input
+                value={draftInjury}
+                onChange={(event) => setDraftInjury(event.target.value.slice(0, 24))}
+                placeholder="如膝盖、脚踝；没有就留空"
+                className="mt-1 h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-[11px] text-stone-700 outline-none focus:border-[#384877]"
+              />
+            </label>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <p className="text-[9px] leading-relaxed text-stone-400">保存后从本周重新排课，单日调整会清空。</p>
+            <button
+              type="button"
+              onClick={savePlan}
+              className="shrink-0 rounded-full px-3 py-1 text-[10px] font-medium text-white"
+              style={{ background: tint[2] }}
+            >
+              保存并重排
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-2 max-h-[min(230px,27dvh)] space-y-2 overflow-y-auto pr-1">
         <div
           className="rounded-xl px-3 py-2.5"
           style={{ background: `linear-gradient(135deg, ${tint[0]} 0%, #ffffff 78%)` }}
@@ -167,18 +443,44 @@ function RunningArtifact({ status, stats, injuries, body, tint, onSoften, onRest
           </div>
         </div>
 
-        {injuries.length > 0 && (
-          <div className="flex items-start gap-1.5 rounded-lg border border-amber-100 bg-amber-50/70 px-2 py-1.5 text-[9px] leading-relaxed text-amber-700">
-            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-            正在跟踪：{injuries.map((item) => item.area).join("、")}。先恢复，别硬扛。
+        <div className="rounded-xl border border-stone-100 bg-white px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-stone-600">
+              <HeartPulse className="h-3 w-3" style={{ color: tint[2] }} /> 健康评估
+            </span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[8px] font-medium ${
+                health.tone === "amber"
+                  ? "bg-amber-50 text-amber-700"
+                  : health.tone === "rose"
+                    ? "bg-rose-50 text-rose-600"
+                    : health.tone === "green"
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-stone-100 text-stone-500"
+              }`}
+            >
+              {health.level}
+            </span>
           </div>
-        )}
-        {bodyTired && (
-          <div className="flex items-start gap-1.5 rounded-lg border border-amber-100 bg-amber-50/70 px-2 py-1.5 text-[9px] leading-relaxed text-amber-700">
-            <Moon className="mt-0.5 h-3 w-3 shrink-0" />
-            最近疲劳或睡眠不足，今天可以主动降级。
+          <p className="mt-1 text-[9px] leading-relaxed text-stone-500">{health.note}</p>
+          <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[8px] text-stone-400">
+            <span>本周 {Math.round(status.doneKm)}/{Math.round(status.plannedKm)} km</span>
+            <span>疲劳 {body?.fatigue ? `${body.fatigue}/5` : "未记"}</span>
+            <span>睡眠 {body?.sleep_h ? `${body.sleep_h}h` : "未记"}</span>
+            <span>体感 {lastLog?.rpe ? `RPE ${lastLog.rpe}` : lastLog?.feel || "—"}</span>
           </div>
-        )}
+          {health.action === "soften" && (
+            <button
+              type="button"
+              onClick={onSoften}
+              disabled={doneToday || injuries.length > 0}
+              className="mt-1.5 rounded-full border px-2 py-0.5 text-[9px] disabled:opacity-40"
+              style={{ borderColor: tint[1], color: tint[2] }}
+            >
+              按建议降级今天
+            </button>
+          )}
+        </div>
 
         <div className="grid grid-cols-3 gap-1.5">
           {[
@@ -193,12 +495,50 @@ function RunningArtifact({ status, stats, injuries, body, tint, onSoften, onRest
           ))}
         </div>
 
+        <div>
+          <div className="flex items-center gap-1 text-[9px] text-stone-400">
+            <PlayCircle className="h-3 w-3" /> 训练参考 · B 站视频
+          </div>
+          <div className="mt-1 flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-hide">
+            {refs.map((ref) => (
+              <a
+                key={ref.label}
+                href={ref.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-stone-200 bg-white px-2 py-1 text-[9px] text-stone-600 transition-colors hover:border-stone-300 hover:text-stone-800"
+              >
+                {ref.label}
+                <ExternalLink className="h-2.5 w-2.5 text-stone-300" />
+              </a>
+            ))}
+          </div>
+        </div>
+
         {lastLog && (
           <p className="text-[9px] leading-relaxed text-stone-400">
             最近一次：{lastLog.date} · {lastLog.distance_km || 0} km
             {lastLog.duration_min ? ` · ${lastLog.duration_min} 分钟` : ""}
           </p>
         )}
+      </div>
+
+      <RunningCheckinCard
+        task={projectTask}
+        collabTask={collabTask}
+        status={status}
+        tint={tint}
+      />
+
+      <div className="mt-2">
+        <button
+          type="button"
+          onClick={() => setLogOpen(true)}
+          className="w-full rounded-full px-3 py-2 text-[11px] font-medium text-white transition-transform active:scale-[0.99]"
+          style={{ background: tint[2] }}
+        >
+          {doneToday ? "今天已记录 · 再记一次" : restDay ? "今天动了动 · 记录并打卡" : "完成今天的课 · 记录跑量并打卡"}
+        </button>
       </div>
 
       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -228,10 +568,262 @@ function RunningArtifact({ status, stats, injuries, body, tint, onSoften, onRest
           膝盖不舒服
         </button>
       </div>
-      <p className="mt-1.5 text-[9px] leading-relaxed text-stone-400">
-        说一句跑量/传截图会自动记录；说「累了」我会把课调轻。
-      </p>
+
+      <RunLogSheet
+        open={logOpen}
+        date={status.today}
+        session={session}
+        tint={tint}
+        answers={answers}
+        projectTask={projectTask}
+        onClose={() => setLogOpen(false)}
+      />
     </div>
+  );
+}
+
+function buildScheduleShareText(status) {
+  const planned = Object.values(status.schedule || {})
+    .filter((item) => item.planned)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const scheduleLine = planned
+    .map((item) => `周${item.weekday} ${item.title}${item.km ? ` ${item.km}km` : ""}`)
+    .join(" · ");
+  return [
+    `【跑步课表 · 第 ${Math.min(status.weekIndex + 1, status.totalWeeks)}/${status.totalWeeks} 周】`,
+    `目标：${status.runner.goalLabel} · 每周 ${status.runner.daysPerWeek} 天 · ${status.runner.preferredTime}`,
+    scheduleLine,
+    `本周计划 ${Math.round(status.plannedKm)} km，已完成 ${status.doneDays.length}/${status.runDays.length} 次（${Math.round(status.doneKm)} km）。`,
+  ].filter(Boolean).join("\n").slice(0, 1000);
+}
+
+function buildCheckinShareText(status, total, note = "") {
+  const log = status.logsToday?.[0];
+  const sessionTitle = status.todaySession?.type === "rest"
+    ? "恢复打卡"
+    : status.todaySession?.title || "今日训练";
+  const logLine = log
+    ? `：${Number(log.distance_km) || 0} km${log.duration_min ? ` / ${log.duration_min} 分钟` : ""}`
+    : "";
+  const noteLine = String(note || "").trim() ? `感受：${String(note).trim().slice(0, 120)}` : "";
+  return [
+    `【跑步打卡】今天完成了「${sessionTitle}」${logLine}`,
+    `本周 ${status.doneDays.length}/${status.runDays.length} 次 · ${Math.round(status.doneKm)} km；累计打卡 ${Math.max(0, Number(total) || 0)} 次。`,
+    noteLine,
+  ].filter(Boolean).join("\n").slice(0, 1000);
+}
+
+/**
+ * 跑步打卡卡：每天一次打卡（跑完记数据会自动打卡，休息日也可以打恢复卡），
+ * 把真实打卡记录沉淀在项目约定上；课表和打卡都能一键分享到本搭子的协同讨论。
+ */
+function RunningCheckinCard({ task, collabTask, status, tint }) {
+  const queryClient = useQueryClient();
+  const [note, setNote] = useState("");
+  const [sharing, setSharing] = useState("");
+  const { data } = useCheckins(task?.id || "", { enabled: !!task });
+  const createCheckin = useCreateCheckin(task?.id || "");
+  const todayDone = Boolean(data?.done_today);
+  const total = data?.total ?? 0;
+  const todayNote = useMemo(() => {
+    const today = todayKey();
+    const item = (data?.items || []).find((entry) => {
+      if (entry.source === "public_share_visitor") return false;
+      const raw = entry.created_at || entry.created_date || entry.createdAt;
+      const time = new Date(raw);
+      if (!raw || Number.isNaN(time.getTime())) return false;
+      return new Date(time.getTime() + 8 * 3600000).toISOString().slice(0, 10) === today;
+    });
+    return String(item?.note || "");
+  }, [data]);
+  const doneDays = useMemo(() => {
+    const done = new Set();
+    for (const item of data?.items || []) {
+      if (item.source === "public_share_visitor") continue;
+      const raw = item.created_at || item.created_date || item.createdAt;
+      const time = new Date(raw);
+      if (!raw || Number.isNaN(time.getTime())) continue;
+      done.add(new Date(time.getTime() + 8 * 3600000).toISOString().slice(0, 10));
+    }
+    if (data?.done_today) done.add(todayKey());
+    return done;
+  }, [data]);
+  const week = useMemo(
+    () => weekDays().map((day) => ({ ...day, done: doneDays.has(day.key) })),
+    [doneDays]
+  );
+  const streak = useMemo(() => {
+    let count = 0;
+    // 今天还没打卡时，连续天数仍然从昨天开始算；一断就停（跨周也连续）。
+    for (let offset = 0; offset < 30; offset += 1) {
+      const key = todayKey(-offset);
+      if (offset === 0 && !doneDays.has(key)) continue;
+      if (!doneDays.has(key)) break;
+      count += 1;
+    }
+    return count;
+  }, [doneDays]);
+
+  if (!task) return null;
+
+  const doCheckin = () => {
+    if (todayDone || createCheckin.isPending) return;
+    createCheckin.mutate(
+      {
+        ...(note.trim() ? { note: note.trim().slice(0, 300) } : {}),
+        source: "buddy_running",
+      },
+      {
+        onSuccess: () => {
+          setNote("");
+          toast.success("打卡成功，今天也跑向目标一点");
+          queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        },
+        onError: (error) => {
+          if (error?.status === 409 || error?.data?.error === "ALREADY_CHECKED_TODAY") {
+            queryClient.invalidateQueries({ queryKey: ["checkins", task.id] });
+            toast.info("今天已经打过卡了，明天继续～");
+            return;
+          }
+          toast.error(error?.message || "打卡没成功，再点一下试试");
+        },
+      }
+    );
+  };
+
+  // 没有协同空间时，点分享就先为项目约定开启协同（与「协同」页的一键开启一致），
+  // 再把这周的课表 / 今天的打卡发进讨论区。
+  const ensureCollab = async () => {
+    if (collabTask) return collabTask;
+    if (!task) return null;
+    const metadata = {
+      ...(task.metadata && typeof task.metadata === "object" ? task.metadata : {}),
+      collab: {
+        scenario: "friends",
+        goal: `和伙伴一起跑向「${status.runner.goalLabel}」`,
+        agent: { enabled: true, paused: false },
+        confirmRule: "owner",
+      },
+    };
+    await httpRequest(`/api/tasks/${task.id}`, { method: "PATCH", body: { metadata } });
+    return task;
+  };
+
+  const share = async (kind) => {
+    if (sharing) return;
+    setSharing(kind);
+    const opened = !collabTask;
+    try {
+      const target = await ensureCollab();
+      if (!target?.id) {
+        toast.info("还没有可分享的约定，先在「记录」里记一次跑步吧");
+        return;
+      }
+      const content = kind === "schedule"
+        ? buildScheduleShareText(status)
+        : buildCheckinShareText(status, total, todayNote);
+      await httpRequest(`/api/collab/${target.id}/messages`, {
+        method: "POST",
+        body: { content, topic: "跑步" },
+      });
+      queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      toast.success(
+        opened
+          ? `已开启协同，并分享${kind === "schedule" ? "本周课表" : "今日打卡"}`
+          : `已把${kind === "schedule" ? "本周课表" : "今日打卡"}分享到协同`
+      );
+    } catch (error) {
+      toast.error(error?.message || "分享失败，再试一次");
+    } finally {
+      setSharing("");
+    }
+  };
+
+  return (
+    <section className="mt-2 rounded-xl border border-stone-100 bg-[#FAF9F7] p-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[10px] font-medium text-stone-600">
+            <CalendarCheck className="h-3 w-3" style={{ color: tint[2] }} /> 跑步打卡
+            <span className="rounded-full bg-white px-1.5 py-0.5 text-[8px] font-normal text-stone-400">
+              累计 {total} 次
+            </span>
+          </div>
+          <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">
+            {status.todaySession?.type === "rest" ? "休息日也可以打一张恢复卡。" : "跑完记录数据会自动打卡；也可以在这里补一句感受。"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={doCheckin}
+          disabled={todayDone || createCheckin.isPending}
+          className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-full px-3 text-[10px] font-medium text-white transition-transform active:scale-95 disabled:opacity-50"
+          style={{ background: tint[2] }}
+        >
+          {createCheckin.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
+          {todayDone ? "今日已打卡" : createCheckin.isPending ? "打卡中…" : "今日打卡"}
+        </button>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          {week.map((day) => (
+            <span
+              key={day.key}
+              title={day.key}
+              className={`flex h-5 w-5 items-center justify-center rounded-full text-[9px] ${
+                day.done ? "text-white" : "bg-white text-stone-400"
+              }`}
+              style={day.done ? { background: tint[2] } : undefined}
+            >
+              {day.done ? <Check className="h-2.5 w-2.5" strokeWidth={3} /> : day.label}
+            </span>
+          ))}
+        </div>
+        <span className="shrink-0 text-[9px] text-stone-400">连续 {streak} 天</span>
+      </div>
+
+      {!todayDone && (
+        <input
+          value={note}
+          onChange={(event) => setNote(event.target.value.slice(0, 300))}
+          placeholder="今天跑了多久、体感如何？（可选）"
+          className="mt-2 w-full rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[10px] text-stone-700 placeholder:text-stone-400 focus:border-stone-400 focus:outline-none"
+        />
+      )}
+      {todayDone && todayNote && (
+        <p className="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-[9px] leading-relaxed text-stone-500">
+          今日记录：{todayNote}
+        </p>
+      )}
+
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-stone-200/70 pt-1.5">
+        <span className="inline-flex items-center gap-1 text-[8px] text-stone-400">
+          <Share2 className="h-2.5 w-2.5" /> 分享到协同
+        </span>
+        <button
+          type="button"
+          onClick={() => share("schedule")}
+          disabled={!!sharing}
+          className="rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[9px] text-stone-600 disabled:opacity-40"
+        >
+          {sharing === "schedule" ? "分享中…" : "本周课表"}
+        </button>
+        <button
+          type="button"
+          onClick={() => share("checkin")}
+          disabled={!!sharing || !todayDone}
+          className="rounded-full border border-stone-200 bg-white px-2 py-0.5 text-[9px] text-stone-600 disabled:opacity-40"
+        >
+          {sharing === "checkin" ? "分享中…" : "今日打卡"}
+        </button>
+      </div>
+      <p className="mt-1 text-[8px] leading-relaxed text-stone-400">
+        {collabTask
+          ? "打卡会自动同步到协同讨论；也可以手动再分享一次今天的课表或打卡。"
+          : "点分享会先为本搭子开启协同空间，再把课表或打卡同步过去。"}
+      </p>
+    </section>
   );
 }
 
@@ -239,13 +831,28 @@ function RunningArtifact({ status, stats, injuries, body, tint, onSoften, onRest
  * 跑步搭子第一栏：聊天 + 聊天内的训练卡。
  * 用户说「今天累了/膝盖疼」或点卡片按钮，都会直接改当天课表；跑量/截图由聊天自动落记录。
  */
-export function RunningChatPanel({ buddy, profile, tint, projectTask = null }) {
+export function RunningChatPanel({ buddy, profile, tint, projectTask = null, allTasks = [] }) {
   const { state, patch } = useBuddyState("running");
-  const status = useMemo(() => getRunningStatus(profile?.answers || {}, profile, state), [profile, state]);
+  const answers = useMemo(() => runningAnswers(profile, state), [profile, state]);
+  const status = useMemo(() => getRunningStatus(answers, profile, state), [answers, profile, state]);
   const stats = useMemo(() => computeRunningStats(state), [state]);
   const injuries = activeInjuries(state);
   const body = latestBody(state);
   const doneToday = (status.logsToday || []).length > 0;
+  // 本搭子的协同空间：优先项目约定，其次归属 running 的协同小组。
+  const collabTask = useMemo(() => {
+    if (projectTask?.metadata?.collab) return projectTask;
+    return (Array.isArray(allTasks) ? allTasks : [])
+      .filter(
+        (task) =>
+          task &&
+          !task.deleted_at &&
+          !task.parent_task_id &&
+          task.metadata?.collab &&
+          task.metadata?._extraFields?.buddy_id === "running"
+      )
+      .sort((a, b) => new Date(b.created_date || 0) - new Date(a.created_date || 0))[0] || null;
+  }, [allTasks, projectTask]);
 
   const softenToday = () => {
     if (doneToday) return;
@@ -318,6 +925,20 @@ export function RunningChatPanel({ buddy, profile, tint, projectTask = null }) {
     toast.success("今天先停跑，已记进伤病档案");
   };
 
+  const savePlan = (values) => {
+    if (!values) return;
+    const clearedOverrides = Object.fromEntries(
+      Object.keys(state.plan_overrides || {}).map((key) => [key, null])
+    );
+    patch({
+      plan_custom: values,
+      plan_start: status.weekStart,
+      plan_overrides: clearedOverrides,
+      week_adjust: null,
+    });
+    toast.success("个性化跑步方案已保存，从本周开始按新课表打卡");
+  };
+
   const handleAfterSend = ({ text }) => {
     const t = String(text || "");
     if (/(膝盖|膝|疼|痛|受伤|不适)/.test(t)) {
@@ -342,9 +963,13 @@ export function RunningChatPanel({ buddy, profile, tint, projectTask = null }) {
           injuries={injuries}
           body={body}
           tint={tint}
+          answers={answers}
+          projectTask={projectTask}
+          collabTask={collabTask}
           onSoften={softenToday}
           onRest={restToday}
           onKnee={reportKnee}
+          onSavePlan={savePlan}
         />
       }
       onAfterSend={handleAfterSend}
@@ -354,7 +979,8 @@ export function RunningChatPanel({ buddy, profile, tint, projectTask = null }) {
 
 export function RunningTodayPanel({ profile, tint, persona, projectTask }) {
   const { state, patch } = useBuddyState("running");
-  const status = useMemo(() => getRunningStatus(profile?.answers || {}, profile, state), [profile, state]);
+  const answers = useMemo(() => runningAnswers(profile, state), [profile, state]);
+  const status = useMemo(() => getRunningStatus(answers, profile, state), [answers, profile, state]);
   const stats = useMemo(() => computeRunningStats(state), [state]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetDate, setSheetDate] = useState(status.today);
@@ -745,7 +1371,8 @@ export function RunningTodayPanel({ profile, tint, persona, projectTask }) {
         date={sheetDate}
         session={sheetSession}
         tint={tint}
-        answers={profile?.answers}
+        answers={answers}
+        projectTask={projectTask}
         onClose={() => setSheetOpen(false)}
       />
     </div>
@@ -756,17 +1383,18 @@ export function RunningTodayPanel({ profile, tint, persona, projectTask }) {
    记录：跑量趋势 / PB 墙 / 近期记录 / 周复盘
    ===================================================================== */
 
-export function RunningLogPanel({ profile, tint }) {
+export function RunningLogPanel({ profile, tint, projectTask = null }) {
   const { state, patch } = useBuddyState("running");
   const { call } = useBuddyAgent("running");
-  const status = useMemo(() => getRunningStatus(profile?.answers || {}, profile, state), [profile, state]);
+  const answers = useMemo(() => runningAnswers(profile, state), [profile, state]);
+  const status = useMemo(() => getRunningStatus(answers, profile, state), [answers, profile, state]);
   const stats = useMemo(() => computeRunningStats(state), [state]);
   const series = useMemo(() => weeklyKmSeries(state, 8), [state]);
   const maxKm = Math.max(...series.map((s) => s.km), 1);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [autoParsing, setAutoParsing] = useState(false);
   const autoFileRef = useRef(null);
-  const runner = useMemo(() => buildRunnerProfile(profile?.answers || {}), [profile]);
+  const runner = useMemo(() => buildRunnerProfile(answers), [answers]);
 
   const parseAndCreateFromScreenshot = async (file) => {
     if (!file || autoParsing) return;
@@ -954,7 +1582,8 @@ export function RunningLogPanel({ profile, tint }) {
         date={status.today}
         session={status.todaySession}
         tint={tint}
-        answers={profile?.answers}
+        answers={answers}
+        projectTask={projectTask}
         onClose={() => setSheetOpen(false)}
       />
     </div>
@@ -1053,7 +1682,8 @@ function RunningWeeklyReview({ state, patch, status, tint }) {
 export function RunningBodyPanel({ profile, tint }) {
   const { state, patch } = useBuddyState("running");
   const today = todayKey();
-  const runner = useMemo(() => buildRunnerProfile(profile?.answers || {}), [profile]);
+  const answers = useMemo(() => runningAnswers(profile, state), [profile, state]);
+  const runner = useMemo(() => buildRunnerProfile(answers), [answers]);
   const latest = latestBody(state);
   const todayEntry = (state.body || []).find((b) => b.date === today);
   const [form, setForm] = useState({
@@ -1514,7 +2144,8 @@ function KnowledgeCard({ tint, state, patch, expanded, setExpanded }) {
 
 export function RunningProfilePanel({ profile, tint }) {
   const { state } = useBuddyState("running");
-  const status = useMemo(() => getRunningStatus(profile?.answers || {}, profile, state), [profile, state]);
+  const answers = useMemo(() => runningAnswers(profile, state), [profile, state]);
+  const status = useMemo(() => getRunningStatus(answers, profile, state), [answers, profile, state]);
   const stats = useMemo(() => computeRunningStats(state), [state]);
   const consistency = useMemo(() => computeConsistency(state, status.runner, status), [state, status]);
   const abilities = useMemo(() => getAbilityProfile(state, status.runner, status, consistency), [state, status, consistency]);
@@ -1633,10 +2264,13 @@ export function RunningProfilePanel({ profile, tint }) {
    记录弹层：手动记录 / 运动截图识别
    ===================================================================== */
 
-export function RunLogSheet({ open, date, session, tint, answers, onClose }) {
+export function RunLogSheet({ open, date, session, tint, answers, projectTask = null, onClose }) {
+  const queryClient = useQueryClient();
   const { state, patch } = useBuddyState("running");
   const { call } = useBuddyAgent("running");
   const runner = useMemo(() => buildRunnerProfile(answers || {}), [answers]);
+  const { data: checkinData } = useCheckins(projectTask?.id || "", { enabled: !!projectTask && open });
+  const createCheckin = useCreateCheckin(projectTask?.id || "");
   const [formDate, setFormDate] = useState(date || todayKeyBJ());
   const [distance, setDistance] = useState("");
   const [duration, setDuration] = useState("");
@@ -1717,7 +2351,33 @@ export function RunLogSheet({ open, date, session, tint, answers, onClose }) {
     }
     setSaving(true);
     patch(result.patchData);
-    toast.success("记录已保存，这一步算数");
+    // 记录今天的跑步时顺手打卡：跑步搭子的打卡不只要「记过」，还要能分享给协同伙伴。
+    const isToday = formDate === todayKeyBJ();
+    if (projectTask?.id && isToday && !checkinData?.done_today) {
+      const checkinNote = `完成「${result.log.title}」：${result.log.distance_km} km / ${result.log.duration_min} 分钟`;
+      createCheckin.mutate(
+        { note: checkinNote, source: "buddy_run" },
+        {
+          onSuccess: () => {
+            toast.success(
+              projectTask.metadata?.collab
+                ? "记录已保存，今日打卡已同步到协同"
+                : "记录已保存，今日打卡完成"
+            );
+          },
+          onError: (error) => {
+            if (error?.status === 409 || error?.data?.error === "ALREADY_CHECKED_TODAY") {
+              queryClient.invalidateQueries({ queryKey: ["checkins", projectTask.id] });
+              toast.success("记录已保存，今天已经打过卡了");
+              return;
+            }
+            toast.success("记录已保存，打卡没同步上，可以在训练卡补一次");
+          },
+        }
+      );
+    } else {
+      toast.success("记录已保存，这一步算数");
+    }
     setSaving(false);
     onClose?.();
   };

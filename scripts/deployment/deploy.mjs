@@ -91,10 +91,16 @@ function setPublicAssetModes(directory) {
     else throw new Error('Public assets must be regular files and directories');
   }
 }
+// 只清理运行时的 env/密钥/日志文件。源码里的 backend/src/config/env.js
+// 名字以 env 开头但不是环境文件，绝不能误删。
+function isRuntimeFile(name) {
+  const envFile = name === '.env' || name.startsWith('.env.') || name.endsWith('.env') || /\.env\.[^.]+$/.test(name);
+  return (envFile && !name.endsWith('.example')) || /\.(pem|key|log)$/.test(name);
+}
 function removeRuntimeFiles(directory) {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
-    if ((/(^|\.)env($|\.)/.test(entry.name) && !entry.name.endsWith('.example')) || /\.(pem|key|log)$/.test(entry.name)) {
+    if (isRuntimeFile(entry.name)) {
       fs.rmSync(file, { recursive: true, force: true });
     } else if (entry.isDirectory()) removeRuntimeFiles(file);
   }
@@ -109,7 +115,9 @@ async function verify(expected, rollback = false) {
   const publicBase = new URL(publicHealth).origin;
   const health = { local: false, public: false, version: false, frontend: false };
   try {
-    for (let retry = 0; retry < 5; retry++) {
+    // 小服务器上 Prisma 初始化、种子账号和定时任务启动约需 5-10 秒，
+    // 给足 20 秒窗口，避免服务已正常但健康检查过早判失败。
+    for (let retry = 0; retry < 20; retry++) {
       try { if ((await curlJson(`${local}/api/health`)).ok === true) { health.local = true; break; } } catch { /* Allow service startup. */ }
       await new Promise((r) => setTimeout(r, 1000));
     }

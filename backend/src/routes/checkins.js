@@ -7,6 +7,7 @@ import { countedCheckinsWhere, VISITOR_CHECKIN_SOURCE } from "../lib/checkinStat
 import { syncParentProgress } from "./tasks.js";
 import { isDemoUser } from "../lib/ensureDemoUser.js";
 import { beijingToday, beijingDayRange } from "../lib/behavior.js";
+import { chinaDate, chinaParts } from "../lib/chinaTime.js";
 
 /**
  * 约定打卡（Checkin）：同一个约定可多次打卡，每次可附带一句话或照片。
@@ -22,6 +23,15 @@ function getTaskExtraFields(task) {
     return task.metadata._extraFields || {};
   }
   return {};
+}
+
+/** 打卡同步到协同讨论的内容；只同步日期/进度，不泄露照片或私人附件。 */
+export function buildCheckinCollabMessage({ actor, task, note, total } = {}) {
+  const title = String(task?.title || "今日约定").slice(0, 50);
+  const cleanNote = String(note || "").trim().replace(/\s+/g, " ").slice(0, 300);
+  return `【打卡】${String(actor || "成员").slice(0, 20)} 完成了「${title}」今日打卡${
+    cleanNote ? `：${cleanNote}` : ""
+  }（累计 ${Math.max(0, Number(total) || 0)} 次）`;
 }
 
 function buildTaskMetadataWithExtra(task, patch) {
@@ -40,7 +50,7 @@ function buildRollForwardData(task, now = new Date()) {
   // 有停止时间的打卡约定 = 固定窗口挑战（如 21 天），不滚存，窗口语义保持不变
   if (!recurringRule || task.endTime) return null;
 
-  const chinaToday = new Date(now.getTime() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const chinaToday = chinaDate(now);
   const data = {
     metadata: buildTaskMetadataWithExtra(task, {
       recurrence_last_done: chinaToday,
@@ -147,15 +157,40 @@ checkinsRouter.post("/:id/checkins", async (req, res) => {
     select: { createdAt: true },
   });
 
+  // 打卡同步到协同：在协同讨论里留下一条 Agent 可见的打卡记录，
+  // 伙伴不需要回到搭子空间，也能看到今天谁完成了。
+  if (task.metadata && typeof task.metadata === "object" && task.metadata.collab) {
+    try {
+      const actor = req.user.displayName || req.user.email || req.user.phone || "成员";
+      await prisma.comment.create({
+        data: {
+          userId: null,
+          taskId: task.id,
+          content: buildCheckinCollabMessage({
+            actor,
+            task,
+            note: parsed.data.note,
+            total,
+          }),
+          agent: true,
+          topic: "打卡",
+        },
+      });
+    } catch (e) {
+      console.warn("[checkins] sync to collab failed:", e?.message || e);
+    }
+  }
+
   // 行为日志：驱动"全设备智能协同"等个性化分析
   try {
+    const nowParts = chinaParts(new Date());
     await prisma.userBehavior.create({
       data: {
         userId: req.user.id,
         eventType: "checkin_created",
         taskId: task.id,
-        hourOfDay: new Date().getHours(),
-        dayOfWeek: new Date().getDay(),
+        hourOfDay: Number(nowParts.hour),
+        dayOfWeek: nowParts.weekdayDow,
         category: task.category,
         metadata: { total, has_note: !!parsed.data.note, has_photo: !!parsed.data.photo_url },
       },

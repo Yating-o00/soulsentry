@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Newspaper, Star, BellRing, Quote, ExternalLink, Sparkles, RefreshCw, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { toShanghaiDateStr } from "@/lib/timeCore";
 import ExternalFeedManager from "./ExternalFeedManager";
 
 // 四类外部视野的预设
@@ -156,13 +157,9 @@ function renderInline(text) {
 
 const STORAGE_KEY = "heartsign_external_horizon_cache_v1";
 
-// 取本地日期串（按用户本地时区），用于判断"是否同一天"
+// 统一按北京时间取日期串，用于判断"是否同一天"
 function todayKey() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return toShanghaiDateStr(new Date());
 }
 
 function loadCacheFromStorage() {

@@ -20,11 +20,18 @@ import { createTaskWorkflow } from "../services/agentHarness/runTaskWorkflow.js"
 import { ownedTaskCapabilities } from "../services/agentHarness/taskCapabilities.js";
 import { createTaskWorkflowStore } from "../services/agentHarness/taskWorkflowStore.js";
 import { resolveCompanionBuddyId, runBuddyChatFromCompanion } from "./buddies.js";
+import { buildCompanionCapabilityCatalogForUser } from "../services/companionBuddyCapabilities.js";
 import { admitConversationLatency, markConversationLatency, timeLatencyStage, withConversationLatency } from "../services/conversationLatency.js";
 
 export const companionRouter = Router();
 
 companionRouter.use(requireAuth);
+// GET /api/companion/capabilities —— 进行中搭子及主对话可直接调用的能力清单
+companionRouter.get("/capabilities", async (req, res) => {
+  const buddies = await buildCompanionCapabilityCatalogForUser(req.user.id);
+  return res.json({ buddies });
+});
+
 companionRouter.get("/ai-options", (_req, res) => res.json({
   enabled: process.env.CHAT_AI_EXPERIMENT_ENABLED === "1",
   defaultProvider: process.env.CHAT_AI_PROVIDER?.trim() || "kimi",
@@ -129,20 +136,35 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
   const memoryText = explicitMemory?.[1].trim().slice(0, 1000);
   if (memoryText) markConversationLatency({ path: "memory_write" });
 
-  // @搭子（或正文直接点名）：这条消息交给对应搭子人格处理，主聊天只负责路由和回执
-  const routedBuddyId = memoryText
-    ? null
-    : await timeLatencyStage("context", () => resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id), "buddy_routing");
+  // @搭子（或正文直接点名 / 明确的搭子功能诉求）：这条消息交给对应搭子人格处理，主聊天只负责路由和回执
+  const recentRows = await timeLatencyStage("context", () => prisma.companionMessage.findMany({
+    where: recallableMessageScope(req.user.id),
+    orderBy: { createdAt: "desc" },
+    take: 30,
+  }), "message_history");
+  const timeline = recentRows.slice().reverse();
+  let routedBuddyId = null;
+  let activeBuddySession = null;
+  const lastAssistant = [...timeline].reverse().find((m) => m.role === "assistant" && m.kind !== "proactive");
+  const pendingSession = lastAssistant?.meta?.buddy_session;
+  // 正在进行对话式搭子技能（如自我照见）时，用户的下一条回复默认继续当前练习；
+  // 只有明确 @ 了其他搭子才切走。
+  if (!memoryText && !payload.data.buddy_id && pendingSession?.kind && pendingSession.buddy_id) {
+    routedBuddyId = pendingSession.buddy_id;
+    activeBuddySession = pendingSession;
+  } else if (!memoryText) {
+    routedBuddyId = await timeLatencyStage("context", () => resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id, attachments), "buddy_routing");
+  }
   if (routedBuddyId) {
     markConversationLatency({ path: "buddy" });
+    if (!activeBuddySession && pendingSession?.kind) {
+      const lastBuddyId = lastAssistant?.meta?.buddy_id || lastAssistant?.meta?.buddy?.id;
+      if (pendingSession.buddy_id === routedBuddyId || lastBuddyId === routedBuddyId) {
+        activeBuddySession = pendingSession;
+      }
+    }
     // 同一颗搭子在主聊天里的上一段对话，接着聊不丢上下文
-    const recentRows = await timeLatencyStage("context", () => prisma.companionMessage.findMany({
-      where: recallableMessageScope(req.user.id),
-      orderBy: { createdAt: "desc" },
-      take: 30,
-    }), "message_history");
-    const buddyHistory = recentRows
-      .reverse()
+    const buddyHistory = timeline
       .filter((m) => m.meta?.buddy?.id === routedBuddyId || m.meta?.buddy_id === routedBuddyId)
       .slice(-8)
       .map((m) => ({ role: m.role, content: String(m.content || "").slice(0, 500) }));
@@ -161,6 +183,7 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
         text: content,
         attachments,
         history: buddyHistory,
+        buddySession: activeBuddySession,
       }), "buddy");
     } catch (error) {
       console.error("[companion] 搭子路由失败:", error?.message || error);
@@ -174,6 +197,10 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
       ...(result?.project_task ? { project_task: result.project_task } : {}),
       ...(result?.proposal ? { proposal: result.proposal } : {}),
       ...(result?.task ? { task: result.task } : {}),
+      ...(result?.buddy_receipt ? { buddy_receipt: result.buddy_receipt } : {}),
+      ...(result?.buddy_updated ? { buddy_updated: result.buddy_updated } : {}),
+      ...(Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? { buddy_session: result.buddy_session } : {}),
+      ...(result?.buddy_capability ? { buddy_capability: result.buddy_capability } : {}),
     };
     const assistantMsg = await timeLatencyStage("persistence", () => prisma.companionMessage.create({
       data: {
@@ -192,7 +219,12 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
       capture: result?.capture || null,
       project_task: result?.project_task || null,
       proposal: result?.proposal || null,
+      handoff: result?.handoff || null,
       task: result?.task || null,
+      buddy_receipt: result?.buddy_receipt || null,
+      buddy_updated: result?.buddy_updated || null,
+      buddy_session: Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? result.buddy_session : undefined,
+      buddy_capability: result?.buddy_capability || null,
     });
   }
 

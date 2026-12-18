@@ -4,15 +4,10 @@ import crypto from "node:crypto";
 import { env } from "../config/env.js";
 import { callKimiChat, invokeKimiText, parseModelJson } from "../lib/kimi.js";
 
-// 视觉模型候选：按顺序逐个尝试，全部失败才报错
-// kimi-k3 实测支持图片输入（该 key 下 moonshot-v1-*-vision 无权限）
-export const VISION_MODELS = [
-  "kimi-k3",
-  "moonshot-v1-8k-vision-preview",
-  "moonshot-v1-32k-vision-preview",
-  "moonshot-v1-128k-vision-preview",
-  "kimi-latest"
-];
+// 视觉模型候选：kimi-k3 是当前账号实测可用的视觉模型。
+// 其他 vision-preview 模型在该账号下无权限，逐个等待只会拖慢图片解题；
+// 失败时直接走阿里云 OCR + DeepSeek 文本兜底。
+export const VISION_MODELS = ["kimi-k3"];
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
 
 const MIME_BY_EXT = {
@@ -26,6 +21,7 @@ const MIME_BY_EXT = {
 const SYSTEM_PROMPT = `你是「心栈 SoulSentry」的图片识别助手。用户拍照或上传了一张图片，请你：
 1. 忠实转录图片中的全部文字（OCR），保持原有结构和数字准确；
 2. 判断这张图最适合沉淀成什么内容，并把关键信息整理成结构化草稿。
+手写/纸面识别规则（重要）：逐字识别，特别注意 0 与 O、1 与 7、5 与 S、小数点、负号、涂改和划掉的内容；看不清的字用 [?] 标注，绝不猜测或用常见词补全；表格按行列保留，金额保持图中原始小数位，合计/总计行不要当成明细。
 
 只输出 JSON，格式：
 {
@@ -78,20 +74,21 @@ function percentEncode(str) {
     .replace(/%7E/g, "~");
 }
 
-// 阿里云 RPC API V1 签名（HMAC-SHA1）；图片二进制作为 POST body
-async function ocrWithAliyun(filePath, type = "Advanced") {
+// 阿里云 RPC API V1 签名（HMAC-SHA1）；图片二进制作为 POST body。
+// action=RecognizeHandwriting 时走手写体识别（不传 Type）；默认走 RecognizeAllText。
+export async function ocrWithAliyun(filePath, type = "Advanced", action = "RecognizeAllText") {
   const creds = getAliyunOcrCredentials();
   if (!creds) return null;
 
   const params = {
     AccessKeyId: creds.keyId,
-    Action: process.env.ALIYUN_OCR_ACTION || "RecognizeAllText",
+    Action: action === "RecognizeAllText" ? (process.env.ALIYUN_OCR_ACTION || action) : action,
     Format: "JSON",
     SignatureMethod: "HMAC-SHA1",
     SignatureNonce: crypto.randomUUID(),
     SignatureVersion: "1.0",
     Timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-    Type: type,
+    ...(action === "RecognizeAllText" ? { Type: type } : {}),
     Version: process.env.ALIYUN_OCR_VERSION || "2021-07-07"
   };
 
@@ -238,7 +235,7 @@ function normalizeDraft(result) {
   };
 }
 
-export async function analyzeImage({ fileUrl }) {
+export async function analyzeImage({ fileUrl, systemPrompt = SYSTEM_PROMPT, userPrompt = "请识别这张图并给出结构化草稿。" }) {
   const filePath = resolveUploadPath(fileUrl);
   if (!filePath) {
     const error = new Error("无效的图片地址");
@@ -263,26 +260,32 @@ export async function analyzeImage({ fileUrl }) {
   const dataUri = `data:${mime};base64,${fs.readFileSync(filePath).toString("base64")}`;
 
   const messages = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: systemPrompt },
     {
       role: "user",
       content: [
-        { type: "text", text: "请识别这张图并给出结构化草稿。" },
+        { type: "text", text: userPrompt },
         { type: "image_url", image_url: { url: dataUri } }
       ]
     }
   ];
 
   let lastError = null;
+  // 视觉识别不能把用户拖到一两分钟：给整条视觉链一个总时限，超时立即走 OCR。
+  const visionDeadline = Date.now() + 18_000;
   for (const model of VISION_MODELS) {
+    const remaining = visionDeadline - Date.now();
+    if (remaining < 3000) break;
     try {
       const result = await callKimiChat({
         messages,
         model,
         responseJsonSchema: true,
         temperature: 0.2,
-        maxTokens: 4000,
-        fetchTimeout: 45000
+        maxTokens: 4096,
+        fetchTimeout: Math.min(8000, remaining),
+        endpointFetchTimeouts: { primary: Math.min(6000, remaining), fallback: Math.min(6000, remaining) },
+        singleAttempt: true
       });
       return normalizeDraft(parseModelJson(result.content));
     } catch (error) {
@@ -291,11 +294,12 @@ export async function analyzeImage({ fileUrl }) {
     }
   }
 
-  // 视觉模型不可用（key 未开通）：降级为阿里云 OCR 提文字 + Kimi 文本分类
+  // 视觉模型不可用/超时：降级为阿里云 OCR 提文字 + 文本模型分类；
+  // OCR 文字本身已足够解题时，即使分类模型也失败，也把文字交给上层继续解题。
   console.log("[analyzeImage] vision models unavailable, fallback to Aliyun OCR");
+  let ocrText = null;
   try {
     const preferredType = process.env.ALIYUN_OCR_TYPE || "Advanced";
-    let ocrText = null;
     try {
       ocrText = await ocrWithAliyun(filePath, preferredType);
     } catch (ocrError) {
@@ -323,6 +327,15 @@ export async function analyzeImage({ fileUrl }) {
     return normalizeDraft({ ...result, extracted_text: result?.extracted_text?.trim() ? result.extracted_text : ocrText });
   } catch (error) {
     if (error?.status) throw error;
+    if (ocrText) {
+      console.warn("[analyzeImage] OCR 分类失败，直接返回 OCR 原文供解题:", error?.message || error);
+      return {
+        extracted_text: ocrText,
+        content_type: "note",
+        confidence: 0.6,
+        suggestion: {},
+      };
+    }
     console.error("[analyzeImage] OCR fallback failed", error);
     const err = new Error("图片识别暂不可用，请稍后重试或手动输入");
     err.status = 502;

@@ -1,4 +1,5 @@
 import { base44 } from "@/api/base44Client";
+import { toShanghaiDateStr } from "@/lib/timeCore";
 
 /**
  * 将规划输入通过 AI 整合后同步到心签（Note）。
@@ -19,7 +20,7 @@ export async function syncPlanToNote(inputText, source, extraContext = {}) {
   };
 
   const sourceLabel = sourceLabels[source] || "AI 规划";
-  const dateInfo = extraContext.dateRange || extraContext.date || new Date().toISOString().slice(0, 10);
+  const dateInfo = extraContext.dateRange || extraContext.date || toShanghaiDateStr(new Date());
 
   const aiResult = await base44.integrations.Core.InvokeLLM({
     prompt: `请将以下用户输入的日程规划内容进行智能整合，生成一条精炼的心签（笔记）。

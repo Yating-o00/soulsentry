@@ -1,4 +1,5 @@
 import { activeMemoryScope, excludeSuppressedMemories, recallableMessageScope } from "./memoryStore.js";
+import { chinaDate } from "../lib/chinaTime.js";
 import { rankMemoryRecords } from "./memoryRanking.js";
 import { embeddingModel, memoryVectorScores } from "./memoryEmbeddings.js";
 
@@ -76,7 +77,7 @@ export async function searchMemoryTranscript({ prisma, userId, query, excludeIds
   const records = messages.filter(({ id, content }) => !oldSources.has(id) && !currentSources.has(id) && !/[?？]\s*$/.test(content)
       && !/密码|验证码|银行卡号|身份证号/.test(content))
     .map(({ id, content, createdAt }) => ({
-      id, title: createdAt.toISOString().slice(0, 10),
+      id, title: chinaDate(createdAt),
       content: content.replace(/^(?:请)?(?:帮我)?记住[：:,，\s]*/, "").slice(0, 280),
     }));
   return rankMemoryRecords(records, query, { limit: 2 });

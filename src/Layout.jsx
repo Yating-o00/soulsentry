@@ -42,6 +42,7 @@ const OnTheWayReminderHost = React.lazy(() => import("./components/location/OnTh
 const DeviceHeartbeat = React.lazy(() => import("./components/devices/DeviceHeartbeat"));
 const FeedbackDialog = React.lazy(() => import("@/components/feedback/FeedbackDialog"));
 const GlobalSearch = React.lazy(() => import("@/components/search/GlobalSearch"));
+const StudyPomodoroWatcher = React.lazy(() => import("./components/buddy/StudyPomodoroWatcher"));
 
 const getNavigationItems = (t) => [
   {
@@ -504,6 +505,7 @@ function LayoutContent({ children }) {
           <SentinelGeoWatcher />
           <OnTheWayReminderHost />
           <DeviceHeartbeat />
+          <StudyPomodoroWatcher />
         </React.Suspense>
 
         {/* 离线状态提示 */}

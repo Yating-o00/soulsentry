@@ -85,3 +85,29 @@ export function notifyPomodoroTransition(previous, next) {
     // 系统通知失败时仍保留页面内提示
   }
 }
+
+/** 学习番茄钟到点提醒：页面内提示 + 提示音 + 振动 + 已授权且在后台时发系统通知。 */
+export function notifyStudyTimerAlert({ title, body = "", success = true } = {}) {
+  const safeTitle = String(title || "").trim();
+  if (!safeTitle) return;
+  const safeBody = String(body || "").trim();
+  if (success) toast.success(safeTitle, safeBody ? { description: safeBody } : undefined);
+  else toast.info(safeTitle, safeBody ? { description: safeBody } : undefined);
+  playPomodoroChime();
+  try {
+    if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(150);
+  } catch (_error) {
+    // 忽略不支持振动的设备
+  }
+  try {
+    if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden) {
+      const notification = new Notification(safeTitle, { body: safeBody, tag: "soulsentry-study-timer" });
+      notification.onclick = () => {
+        window.focus();
+        notification.close();
+      };
+    }
+  } catch (_error) {
+    // 系统通知失败时仍保留页面内提示
+  }
+}

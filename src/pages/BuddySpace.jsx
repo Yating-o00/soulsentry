@@ -24,6 +24,8 @@ import CustomMaterialsPanel from "@/components/buddy/panels/CustomMaterialsPanel
 import WeekPanel from "@/components/buddy/panels/WeekPanel";
 import { TravelChatPanel, InspirationPanel } from "@/components/buddy/panels/TravelPanels";
 import { StudyChatPanel } from "@/components/buddy/panels/StudyPanels";
+import StudyPlanPanel from "@/components/buddy/panels/StudyPlanPanel";
+import StudyTimerPanel from "@/components/buddy/panels/StudyTimerPanel";
 import { ReadingChatPanel, ShelfPanel, ReadingNotesPanel } from "@/components/buddy/panels/ReadingPanels";
 import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/panels/ParentingPanels";
 import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
@@ -505,7 +507,7 @@ export default function BuddySpace() {
         {activeModule?.type === "chat" && buddyId === "study" && (
           <div className="space-y-3">
             {/* 学习第一栏只留聊天：打卡、周进度、本周小结都放进聊天里的学习卡 */}
-            <StudyChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} />
+            <StudyChatPanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} onOpenModule={setTab} />
           </div>
         )}
         {activeModule?.type === "chat" && buddyId === "travel" && (
@@ -592,6 +594,10 @@ export default function BuddySpace() {
         {activeModule?.type === "tarot_answer" && (
           <TarotAnswerPanel buddy={buddy} />
         )}
+        {activeModule?.type === "study_plan" && (
+          <StudyPlanPanel tint={tint} projectTask={projectTask} />
+        )}
+        {activeModule?.type === "study_timer" && <StudyTimerPanel tint={tint} />}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}
         {activeModule?.type === "weekly" && <WeekPanel tint={tint} projectTask={projectTask} />}
         {activeModule?.type === "running_log" && <RunningLogPanel profile={profile} tint={tint} projectTask={projectTask} />}

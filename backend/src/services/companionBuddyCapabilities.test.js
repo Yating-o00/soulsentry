@@ -38,6 +38,20 @@ test("能力目录只列出进行中的搭子，并按搭子类型给出真实�
   assert.ok(tarot.capabilities.some((cap) => cap.key === "tarot_qa"));
 });
 
+test("学习搭子的主对话能力包含今日任务与番茄钟", () => {
+  const meta = buildCompanionCapabilitiesForBuddy({
+    id: "study",
+    custom: null,
+    profile: { status: "active", state: {} },
+    name: "学习搭子",
+  });
+  assert.equal(meta.kind, "study");
+  const keys = meta.capabilities.map((item) => item.key);
+  assert.ok(keys.includes("study_today"));
+  assert.ok(keys.includes("study_timer"));
+  assert.ok(keys.includes("study_plan"));
+});
+
 test("自定义搭子的清单/笔记/追踪模块会成为主对话能力", () => {
   const meta = buildCompanionCapabilitiesForBuddy({
     id: "custom_kitchen",
@@ -161,6 +175,39 @@ test("心理测试可按主题选择量表题并在最后一题给出结果", as
   assert.equal(turn.buddy_session, null);
   assert.equal(turn.buddy_capability.key, "psychology_test_result");
   assert.match(turn.reply, /社交电量/);
+});
+
+test("主对话框的学习搭子可以设定番茄钟并查看今日学习任务", async () => {
+  const { studyPlanDateKey } = await import("../../../shared/studyPlan.js");
+  const today = studyPlanDateKey();
+  const buddyInfo = { id: "study", name: "学习搭子", custom: false };
+  const profile = {
+    status: "active",
+    state: {
+      study_plan: {
+        tasks: [
+          { id: "t1", title: "数学复习", date: today, time: "19:00", duration: 30, status: "pending" },
+        ],
+      },
+    },
+  };
+  const timer = await runCompanionCapabilitySkill({
+    buddyId: "study",
+    profile,
+    text: "帮我设定一个30分钟的番茄钟",
+    buddyInfo,
+  });
+  assert.equal(timer.buddy_capability.key, "study_timer");
+  assert.match(timer.reply, /30 分钟/);
+  assert.match(timer.reply, /到时间会提醒/);
+  const list = await runCompanionCapabilitySkill({
+    buddyId: "study",
+    profile,
+    text: "今天有哪些学习任务？",
+    buddyInfo,
+  });
+  assert.equal(list.buddy_capability.key, "study_plan");
+  assert.match(list.reply, /数学复习/);
 });
 
 test("主对话的今日通胜直接调用黄历与二十八宿数据", async () => {

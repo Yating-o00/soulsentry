@@ -36,6 +36,7 @@ import { castMeihua } from "./destinyMeihua.js";
 import { runMeihuaInterpret } from "./destinyDivinationAgents.js";
 import { castDaliuren } from "./destinyDaliuren.js";
 import { runDaliurenInterpret as runDaliurenAgentInterpret } from "./destinyDivinationAgents.js";
+import { interpretStudyChatCommand } from "../../../shared/studyPlan.js";
 
 const BUILTIN_NAMES = {
   study: "学习搭子",
@@ -178,10 +179,12 @@ export function buildCompanionCapabilitiesForBuddy({ id, custom = null, profile 
     );
   } else if (kind === "study") {
     list.push(
+      cap("study_today", "今日学习任务", "直接查看今天要完成的学习内容与完成进度", "今天有哪些学习任务？"),
+      cap("study_timer", "学习番茄钟", "设定专注或休息计时，到时间自动提醒", "帮我设定一个30分钟的番茄钟"),
       cap("study_progress", "学习进度与周报", "查看目标、本周打卡、连续天数和最近学习记录", "看看我的学习进度和周报"),
       cap("study_solve", "解题与讲题", "发题目文字或拍照，先给思路再逐步讲清", "帮我看看这道题，先给我提示：____", "insert"),
       cap("study_log", "记录学习", "记下今天学了什么、用了多久", "记录今天学习：____ 分钟", "insert"),
-      cap("study_plan", "调整学习计划", "根据状态调整节奏，把下一步拆小", "帮我根据最近的状态调整一下今天的学习安排"),
+      cap("study_plan", "调整学习计划", "进度快了提前、进度慢了一键顺延，或调整具体任务", "进度慢了，把今天的任务顺延"),
     );
   } else if (kind === "travel") {
     list.push(
@@ -1627,10 +1630,52 @@ function handleRunningCapability({ profile, buddyInfo, projectTaskInfo, text }) 
   });
 }
 
-function handleStudyCapability({ profile, buddyInfo, projectTaskInfo, text }) {
+async function handleStudyCapability({ userId, buddyId, profile, buddyInfo, projectTaskInfo, text }) {
   const raw = String(text || "").replace(/@\S+\s*/g, "").trim();
   if (!raw) return null;
-  const asks = /(学习进度|学习情况|学习周报|本周学习|这周学习|学了多久|学习数据|学习记录|打卡情况|学习怎么样|学习安排|学习计划)/.test(raw);
+  const command = interpretStudyChatCommand({
+    text: raw,
+    state: asObject(profile?.state),
+    today: chinaDate(),
+    now: Date.now(),
+    persona: profile?.persona || "gentle",
+  });
+  if (command) {
+    const isTimer = String(command.kind || "").startsWith("timer");
+    const saved = command.patch ? await saveBuddyStatePatch(userId, buddyId, command.patch) : false;
+    if (command.patch && userId && !saved) {
+      return buildResult({
+        buddyInfo,
+        projectTaskInfo,
+        reply: "刚才没能把这次调整写进学习搭子，可以再发一次，或到学习计划页面手动调整。",
+        capability: { key: isTimer ? "study_timer" : "study_plan", label: isTimer ? "番茄钟" : "学习计划", title: command.title || "学习搭子", blocks: [], choices: [] },
+        receipt: { kind: command.kind, title: "操作没有保存成功", detail: "请再试一次", failed: true },
+      });
+    }
+    const choices = (Array.isArray(command.choices) ? command.choices : [])
+      .map((choice) => {
+        const send = String(choice?.send || choice?.prompt || "").trim();
+        return send ? { label: String(choice?.label || send).slice(0, 20), send } : null;
+      })
+      .filter(Boolean);
+    return buildResult({
+      buddyInfo,
+      projectTaskInfo,
+      reply: command.reply,
+      capability: {
+        key: isTimer ? "study_timer" : "study_plan",
+        label: isTimer ? "番茄钟" : "学习计划",
+        title: command.title || "学习搭子",
+        blocks: Array.isArray(command.blocks) ? command.blocks : [],
+        choices,
+      },
+      receipt: saved
+        ? { kind: command.kind || "study_plan", title: command.title || "已更新学习计划", detail: cleanText(command.title, 40) }
+        : null,
+      updated: saved,
+    });
+  }
+  const asks = /(学习进度|学习情况|学习周报|本周学习|这周学习|学了多久|学习数据|学习记录|打卡情况|学习怎么样)/.test(raw);
   if (!asks) return null;
   if (/(\d+\s*(分钟|小时|道题|页|个单词|节))/.test(raw) && /(今天|刚刚|已经|完成|学了|学完|记录)/.test(raw)) return null;
   if (/(调整|安排一下|重新排|下一步)/.test(raw)) return null; // 计划调整交给搭子聊天做个性化建议
@@ -2196,7 +2241,7 @@ export async function runCompanionCapabilitySkill({
       return handleRunningCapability({ profile, buddyInfo: resolvedBuddyInfo, projectTaskInfo, text: raw });
     }
     if (kind === "study") {
-      return handleStudyCapability({ profile, buddyInfo: resolvedBuddyInfo, projectTaskInfo, text: raw });
+      return await handleStudyCapability({ userId, buddyId, profile, buddyInfo: resolvedBuddyInfo, projectTaskInfo, text: raw });
     }
     if (kind === "travel") {
       return await handleTravelCapability({ userId, buddyId, profile, buddyInfo: resolvedBuddyInfo, projectTaskInfo, text: raw });

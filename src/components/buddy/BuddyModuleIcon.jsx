@@ -4,7 +4,7 @@ import {
   Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, ClipboardList, CloudSun,
   Compass, Dumbbell, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, LayoutGrid, Library, Lightbulb,
   ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Ruler, Sparkles, StickyNote, Sun,
-  Target, Trophy, UserCircle, Users, Utensils, Wallet,
+  Target, Timer, Trophy, UserCircle, Users, Utensils, Wallet,
 } from "lucide-react";
 
 // 搭子模块图标：内置板块沿用原来的识别方式，新专业模块使用语义图标。
@@ -23,6 +23,7 @@ const MODULE_ICONS = {
   "check-circle": CheckCircle2,
   "calendar-check": CalendarCheck,
   "calendar-days": CalendarDays,
+  timer: Timer,
   "clipboard-list": ClipboardList,
   "heart-pulse": HeartPulse,
   backpack: Backpack,
@@ -83,6 +84,8 @@ const TYPE_ICONS = {
   tarot: Sparkles,
   tarot_spreads: LayoutGrid,
   tarot_answer: MessagesSquare,
+  study_plan: CalendarDays,
+  study_timer: Timer,
 };
 
 /** 统一渲染搭子模块图标，避免每个页面各维护一套映射。 */

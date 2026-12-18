@@ -36,6 +36,8 @@ import { buildProfessionalPrompt } from "../services/buddyKnowledge.js";
 import { applyBuddyModuleActions, extractBookTitle, parseReadingProgressRequest, readingInProgressBooks, readingPageNoteAction } from "../services/buddyModuleData.js";
 import { continueSelfReflectionSession, isSelfReflectionStart, selfReflectionStartReply, startSelfReflectionSession, SELF_REFLECTION_SESSION_KIND } from "../services/companionBuddySkills.js";
 import { runCompanionCapabilitySkill } from "../services/companionBuddyCapabilities.js";
+import { extractStudyPlanAttachment } from "../services/studyPlanExtraction.js";
+import { studyPlanContextSummary } from "../../../shared/studyPlan.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
 import {
@@ -1350,7 +1352,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -1414,6 +1416,52 @@ buddiesRouter.post("/:id/layout", async (req, res) => {
   profiles[buddyId] = { ...profile, layout };
   await writeExtraFields(req.user.id, pref, { buddy_profiles: profiles });
   return res.json({ layout });
+});
+
+// POST /api/buddies/:id/plan/extract —— 学习搭子：上传文档/PDF/照片，识别并生成可校对的学习计划草稿
+const studyPlanExtractSchema = z.object({
+  attachment: z.object({
+    url: z.string().trim().min(1).max(600),
+    name: z.string().trim().max(200).optional(),
+    type: z.string().trim().max(100).optional(),
+  }),
+  settings: z.object({
+    start_date: z.string().trim().max(10).optional(),
+    per_day: z.coerce.number().int().min(1).max(8).optional(),
+    day_start: z.string().trim().max(5).optional(),
+    default_duration: z.coerce.number().int().min(5).max(240).optional(),
+  }).optional().default({}),
+});
+
+buddiesRouter.post("/:id/plan/extract", aiRequestContext, async (req, res) => {
+  const buddyId = req.params.id;
+  const parsed = studyPlanExtractSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "附件或排期参数不正确", details: parsed.error.flatten() });
+  }
+  if (buddyId !== "study") {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "只有学习搭子支持上传学习计划" });
+  }
+  const { profile, extra } = await getActiveProfile(req.user.id, buddyId);
+  if (!isKnownBuddyId(BUDDY_IDS, extra, buddyId)) {
+    return res.status(404).json({ error: "NOT_FOUND", message: "这颗搭子还没有来到货架" });
+  }
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+  }
+  try {
+    const result = await extractStudyPlanAttachment({
+      attachment: parsed.data.attachment,
+      settings: parsed.data.settings,
+    });
+    return res.json(result);
+  } catch (error) {
+    console.warn("[buddies/study-plan] 识别学习计划失败:", error?.message || error);
+    return res.status(error?.status || 500).json({
+      error: "PLAN_EXTRACT_FAILED",
+      message: error?.message || "这份学习计划暂时没识别出来，可以换一份更清晰的文件，或直接粘贴文字",
+    });
+  }
 });
 
 /* ---------- 自定义搭子的智能功能：自然语言生成入口 + 功能专属参考资料 ---------- */
@@ -4357,6 +4405,10 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
         lines.push(`本周学习打卡 ${weekly.done_count} 天${weekly.streak ? `，连续 ${weekly.streak} 天` : ""}`);
       }
     }
+    if (buddyId === "study" && profile?.state) {
+      const studyPlanSummary = studyPlanContextSummary(profile.state, chinaDate(), Date.now());
+      if (studyPlanSummary) lines.push(studyPlanSummary);
+    }
 
     // 别的搭子交来的内容：目标搭子要知道自己接了什么，才能接着往下安排
     const pendingHandoffs = (Array.isArray(profile?.state?.inbox) ? profile.state.inbox : [])
@@ -5261,7 +5313,9 @@ export async function resolveCompanionBuddyId(userId, rawText, explicitBuddyId =
       const id = activeIds.includes("running") ? "running" : findActive(isByDomain(/(跑步|马拉松|半马|全马)/));
       if (id) return id;
     }
-    if (hasStudyDataIntent(text) || /(学习进度|学习情况|学习周报|学习记录|本周学习|这周学习|学了多久|学习数据|学习打卡|打卡情况)/.test(text)) {
+    if (hasStudyDataIntent(text)
+      || /(学习进度|学习情况|学习周报|学习记录|本周学习|这周学习|学了多久|学习数据|学习打卡|打卡情况)/.test(text)
+      || /(番茄钟|专注计时|倒计时|学习计划|学习安排|今日学习|今天有哪些学习|今天.*学习任务|学习任务|进度快了|进度慢了)/.test(text)) {
       const id = activeIds.includes("study") ? "study" : findActive(isByDomain(/(学习|备考|刷题|考研|考公|学习计划)/));
       if (id) return id;
     }

@@ -20,6 +20,12 @@ import {
 } from "@/lib/studyCompanion";
 import { useBuddyState, todayKey } from "./shared";
 import { VoiceTextarea } from "./VoiceInput";
+import StudyTodayCard from "@/components/study/StudyTodayCard";
+import {
+  STUDY_PLAN_STATUS_LABELS,
+  sanitizeFocusSessions,
+  sanitizeStudyPlan,
+} from "@/lib/studyPlan";
 
 const TABS = [
   { key: "today", label: "今天", icon: MessageSquare },
@@ -40,6 +46,8 @@ const SCENES = [
   { label: "学完了", prompt: "我今天把「{task}」学完了，想和你聊聊今天最难的点和收获。" },
   { label: "有错题", prompt: "我有几道错题，帮我分析错因和卡点，先别直接给答案。" },
   { label: "有点焦虑", prompt: "我今天有点焦虑，怕自己坚持不下去。先陪我理一理，再给我一个最小的一步。" },
+  { label: "不知从何开始", prompt: "我今天有点不知道从哪里开始，帮我把「{task}」拆成一个最小、能马上动手的步骤。" },
+  { label: "随便聊聊", prompt: "今天想随便聊聊最近的学习状态，你先听我说说。" },
 ];
 
 function GoalEditor({ goal, tint, onSave, onClose }) {
@@ -171,7 +179,7 @@ function GrowthComparison({ buddy, rows, feedback, onSave }) {
   );
 }
 
-export default function StudyCompanionPanel({ buddy, profile, tint, projectTask, prefill, send, focusChat }) {
+export default function StudyCompanionPanel({ buddy, profile, tint, projectTask, prefill, send, focusChat, onOpenModule = null }) {
   const { state, patch } = useBuddyState(buddy.id);
   const today = todayKey();
   const goal = useMemo(() => resolveStudyGoal(state, profile), [state, profile]);
@@ -197,8 +205,31 @@ export default function StudyCompanionPanel({ buddy, profile, tint, projectTask,
       })),
     [state.captures]
   );
+  const planEntriesFor = (date) => {
+    const plan = sanitizeStudyPlan(state?.study_plan, today);
+    const tasks = plan.tasks.filter((task) => task.date === date && task.status !== "pending");
+    const focusSessions = sanitizeFocusSessions(state?.study_focus_sessions).filter((session) => session.date === date);
+    return [
+      ...tasks.map((task) => ({
+        id: `plan_${task.id}`,
+        date,
+        at: task.checkinAt || "",
+        mode: "计划任务",
+        text: `${task.title}（${STUDY_PLAN_STATUS_LABELS[task.status] || "待执行"}）`,
+        buddy: "",
+      })),
+      ...focusSessions.map((session) => ({
+        id: `focus_${session.id}`,
+        date,
+        at: session.endedAt || "",
+        mode: "番茄钟",
+        text: `专注 ${session.minutes} 分钟`,
+        buddy: "",
+      })),
+    ];
+  };
   const journalFor = (date) => journal.filter((entry) => entry?.date === date && (!entry.goal || entry.goal === goal.title));
-  const allFor = (date) => [...journalFor(date), ...chatCaptures.filter((entry) => entry.date === date)]
+  const allFor = (date) => [...journalFor(date), ...chatCaptures.filter((entry) => entry.date === date), ...planEntriesFor(date)]
     .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   const todayJournal = journalFor(today);
   const todayAll = allFor(today);
@@ -377,6 +408,16 @@ export default function StudyCompanionPanel({ buddy, profile, tint, projectTask,
 
       {tab === "today" && (
         <div className="space-y-2">
+          <StudyTodayCard
+            state={state}
+            patch={patch}
+            tint={tint}
+            projectTask={projectTask}
+            todayDone={todayDone}
+            createCheckin={createCheckin}
+            onOpenPlan={onOpenModule ? () => onOpenModule("学习计划") : null}
+            onOpenTimer={onOpenModule ? () => onOpenModule("番茄钟") : null}
+          />
           <div className="rounded-2xl border border-stone-100 bg-white p-3">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">

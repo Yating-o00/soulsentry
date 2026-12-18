@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { readingInProgressBooks } from "@/lib/buddyCapturePatch";
+import { studyPlanContextSummary } from "@/lib/studyPlan";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
 import LedgerPreviewCard from "@/components/buddy/LedgerPreviewCard";
@@ -404,6 +405,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       if (feedback) {
         bits.push(`今日复盘：${feedback.review || ""}；明日计划：${feedback.tomorrow || ""}${feedback.helpBuddy ? `；给搭子的建议：${feedback.helpBuddy}` : ""}`);
       }
+      const studyPlanSummary = studyPlanContextSummary(state, today, Date.now());
+      if (studyPlanSummary) bits.push(studyPlanSummary);
     }
     if (buddy.id === "travel" && state.itinerary?.days) {
       // 让聊天本身也知道当前完整行程，用户问「第三天是什么/交通是什么」时不会答不上来

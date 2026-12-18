@@ -28,7 +28,7 @@ export function sanitizeRecord(record, tag) {
     event: ['started', 'completed', 'request_started', 'request_completed'].includes(record.event) ? record.event : null,
     timestamp: date(record.timestamp), deploymentId: safeToken(record.deploymentId),
     commitSha: /^[a-f0-9]{40}$/.test(record.commitSha || '') ? record.commitSha : null,
-    requestId, attemptId: safeToken(record.attemptId), route: safeRoute(record.route),
+    requestId, attemptId: safeToken(record.attemptId), callId: safeToken(record.callId), route: safeRoute(record.route),
     kind: ['http', 'background'].includes(record.kind) ? record.kind : null,
     frontendVersion: frontend && typeof frontend === 'object' ? {
       deploymentId: safeToken(frontend.deploymentId),
@@ -102,6 +102,7 @@ export function buildChains(records) {
     for (const a of attempts.values()) {
       if (!a.start) gaps.push('missing_attempt_start');
       if (!a.completion) gaps.push('pending_attempt');
+      if (a.start?.callId !== a.completion?.callId && a.start && a.completion) gaps.push('attempt_call_mismatch');
     }
     if (final?.attemptIds.some(id => !attempts.has(id))) gaps.push('missing_attempt_records');
     return {
@@ -115,6 +116,56 @@ export function buildChains(records) {
   });
 }
 
+// Only the same logical invocation can prove provider recovery. Temporal
+// proximity elsewhere in a request cannot establish a fallback relationship.
+export function logicalCalls(chain) {
+  const calls = new Map();
+  for (const attempt of chain.attempts) {
+    const callId = attempt.start?.callId || attempt.completion?.callId;
+    if (!callId) continue;
+    if (!calls.has(callId)) calls.set(callId, []);
+    calls.get(callId).push(attempt);
+  }
+  return [...calls].map(([callId, attempts]) => {
+    const sorted = [...attempts].sort((a, b) => (a.start?.timestamp || '').localeCompare(b.start?.timestamp || ''));
+    const complete = sorted.every(a => a.start?.callId === callId && a.completion?.callId === callId
+      && a.start.timestamp && a.completion.timestamp && a.start.timestamp <= a.completion.timestamp);
+    const sequential = complete && sorted.every((a, i) => i === 0 || a.start.timestamp >= sorted[i - 1].completion.timestamp);
+    const failed = sorted.some(a => a.completion?.provider === 'kimi' && a.completion.outcome === 'error' && !a.completion.late);
+    const success = sorted.findIndex(a => a.completion?.outcome === 'success');
+    const last = sorted.at(-1);
+    // A shared client returns at its first success. Extra attempts following a
+    // success or overlapping within one ID indicate inconsistent evidence.
+    const coherent = sequential && (success < 0 || success === sorted.length - 1);
+    const recovered = coherent && failed && last?.completion.provider === 'deepseek'
+      && last.completion.outcome === 'success' && !last.completion.late
+      && sorted.slice(0, -1).some(a => a.completion.provider === 'kimi' && a.completion.outcome === 'error' && !a.completion.late);
+    return { callId, attemptIds: sorted.map(a => a.attemptId), complete, coherent,
+      kimiFailed: failed, eligible: coherent && failed, recovered,
+      successfulAttemptId: recovered ? last.attemptId : null };
+  });
+}
+
+export function classifyChain(chain, { now = Date.now(), pendingThresholdMs = 120000 } = {}) {
+  const final = chain.final;
+  if (!final) {
+    const started = Date.parse(chain.startedAt);
+    // A collector gap or old unfinished request is unknown, not an assertion
+    // that a process is still executing indefinitely.
+    if (Number.isFinite(started) && Number.isFinite(now) && now >= started
+      && now - started <= pendingThresholdMs && !chain.gaps.some(g => g !== 'missing_request_completion' && g !== 'pending_attempt')) return 'pending';
+    return 'unknown';
+  }
+  if (final.source === 'fallback') return 'template';
+  if (final.source === 'cached' || final.source === 'cache') return 'cached';
+  if (final.source === 'system') return 'system';
+  if (final.businessSuccess === false || final.source === 'error') return 'failed';
+  if (!chain.complete || final.businessSuccess !== true) return 'unknown';
+  const recovery = final.source === 'ai' && final.provider === 'deepseek'
+    && logicalCalls(chain).some(call => call.recovered && call.callId === final.callId);
+  return recovery ? 'recovered' : 'completed';
+}
+
 export function filterChains(chains, options = {}) {
   return chains.filter(c => {
     const timestamp = c.startedAt || c.finishedAt || c.events.find(r => r.timestamp)?.timestamp;
@@ -123,6 +174,7 @@ export function filterChains(chains, options = {}) {
       && (!options.route || c.route === options.route)
       && (!options.provider || c.events.some(r => r.provider === options.provider))
       && (!options.error || c.events.some(r => r.reason === options.error))
+      && (!options.result || classifyChain(c, { now: options.now }) === options.result)
       && (!options.since || (timestamp ? timestamp >= options.since : !!options.requestId))
       && (!options.until || (timestamp ? timestamp < options.until : !!options.requestId));
   });
@@ -132,15 +184,37 @@ function summarize(chains) {
   const complete = chains.filter(c => c.complete && c.kind === 'http');
   const finalized = complete.map(c => c.final);
   const knownBusiness = finalized.filter(r => r.businessSuccess !== null);
-  const aiRequests = complete.filter(c => c.attempts.length > 0);
-  const attempts = complete.flatMap(c => c.attempts.map(a => a.completion));
+  // Unknown legacy event names remain visible in chain evidence, but do not
+  // constitute a started/completed model attempt or a provider-rate sample.
+  const observedAttempts = chains.flatMap(c => c.attempts).filter(a => a.start || a.completion);
+  const attempts = observedAttempts.map(a => a.completion).filter(Boolean);
   const kimi = attempts.filter(a => a.provider === 'kimi');
-  const failedKimi = aiRequests.filter(c => c.attempts.some(a => a.completion.provider === 'kimi' && a.completion.outcome === 'error' && !a.completion.late));
-  const takeovers = failedKimi.filter(c => {
-    const firstFailure = c.attempts.filter(a => a.completion.provider === 'kimi' && a.completion.outcome === 'error' && !a.completion.late)
-      .map(a => a.completion.timestamp).sort()[0];
-    return c.attempts.some(a => a.start.timestamp >= firstFailure && a.completion.provider === 'deepseek' && a.completion.outcome === 'success' && !a.completion.late);
-  });
+  const callsByChain = new Map(chains.map(c => [c, logicalCalls(c)]));
+  const calls = chains.flatMap(c => callsByChain.get(c));
+  const eligibleCalls = calls.filter(c => c.eligible);
+  const failedKimi = complete.filter(c => callsByChain.get(c).some(call => call.eligible));
+  const knownFinalAttribution = c => typeof c.final?.businessSuccess === 'boolean' && (c.final.source === 'ai'
+    ? callsByChain.get(c).some(call => call.coherent && call.callId === c.final.callId)
+    : ['fallback', 'cached', 'cache', 'local', 'system', 'error'].includes(c.final.source));
+  const knownKimiFailures = failedKimi.filter(knownFinalAttribution);
+  const takeovers = failedKimi.filter(c => callsByChain.get(c).some(call => call.recovered));
+  const businessRecoveries = knownKimiFailures.filter(c => c.final.businessSuccess === true && c.final.source === 'ai' && c.final.provider === 'deepseek'
+    && callsByChain.get(c).some(call => call.recovered && call.callId === c.final.callId));
+  const providerGroups = new Map();
+  for (const a of observedAttempts) {
+    const observed = a.completion || a.start;
+    const key = JSON.stringify([observed.provider, observed.model]);
+    if (!providerGroups.has(key)) providerGroups.set(key, { provider: observed.provider, model: observed.model, total: 0, completed: 0, success: 0, error: 0, pending: 0, late: 0 });
+    const group = providerGroups.get(key);
+    group.total++;
+    if (!a.completion) group.pending++;
+    else {
+      group.completed++;
+      if (a.completion.outcome === 'success') group.success++;
+      if (a.completion.outcome === 'error') group.error++;
+      if (a.completion.late) group.late++;
+    }
+  }
   const errorCounts = {};
   for (const a of attempts.filter(a => a.outcome === 'error')) {
     const reason = a.reason || 'unknown';
@@ -163,14 +237,27 @@ function summarize(chains) {
   const elapsed = finalized.map(r => r.elapsedMs).filter(v => v !== null);
   return {
     observedRequestIds: chains.length,
+    userRequests: chains.filter(c => c.kind === 'http').length,
     completeUserRequests: complete.length,
     incompleteUserRequests: chains.filter(c => c.kind === 'http' && !c.complete).length,
     backgroundRequests: chains.filter(c => c.kind === 'background').length,
     unknownOrLegacyRequests: chains.filter(c => c.kind === 'unknown').length,
     businessSuccess: metric(knownBusiness.filter(r => r.businessSuccess).length, knownBusiness.length),
     businessOutcomeUnknown: finalized.length - knownBusiness.length,
-    modelAttempts: attempts.length, kimiAttemptSuccess: metric(kimi.filter(a => a.outcome === 'success').length, kimi.length),
-    deepseekTakeover: { ...metric(takeovers.filter(c => c.final.businessSuccess === true && c.final.provider === 'deepseek').length, failedKimi.length), modelSucceeded: takeovers.length },
+    modelAttempts: observedAttempts.length, completedModelAttempts: attempts.length,
+    pendingModelAttempts: observedAttempts.filter(a => !a.completion).length,
+    backgroundModelAttempts: chains.filter(c => c.kind === 'background').reduce((sum, c) => sum + c.attempts.filter(a => a.start || a.completion).length, 0),
+    providerAttempts: [...providerGroups.values()].map(group => ({ ...group, successRate: metric(group.success, group.success + group.error) })),
+    kimiAttemptSuccess: metric(kimi.filter(a => a.outcome === 'success').length, kimi.filter(a => ['success', 'error'].includes(a.outcome)).length),
+    modelRecovery: { ...metric(eligibleCalls.filter(c => c.recovered).length, eligibleCalls.length), precision: 'call_id',
+      unknownAttempts: observedAttempts.filter(a => !(a.start?.callId || a.completion?.callId)).length,
+      incompleteCalls: calls.filter(c => !c.complete).length,
+      inconsistentCalls: calls.filter(c => c.complete && !c.coherent).length },
+    deepseekTakeover: { ...metric(businessRecoveries.length, knownKimiFailures.length), modelSucceeded: takeovers.length, precision: 'call_id',
+      unknownRequests: chains.filter(c => !c.complete || callsByChain.get(c).some(call => !call.coherent)
+        || (callsByChain.get(c).some(call => call.eligible) && !knownFinalAttribution(c))
+        || c.attempts.some(a => !(a.start?.callId || a.completion?.callId))
+        || (c.final?.provider === 'deepseek' && !c.final.callId)).length },
     templateFallback: metric(finalized.filter(r => r.source === 'fallback').length, finalized.length),
     sourceCounts, errorCounts,
     requestErrorImpact: [...requestErrorImpact.values()].map(r => ({ ...r, shareOfCompleteRequests: complete.length ? r.affectedRequests / complete.length : null }))
@@ -196,7 +283,7 @@ export function report(chains, diagnostics = {}, options = {}) {
     coverage: {
       ...diagnostics,
       journalCompleteness: 'unknown',
-      note: 'Only complete HTTP lifecycles enter rates. Background, legacy, interrupted, missing and pending records are separate. An export cannot prove that journald retained every request.',
+      note: 'Business rates use complete HTTP lifecycles with explicit outcomes. Provider rates use observed completed model attempts; pending is separate. Recovery requires a coherent logical call ID. An export cannot prove journal completeness.',
       incomplete: selected.filter(c => !c.complete).map(c => ({ deploymentId: c.deploymentId, requestId: c.requestId, gaps: c.gaps })),
       unplacedRequestsWithoutTime: unplaced.map(c => ({ deploymentId: c.deploymentId, requestId: c.requestId, gaps: c.gaps })),
     },
@@ -205,8 +292,9 @@ export function report(chains, diagnostics = {}, options = {}) {
     definitions: {
       requestWindow: 'request start time; completion or first observation only when start is missing',
       businessSuccess: 'explicit businessSuccess=true / explicit known business outcomes among complete HTTP requests',
-      kimiAttemptSuccess: 'successful Kimi attempts / completed Kimi attempts in complete HTTP requests',
-      deepseekTakeover: 'business-successful requests finalized by DeepSeek whose attempt starts after a completed Kimi error / complete HTTP requests with a Kimi error before business completion; late outcomes do not count as takeover evidence',
+      kimiAttemptSuccess: 'observed successful Kimi attempts / observed completed Kimi attempts with success or error; includes background and incomplete request chains, pending excluded',
+      modelRecovery: 'DeepSeek succeeds within the same coherent sequential logical call after a Kimi error / completed logical calls with a Kimi error; missing call IDs remain unknown',
+      deepseekTakeover: 'complete HTTP requests explicitly completed by a recovered final DeepSeek call / complete HTTP requests with a failed Kimi logical call and known business outcome and final attribution; independent subcalls, late outcomes and unknown attribution never prove business recovery',
       templateFallback: 'source=fallback / complete HTTP requests, including cached/local/system receipts',
       requestErrorImpact: 'distinct requests encountering each error, ranked by final business failures then affected requests; co-occurrence is evidence, not proof of root cause; categories may overlap',
       filters: 'route/provider/error select whole request chains; all attempts in selected chains remain included',

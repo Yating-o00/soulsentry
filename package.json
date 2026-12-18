@@ -10,7 +10,8 @@
     "typecheck": "tsc -p ./jsconfig.json",
     "preview": "vite preview",
     "test:observability": "node scripts/test-observability.mjs",
-    "build:release": "node scripts/build-release.mjs"
+    "build:release": "node scripts/build-release.mjs",
+    "test:assistant": "node --test backend/scripts/assistant-eval/*.test.js backend/src/services/agentHarness/*.test.js backend/src/services/assistantAutomation/*.test.js backend/src/lib/modelBudget.test.js backend/src/lib/modelTransport.test.js backend/src/services/localTime.test.js scripts/assistant/*.test.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.32",
@@ -96,6 +97,7 @@
     "eslint-plugin-react-hooks": "^5.0.0",
     "eslint-plugin-react-refresh": "^0.4.18",
     "globals": "^15.14.0",
+    "jsdom": "^26.1.0",
     "postcss": "^8.5.3",
     "prisma": "^6.9.0",
     "tailwindcss": "^3.4.17",

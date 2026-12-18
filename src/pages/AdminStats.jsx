@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { httpRequest } from "@/api/httpClient";
 import { createPageUrl } from "@/utils";
@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/AuthContext";
 import ConversationLatencyPanel from "@/components/admin/ConversationLatencyPanel";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import AiMonitoring from "@/components/admin-ai/AiMonitoring";
 import {
   LineChart,
   Line,
@@ -103,7 +104,7 @@ function retentionCellStyle(p) {
   };
 }
 
-export default function AdminStats() {
+function AdminStatsDashboard() {
   const { user, isLoadingAuth } = useAuth();
   const isAdmin = user?.role === "admin";
 
@@ -490,4 +491,17 @@ export default function AdminStats() {
       </div>
     </div>
   );
+}
+
+export default function AdminStats() {
+  const { user, isLoadingAuth } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const section = params.get("view") === "ai" ? "ai" : "stats";
+  const setSection = value => setParams(current => { const next = new URLSearchParams(current); next.set("view", value); return next; });
+  if (isLoadingAuth) return <div className="flex min-h-[60vh] items-center justify-center"><RefreshCw className="h-6 w-6 animate-spin text-[#384877]" /></div>;
+  if (user?.role !== "admin") return <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-4 text-center text-[#384877]"><ShieldAlert className="h-10 w-10 opacity-40" /><h1 className="text-lg font-semibold">需要管理员权限</h1><p className="text-sm opacity-65">请使用心栈产品管理员账号登录。</p></div>;
+  return <div className="min-h-screen bg-[#EEF2FF]/40">
+    <div className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 lg:px-8"><h1 className="text-xl font-semibold text-[#384877]">管理员空间</h1><nav aria-label="管理员空间" className="mt-4 flex gap-2 border-b border-[#dce3f0] pb-3"><Button size="sm" variant={section === "stats" ? "secondary" : "ghost"} aria-pressed={section === "stats"} onClick={() => setSection("stats")}>数据看板</Button><Button size="sm" variant={section === "ai" ? "secondary" : "ghost"} aria-pressed={section === "ai"} onClick={() => setSection("ai")}>AI 运行监控</Button></nav></div>
+    {section === "stats" ? <AdminStatsDashboard /> : <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8"><AiMonitoring /></div>}
+  </div>;
 }

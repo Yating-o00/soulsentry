@@ -1,3 +1,4 @@
+import {localDate,wallTime,localDayStart} from './localTime.js';
 import { memoryTopicFor } from "./memoryLearning.js";
 import { chinaDate } from "../lib/chinaTime.js";
 import { isTrainingGoal, validateTrainingSessions } from "./trainingWorkflow.js";
@@ -58,7 +59,7 @@ function duration(text) {
 }
 
 /** Constrain the request from user evidence before letting model guesses reach the planner. */
-export function resolvePlanningRequest(request, messages, memories, now = new Date()) {
+export function resolvePlanningRequest(request, messages, memories, now = new Date(), timezone = 'Asia/Shanghai') {
   const latestPlan = messages.findLastIndex((text) =>
     /(?:帮|请|给|想|做|制定|安排|需要).{0,12}(?:规划|计划)|(?:规划|制定|安排).{0,12}(?:一周|每周|几天)/.test(text));
   const active = messages.slice(Math.max(0, latestPlan));
@@ -103,7 +104,8 @@ export function resolvePlanningRequest(request, messages, memories, now = new Da
     delete constraints.sessionMinutes;
     constraints.maxSessionMinutes = selected.minutes;
   }
-  constraints.startDate = chinaDate(now);
+  constraints.startDate = localDate(now,timezone);
+  constraints.timezone=timezone;
   constraints.horizonDays = resolved.horizon_days;
   constraints.checkWindows = true;
   constraints.durationSource = selected?.id ? "memory" : selected ? "user" : "model";
@@ -122,16 +124,16 @@ export function resolvePlanningRequest(request, messages, memories, now = new Da
   return { request: resolved, constraints, clarification };
 }
 
-function planWindow(day, start, end) {
-  const begins = Date.parse(`${day}T${start}:00+08:00`);
-  const ends = Date.parse(`${day}T${end}:00+08:00`);
+function planWindow(day, start, end,timezone) {
+  const begins = wallTime(day,start,timezone);
+  const ends = wallTime(day,end,timezone);
   return { begins, ends };
 }
 
 export async function loadPlanningBusy(db, userId, constraints) {
   if (!constraints?.startDate || !constraints.horizonDays) return [];
-  const start = new Date(`${constraints.startDate}T00:00:00+08:00`);
-  const end = new Date(start.getTime() + constraints.horizonDays * DAY_MS);
+  const start = new Date(localDayStart(constraints.startDate,constraints.timezone));
+  const end = new Date(localDayStart(new Date(Date.parse(`${constraints.startDate}T00:00:00Z`)+constraints.horizonDays*DAY_MS).toISOString().slice(0,10),constraints.timezone));
   const tasks = await db.task.findMany({
     where: {
       userId, deletedAt: null, status: { notIn: ["DONE", "ARCHIVED"] },
@@ -163,10 +165,10 @@ export function suggestWeeklySlots(constraints, now = Date.now()) {
     if (constraints.weekdayEveningsOnly && !weekday) continue;
     const clocks = constraints.weekdayEveningsOnly ? ["19:00", "20:30"] : ["10:00", "14:00", "16:30", "19:00", "20:30"];
     const clock = clocks.find((time) => {
-      const begins = Date.parse(`${date}T${time}:00+08:00`);
+      const begins = wallTime(date,time,constraints.timezone);
       const ends = begins + duration * 60000;
       return begins >= now + 30 * 60000
-        && (!constraints.noWeekdayEvenings || !weekday || ends <= Date.parse(`${date}T18:00:00+08:00`))
+        && (!constraints.noWeekdayEvenings || !weekday || ends <= wallTime(date,"18:00",constraints.timezone))
         && !busy.some((block) => windowsOverlap({ begins, ends }, block));
     });
     if (clock) dates.push({ weekday: "日一二三四五六"[dayOfWeek], clock });
@@ -177,9 +179,9 @@ export function suggestWeeklySlots(constraints, now = Date.now()) {
 }
 
 function checkWindows(children, constraints) {
-  const start = Date.parse(`${constraints.startDate}T00:00:00+08:00`);
-  const end = start + constraints.horizonDays * DAY_MS;
-  const windows = children.map((c) => ({ ...planWindow(c.date, c.start_time, c.end_time), minutes: c.duration_minutes }))
+  const start = localDayStart(constraints.startDate,constraints.timezone);
+  const end = localDayStart(new Date(Date.parse(`${constraints.startDate}T00:00:00Z`)+constraints.horizonDays*DAY_MS).toISOString().slice(0,10),constraints.timezone);
+  const windows = children.map((c) => ({ ...planWindow(c.date, c.start_time, c.end_time,constraints.timezone), minutes: c.duration_minutes }))
     .sort((a, b) => a.begins - b.begins);
   const errors = [];
   if (windows.some((item) => !(item.begins >= start && item.begins < item.ends && item.ends <= end && item.ends - item.begins === item.minutes * 60000))) {

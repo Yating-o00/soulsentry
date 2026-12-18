@@ -1,0 +1,27 @@
+# Template only: use the actual backend service account and writable DB directory.
+# The application environment must set GENERAL_ASSISTANT_WORKER_ENABLED=1.
+[Unit]
+Description=SoulSentry durable assistant reminder worker
+After=network.target soulsentry-backend.service
+
+[Service]
+Type=simple
+User=soulsentry
+Group=soulsentry
+WorkingDirectory=/opt/soulsentry/current
+EnvironmentFile=/opt/soulsentry/shared/backend.env
+ExecCondition=/bin/sh -c 'test "$GENERAL_ASSISTANT_WORKER_ENABLED" = 1'
+ExecStart=/usr/bin/node backend/scripts/assistant-worker.js
+Restart=on-failure
+RestartSec=10
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# SQLite journal/WAL/SHM files require writes to the containing directory.
+ReadWritePaths=/opt/soulsentry/shared/database
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

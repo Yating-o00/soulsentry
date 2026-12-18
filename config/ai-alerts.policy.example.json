@@ -1,0 +1,12 @@
+{
+  "windowMs": 300000,
+  "pollMs": 30000,
+  "modelMinSamples": 10,
+  "modelErrorRate": 0.5,
+  "businessMinSamples": 10,
+  "businessFailureRate": 0.2,
+  "collectionStaleMs": 60000,
+  "consecutiveFailures": 2,
+  "consecutiveRecoveries": 2,
+  "cooldownMs": 1800000
+}

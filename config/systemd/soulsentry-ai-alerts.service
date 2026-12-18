@@ -1,0 +1,28 @@
+# Template only. Use the backend's actual service user and approved DB paths.
+# This process needs read-only metadata-index access and business-notification writes.
+[Unit]
+Description=SoulSentry ADMIN AI in-app alert evaluator
+After=network.target soulsentry-backend.service soulsentry-ai-monitor.service
+
+[Service]
+Type=simple
+User=soulsentry
+Group=soulsentry
+SupplementaryGroups=soulsentry-monitor
+WorkingDirectory=/opt/soulsentry/current
+EnvironmentFile=/opt/soulsentry/shared/ai-alerts.env
+ExecStart=/usr/bin/node scripts/observability/run-ai-alerts.mjs
+Restart=on-failure
+RestartSec=10
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# Replace the business DB directory with the actual backend database parent.
+# SQLite writes also require the journal/WAL/SHM files alongside the DB.
+ReadWritePaths=/opt/soulsentry/shared/ai-alerts /opt/soulsentry/shared/database
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -233,12 +233,15 @@ npm run build:release -- --output /tmp/soulsentry-artifacts
 
 ```bash
 sudo node scripts/deployment/status.mjs --reconcile
+sudo node scripts/deployment/status.mjs --coverage
 curl -fsS https://www.xinzhan-soulsentry.cn/api/health
 curl -fsS https://www.xinzhan-soulsentry.cn/api/version
 curl -fsS https://www.xinzhan-soulsentry.cn/release-identity.json
 ```
 
 部署记录保存在 shared/deployments，不随旧 release 清理。只有前后端版本和健康检查全部通过才标记成功。中断或回滚无法核实的记录保留未知状态，阻止未经核实的下一次发布。GitHub 摘要同步故障可重试，原始运行日志留在服务器。
+
+SSH、阿里云命令助手和 CI 发布都执行同一个 `deploy.sh`。独立巡检可以补记手工发布的在线版本，并重试 GitHub 摘要同步。各发布方式和局限见[发布入口与覆盖范围](deployment-observability.md#发布入口与覆盖范围)。
 
 ## 7. 日常巡检
 

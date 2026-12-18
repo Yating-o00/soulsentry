@@ -1,3 +1,4 @@
+import {stableHash,assertRequestLease} from "./assistantReplay.js";
 import {
   executeAutomation,
   detectAutomationTypeFromInput,
@@ -24,13 +25,19 @@ async function checkBrowserBudget(userId, prisma) {
 
 // 对话内嵌 Agent：无需先建约定，直接从聊天启动一个浏览器执行单，
 // 结果与互动回落到对话里（守护记录同步可见）。
-export async function startStandaloneBrowserExecution({ goal, userId, prisma }) {
+export async function startStandaloneBrowserExecution({ goal, userId, prisma, operationId, requestContext, launch=runAutoPhases }) {
   if (!goal || !userId || !prisma) return { status: "skipped", reason: "参数无效" };
   const budget = await checkBrowserBudget(userId, prisma);
   if (!budget.ok) return { status: "skipped", reason: budget.reason };
 
-  const execution = await prisma.taskExecution.create({
+  const executionId=operationId?stableHash(['browser',userId,operationId]):undefined;
+  if(executionId){const existing=await prisma.taskExecution.findFirst({where:{id:executionId,userId}});if(existing)return {status:existing.executionStatus==='pending'?'queued':'started',executionId:existing.id};}
+  let execution;
+  try {execution = await prisma.$transaction(async tx=>{
+    await assertRequestLease(tx,requestContext);
+    return tx.taskExecution.create({
     data: {
+      ...(executionId?{id:executionId}:{}),
       userId,
       taskId: null,
       taskTitle: String(goal).slice(0, 120),
@@ -39,15 +46,17 @@ export async function startStandaloneBrowserExecution({ goal, userId, prisma }) 
       originalInput: String(goal).slice(0, 2000),
       automationType: "browser_task",
     },
-  });
+  });});
+
+  }catch(error){if(error.code==='P2002'&&executionId)return {status:'queued',executionId};throw error;}
 
   console.log(`[autoAutomation] chat-embedded browser agent execution=${execution.id}`);
 
-  withoutConversationLatency(() => runAutoPhases(execution.id, userId, prisma)).catch((err) => {
+  withoutConversationLatency(() => launch(execution.id, userId, prisma)).catch((err) => {
     console.error(`[autoAutomation] 对话内嵌浏览器 Agent 失败 execution=${execution.id}:`, err?.message || err);
   });
 
-  return { status: "started", executionId: execution.id };
+  return { status: "queued", executionId: execution.id };
 }
 
 function isDoneStatus(status) {

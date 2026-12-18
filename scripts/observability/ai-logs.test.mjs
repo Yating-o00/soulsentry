@@ -1,13 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { buildChains, filterChains, parseArgs, parseLines, report } from './ai-logs.mjs';
+import { buildChains, classifyChain, filterChains, logicalCalls, parseArgs, parseLines, report } from './ai-logs.mjs';
+
+test('unrecognized legacy attempt events remain inspectable without breaking aggregates or adding samples', async () => {
+  const parsed = await parseLines(['[aiAttempt] ' + JSON.stringify({ requestId: 'legacy-orphan', attemptId: 'orphan', timestamp: '2026-11-25T00:00:00Z', event: 'old-finished', provider: 'kimi' })]);
+  const chains = buildChains(parsed.records);
+  const summary = report(chains);
+  assert.equal(chains[0].events.length, 1);
+  assert.equal(chains[0].complete, false);
+  assert.equal(summary.totals.modelAttempts, 0);
+  assert.equal(summary.totals.kimiAttemptSuccess.denominator, 0);
+  assert.equal(summary.totals.unknownOrLegacyRequests, 1);
+  const background = buildChains(parsed.records.map(record => ({ ...record, kind: 'background' })));
+  assert.equal(report(background).totals.modelAttempts, 0);
+  assert.equal(report(background).totals.backgroundModelAttempts, 0);
+});
 
 const base = { schemaVersion: 2, deploymentId: 'prod-test', commitSha: 'a'.repeat(40), kind: 'http', route: '/api/companion/messages', requestedProvider: 'kimi' };
 const at = seconds => `2026-11-25T00:00:${String(seconds).padStart(2, '0')}.000Z`;
 const event = (requestId, seconds, values) => ({ ...base, requestId, timestamp: at(seconds), ...values });
 const start = (id, seconds = 0, values = {}) => event(id, seconds, { tag: 'chatAi', event: 'request_started', ...values });
-const finish = (id, seconds = 4, values = {}) => event(id, seconds, { tag: 'chatAi', event: 'request_completed', source: 'ai', provider: 'kimi', businessSuccess: true, outcome: 'success', elapsedMs: 4000, status: 200, attemptIds: [], ...values });
+const finish = (id, seconds = 4, values = {}) => event(id, seconds, { tag: 'chatAi', event: 'request_completed', source: 'ai', provider: 'kimi', callId: `${id}-call`, businessSuccess: true, outcome: 'success', elapsedMs: 4000, status: 200, attemptIds: [], ...values });
 
 test('analysis completion and template reply remain distinct in the query and metrics', async () => {
   const input = [start('analysis-template'), finish('analysis-template', 4, {
@@ -23,8 +37,8 @@ test('analysis completion and template reply remain distinct in the query and me
   assert.equal(result.totals.kimiAttemptSuccess.denominator, 0);
 });
 const attempt = (id, attemptId, provider, seconds, outcome = 'success', reason = null, extra = {}) => [
-  event(id, seconds, { tag: 'aiAttempt', attemptId, provider, event: 'started', outcome: 'pending', model: `${provider}-chat` }),
-  event(id, seconds + 1, { tag: 'aiAttempt', attemptId, provider, event: 'completed', outcome, reason, elapsedMs: 1000, status: outcome === 'success' ? 200 : 429, model: `${provider}-chat`, ...extra }),
+  event(id, seconds, { tag: 'aiAttempt', attemptId, callId: Object.hasOwn(extra, 'callId') ? extra.callId : `${id}-call`, provider, event: 'started', outcome: 'pending', model: `${provider}-chat` }),
+  event(id, seconds + 1, { tag: 'aiAttempt', attemptId, callId: `${id}-call`, provider, event: 'completed', outcome, reason, elapsedMs: 1000, status: outcome === 'success' ? 200 : 429, model: `${provider}-chat`, ...extra }),
 ];
 const parse = async records => parseLines(records.map(r => JSON.stringify(r)));
 const chainsFor = async records => buildChains((await parse(records)).records);
@@ -70,7 +84,8 @@ test('cache, local and system receipts stay separate; legacy and lost records do
   assert.equal(result.totals.backgroundRequests, 1);
   assert.deepEqual(result.totals.sourceCounts, { cached: 1, local: 1, system: 1 });
   assert.equal(result.totals.businessSuccess.rate, null);
-  assert.equal(result.totals.kimiAttemptSuccess.rate, null);
+  assert.equal(result.totals.kimiAttemptSuccess.rate, 1);
+  assert.equal(result.totals.pendingModelAttempts, 1);
   assert.equal(result.coverage.journalCompleteness, 'unknown');
   assert.ok(result.coverage.incomplete.find(c => c.requestId === 'pending').gaps.includes('pending_attempt'));
   assert.ok(result.coverage.incomplete.find(c => c.requestId === 'missing-attempt').gaps.includes('missing_attempt_records'));
@@ -149,9 +164,9 @@ test('background dot-entry names survive sanitation and provider falls back to f
 test('parallel DeepSeek work and late Kimi failures do not masquerade as sequential takeover', async () => {
   const records = [
     start('parallel'), attempt('parallel', 'k1', 'kimi', 0, 'error', 'timeout')[0],
-    ...attempt('parallel', 'd1', 'deepseek', 1),
+    ...attempt('parallel', 'd1', 'deepseek', 1, 'success', null, { callId: 'independent-ds-call' }),
     attempt('parallel', 'k1', 'kimi', 0, 'error', 'timeout', { timestamp: at(3) })[1],
-    finish('parallel', 4, { provider: 'deepseek', attemptIds: ['k1', 'd1'] }),
+    finish('parallel', 4, { provider: 'deepseek', callId: 'independent-ds-call', attemptIds: ['k1', 'd1'] }),
     start('detached', 10), finish('detached', 11, { source: 'system', provider: null, businessSuccess: null }),
     ...attempt('detached', 'k2', 'kimi', 12, 'error', 'timeout', { late: true }),
   ];
@@ -207,4 +222,134 @@ test('mixed deployment journal fixture preserves version lifetimes and restart g
     '--request-id', 'old-no-lifecycle', '--since', '2026-11-25T00:00:00Z'], { encoding: 'utf8' });
   assert.equal(legacy.status, 0, legacy.stderr);
   assert.equal(JSON.parse(legacy.stdout).chains.length, 1);
+});
+
+test('a recovered Kimi retry followed by unrelated DeepSeek work is not provider takeover', async () => {
+  const records = [start('unrelated'),
+    ...attempt('unrelated', 'k1', 'kimi', 0, 'error', 'timeout'),
+    ...attempt('unrelated', 'k2', 'kimi', 2),
+    ...attempt('unrelated', 'd1', 'deepseek', 4, 'success', null, { callId: 'separate-call' }),
+    finish('unrelated', 6, { provider: 'deepseek', callId: 'separate-call', attemptIds: ['k1', 'k2', 'd1'] })];
+  const chains = await chainsFor(records);
+  assert.equal(chains[0].complete, true);
+  assert.equal(logicalCalls(chains[0]).length, 2);
+  const totals = report(chains).totals;
+  assert.equal(totals.modelRecovery.denominator, 1);
+  assert.equal(totals.modelRecovery.numerator, 0);
+  assert.equal(totals.deepseekTakeover.numerator, 0);
+  assert.equal(classifyChain(chains[0]), 'completed');
+});
+
+test('model recovery and final business recovery are separate exact-call metrics', async () => {
+  const rows = [start('model-only'), ...attempt('model-only', 'k1', 'kimi', 0, 'error', 'timeout'),
+    ...attempt('model-only', 'd1', 'deepseek', 2),
+    finish('model-only', 4, { source: 'fallback', provider: null, callId: null, businessSuccess: false, attemptIds: ['k1', 'd1'] }),
+    start('business'), ...attempt('business', 'k2', 'kimi', 0, 'error', 'rate_limited'),
+    ...attempt('business', 'd2', 'deepseek', 2),
+    finish('business', 4, { provider: 'deepseek', attemptIds: ['k2', 'd2'] })];
+  const chains = await chainsFor(rows);
+  const totals = report(chains).totals;
+  assert.equal(totals.modelRecovery.numerator, 2);
+  assert.equal(totals.modelRecovery.denominator, 2);
+  assert.equal(totals.deepseekTakeover.modelSucceeded, 2);
+  assert.equal(totals.deepseekTakeover.numerator, 1);
+  assert.equal(classifyChain(chains.find(c => c.requestId === 'business')), 'recovered');
+  assert.equal(classifyChain(chains.find(c => c.requestId === 'model-only')), 'template');
+});
+
+test('a recovered analysis call does not prove that an unknown final reply used that model', async () => {
+  const chains = await chainsFor([start('unknown-reply'), ...attempt('unknown-reply', 'k', 'kimi', 0, 'error', 'timeout'),
+    ...attempt('unknown-reply', 'd', 'deepseek', 2),
+    finish('unknown-reply', 4, { source: 'unknown', provider: 'deepseek', attemptIds: ['k', 'd'] })]);
+  const totals = report(chains).totals;
+  assert.equal(totals.businessSuccess.rate, 1);
+  assert.equal(totals.modelRecovery.numerator, 1);
+  assert.equal(totals.deepseekTakeover.modelSucceeded, 1);
+  assert.equal(totals.deepseekTakeover.numerator, 0);
+  assert.equal(totals.deepseekTakeover.denominator, 0);
+  assert.equal(totals.deepseekTakeover.rate, null);
+  assert.equal(totals.deepseekTakeover.unknownRequests, 1);
+  assert.equal(classifyChain(chains[0]), 'completed');
+});
+
+test('a precise model recovery with unknown business outcome never supplies a business recovery denominator', async () => {
+  const chains = await chainsFor([start('unknown-business'), ...attempt('unknown-business', 'k', 'kimi', 0, 'error', 'timeout'),
+    ...attempt('unknown-business', 'd', 'deepseek', 2),
+    finish('unknown-business', 4, { provider: 'deepseek', businessSuccess: null, attemptIds: ['k', 'd'] })]);
+  const totals = report(chains).totals;
+  assert.equal(totals.modelRecovery.numerator, 1);
+  assert.equal(totals.deepseekTakeover.modelSucceeded, 1);
+  assert.equal(totals.deepseekTakeover.denominator, 0);
+  assert.equal(totals.deepseekTakeover.unknownRequests, 1);
+});
+
+test('old call-less records remain queryable but never masquerade as precise recovery', async () => {
+  const records = [start('old-calls'), ...attempt('old-calls', 'k', 'kimi', 0, 'error', 'timeout', { callId: null }),
+    ...attempt('old-calls', 'd', 'deepseek', 2, 'success', null, { callId: null }),
+    finish('old-calls', 4, { provider: 'deepseek', callId: null, attemptIds: ['k', 'd'] })];
+  const chains = await chainsFor(records);
+  assert.equal(chains[0].complete, true);
+  const totals = report(chains).totals;
+  assert.equal(totals.businessSuccess.rate, 1);
+  assert.equal(totals.modelRecovery.denominator, 0);
+  assert.equal(totals.modelRecovery.rate, null);
+  assert.equal(totals.modelRecovery.unknownAttempts, 2);
+  assert.equal(totals.deepseekTakeover.unknownRequests, 1);
+});
+
+test('pending attempts are visible without inventing completion durations or success', async () => {
+  const records = [start('pending-call'), attempt('pending-call', 'k', 'kimi', 0)[0]];
+  const chain = (await chainsFor(records))[0];
+  assert.equal(classifyChain(chain, { now: Date.parse(at(30)) }), 'pending');
+  assert.equal(classifyChain(chain, { now: Date.parse(at(0)) + 120001 }), 'unknown');
+  const totals = report([chain]).totals;
+  assert.equal(totals.userRequests, 1);
+  assert.equal(totals.modelAttempts, 1);
+  assert.equal(totals.completedModelAttempts, 0);
+  assert.equal(totals.pendingModelAttempts, 1);
+  assert.equal(totals.modelRecovery.incompleteCalls, 1);
+  assert.equal(totals.deepseekTakeover.unknownRequests, 1);
+  assert.equal(totals.providerAttempts[0].successRate.rate, null);
+  assert.deepEqual(totals.latencyMs, { samples: 0, p50: null, p95: null });
+});
+
+test('mismatched or missing lifecycle call evidence stays outside exact recovery rates and remains visible', async () => {
+  const broken = attempt('broken-call', 'k', 'kimi', 0, 'error', 'timeout');
+  broken[1].callId = 'different-call';
+  const records = [start('broken-call'), ...broken,
+    ...attempt('broken-call', 'd', 'deepseek', 2),
+    finish('broken-call', 4, { provider: 'deepseek', attemptIds: ['k', 'd'] })];
+  const chain = (await chainsFor(records))[0];
+  assert.equal(chain.complete, false);
+  assert.ok(chain.gaps.includes('attempt_call_mismatch'));
+  const totals = report([chain]).totals;
+  assert.equal(totals.modelRecovery.numerator, 0);
+  assert.equal(totals.modelRecovery.denominator, 0);
+  assert.equal(totals.modelRecovery.incompleteCalls, 1);
+  assert.equal(totals.deepseekTakeover.unknownRequests, 1);
+  assert.equal(classifyChain(chain), 'unknown');
+});
+
+test('overlapping same-call evidence cannot prove sequential fallback even when final provider succeeds', async () => {
+  const first = attempt('overlap', 'k', 'kimi', 0, 'error', 'timeout');
+  first[1].timestamp = at(4);
+  const chain = (await chainsFor([start('overlap'), ...first,
+    ...attempt('overlap', 'd', 'deepseek', 2),
+    finish('overlap', 6, { provider: 'deepseek', attemptIds: ['k', 'd'] })]))[0];
+  const totals = report([chain]).totals;
+  assert.equal(totals.businessSuccess.rate, 1);
+  assert.equal(totals.modelRecovery.denominator, 0);
+  assert.equal(totals.modelRecovery.inconsistentCalls, 1);
+  assert.equal(totals.deepseekTakeover.unknownRequests, 1);
+  assert.equal(totals.deepseekTakeover.numerator, 0);
+});
+
+test('classification respects templates, cached and system outcomes independently of model calls', async () => {
+  for (const [source, businessSuccess, expected] of [['fallback', true, 'template'], ['cached', true, 'cached'],
+    ['system', null, 'system'], ['error', false, 'failed'], ['ai', null, 'unknown'], ['local', true, 'completed']]) {
+    const chain = (await chainsFor([start(source), finish(source, 4, { source, businessSuccess, provider: null })]))[0];
+    assert.equal(classifyChain(chain), expected);
+  }
+  const malformed = (await chainsFor([finish('no-start')]))[0];
+  assert.equal(classifyChain(malformed), 'unknown');
 });

@@ -410,6 +410,7 @@ export default function NotificationsPage() {
                             <h4 className={`font-medium text-sm ${n.is_read ? "text-slate-600" : "text-slate-900"}`}>{n.title}</h4>
                             <span className="text-[11px] text-slate-400 ml-2 flex-shrink-0">{format(new Date(n.created_date), "MM-dd HH:mm", { locale: zhCN })}</span>
                           </div>
+                          {n.system_origin === "ai_monitor" && <span className="mb-2 inline-flex rounded border border-[#c9d5ef] bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-medium text-[#384877]">心栈系统监控</span>}
                           <p className="text-xs text-slate-500 mb-2">{n.content}</p>
                           {taskActive ? (
                             <ReminderActionCard

@@ -1,0 +1,1028 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String                @id @default(cuid())
+  email             String?               @unique
+  phone             String?               @unique
+  passwordHash      String?
+  vaultPwdHash      String?
+  displayName       String?
+  role              UserRole              @default(USER)
+  subscriptionPlan  String                @default("free")
+  aiCredits         Int                   @default(200)
+  themePreferences  Json?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  creditTxs         AICreditTransaction[]
+  comments          Comment[]
+  corrections       UserCorrection[]
+  dailyPlans        DailyPlan[]
+  devices           Device[]
+  dwellStays        DwellStay[]
+  externalFeeds     ExternalFeed[]
+  feedbacks         Feedback[]
+  knowledgeItems    KnowledgeBase[]
+  monthlyPlans      MonthlyPlan[]
+  notes             Note[]
+  noteComments      NoteComment[]
+  notifications     Notification[]
+  notificationRules NotificationRule[]
+  relationships     Relationship[]
+  savedLocations    SavedLocation[]
+  tasks             Task[]
+  taskChangeLogs    TaskChangeLog[]
+  taskMemberships   TaskMember[]
+  taskCompletions   TaskCompletion[]
+  taskDeferralLogs  TaskDeferralLog[]
+  taskExecutions    TaskExecution[]
+  taskTemplates     TaskTemplate[]
+  behaviors         UserBehavior[]
+  checkins          Checkin[]
+  cheers            Cheer[]
+  userDataPoints    UserDataPoint[]
+  preferences       UserPreference?
+  wechatOrders      WechatOrder[]
+  weeklyPlans       WeeklyPlan[]
+  memoryRecords     MemoryRecord[]
+  memorySuppressions MemorySuppression[]
+  memoryJobs        MemoryJob[]
+  memoryWorkerState MemoryWorkerState?
+  memoryRecap       MemoryRecap?
+  memoryTaskSignals MemoryTaskSignal[]
+  vaultItems        VaultItem[]
+  collabDocs        CollabDoc[]
+  collabInvites     CollabInvite[]
+  companionMessages CompanionMessage[]
+  harnessTasks      HarnessTask[]
+  buddyMaterials    BuddyMaterial[]
+}
+
+model HarnessTask {
+  id        String   @id
+  userId    String
+  revision  Int      @default(0)
+  data      Json
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model ConversationLatency {
+  id                String   @id
+  startedAt         DateTime
+  entry             String
+  path              String
+  outcome           String
+  httpStatus        Int?
+  totalMs           Int
+  modelCalls        Int
+  modelCallsByPhase Json
+  phaseMs           Json
+  spans             Json
+
+  @@index([startedAt])
+}
+
+// 小助手陪伴对话：用户消息与助手回复都落库（巡检主动消息 kind=proactive），跨端/重进可读
+model CompanionMessage {
+  id        String    @id @default(cuid())
+  userId    String
+  role      String // user | assistant
+  content   String
+  kind      String    @default("chat") // chat | proactive（巡检主动沟通）
+  dedupeKey String? // 巡检消息幂等键（如 overdue:<taskId>:<date>），同键只发一次
+  meta      Json?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  memorySuppressions MemorySuppression[]
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@index([userId, dedupeKey])
+}
+
+model UserPreference {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  quietHoursStart    String?
+  quietHoursEnd      String?
+  emailNotifications Boolean  @default(true)
+  pushNotifications  Boolean  @default(true)
+  locationReminders  Boolean  @default(false)
+  locale             String   @default("zh-CN")
+  timezone           String   @default("Asia/Shanghai")
+  metadata           Json?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model MemoryRecord {
+  id            String    @id @default(cuid())
+  userId        String
+  title         String
+  content       String?
+  memoryType    String?   @default("personal")
+  emotion       String?   @default("neutral")
+  eventDate     DateTime?
+  people        Json?
+  locations     Json?
+  tags          Json?
+  aiInsight     Json?
+  sourceTaskId  String?
+  sourceNoteId  String?
+  isPinned      Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  revisions     MemoryRevision[]
+  fact          MemoryFact?
+  embedding     MemoryEmbedding?
+
+  @@index([userId, createdAt])
+  @@index([userId, memoryType])
+  @@index([userId, sourceTaskId])
+  @@index([userId, sourceNoteId])
+}
+
+model MemoryRevision {
+  id               String       @id @default(cuid())
+  memoryId         String
+  version          Int
+  snapshot         Json
+  sourceMessageIds Json
+  actor            String
+  reason           String
+  createdAt        DateTime     @default(now())
+  memory           MemoryRecord @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+
+  @@unique([memoryId, version])
+}
+
+// Suppression survives removal of a record without retaining its text.
+model MemorySuppression {
+  userId    String
+  messageId String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message   CompanionMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([userId, messageId])
+  @@index([messageId])
+}
+
+model MemoryFact {
+  memoryId   String       @id
+  userId     String
+  slot       String?
+  subject    String
+  topic      String
+  attribute  String
+  status     String       @default("active")
+  expiresAt  DateTime?
+  aliases    Json
+  memory     MemoryRecord @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, slot])
+  @@index([userId, status, expiresAt])
+}
+
+model MemoryEmbedding {
+  memoryId String       @id
+  version  Int
+  model    String
+  vector   Json
+  memory   MemoryRecord @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+}
+
+model MemoryJob {
+  id          String    @id @default(cuid())
+  userId      String
+  kind        String
+  evidenceId  String
+  attempts    Int       @default(0)
+  availableAt DateTime  @default(now())
+  completedAt DateTime?
+  failedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, kind, evidenceId])
+  @@index([availableAt, completedAt, failedAt])
+}
+
+model MemoryWorkerState {
+  userId     String    @id
+  enabled    Boolean   @default(true)
+  leaseToken String?
+  leaseUntil DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model MemoryRecap {
+  userId    String   @id
+  cursorAt  DateTime
+  cursorId  String
+  points    Json
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model MemoryTaskSignal {
+  userId            String
+  kind              String
+  evidenceId        String
+  proposalMessageId String?
+  createdAt         DateTime @default(now())
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, kind, evidenceId])
+  @@index([userId, createdAt])
+}
+
+model Task {
+  id               String     @id @default(cuid())
+  userId           String
+  title            String
+  description      String?
+  status           TaskStatus @default(TODO)
+  priority         String     @default("medium")
+  category         String?
+  dueAt            DateTime?
+  reminderTime     DateTime?
+  endTime          DateTime?
+  isAllDay         Boolean    @default(false)
+  parentTaskId     String?
+  gcalSyncEnabled  Boolean    @default(false)
+  progress         Int        @default(0)
+  completedAt      DateTime?
+  deletedAt        DateTime?
+  tags             Json?
+  reminderStrategy Json?
+  metadata         Json?
+  shareToken       String?    @unique
+  shareEnabled     Boolean    @default(false)
+  shareExpiresAt   DateTime?
+  pinnedAt         DateTime?
+  members          TaskMember[]
+  collabNodes      CollabNode[]
+  collabDocs       CollabDoc[]
+  collabInvites    CollabInvite[]
+  checkins         Checkin[]
+  cheers           Cheer[]
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  user             User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([userId, dueAt])
+  @@index([userId, reminderTime])
+  @@index([userId, deletedAt])
+  @@index([shareEnabled, shareExpiresAt])
+}
+
+model Checkin {
+  id        String   @id @default(cuid())
+  userId    String
+  taskId    String
+  note      String?
+  photoUrl  String?
+  source    String   @default("manual")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+  @@index([userId, createdAt])
+}
+
+// 分享落地页的"为 TA 加油"：访客每点一次 = 一条鼓励记录，计入约定卡片的鼓励数据。
+// 匿名访客以 visitorToken 标识，登录用户（含拥有者本人）记录 userId。
+model Cheer {
+  id           String   @id @default(cuid())
+  taskId       String
+  task         Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  visitorToken String?
+  visitorName  String?
+  createdAt    DateTime @default(now())
+
+  @@index([taskId, createdAt])
+  @@index([userId, createdAt])
+}
+
+// 每日汇总表：admin 数据看板的历史数据来源（当天数据实时直查，昨天及更早由 rollup 写入）
+model StatsDaily {
+  id             String   @id @default(cuid())
+  date           String   @unique // 北京日期 YYYY-MM-DD
+  newUsers       Int      @default(0)
+  totalUsers     Int      @default(0)
+  activeUsers    Int      @default(0)
+  checkins       Int      @default(0)
+  cheers         Int      @default(0)
+  comments       Int      @default(0)
+  tasksCreated   Int      @default(0) // 顶层约定新建数
+  tasksCompleted Int      @default(0) // 顶层约定完成数
+  shareVisitors  Int      @default(0) // 分享落地页互动访客数（按访客 token 去重）
+  joins          Int      @default(0) // 加入共有约定数
+  planChildren   Int      @default(0) // 智能规划生成的子约定数
+  events         Json?    // UserBehavior 事件计数 {eventType: n}
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model TaskMember {
+  id        String   @id @default(cuid())
+  taskId    String
+  userId    String
+  invitedBy String?
+  createdAt DateTime @default(now())
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+  @@index([userId])
+}
+
+model Note {
+  id             String        @id @default(cuid())
+  userId         String
+  title          String?
+  content        String
+  plainText      String?
+  status         NoteStatus    @default(ACTIVE)
+  color          String?
+  sourceType     String?
+  aiStatus       String?
+  deletedAt      DateTime?
+  tags           Json?
+  metadata       Json?
+  shareToken     String?       @unique
+  shareEnabled   Boolean       @default(false)
+  shareExpiresAt DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  noteComments   NoteComment[]
+
+  @@index([userId, status])
+  @@index([userId, deletedAt])
+  @@index([shareEnabled, shareExpiresAt])
+}
+
+model VaultItem {
+  id        String   @id @default(cuid())
+  userId    String
+  label     String
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Notification {
+  id        String             @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  channel   String             @default("in_app")
+  status    NotificationStatus @default(PENDING)
+  payload   Json?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model NotificationRule {
+  id                   String   @id @default(cuid())
+  userId               String
+  title                String
+  isEnabled            Boolean  @default(true)
+  conditionCategory    String   @default("all")
+  conditionPriority    String   @default("all")
+  actionMute           Boolean  @default(false)
+  actionSound          String   @default("default")
+  actionChannels       Json?
+  actionAdvanceMinutes Json?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isEnabled])
+  @@index([userId, conditionCategory, conditionPriority])
+  @@index([userId, createdAt])
+}
+
+model UserBehavior {
+  id                  String   @id @default(cuid())
+  userId              String
+  eventType           String
+  taskId              String?
+  hourOfDay           Int?
+  dayOfWeek           Int?
+  category            String?
+  responseTimeSeconds Int?
+  metadata            Json?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, eventType])
+  @@index([userId, taskId])
+  @@index([userId, createdAt])
+  @@index([userId, category])
+}
+
+model AICreditTransaction {
+  id           String                @id @default(cuid())
+  userId       String
+  type         CreditTransactionType
+  amount       Int
+  balanceAfter Int
+  feature      String?
+  description  String?
+  createdAt    DateTime              @default(now())
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model TaskExecution {
+  id               String    @id @default(cuid())
+  userId           String
+  taskId           String?
+  taskTitle        String
+  category         String    @default("task")
+  executionStatus  String    @default("parsing")
+  originalInput    String?
+  aiParsedResult   Json?
+  executionSteps   Json?
+  errorMessage     String?
+  completedAt      DateTime?
+  automationType   String    @default("none")
+  automationPlan   Json?
+  automationResult Json?
+  requiresApproval Boolean   @default(false)
+  userFeedback     Json?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, taskId])
+  @@index([userId, executionStatus])
+  @@index([userId, completedAt])
+}
+
+model DailyPlan {
+  id            String   @id @default(cuid())
+  userId        String
+  planDate      String
+  originalInput String?
+  theme         String?
+  summary       String?
+  planJson      Json
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, planDate])
+  @@index([userId, isActive])
+  @@index([userId, createdAt])
+}
+
+model WeeklyPlan {
+  id            String   @id @default(cuid())
+  userId        String
+  weekStartDate String
+  originalInput String?
+  theme         String?
+  summary       String?
+  planJson      Json
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, weekStartDate])
+  @@index([userId, isActive])
+  @@index([userId, createdAt])
+  @@index([userId, updatedAt])
+}
+
+model MonthlyPlan {
+  id             String   @id @default(cuid())
+  userId         String
+  monthStartDate String
+  originalInput  String?
+  theme          String?
+  summary        String?
+  planJson       Json
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, monthStartDate])
+  @@index([userId, isActive])
+  @@index([userId, createdAt])
+  @@index([userId, updatedAt])
+}
+
+model NoteComment {
+  id           String       @id @default(cuid())
+  userId       String?
+  visitorToken String?
+  visitorName  String?
+  noteId       String
+  content      String
+  mentions     Json?
+  parentId     String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  note         Note         @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent       NoteComment? @relation("NoteCommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies      NoteComment[] @relation("NoteCommentReplies")
+
+  @@index([userId, createdAt])
+  @@index([noteId, createdAt])
+  @@index([visitorToken, createdAt])
+  @@index([parentId, createdAt])
+}
+
+model WechatOrder {
+  id            String    @id @default(cuid())
+  userId        String
+  orderNo       String    @unique
+  packId        String
+  credits       Int
+  amountFen     Int
+  description   String?
+  codeUrl       String?
+  transactionId String?
+  status        String    @default("PENDING")
+  paidAt        DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([userId, createdAt])
+}
+
+model KnowledgeBase {
+  id               String    @id @default(cuid())
+  userId           String
+  title            String
+  content          String
+  summary          String?
+  category         String?
+  importance       Int       @default(3)
+  tags             Json?
+  keyPoints        Json?
+  sourceType       String?
+  sourceId         String?
+  embeddingSummary String?
+  // 约定沉淀时的完整快照（含子约定树），供知识库展开展示与删除后重建
+  snapshot         Json?
+  accessCount      Int       @default(0)
+  lastAccessed     DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, updatedAt])
+  @@index([userId, category])
+  @@index([userId, importance])
+  @@index([userId, accessCount])
+  @@index([userId, lastAccessed])
+}
+
+model Device {
+  id               String    @id @default(cuid())
+  userId           String
+  deviceId         String
+  name             String?
+  nameCustomized   Boolean   @default(false)
+  deviceType       String    @default("other")
+  role             String    @default("secondary")
+  platform         String?
+  browser          String?
+  userAgent        String?
+  screenSize       String?
+  isOnline         Boolean   @default(false)
+  lastSeenAt       DateTime?
+  pushSubscription Json?
+  capabilities     Json?
+  isCurrent        Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@index([userId, deviceId])
+  @@index([userId, lastSeenAt])
+  @@index([userId, isOnline])
+}
+
+model SavedLocation {
+  id                String    @id @default(cuid())
+  userId            String
+  name              String
+  locationType      String    @default("other")
+  latitude          Float
+  longitude         Float
+  // 坐标系来源："wgs84"（web/Leaflet）| "gcj02"（微信小程序）；旧数据默认按 wgs84 纠偏
+  coordType         String    @default("wgs84")
+  radius            Int       @default(200)
+  address           String?
+  icon              String?   @default("📍")
+  isActive          Boolean   @default(true)
+  triggerOn         String    @default("enter")
+  lastEnteredAt     DateTime?
+  lastExitedAt      DateTime?
+  quietMinutes      Int       @default(30)
+  quietPolicy       Json?
+  notificationStats Json?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isActive])
+  @@index([userId, locationType])
+  @@index([userId, updatedAt])
+}
+
+model DwellStay {
+  id          String    @id @default(cuid())
+  userId      String
+  latitude    Float
+  longitude   Float
+  coordType   String    @default("gcj02")
+  startedAt   DateTime
+  endedAt     DateTime?
+  durationMin Int       @default(0)
+  source      String    @default("sentinel")
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startedAt])
+}
+
+model TaskDeferralLog {
+  id                  String    @id @default(cuid())
+  userId              String
+  taskId              String
+  taskTitle           String?
+  originalTime        DateTime?
+  deferredTo          DateTime?
+  reasonCategory      String    @default("other")
+  missingPrerequisite String?
+  reasonNote          String?
+  carryToNextPlan     Boolean   @default(true)
+  consumedInReplanAt  DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, taskId])
+  @@index([userId, carryToNextPlan])
+  @@index([userId, createdAt])
+  @@index([userId, consumedInReplanAt])
+}
+
+model Relationship {
+  id                   String    @id @default(cuid())
+  userId               String
+  name                 String
+  nickname             String?
+  relationshipType     String    @default("friend")
+  closeness            Int       @default(5)
+  interactionCount     Int       @default(0)
+  lastInteractionDate  DateTime?
+  favors               Json?
+  notes                String?
+  tags                 Json?
+  preferredContactTime String?
+  contactFrequencyDays Int       @default(30)
+  avatarColor          String?   @default("#384877")
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, relationshipType])
+  @@index([userId, lastInteractionDate])
+  @@index([userId, createdAt])
+}
+
+model Comment {
+  id           String    @id @default(cuid())
+  userId       String?
+  visitorToken String?
+  visitorName  String?
+  taskId       String?
+  noteId       String?
+  content      String
+  mentions     Json?
+  parentId     String?
+  // 协同约定讨论：主题 / 共识·分歧·待确认标记 / Agent 发言标识 / 附件列表
+  topic        String?
+  mark         String?
+  agent        Boolean   @default(false)
+  attachments  Json?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  user         User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent       Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies      Comment[] @relation("CommentReplies")
+
+  @@index([taskId, createdAt])
+  @@index([noteId, createdAt])
+  @@index([userId, createdAt])
+  @@index([visitorToken, createdAt])
+  @@index([parentId, createdAt])
+}
+
+model SharedActionLog {
+  id           String   @id @default(cuid())
+  shareToken   String
+  targetType   String
+  targetId     String
+  visitorToken String
+  visitorName  String?
+  actionType   String
+  payload      Json?
+  createdAt    DateTime @default(now())
+
+  @@index([shareToken, createdAt])
+  @@index([targetType, targetId, createdAt])
+  @@index([visitorToken, createdAt])
+}
+
+model TaskCompletion {
+  id          String    @id @default(cuid())
+  userId      String
+  taskId      String
+  status      String    @default("completed")
+  completedAt DateTime?
+  note        String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, completedAt])
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+model TaskChangeLog {
+  id            String   @id @default(cuid())
+  userId        String
+  taskId        String
+  parentTaskId  String?
+  changeType    String
+  taskTitle     String?
+  changedFields Json?
+  changesDetail Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([taskId, createdAt])
+  @@index([parentTaskId, createdAt])
+  @@index([userId, changeType])
+}
+
+model TaskTemplate {
+  id           String   @id @default(cuid())
+  userId       String
+  name         String
+  description  String?
+  templateData Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, updatedAt])
+}
+
+model Feedback {
+  id          String   @id @default(cuid())
+  userId      String?
+  type        String   @default("other")
+  status      String   @default("pending")
+  content     String
+  contactInfo String
+  adminReply  String?
+  images      Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User?    @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+model UserCorrection {
+  id         String   @id @default(cuid())
+  userId     String
+  noteId     String?
+  fromType   String
+  toType     String
+  keywords   Json // 纠错时从原文提取的关键词数组（前 10 个）
+  textSample String // 原文截断 200 字
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model ExternalFeed {
+  id                     String    @id @default(cuid())
+  userId                 String
+  name                   String
+  feedType               String    @default("rss")
+  url                    String?
+  description            String?
+  icon                   String?   @default("📡")
+  isActive               Boolean   @default(true)
+  fetchFrequencyHours    Int       @default(24)
+  lastFetchedAt          DateTime?
+  lastItemCount          Int       @default(0)
+  autoArchiveToHeartsign Boolean   @default(true)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isActive])
+  @@index([userId, createdAt])
+  @@index([userId, lastFetchedAt])
+}
+
+model UserDataPoint {
+  id            String   @id @default(cuid())
+  userId        String
+  dataType      String
+  subtype       String?
+  summary       String
+  category      String?
+  weight        Int      @default(1)
+  tags          Json?
+  occurredAt    DateTime @default(now())
+  hourOfDay     Int?
+  dayOfWeek     Int?
+  relatedTaskId String?
+  relatedNoteId String?
+  metadata      Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, dataType, createdAt])
+  @@index([userId, occurredAt])
+  @@index([userId, category])
+}
+
+model SmsVerification {
+  id         String    @id @default(cuid())
+  phone      String
+  code       String
+  purpose    String    @default("login")
+  attempts   Int       @default(0)
+  verifiedAt DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, purpose, createdAt])
+}
+
+// 协同约定：执行节点（时间节点/阶段/决策/回顾）
+model CollabInvite {
+  id          String    @id @default(cuid())
+  taskId      String
+  code        String    @unique
+  inviterId   String
+  inviteeName String
+  subtaskIds  String    @default("[]") // JSON string[]：绑定给受邀者的具体子约定
+  note        String?
+  summary     String?   // Agent 生成的「30 秒前情摘要」（创建时生成，失败可空）
+  status      String    @default("open") // open | accepted | suggested | declined
+  responseMsg String?
+  respondedBy String?
+  respondedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  task        Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  inviter     User      @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+}
+
+model CollabNode {
+  id        String    @id @default(cuid())
+  taskId    String
+  title     String
+  nodeType  String    @default("stage")
+  dueAt     DateTime?
+  doneAt    DateTime?
+  sortOrder Int       @default(0)
+  createdBy String?
+  agentDone Boolean?
+  parentId  String?
+  parent    CollabNode?  @relation("NodeChildren", fields: [parentId], references: [id], onDelete: SetNull)
+  children  CollabNode[] @relation("NodeChildren")
+  autoDone  Boolean?
+  createdAt DateTime  @default(now())
+  task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, sortOrder])
+}
+
+// 协同约定：沉淀文档（共识纪要/分歧清单/文件/决策/纪要/复盘），带版本历史与确认状态
+model CollabDoc {
+  id              String   @id @default(cuid())
+  taskId          String
+  userId          String?
+  title           String
+  docType         String   @default("file")
+  content         String
+  version         Int      @default(1)
+  history         Json?
+  status          String   @default("draft")
+  agentConfirmed  Boolean?
+  sourceCommentId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  task            Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user            User?    @relation(fields: [userId], references: [id])
+
+  @@index([taskId, updatedAt])
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  ARCHIVED
+}
+
+enum NoteStatus {
+  ACTIVE
+  ARCHIVED
+  DELETED
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  READ
+  FAILED
+}
+
+enum CreditTransactionType {
+  PURCHASE
+  CONSUME
+  GIFT
+  REFUND
+  SUBSCRIPTION_BONUS
+}
+
+
+model BuddyMaterial {
+  id        String   @id @default(cuid())
+  userId    String
+  buddyId   String
+  name      String
+  fileUrl   String?
+  fileType  String?
+  text      String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, buddyId])
+}

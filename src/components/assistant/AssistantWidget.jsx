@@ -1,3 +1,4 @@
+import AssistantResult,{InventoryEntry} from "./AssistantResult";
 // 心栈小助手（Web 端）：右下角机器人入口 + 持续对话面板
 // - 对话历史走 /api/companion（老后端自动降级 /api/chat，仅当次有效）
 // - 两类提案，用户确认后才落库：
@@ -432,6 +433,8 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   const [historyOpen, setHistoryOpen] = useState(false);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
+  const [activeWorkflow,setActiveWorkflow]=useState(null);
+  const retryRequest=useRef(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null); // 创建提案
   const [actions, setActions] = useState(null); // 动作提案
@@ -1040,10 +1043,17 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     try {
       if (supportedRef.current) {
         try {
+          const workflow=options.workflow ?? activeWorkflow;
+          const signature=JSON.stringify([optimistic.content,lastExtracted,sentAttachments,sentBuddy?.id,workflow?.taskId,workflow?.revision,options.confirmation]);
+          const requestId=retryRequest.current?.signature===signature ? retryRequest.current.id : crypto.randomUUID();
+          retryRequest.current={signature,id:requestId};
           const res = await httpRequest("/api/companion/messages", {
             method: "POST",
             body: {
               content: optimistic.content,
+              request_id:requestId,
+              ...(workflow ? {task_id:workflow.taskId,artifact_id:workflow.artifactId,expected_revision:workflow.revision}:{}),
+              ...(options.confirmation ? {confirmation:options.confirmation}:{}),
               last_extracted: lastExtracted || undefined,
               ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
               ...(sentBuddy?.id ? { buddy_id: sentBuddy.id } : {}),
@@ -1059,6 +1069,8 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             setMessages(next);
             lastIdRef.current = res.reply.id;
           }
+          retryRequest.current=null;
+          setActiveWorkflow(res?.workflow?.status === "awaiting_input" ? res.workflow : null);
           const pendingFromFlow = res?.extracted?.type === "plan"
             ? { ...res.extracted, proposal_id: crypto.randomUUID() }
             : res?.extracted || null;
@@ -1104,19 +1116,19 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
           }
           return true;
         } catch (err) {
-          if (err?.status !== 404) throw err;
+          if (err?.status !== 404 || err?.data?.workflow || options.workflow || activeWorkflow) throw err;
           markUnsupported();
         }
       }
       return await sendViaLegacyChat(t, lastExtracted);
     } catch (_err) {
-      appendMessage({ id: `local-err-${Date.now()}`, role: "assistant", content: "网络好像不太顺…等下再跟我说一次好吗？", kind: "chat", created_date: new Date().toISOString() });
+      appendMessage({ id: `local-err-${Date.now()}`, role: "assistant", content: _err?.status===409 ? "此项已有新版本或请求正在处理中，请刷新后继续。" : _err?.status===404 ? "这项内容不可用，请重新选择要继续的任务。" : "网络好像不太顺…等下再跟我说一次好吗？", kind: "chat", created_date: new Date().toISOString() });
       scrollToBottom();
       return false;
     } finally {
       setBusy(false);
     }
-  }, [busy, appendMessage, markUnsupported, scrollToBottom, inline, applyCaptureFromMain]);
+  }, [busy, appendMessage, markUnsupported, scrollToBottom, inline, applyCaptureFromMain, activeWorkflow]);
 
   const send = async () => {
     const sentAttachments = attachments;
@@ -1393,7 +1405,11 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
                 : { background: "#eef1f9", color: "#1c1c1e", border: "1px solid #dbe3f2", borderTopLeftRadius: 6 }
             }
           >
-            {mine ? m.content : withoutProviderBrand(m.content)}
+            {mine ? m.content : m.meta?.workflow ? <AssistantResult workflow={m.meta.workflow} content={m.content}
+              onUpdate={reply=>{appendMessage(reply);scrollToBottom();}}
+              onContinue={async workflow=>{try{const latest=await httpRequest(`/api/assistant-workflows/${workflow.taskId}${workflow.artifactId?`?artifact_id=${workflow.artifactId}`:""}`);setActiveWorkflow(latest);toast.message("下一条消息将继续此项");}catch{toast.error("无法载入任务");}}}
+              onConfirm={workflow=>sendText("确认这项操作",null,{workflow,confirmation:{id:workflow.proposal.id,version:workflow.proposal.version}})}
+            /> : withoutProviderBrand(m.content)}
             {sentAttachments.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {sentAttachments.map((att, index) =>
@@ -1815,6 +1831,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
         </button>
       )}
 
+      {activeWorkflow && <div className="px-4 py-1 text-xs text-slate-500">正在继续所选内容 <button type="button" className="ml-2 underline" onClick={()=>setActiveWorkflow(null)}>切换新话题</button></div>}
       {/* 输入区：@搭子 / 图片文件视频 / 长按语音 */}
       <div className="shrink-0 px-3 py-2.5" style={inline ? { background: "transparent" } : { background: "#fff", borderTop: "1px solid #e8ecef" }}>
         <div className="relative">
@@ -1976,6 +1993,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             </div>
           )}
 
+          <InventoryEntry/>
           <div className="flex items-end gap-1.5">
             <div className="flex shrink-0 items-center gap-0.5 pb-0.5">
               <button

@@ -1,3 +1,4 @@
+import { assistantWorkflowsRouter } from "./routes/assistantWorkflows.js";
 import path from "node:path";
 import cors from "cors";
 import express from "express";
@@ -53,6 +54,7 @@ import { adminDeploymentsRouter } from "./routes/adminDeployments.js";
 import { adminMembersRouter } from "./routes/adminMembers.js";
 import { adminOpsRouter, opsPublicRouter } from "./routes/adminOps.js";
 import { deploymentMembersRouter } from "./routes/deploymentMembers.js";
+import { adminAiMonitorRouter } from "./routes/adminAiMonitor.js";
 import { handleWechatNotify } from "./routes/wechatNotify.js";
 import { prisma } from "./lib/prisma.js";
 import { captureConversationLatency } from "./services/conversationLatency.js";
@@ -126,6 +128,7 @@ app.use("/api/functions", functionsRouter);
 app.use("/api/weather", weatherRouter);
 app.use("/api/chat", chatRouter);
 app.use("/api/companion", companionRouter);
+app.use("/api/assistant-workflows",assistantWorkflowsRouter);
 app.use("/api/collab", collabRouter);
 app.use("/api/buddies", buddiesRouter);
 app.use("/api/destiny", destinyRouter);
@@ -138,6 +141,7 @@ app.use("/api/admin/members", adminMembersRouter);
 app.use("/api/admin/ops", adminOpsRouter);
 app.use("/api/ops", opsPublicRouter);
 app.use("/api/admin/deployment-members", deploymentMembersRouter);
+app.use("/api/admin/ai-monitor", adminAiMonitorRouter);
 
 // 上传的图片会被小程序/网页跨域嵌入展示：helmet 默认 CORP same-origin 会挡住 <Image> 加载，
 // 对 /uploads 静态资源显式放宽为 cross-origin

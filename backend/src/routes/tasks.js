@@ -1,3 +1,4 @@
+import {assertRequestLease} from "../services/assistantReplay.js";
 import { Router } from "express";
 import { createHash } from "node:crypto";
 import { ownedMemoryProposal } from "../services/memoryStore.js";
@@ -473,7 +474,7 @@ function confirmTaskPlan(userId, proposalId) {
   });
 }
 
-async function saveTaskPlan(userId, { proposalKey, parent, children, memoryProposalId, draft }) {
+export async function saveTaskPlan(userId, { proposalKey, parent, children, memoryProposalId, draft, requestContext }) {
   const taskId = createHash("sha256").update(`${userId}:${proposalKey}`).digest("hex");
   const payloadHash = createHash("sha256").update(JSON.stringify({ parent, children })).digest("hex");
   const existingResult = async () => {
@@ -487,6 +488,7 @@ async function saveTaskPlan(userId, { proposalKey, parent, children, memoryPropo
   if (previous) return { status: 200, body: previous };
   try {
     const created = await prisma.$transaction(async (tx) => {
+      await assertRequestLease(tx,requestContext);
       const proposal = await ownedMemoryProposal(tx, userId, memoryProposalId);
       if (draft) {
         if (!proposal?.meta.planDraft) return { missingProposal: true };

@@ -1,3 +1,4 @@
+import {wallTime} from './localTime.js';
 import { z } from "zod";
 import { defineCapability, invokeCapability } from "./agentHarness/capability.js";
 import { ownedMemoryProposal } from "./memoryStore.js";
@@ -38,8 +39,8 @@ const scheduleConfirm = defineCapability({
     const parent = { title, description, category, priority, status: "pending" };
     const children = plannedChildren.map((child) => ({
       title: child.title, description: child.description, category, priority, status: "pending",
-      reminder_time: `${child.date}T${child.start_time}:00+08:00`,
-      end_time: `${child.date}T${child.end_time}:00+08:00`,
+      reminder_time: draft.constraints?.timezone?new Date(wallTime(child.date,child.start_time,draft.constraints.timezone)).toISOString():`${child.date}T${child.start_time}:00+08:00`,
+      end_time: draft.constraints?.timezone?new Date(wallTime(child.date,child.end_time,draft.constraints.timezone)).toISOString():`${child.date}T${child.end_time}:00+08:00`,
       plan_kind: child.kind, plan_group: child.plan_group, session_type: child.session_type,
       note: child.note ?? undefined, tags: ["智能规划"],
     }));

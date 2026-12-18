@@ -1,3 +1,7 @@
+import {logAssistantRun} from '../services/assistantDiagnostics.js';
+import { readAttachmentText } from "../services/readAttachment.js";
+import { withAssistantReplay, requestTaskId, assertRequestLease } from "../services/assistantReplay.js";
+import { assistantEnabled, createGeneralAssistant, presentOutcome } from "../services/generalAssistant.js";
 // 小助手陪伴对话路由：历史持久化在 CompanionMessage，重进/换端可续聊
 // POST /messages 发送：用户消息落库 → 复用心流对话引擎（意图理解/提案）→ 助手回复落库
 // 巡检产生的主动消息（kind=proactive）也在这条时间线上，未读数驱动小程序入口角标
@@ -72,6 +76,17 @@ const serialize = (m) => ({
   created_date: m.createdAt
 });
 
+async function persistAssistantResponse(req,userMsg,data,extra={}) {
+  if(!req.assistantRequestId)return prisma.companionMessage.create({data});
+  return prisma.$transaction(async tx=>{
+    await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
+    const assistant=await tx.companionMessage.upsert({where:{id:`request:${req.assistantRequestId}:assistant`},create:{id:`request:${req.assistantRequestId}:assistant`,...data},update:{}});
+    const body={message:serialize(userMsg),reply:serialize(assistant),...extra};
+    await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{response:JSON.parse(JSON.stringify(body)),statusCode:extra.workflow?.code==="forbidden"?404:["task_changed","stale_proposal","precondition_changed"].includes(extra.workflow?.code)?409:200}});
+    return assistant;
+  });
+}
+
 // GET /api/companion/messages?limit=100 — 全量时间线（时间正序，客户端分页从后往前取）
 companionRouter.get("/messages", async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
@@ -101,7 +116,12 @@ companionRouter.post("/read", async (req, res) => {
 });
 
 const sendSchema = z.object({
-  content: z.string().min(1).max(3000).optional(),
+  content: z.string().min(1).max(100000).optional(),
+  request_id: z.string().uuid().optional(),
+  task_id: z.string().uuid().optional(),
+  artifact_id:z.string().uuid().optional(),
+  expected_revision: z.number().int().nonnegative().optional(),
+  confirmation: z.object({ id:z.string().uuid(), version:z.number().int().positive() }).strict().optional(),
   last_extracted: z.any().optional().nullable(),
   // 主聊天框 @搭子：图片/文件随消息上传；buddy_id 是明确的 @ 选择
   attachments: z.array(z.object({
@@ -115,7 +135,7 @@ const sendSchema = z.object({
   assistant_echo: z.string().min(1).max(1000).optional()
 }).refine((d) => d.content || d.assistant_echo, { message: "content 或 assistant_echo 至少提供一个" });
 
-companionRouter.post("/messages", aiRequestContext, withConversationLatency(async (req, res) => {
+companionRouter.post("/messages", aiRequestContext, withConversationLatency(withAssistantReplay(prisma, async (req, res) => {
   const payload = sendSchema.safeParse(req.body);
   if (!payload.success) {
     return res.status(400).json({ error: "INVALID_INPUT", details: payload.error.flatten() });
@@ -123,8 +143,12 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
 
   // 回执消息：提案「确认生成」后客户端追加的助手话术
   if (payload.data.assistant_echo && !payload.data.content) {
-    const echo = await prisma.companionMessage.create({
-      data: { userId: req.user.id, role: "assistant", content: payload.data.assistant_echo, kind: "chat", meta: { ai: aiTrace("local") } }
+    const echo = await prisma.$transaction(async tx=>{
+      await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
+      const data={ userId:req.user.id,role:"assistant",content:payload.data.assistant_echo,kind:"chat",meta:{ai:aiTrace("local"),clientEcho:true} };
+      const row=req.assistantRequestId ? await tx.companionMessage.upsert({where:{id:`request:${req.assistantRequestId}:assistant`},create:{id:`request:${req.assistantRequestId}:assistant`,...data},update:{}}) : await tx.companionMessage.create({data});
+      if(req.assistantRequestId)await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{response:JSON.parse(JSON.stringify({message:serialize(row)})),statusCode:201}});
+      return row;
     });
     return res.status(201).json({ message: serialize(echo) });
   }
@@ -132,7 +156,7 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
   admitConversationLatency("companion", "chat", getAiContext()?.requestId);
   const content = payload.data.content.trim();
   const attachments = Array.isArray(payload.data.attachments) ? payload.data.attachments : [];
-  const explicitMemory = content.match(/^(?:请)?(?:帮我)?记住[：:,，\s]*(.+)$/s);
+  const explicitMemory = payload.data.task_id ? null : content.match(/^(?:请)?(?:帮我)?记住[：:,，\s]*(.+)$/s);
   const memoryText = explicitMemory?.[1].trim().slice(0, 1000);
   if (memoryText) markConversationLatency({ path: "memory_write" });
 
@@ -149,13 +173,18 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
   const pendingSession = lastAssistant?.meta?.buddy_session;
   // 正在进行对话式搭子技能（如自我照见）时，用户的下一条回复默认继续当前练习；
   // 只有明确 @ 了其他搭子才切走。
-  if (!memoryText && !payload.data.buddy_id && pendingSession?.kind && pendingSession.buddy_id) {
+  if (!payload.data.task_id && !memoryText && !payload.data.buddy_id && pendingSession?.kind && pendingSession.buddy_id) {
     routedBuddyId = pendingSession.buddy_id;
     activeBuddySession = pendingSession;
-  } else if (!memoryText) {
+  } else if (!payload.data.task_id && !memoryText) {
     routedBuddyId = await timeLatencyStage("context", () => resolveCompanionBuddyId(req.user.id, content, payload.data.buddy_id, attachments), "buddy_routing");
   }
   if (routedBuddyId) {
+    if(req.assistantReplayOutcome?.kind==='buddy_started')return res.status(409).json({error:'UPSTREAM_RESULT_UNKNOWN',message:'上次搭子调用的结果尚未核实，未再次调用或扣费。请检查会话和业务记录后，明确发起新的请求。'});
+    if(req.assistantRequestId)await prisma.$transaction(async tx=>{
+      await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
+      await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{outcome:{kind:'buddy_started'}}});
+    });
     markConversationLatency({ path: "buddy" });
     if (!activeBuddySession && pendingSession?.kind) {
       const lastBuddyId = lastAssistant?.meta?.buddy_id || lastAssistant?.meta?.buddy?.id;
@@ -168,12 +197,8 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
       .filter((m) => m.meta?.buddy?.id === routedBuddyId || m.meta?.buddy_id === routedBuddyId)
       .slice(-8)
       .map((m) => ({ role: m.role, content: String(m.content || "").slice(0, 500) }));
-    const userMsg = await timeLatencyStage("persistence", () => prisma.companionMessage.create({
-      data: {
-        userId: req.user.id, role: "user", content, kind: "chat",
-        meta: { buddy_id: routedBuddyId, ...(attachments.length > 0 ? { attachments } : {}) },
-      },
-    }), "user_message");
+    const buddyUserData={userId:req.user.id,role:"user",content,kind:"chat",meta:{buddy_id:routedBuddyId,...(attachments.length?{attachments}:{})}};
+    const userMsg = await timeLatencyStage("persistence", () => req.assistantRequestId ? prisma.companionMessage.upsert({where:{id:`request:${req.assistantRequestId}:user`},create:{id:`request:${req.assistantRequestId}:user`,...buddyUserData},update:{}}) : prisma.companionMessage.create({data:buddyUserData}), "user_message");
     enqueueMemoryMessage(prisma, userMsg).catch(() => {});
     let result = null;
     try {
@@ -202,16 +227,8 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
       ...(Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? { buddy_session: result.buddy_session } : {}),
       ...(result?.buddy_capability ? { buddy_capability: result.buddy_capability } : {}),
     };
-    const assistantMsg = await timeLatencyStage("persistence", () => prisma.companionMessage.create({
-      data: {
-        userId: req.user.id, role: "assistant", content: replyText, kind: "chat",
-        ...(Object.keys(assistantMeta).length > 0 ? { meta: assistantMeta } : {}),
-      },
-    }), "assistant_message");
-    markConversationLatency({ outcome: result?.responseOutcome ?? (result?.reply && !result?.error ? "reply" : "fallback") });
-    return res.json({
-      message: serialize(userMsg),
-      reply: serialize(assistantMsg),
+    // The transaction and the HTTP response must retain the same buddy session and receipts.
+    const buddyResponse = {
       extracted: null,
       agent: null,
       actions: null,
@@ -225,22 +242,25 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
       buddy_updated: result?.buddy_updated || null,
       buddy_session: Object.prototype.hasOwnProperty.call(result || {}, "buddy_session") ? result.buddy_session : undefined,
       buddy_capability: result?.buddy_capability || null,
-    });
+    };
+    const assistantMsg = await timeLatencyStage("persistence", () => persistAssistantResponse(req, userMsg, {
+      userId: req.user.id, role: "assistant", content: replyText, kind: "chat", meta: assistantMeta,
+    }, buddyResponse), "assistant_message");
+    markConversationLatency({ outcome: result?.responseOutcome ?? (result?.reply && !result?.error ? "reply" : "fallback") });
+    return res.json({ message: serialize(userMsg), reply: serialize(assistantMsg), ...buddyResponse });
+
   }
 
   const { userMsg, savedReply } = await timeLatencyStage("persistence", () => prisma.$transaction(async (tx) => {
+    await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
     const feedbackProposal = !memoryText && /(?:因为|由于|我通常|我平常|我更喜欢|我没空|我没法|我不能|对我来说)/.test(content)
       ? await ownedMemoryProposal(tx, req.user.id, payload.data.last_extracted?.memory_proposal_id) : null;
     const userMeta = {
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(feedbackProposal ? { memoryProposalId: feedbackProposal.id } : {}),
     };
-    const userMsg = await tx.companionMessage.create({
-      data: {
-        userId: req.user.id, role: "user", content, kind: "chat",
-        ...(Object.keys(userMeta).length > 0 ? { meta: userMeta } : {}),
-      },
-    });
+    const userData={userId:req.user.id,role:"user",content,kind:"chat",...(Object.keys(userMeta).length ? {meta:userMeta}:{})};
+    const userMsg = req.assistantRequestId ? await tx.companionMessage.upsert({where:{id:`request:${req.assistantRequestId}:user`},create:{id:`request:${req.assistantRequestId}:user`,...userData},update:{}}) : await tx.companionMessage.create({data:userData});
     if (feedbackProposal) await tx.memoryTaskSignal.create({
       data: { userId: req.user.id, kind: "stated_reason", evidenceId: userMsg.id, proposalMessageId: feedbackProposal.id },
     });
@@ -259,6 +279,7 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
         meta: { ai: aiTrace("local"), memoryIds: [saved.id], memorySourceIds: [userMsg.id] },
       },
     });
+    if(req.assistantRequestId)await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{response:JSON.parse(JSON.stringify({message:serialize(userMsg),reply:serialize(savedReply),extracted:null,actions:null})),statusCode:200}});
     return { userMsg, savedReply };
   }), memoryText ? "explicit_memory" : "user_message");
   if (savedReply) return res.json({ message: serialize(userMsg), reply: serialize(savedReply), extracted: null, actions: null });
@@ -271,9 +292,30 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
   }), "message_history");
   const messages = history
     .reverse()
-    .map((m) => ({ role: m.role, content: m.content.slice(0, 1500) }));
+    .map((m) => ({ role: m.role, content: m.content }));
 
   try {
+    if ((assistantEnabled(req.user.id) || payload.data.task_id || req.assistantRequestId) && !payload.data.last_extracted?.plan_proposal_id) {
+      markConversationLatency({path:"general_assistant"});
+      const [retrieved,memoryContext,documents] = await Promise.all([
+        retrievePersonalMemories({prisma,userId:req.user.id,query:content,mode:"lexical"}),
+        loadMemoryContext(prisma,req.user.id),
+        Promise.all(attachments.map(async att=>({name:att.name,text:await readAttachmentText(att)}))),
+      ]);
+      const preference=await prisma.userPreference.findUnique({where:{userId:req.user.id}});
+      const run = createGeneralAssistant({db:prisma,context:{diagnostics:{requestId:getAiContext()?.requestId??req.body?.request_id??null,deploymentId:process.env.DEPLOYMENT_ID??"unknown",commitSha:process.env.COMMIT_SHA??"unknown"},currentTime:new Date().toISOString(),timezone:preference?.timezone??"Asia/Shanghai",requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken,actorId:req.user.id,history:messages,documents,memories:{profile:memoryContext.profile,retrieved}}});
+      const rawOutcome = req.assistantReplayOutcome ?? await run({actorId:req.user.id,newTaskId:req.assistantRequestId ? requestTaskId(req.assistantRequestId) : undefined,
+        type:payload.data.confirmation ? "confirm" : payload.data.task_id ? "reply" : "message",
+        text:content,taskId:payload.data.task_id,artifactId:payload.data.artifact_id,expectedRevision:payload.data.expected_revision,proposal:payload.data.confirmation});
+      const outcome=rawOutcome;
+      logAssistantRun(outcome);
+      const agent=["queued","started"].includes(outcome.receipt?.status)?{executionId:outcome.receipt.executionId,status:outcome.receipt.status==="queued"?"queued":"running"}:null;
+      const assistantData={userId:req.user.id,role:"assistant",content:presentOutcome(outcome),kind:"chat",meta:{ai:aiTrace(),workflow:outcome}};
+      const assistantMsg = await persistAssistantResponse(req,userMsg,assistantData,{workflow:outcome,businessSuccess:["completed","awaiting_input","awaiting_confirmation"].includes(outcome.status),extracted:null,agent,actions:null});
+      markConversationLatency({outcome:({awaiting_input:"clarification",completed:"reply",awaiting_confirmation:"proposal",blocked:"blocked",unverified:"unverified"})[outcome.status]??"error"});
+      const status=outcome.code === "forbidden" ? 404 : ["task_changed","stale_proposal","precondition_changed"].includes(outcome.code) ? 409 : 200;
+      return res.status(status).json({message:serialize(userMsg),reply:serialize(assistantMsg),workflow:outcome,businessSuccess:outcome.status === "completed" || outcome.status === "awaiting_input" || outcome.status === "awaiting_confirmation",extracted:null,agent,actions:null});
+    }
     const supplied = payload.data.last_extracted;
     const previousId = supplied?.plan_proposal_id || supplied?.memory_proposal_id;
     const previous = previousId ? await timeLatencyStage("context", () => ownedMemoryProposal(prisma, req.user.id, previousId), "previous_proposal") : null;
@@ -406,6 +448,7 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
       memories: memories.map(({ id, title }) => ({ id, title }))
     });
   } catch (err) {
+    if(req.assistantRequestId && err.code === "precondition_changed")throw err;
     console.error("[companion] 对话处理失败:", err?.message || err);
     const fallback = await timeLatencyStage("persistence", () => prisma.companionMessage.create({
       data: { userId: req.user.id, role: "assistant", content: "刚才走神了一下…你再说一遍好吗？", kind: "chat", meta: { ai: aiTrace("fallback") } }
@@ -413,7 +456,7 @@ companionRouter.post("/messages", aiRequestContext, withConversationLatency(asyn
     markConversationLatency({ outcome: "fallback" });
     return res.json({ message: serialize(userMsg), reply: serialize(fallback), extracted: null, agent: null });
   }
-}));
+}, assistantEnabled)));
 
 // POST /api/companion/actions — 用户确认动作提案后执行（服务端校验权限并落库）
 const actionsSchema = z.object({

@@ -27,11 +27,12 @@ sudo node scripts/observability/current-state.mjs > /tmp/soulsentry-current-stat
 
 ## 1. 日志契约
 
-新日志使用 `schemaVersion: 2`，UTC `timestamp`，关联 `deploymentId → requestId → attemptId`。
+新日志使用 `schemaVersion: 3`，UTC `timestamp`，关联 `deploymentId → requestId → callId → attemptId`。每个逻辑模型调用拥有独立 `callId`；同一调用的端点切换、重试和 Kimi→DeepSeek 回退共享该 ID，同一业务请求中的独立或并行子调用使用不同 ID。Dashboard 转交 Kimi 时沿用 Kimi 创建的逻辑调用，不额外嵌套。
 
 - `[chatAi] event=request_started` 标识业务请求开始。HTTP 与后台分别使用 `kind=http/background`。
 - `[aiAttempt] event=started/completed` 标识单次尝试。`reason` 是错误分类；`status` 是 HTTP 状态；`elapsedMs` 是耗时。`errorCode` 与 `upstreamRequestId` 仅保留安全元数据。
 - `[chatAi] event=request_completed` 标识最终业务结果。`businessSuccess` 显式为 true/false/null；`source` 区分 ai/fallback/cached/local/system/error；一次模型成功不等于业务成功。
+- 最终 `source=ai` 的追踪记录保留实际成功调用的 `callId`；缓存、本地模板和系统回执不借用其他调用的模型身份。旧版缺 `callId` 的记录仍可查询和统计已知业务结果，但不能证明精确接管关系。
 - 心签分析成功但回应使用模板时，`analysisSource=ai`、`source=fallback`，分析业务仍可成功；分析尚在处理的回执为 `system`、业务结果未知，不能算缓存成功。
 - 业务已结束的调用仍保留同一个 request ID。其后完成的尝试带 `late=true`，不会改写已经返回给用户的结果。
 
@@ -110,12 +111,13 @@ node scripts/observability/ai-logs.mjs --file /tmp/private-ai-window.jsonl \
 报告按 deploymentId 与入口分组，输出：
 
 - 完整 HTTP 用户请求数与显式已知业务结果成功率；未知业务结果单独列出。
-- Kimi 尝试成功率，分母是尝试次数，不是用户请求数。
-- Kimi 出错后的 DeepSeek 接管业务成功率：分母为业务结束前存在已完成 Kimi 错误的完整 HTTP 请求，分子须由 DeepSeek 在该错误完成后才开始尝试、在业务结束前成功调用且最终业务成功、实际 provider 为 DeepSeek。并行独立子调用和请求结束后的错误不当成接管证据。`modelSucceeded` 单列模型接管数量。
+- 按供应商和模型统计所有已观察尝试，包括后台任务和不完整请求。成功率分母只含已结束且结果为成功/错误的尝试，pending 单列；模型重试不增加用户请求数。
+- `modelRecovery` 统计同一完整且顺序一致的逻辑调用中，Kimi 错误后由 DeepSeek 成功恢复的比例。缺 `callId` 的尝试、缺开始/结束的调用和调用内重叠事件分别列为未知、不完整或不一致，不进入精确恢复率分母。
+- `deepseekTakeover` 单独统计最终业务恢复：分母为存在已确认 Kimi 失败逻辑调用、业务结果与最终归属均明确的完整 HTTP 请求；分子要求最终 `source=ai`、实际 provider 为 DeepSeek、最终 `callId` 正好对应恢复调用且业务成功。独立子调用、晚到结果和未知归属不作为业务接管证据。`modelSucceeded` 单列完整 HTTP 请求中的模型恢复数量，最终业务未恢复时也可计入；`unknownRequests` 保留无法核实的请求。
 - `source=fallback` 模板兜底比例、缓存/本地处理/系统回执分类、P50/P95 用户响应耗时和耗时样本数。
 - 按尝试计算的错误分布，以及按受影响请求计算的 `requestErrorImpact`；后者优先按最终业务失败数排序，再按受影响数量排序。每类错误可与其他错误共现，不能把共现当成根因证明。
 
-旧版日志、缺开始/结束、pending 尝试、重复最终事件、缺发布身份等放入 `coverage.incomplete`，不与完整追踪样本混算。完全缺时间的请求无法放入指定时间窗，单列在 `coverage.unplacedRequestsWithoutTime`；按具体 request ID 查询时仍返回这些未知链路。后台请求单列。`journalCompleteness=unknown` 明确表示导出不能证明没有日志缺失；还应记录服务重启窗口、轮转覆盖、限流抑制和采样边界。空样本率和分位数为 null，不生成 0% 的虚假结论。
+旧版日志、缺开始/结束、pending 尝试、重复最终事件、缺发布身份等放入 `coverage.incomplete`，不与完整业务样本混算；其中已经观察到的模型尝试仍单独统计。业务缺结束且开始后不超过两分钟时可标记 pending，超过该观察期限或有其他缺口时显示未知，不能一直声称仍在处理。完全缺时间的请求无法放入指定时间窗，单列在 `coverage.unplacedRequestsWithoutTime`；按具体 request ID 查询时仍返回这些未知链路。后台请求单列。`journalCompleteness=unknown` 明确表示导出不能证明没有日志缺失；还应记录服务重启窗口、轮转覆盖、限流抑制和采样边界。空样本率和分位数为 null，不生成 0% 的虚假结论。
 
 ### 首次归因报告模板
 

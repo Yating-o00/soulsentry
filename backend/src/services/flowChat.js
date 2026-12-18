@@ -1,3 +1,4 @@
+import {normalizeArtifact,renderArtifact,hasUnverifiedClaims} from './agentHarness/deliverable.js';
 import { invokeDashboardAi } from "../lib/dashboardAi.js";
 import { chinaDate, chinaDateTime, chinaTime } from "../lib/chinaTime.js";
 import { DASHBOARD_TEXT_MODELS } from "../lib/kimi.js";
@@ -571,6 +572,7 @@ async function tryDbPlanAdjustment({ userId, prisma, text }) {
 const RESPONSE_SCHEMA = {
   type: "object",
   properties: {
+    artifact:{type:['object','null'],description:'完整内容交付物；只生成内容，不启用规则或执行业务操作',properties:{kind:{enum:['table','document']},title:{type:'string'},body:{type:'string'},columns:{type:'array',items:{type:'string'}},rows:{type:'array',items:{type:'array',items:{type:'string'}}},notes:{type:'string'}}},
     reply: { type: "string", description: "对用户说的话，1-3 句，温柔自然口语" },
     clarification_field: {
       type: "string",
@@ -782,6 +784,7 @@ ${recalled}
 - type=heart（记心签）：用户在表达情绪、心情、感悟、瞬间。content 保留用户原话。心签有六种分类（情绪/灵感/资料/备忘/分享/账本），用户纠正分类时（如"这是账本签""改成灵感"）extracted.heart_category 更新为目标类型，reply 口吻跟着换：账本签轻松吐槽、灵感签推一把落地、备忘签极简确认、资料签补上下文、情绪签温柔托举。
 - type=plan（通用个人任务规划）：任何需要持续多天推进的目标都可以规划，不限学习或运动——如"帮我规划一周的产品上新计划""帮我排一个2个月的半马计划""装修6周计划""写一本书的12周计划"。只填 plan_request（goal 必填，一句话概括目标；能推断时填 horizon_days 天数、daily_minutes 每天分钟数、preferences 偏好与约束；用户提到的交付物、阶段、团队、体重、伤病、运动基础、饮食禁忌、作息等个性化条件也必须写进 preferences，规划器会据此调整内容），绝对不要自己把规划拆成 task 列表。两个月按约60天、三个月按约90天换算；最多支持90天。工作/产品/项目类计划如果用户没给每天时长，可填一个合理的默认值（如45分钟），不要为了问时长而停下来；训练/学习类关键参数缺失时再留 null 并只问一个最关键的问题。用户调整已有规划时分两种情况：整体变化（"改成早上"/"每天加到一小时"/"延长到三周"）更新 plan_request 对应字段；定向修改（"周末加到一小时""周六改到早上""把长跑换成游泳"）保持 goal/horizon/daily 不变，写进 plan_request.adjustments（target=周末/工作日/每天/组名，field=duration/start_time/content，value=新值），可多条，reply 用一句话复述你理解到的修改。用户想在规划里新增一项（如"周六下午3点加半小时瑜伽""每天加冥想"）时用 field="add"，value=新项名称（如"瑜伽"），并带上 start_time（如"15:00"）与 duration_minutes（如 30），target 为适用日。
 - type=link（存链接）：用户发来网址仅仅想存起来看看（没有让你去网页上办事）。text 保留用户原话。
+- 用户要求方案、框架、清单、比较或说明时，直接提供完整内容。它不一定是个人执行日程，不因“计划”一词要求时长或天数；只有用户明确要把个人活动排到日期才使用 type=plan。内容请求 extracted=null、agent_goal=null，返回 artifact:{kind:"table",title:"标题",columns:["列名"],rows:[["单元格",""]],notes:"适用假设"} 或 artifact:{kind:"document",title:"标题",body:"完整Markdown正文"}。用户要求自行填写的字段为空字符串，不编造库存或执行回执。
 - 纯聊天，或意图还不足以判断类型：extracted 为 null。
 
 agent_goal（网页办事，即时执行）：用户想让你"现在就去网上办一件事"——查实时信息（天气/股价/快递/余票）、打开网页搜索查询、订机票/火车票/酒店、网页填写/预约/比价等。把用户的原始诉求原样填进 agent_goal（含完整网址），extracted 保持 null（同一件事不要两边都放）。回复时告诉用户：浏览器小助手已经出发去办了，过程和结果会直接回到对话里，遇到需要你拍板的地方会 pause 下来问你。若这件事里另有"需要用户日后参与/值得记住"的部分（如出行安排、约定），再单独用 extracted 立约定。
@@ -797,7 +800,7 @@ agent_goal（网页办事，即时执行）：用户想让你"现在就去网上
 3. 用户修改提案时，更新 extracted；用户说"就这些/对了/确认"时保持 extracted 不变。
 4. 用户否定当前提案（比如说"不对""我想改一下"）时：extracted 输出 null，先温柔地问清楚 TA 想改哪一部分（时间、内容，还是这其实不是约定/心签），不要立刻重复同一个提案。
 5. 永远温柔从容：不评判、不催促、不制造焦虑；用户想闲聊就好好陪聊。
-6. reply ≤80字，自然口语，像微信聊天，不要用列表和 markdown。
+6. 简短聊天自然口语；内容交付按实际需要提供完整列表、表格或 Markdown，不能截掉末行。
 7. 严格返回 JSON，不要输出其他内容。
 
 人格引擎（语气最高优先级，覆盖第 5 条的默认温柔）：用户当前人格为「${personaTone}」按这个人格的方式说话，但心栈的克制、真诚、不制造焦虑始终保留。`,
@@ -805,7 +808,8 @@ agent_goal（网页办事，即时执行）：用户想让你"现在就去网上
     temperature: 0.7,
     models: DASHBOARD_TEXT_MODELS,
     // K3 的推理 token 也计入 max_tokens，给 JSON 留足预算。
-    maxTokens: 2500,
+    maxTokens: 16000,
+    requireComplete:true,
     // 首页对话优先快：K2.7 正常 1-3 秒；超过 15 秒直接切 DeepSeek，不让用户干等 30 秒
     fetchTimeout: 15000,
     signal,
@@ -842,6 +846,13 @@ agent_goal（网页办事，即时执行）：用户想让你"现在就去网上
     ? null
     : sanitizeExtracted(result.extracted);
   let reply = trim(safeReply, 120);
+  if(result.artifact){
+    try{
+      const artifact=normalizeArtifact(result.artifact);
+      if(hasUnverifiedClaims(artifact))throw new Error('Unverified content claims');
+      return {reply:renderArtifact(artifact),extracted:null,agentGoal:null,usage};
+    }catch{return {reply:'内容尚未完整生成，请调整要求后重试。',extracted:null,agentGoal:null,usage};}
+  }
   // 协同约定强兜底：「建立/创建…协同约定」模式明确，Kimi 未出提案（去追问）时用本地识别补上，
   // 话术同步换成提案口吻，避免「卡片在、回复却在追问」的割裂感
   if (!extracted) {
@@ -865,8 +876,8 @@ async function startFlowBrowserAgent(goal, userId, prisma) {
   markConversationLatency({ path: "browser_agent" });
   try {
     const started = await timeLatencyStage("capability", () => startStandaloneBrowserExecution({ goal, userId, prisma }),
-      "browser_agent_start", (result) => result.status === "started");
-    if (started.status !== "started") markConversationLatency({ outcome: "fallback" });
+      "browser_agent_start", (result) => ["queued","started"].includes(result.status));
+    if (!["queued","started"].includes(started.status)) markConversationLatency({ outcome: "fallback" });
     return started;
   } catch (error) {
     markConversationLatency({ outcome: "fallback" });
@@ -1329,8 +1340,9 @@ export async function runFlowChat({ messages, lastExtracted = null, userId = nul
     if (out.agentGoal && userId && prisma) {
       try {
         const started = await startFlowBrowserAgent(out.agentGoal, userId, prisma);
-        if (started.status === "started") {
-          agent = { executionId: started.executionId, status: "running" };
+        if (["queued","started"].includes(started.status)) {
+          if(started.status==="queued")out.reply="浏览器执行单已排队，尚未核实启动，办理进度会在执行单中更新。";
+          agent = { executionId: started.executionId, status: started.status === "queued" ? "queued" : "running" };
         } else {
           out.reply = `${out.reply}（小助手暂时没能出发：${started.reason}）`;
         }
@@ -1357,12 +1369,12 @@ export async function runFlowChat({ messages, lastExtracted = null, userId = nul
     if (raw && raw.agent_goal && userId && prisma) {
       try {
         const started = await startFlowBrowserAgent(raw.agent_goal, userId, prisma);
-        if (started.status === "started") {
+        if (["queued","started"].includes(started.status)) {
           return {
-            reply: "好，我让浏览器小助手去帮你办这件事，过程和结果马上回到这里～",
+            reply: started.status==="queued" ? "浏览器执行单已排队，尚未核实启动，办理进度会在执行单中更新。" : "好，浏览器小助手已启动，办理结果会回到这里。",
             extracted: null,
             agentGoal: raw.agent_goal,
-            agent: { executionId: started.executionId, status: "running" },
+            agent: { executionId: started.executionId, status: started.status === "queued" ? "queued" : "running" },
             source: "fallback"
           };
         }

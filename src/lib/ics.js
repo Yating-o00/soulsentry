@@ -3,8 +3,13 @@ function fmt(date) {
   return new Date(date).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
 }
 
-export function downloadTaskIcs(task) {
-  const start = task.reminder_time ? new Date(task.reminder_time) : new Date(Date.now() + 3600000);
+// RFC 5545 TEXT values must escape separators and line breaks.
+function escapeText(value) {
+  return String(value).replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,");
+}
+
+export function buildTaskIcs(task, now = new Date()) {
+  const start = task.reminder_time ? new Date(task.reminder_time) : new Date(now.getTime() + 3600000);
   const end = new Date(start.getTime() + 60 * 60 * 1000);
   const lines = [
     "BEGIN:VCALENDAR",
@@ -12,11 +17,11 @@ export function downloadTaskIcs(task) {
     "PRODID:-//SoulSentry//Collaboration//CN",
     "BEGIN:VEVENT",
     `UID:${task.id}@soulsentry`,
-    `DTSTAMP:${fmt(new Date())}`,
+    `DTSTAMP:${fmt(now)}`,
     `DTSTART:${fmt(start)}`,
     `DTEND:${fmt(end)}`,
-    `SUMMARY:${(task.title || "共同约定").replace(/\n/g, " ")}`,
-    `DESCRIPTION:${(task.description || "").replace(/\n/g, "\\n")}`,
+    `SUMMARY:${escapeText(task.title || "共同约定")}`,
+    `DESCRIPTION:${escapeText(task.description || "")}`,
     "BEGIN:VALARM",
     "TRIGGER:-PT15M",
     "ACTION:DISPLAY",
@@ -25,7 +30,11 @@ export function downloadTaskIcs(task) {
     "END:VEVENT",
     "END:VCALENDAR",
   ];
-  const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+  return lines.join("\r\n") + "\r\n";
+}
+
+export function downloadTaskIcs(task) {
+  const blob = new Blob([buildTaskIcs(task)], { type: "text/calendar;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

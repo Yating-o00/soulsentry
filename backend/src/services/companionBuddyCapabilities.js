@@ -178,13 +178,12 @@ export function buildCompanionCapabilitiesForBuddy({ id, custom = null, profile 
       cap("reading_thought", "记录读书随想", "把此刻的想法收进读书笔记", "记一下读书随想：____", "insert"),
     );
   } else if (kind === "study") {
+    // 今日学习任务与学习计划入口暂不在主页主对话框里展示；番茄钟、进度、解题与记录保留。
     list.push(
-      cap("study_today", "今日学习任务", "直接查看今天要完成的学习内容与完成进度", "今天有哪些学习任务？"),
       cap("study_timer", "学习番茄钟", "设定专注或休息计时，到时间自动提醒", "帮我设定一个30分钟的番茄钟"),
       cap("study_progress", "学习进度与周报", "查看目标、本周打卡、连续天数和最近学习记录", "看看我的学习进度和周报"),
       cap("study_solve", "解题与讲题", "发题目文字或拍照，先给思路再逐步讲清", "帮我看看这道题，先给我提示：____", "insert"),
       cap("study_log", "记录学习", "记下今天学了什么、用了多久", "记录今天学习：____ 分钟", "insert"),
-      cap("study_plan", "调整学习计划", "进度快了提前、进度慢了一键顺延，或调整具体任务", "进度慢了，把今天的任务顺延"),
     );
   } else if (kind === "travel") {
     list.push(
@@ -1647,7 +1646,7 @@ async function handleStudyCapability({ userId, buddyId, profile, buddyInfo, proj
       return buildResult({
         buddyInfo,
         projectTaskInfo,
-        reply: "刚才没能把这次调整写进学习搭子，可以再发一次，或到学习计划页面手动调整。",
+        reply: "刚才没能把这次调整写进学习搭子，可以再发一次试试。",
         capability: { key: isTimer ? "study_timer" : "study_plan", label: isTimer ? "番茄钟" : "学习计划", title: command.title || "学习搭子", blocks: [], choices: [] },
         receipt: { kind: command.kind, title: "操作没有保存成功", detail: "请再试一次", failed: true },
       });

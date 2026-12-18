@@ -1,0 +1,143 @@
+/* 口语剧场：3D 舞台容器与 CSS 降级舞台 */
+.theater-stage {
+  isolation: isolate;
+  touch-action: pan-y;
+}
+.theater-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 18%, rgba(214, 227, 255, 0.26), transparent 55%),
+    linear-gradient(180deg, rgba(18, 26, 46, 0.04), rgba(15, 22, 40, 0.3));
+  pointer-events: none;
+  z-index: 1;
+}
+.theater-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: relative;
+  z-index: 0;
+}
+
+.theater-css-stage {
+  z-index: 2;
+}
+.theater-css-floor {
+  position: absolute;
+  left: 50%;
+  bottom: -34%;
+  width: 120%;
+  height: 74%;
+  transform: translateX(-50%) perspective(700px) rotateX(58deg);
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(214, 227, 255, 0.32), transparent 60%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.05) 0 2px, transparent 2px 44px),
+    linear-gradient(180deg, #52607a, #2b3448);
+  border-radius: 50%;
+  opacity: 0.92;
+}
+.theater-css-spot {
+  position: absolute;
+  left: 50%;
+  top: -12%;
+  width: 70%;
+  height: 120%;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse at 50% 12%, rgba(214, 227, 255, 0.32), transparent 62%);
+  filter: blur(2px);
+  animation: theaterBreath 5.5s ease-in-out infinite;
+}
+.theater-css-curtain {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 22%;
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.2) 0 12px, transparent 12px 30px),
+    linear-gradient(180deg, #384877, #202b47);
+  opacity: 0.9;
+}
+.theater-css-curtain-left {
+  left: 0;
+  clip-path: polygon(0 0, 100% 0, 72% 100%, 0 100%);
+}
+.theater-css-curtain-right {
+  right: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 28% 100%);
+}
+.theater-css-avatar {
+  animation: theaterFloat 4.2s ease-in-out infinite;
+  transform-style: preserve-3d;
+}
+.theater-css-avatar:nth-child(2) {
+  animation-delay: -1.8s;
+}
+.theater-css-avatar.is-speaking {
+  animation: theaterSpeak 0.9s ease-in-out infinite;
+}
+.theater-css-avatar.is-paused {
+  filter: saturate(0.82) brightness(0.94);
+}
+.theater-css-mouth {
+  animation: theaterMouth 0.36s ease-in-out infinite alternate;
+  transform-origin: center;
+}
+@keyframes theaterFloat {
+  0%, 100% { transform: translateY(0) rotateY(-4deg); }
+  50% { transform: translateY(-8px) rotateY(4deg); }
+}
+@keyframes theaterSpeak {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-10px) scale(1.03); }
+}
+@keyframes theaterMouth {
+  from { transform: scaleY(1); }
+  to { transform: scaleY(2.1); }
+}
+@keyframes theaterBreath {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
+}
+
+/* 台词气泡与反馈动效 */
+.theater-bubble-in {
+  animation: theaterBubbleIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes theaterBubbleIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.theater-feedback-in {
+  animation: theaterFeedbackIn 0.28s ease-out both;
+}
+@keyframes theaterFeedbackIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.theater-shimmer {
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0) 20%, rgba(255, 255, 255, 0.55) 50%, rgba(255, 255, 255, 0) 80%);
+  background-size: 200% 100%;
+  animation: theaterShimmer 1.4s linear infinite;
+}
+@keyframes theaterShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.theater-scrollbar-none {
+  scrollbar-width: none;
+}
+.theater-scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theater-css-avatar,
+  .theater-css-spot,
+  .theater-css-mouth,
+  .theater-bubble-in,
+  .theater-feedback-in,
+  .theater-shimmer {
+    animation: none !important;
+  }
+}

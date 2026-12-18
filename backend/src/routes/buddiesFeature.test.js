@@ -516,3 +516,18 @@ test("所有搭子对话都注入领域专业知识和说人话的沟通要求",
   assert.match(reading.prompt, /不要套讲书模板/);
   assert.doesNotMatch(reading.systemPrompt, /先判断用户此刻的情绪/);
 });
+
+test("口语剧场模块类型可以通过布局校验并随布局保存", () => {
+  const parsed = layoutModuleSchema.safeParse({
+    modules: [
+      { id: "今天" },
+      { id: "协同" },
+      { id: "language_theater" },
+    ],
+    archived: [
+      { id: "language_theater", label: "口语剧场", type: "language_theater", icon: "clapperboard" },
+    ],
+  });
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.data.archived[0].type, "language_theater");
+});

@@ -415,7 +415,6 @@ export default function StudyCompanionPanel({ buddy, profile, tint, projectTask,
             projectTask={projectTask}
             todayDone={todayDone}
             createCheckin={createCheckin}
-            onOpenPlan={onOpenModule ? () => onOpenModule("学习计划") : null}
             onOpenTimer={onOpenModule ? () => onOpenModule("番茄钟") : null}
           />
           <div className="rounded-2xl border border-stone-100 bg-white p-3">

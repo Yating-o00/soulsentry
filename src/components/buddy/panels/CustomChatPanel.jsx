@@ -5,6 +5,7 @@ import {
   CalendarCheck,
   Check,
   ChevronRight,
+  Clapperboard,
   Loader2,
   MessageCircle,
   Mic,
@@ -20,6 +21,7 @@ import { buildMusicSlides, isMusicTeachingBuddy } from "@/lib/musicBuddy";
 import { detectPianoAnimationRequest } from "@/lib/pianoSongs";
 import MusicLessonStage from "./MusicLessonStage";
 import BuddyChatPanel from "./BuddyChatPanel";
+import { isLanguagePracticeBuddy } from "@/lib/voiceLanguages";
 
 const HOME_KIND_LABEL = {
   language: "口语训练",
@@ -296,7 +298,7 @@ function CustomCheckinCard({ task, tint, paper = false }) {
   );
 }
 
-function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, onAttach, onToggleCheck }) {
+function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, onAttach, onToggleCheck, onOpenTheater }) {
   const home = useMemo(() => normalizeCustomHome(buddy?.home, buddy, profile), [buddy, profile]);
   const captures = Array.isArray(state.captures) ? [...state.captures].reverse().slice(0, 3) : [];
   const today = todayKey();
@@ -344,6 +346,27 @@ function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, on
       </div>
 
       <div className="max-h-[min(300px,34dvh)] space-y-3 overflow-y-auto p-3">
+        {onOpenTheater && (
+          <button
+            type="button"
+            onClick={onOpenTheater}
+            className="group flex w-full items-center gap-2.5 rounded-xl border border-[#c9d5f2] bg-[linear-gradient(135deg,#2d3a5f_0%,#384877_55%,#56689a_100%)] px-3 py-2.5 text-left text-white shadow-sm transition-transform active:scale-[0.99]"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/12 text-[#dbe5fb]">
+              <Clapperboard className="h-4 w-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5 text-[12px] font-semibold">
+                口语剧场
+                <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[8px] font-medium text-[#dbe5fb]">3D 虚拟人</span>
+              </span>
+              <span className="mt-0.5 block text-[9px] leading-relaxed text-white/70">
+                按你的基础选场景，说对意思虚拟人才会继续
+              </span>
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-white/50 transition-transform group-hover:translate-x-0.5" />
+          </button>
+        )}
         {hasScenarios && (
           <div>
             <div className="flex items-center justify-between gap-2 text-[9px] text-stone-400">
@@ -495,7 +518,7 @@ function CustomHomeArtifact({ buddy, profile, state, tint, onSend, onPrefill, on
  * 自定义搭子第一栏：聊天 + 设计阶段生成的个性化首页功能。
  * 首页不是固定模板：口语搭子给水平/场景/语音，其他领域给清单或练习入口。
  */
-export default function CustomChatPanel({ buddy, profile, tint, projectTask = null }) {
+export default function CustomChatPanel({ buddy, profile, tint, projectTask = null, onOpenModule = null }) {
   const { state, patch } = useBuddyState(buddy.id);
   // 已经上架、但项目约定是在这次能力落地之前创建的旧搭子：
   // 只要设计里声明了每日打卡，就按打卡约定对待，不再要求任务分类已被迁移。
@@ -590,6 +613,7 @@ export default function CustomChatPanel({ buddy, profile, tint, projectTask = nu
                 onPrefill={prefill}
                 onAttach={attach}
                 onToggleCheck={toggleCheck}
+                onOpenTheater={isLanguagePracticeBuddy(buddy) && onOpenModule ? () => onOpenModule("language_theater") : null}
               />
             </div>
           )}

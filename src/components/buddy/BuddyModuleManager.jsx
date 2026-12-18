@@ -13,7 +13,7 @@ import {
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import {
   MAX_BUDDY_MODULES, archivedModulesFromProfile, createCustomModule, getDefaultModules,
-  moduleCatalogFor, moduleTypeLabel, resolveBuddyModules, serializeArchivedModules,
+  isRetiredStudyModule, moduleCatalogFor, moduleTypeLabel, resolveBuddyModules, serializeArchivedModules,
   serializeBuddyModules,
 } from "@/lib/buddyModules";
 
@@ -170,7 +170,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   useEffect(() => {
     if (!open) return;
     setModules(resolveBuddyModules(buddy, profile));
-    setArchived(archivedModulesFromProfile(profile));
+    setArchived(archivedModulesFromProfile(profile).filter((module) => !isRetiredStudyModule(buddy, module)));
     setCustomOpen(false);
     setCustomLabel("");
     setCustomType("checklist");
@@ -235,7 +235,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   const removeModule = (id) => {
     const target = modules.find((module) => module.id === id);
     // 自定义模块收起后保留定义；重新加回时仍能读到原来的记录。
-    if (target && !target.locked && !target.builtin && !catalog.some((item) => item.id === id)) {
+    if (target && !target.locked && (target.type === "language_theater" || (!target.builtin && !catalog.some((item) => item.id === id)))) {
       setArchived((current) => (
         current.some((module) => module.id === id) ? current : [...current, target].slice(0, 12)
       ));

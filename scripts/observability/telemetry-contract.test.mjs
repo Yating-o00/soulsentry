@@ -17,7 +17,7 @@ test('real provider telemetry feeds report across concurrent HTTP business outco
   mkdirSync(join(root, 'backend/src/services'), { recursive: true });
   writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }));
   writeFileSync(join(root, 'release-identity.json'), JSON.stringify({ deploymentId: 'prod-contract', commitSha: 'a'.repeat(40), builtAt: '2026-11-25T00:00:00Z' }));
-  for (const file of ['aiContext.js', 'releaseIdentity.js', 'kimi.js', 'chinaTime.js']) copyFileSync(new URL(`../../backend/src/lib/${file}`, import.meta.url), join(root, 'backend/src/lib', file));
+  for (const file of ['aiContext.js', 'releaseIdentity.js', 'kimi.js', 'chinaTime.js', 'modelBudget.js']) copyFileSync(new URL(`../../backend/src/lib/${file}`, import.meta.url), join(root, 'backend/src/lib', file));
   const latencyPath = 'backend/src/services/conversationLatency.js';
   copyFileSync(new URL(`../../${latencyPath}`, import.meta.url), join(root, latencyPath));
   const { aiHttpContext, aiRequestContext, getAiContext } = await import(pathToFileURL(join(root, 'backend/src/lib/aiContext.js')));

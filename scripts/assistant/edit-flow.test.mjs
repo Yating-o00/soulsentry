@@ -20,7 +20,7 @@ test('both real components load current versions for historical edits and rule p
    import Web from './src/components/assistant/AssistantResult.jsx';
    import Mini from './weapp/src/components/AssistantWorkflow.jsx';
    (async()=>{
-   const {JSDOM}=createRequire(${JSON.stringify(resolve('weapp/package.json'))})('jsdom');
+   const {JSDOM}=createRequire(${JSON.stringify(resolve('package.json'))})('jsdom');
    const dom=new JSDOM('<!doctype html><div id="root"></div>');
    globalThis.window=dom.window;globalThis.document=dom.window.document;
    globalThis.IS_REACT_ACT_ENVIRONMENT=true;

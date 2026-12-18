@@ -1,6 +1,10 @@
-import test from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { invokeDashboardAi, resolveDashboardAiProvider } from "./dashboardAi.js";
+
+import { resetKimiCooldownForTests } from "./kimi.js";
+
+beforeEach(resetKimiCooldownForTests);
 
 const ENV_NAMES = [
   "CHAT_AI_PROVIDER", "KIMI_API_KEY", "KIMI_BASE_URL", "MOONSHOT_API_KEY",
@@ -161,4 +165,26 @@ test("显式指定 DeepSeek provider 时发送结构化请求", async (t) => {
   );
   assert.equal(result.data.reply, "hello");
   assert.equal(result.usage.total_tokens, 12);
+});
+
+test("Kimi cooldown persists across calls in one scenario and expires", async t => {
+  preserveEnv(t);
+  process.env.KIMI_API_KEY = "test-kimi-key";
+  process.env.DEEPSEEK_API_KEY = "test-deepseek-key";
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const kimi = url.includes("moonshot");
+    calls.push(kimi ? "kimi" : "deepseek");
+    if (kimi && calls.length <= 3) return new Response("unavailable", { status: 503 });
+    return jsonResponse('{"reply":"ok"}');
+  });
+  const invoke = () => invokeDashboardAi({ prompt: "test", models: ["kimi-test"], singleAttempt: true });
+  await invoke();
+  await invoke();
+  await invoke();
+  assert.deepEqual(calls, ["kimi", "deepseek", "kimi", "deepseek", "deepseek"]);
+  t.mock.timers.tick(600001);
+  await invoke();
+  assert.equal(calls.at(-1), "kimi");
 });

@@ -14,6 +14,7 @@ import { sweepStaleBrowserExecutions } from "./services/browserAgent.js";
 import { attachAgentStream } from "./services/agentStream.js";
 import { prisma } from "./lib/prisma.js";
 import { startMemoryWorker } from "./services/memoryWorker.js";
+import { startConversationLatencyCleanup } from "./services/conversationLatency.js";
 
 process.on("uncaughtException", (error) => {
   console.error("[uncaughtException]", error);
@@ -41,6 +42,7 @@ startCompanionPatrol();
 startStatsCron();
 // 运营 Agent 团队自治运行：按工作区设置定时推进搭子洞察、情报、方案、文案、投放准备、触达草稿与反馈推送
 startOpsAutopilot();
+startConversationLatencyCleanup(prisma.conversationLatency);
 startMemoryWorker(prisma);
 sweepStaleBrowserExecutions(prisma);
 

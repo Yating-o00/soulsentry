@@ -6257,6 +6257,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
     }
   }
 
+  const responseOutcome = proposal || task ? "proposal" : !reply ? "fallback" : "reply";
   if (!reply) {
     if (capture?.kind === "running_log") {
       const d = capture.data || {};
@@ -6277,6 +6278,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
 
   return {
     reply: finalReply,
+    responseOutcome,
     capture: finalCapture?.kind && finalCapture.kind !== "none" ? finalCapture : null,
     proposal,
     handoff,

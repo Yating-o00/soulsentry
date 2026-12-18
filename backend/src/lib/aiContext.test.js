@@ -1,8 +1,10 @@
-import test from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { aiRequestContext, aiTrace } from "./aiContext.js";
 import { invokeDashboardAi } from "./dashboardAi.js";
-import { callKimiChat } from "./kimi.js";
+import { callKimiChat, resetKimiCooldownForTests } from "./kimi.js";
+beforeEach(resetKimiCooldownForTests);
+
 function setup(t) {
   const names = ["CHAT_AI_EXPERIMENT_ENABLED", "CHAT_AI_PROVIDER", "KIMI_API_KEY", "MOONSHOT_API_KEY", "KIMI_FALLBACK_API_KEY", "MOONSHOT_FALLBACK_API_KEY", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "DEEPSEEK_MODELS"];
   const old = names.map(n => [n, process.env[n]]);

@@ -81,6 +81,8 @@ before(async () => {
 });
 
 beforeEach(async () => {
+  const { resetKimiCooldownForTests } = await import("../../src/lib/kimi.js");
+  resetKimiCooldownForTests();
   user = await db.user.create({ data: {} });
   other = await db.user.create({ data: {} });
   calls = [];

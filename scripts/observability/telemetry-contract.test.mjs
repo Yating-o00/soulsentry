@@ -17,7 +17,7 @@ test('real provider telemetry feeds report across concurrent HTTP business outco
   mkdirSync(join(root, 'backend/src/services'), { recursive: true });
   writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }));
   writeFileSync(join(root, 'release-identity.json'), JSON.stringify({ deploymentId: 'prod-contract', commitSha: 'a'.repeat(40), builtAt: '2026-11-25T00:00:00Z' }));
-  for (const file of ['aiContext.js', 'releaseIdentity.js', 'kimi.js']) copyFileSync(new URL(`../../backend/src/lib/${file}`, import.meta.url), join(root, 'backend/src/lib', file));
+  for (const file of ['aiContext.js', 'releaseIdentity.js', 'kimi.js', 'chinaTime.js']) copyFileSync(new URL(`../../backend/src/lib/${file}`, import.meta.url), join(root, 'backend/src/lib', file));
   const latencyPath = 'backend/src/services/conversationLatency.js';
   copyFileSync(new URL(`../../${latencyPath}`, import.meta.url), join(root, latencyPath));
   const { aiHttpContext, aiRequestContext, getAiContext } = await import(pathToFileURL(join(root, 'backend/src/lib/aiContext.js')));
@@ -35,7 +35,7 @@ test('real provider telemetry feeds report across concurrent HTTP business outco
   t.mock.method(console, 'log', () => {});
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const body = JSON.parse(options.body);
-    if (body.messages[0].content === 'recover' && !url.includes('deepseek')) return new Response('{"error":{"code":"insufficient_balance","message":"private upstream detail"}}', { status: 429 });
+    if (body.messages.some(m => m.role === 'user' && m.content === 'recover') && !url.includes('deepseek')) return new Response('{"error":{"code":"insufficient_balance","message":"private upstream detail"}}', { status: 429 });
     return new Response('{"choices":[{"message":{"content":"private reply"}}]}');
   });
   const request = (prompt, source) => new Promise((resolve, reject) => {

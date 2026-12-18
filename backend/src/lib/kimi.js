@@ -73,6 +73,13 @@ function noteKimiSuccess(vision = false) {
   kimiTextCooldownUntil = 0;
 }
 
+// Test fixtures simulate independent processes. Never reset the circuit between real requests.
+export function resetKimiCooldownForTests() {
+  if (!process.env.NODE_TEST_CONTEXT) throw new Error("Only available in node:test");
+  noteKimiSuccess();
+  noteKimiSuccess(true);
+}
+
 function isKimiCoolingDown(vision = false) {
   return Date.now() < (vision ? kimiVisionCooldownUntil : kimiTextCooldownUntil);
 }

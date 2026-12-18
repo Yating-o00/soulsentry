@@ -2757,10 +2757,6 @@ buddiesRouter.get("/:id/chat-archive", async (req, res) => {
 /* ---------- 读书工作台：书页摘抄识别、AI 专业回应、笔记回顾与书籍详情 ---------- */
 
 async function requireReadingProfile(req, res) {
-  if (req.params.id !== "reading") {
-    res.status(400).json({ error: "INVALID_INPUT", message: "只有读书搭子支持这项阅读工作台能力" });
-    return null;
-  }
   const { profile } = await getActiveProfile(req.user.id, "reading");
   if (!profile) {
     res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
@@ -2777,8 +2773,8 @@ const readingExcerptExtractSchema = z.object({
   }),
 });
 
-// POST /api/buddies/:id/reading/excerpt/extract —— 上传书页照片，识别出摘抄文字
-buddiesRouter.post("/:id/reading/excerpt/extract", aiRequestContext, async (req, res) => {
+// POST /api/buddies/reading/excerpt/extract —— 上传书页照片，识别出摘抄文字
+buddiesRouter.post("/reading/excerpt/extract", aiRequestContext, async (req, res) => {
   const parsed = readingExcerptExtractSchema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ error: "INVALID_INPUT", message: "先选择一张清晰的书页照片", details: parsed.error.flatten() });
@@ -2833,8 +2829,8 @@ const readingExcerptRespondSchema = z.object({
   thought: z.string().trim().max(500).optional().default(""),
 });
 
-// POST /api/buddies/:id/reading/excerpt/respond —— 结合书与读者档案，给出摘抄的专业回应
-buddiesRouter.post("/:id/reading/excerpt/respond", aiRequestContext, async (req, res) => {
+// POST /api/buddies/reading/excerpt/respond —— 结合书与读者档案，给出摘抄的专业回应
+buddiesRouter.post("/reading/excerpt/respond", aiRequestContext, async (req, res) => {
   const parsed = readingExcerptRespondSchema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ error: "INVALID_INPUT", message: "摘抄内容至少需要几个字", details: parsed.error.flatten() });
@@ -2865,8 +2861,8 @@ const readingThoughtRespondSchema = z.object({
   thought: z.string().trim().min(2).max(1200),
 });
 
-// POST /api/buddies/:id/reading/thought/respond —— 写下的每条想法都得到结合书与读者的深度反馈
-buddiesRouter.post("/:id/reading/thought/respond", aiRequestContext, async (req, res) => {
+// POST /api/buddies/reading/thought/respond —— 写下的每条想法都得到结合书与读者的深度反馈
+buddiesRouter.post("/reading/thought/respond", aiRequestContext, async (req, res) => {
   const parsed = readingThoughtRespondSchema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ error: "INVALID_INPUT", message: "想法内容至少需要几个字", details: parsed.error.flatten() });
@@ -2906,8 +2902,8 @@ const readingNoteReviewSchema = z.object({
   }),
 });
 
-// POST /api/buddies/:id/reading/notes/review —— 对一条笔记（及评论）再次回顾、给出新的回应
-buddiesRouter.post("/:id/reading/notes/review", aiRequestContext, async (req, res) => {
+// POST /api/buddies/reading/notes/review —— 对一条笔记（及评论）再次回顾、给出新的回应
+buddiesRouter.post("/reading/notes/review", aiRequestContext, async (req, res) => {
   const parsed = readingNoteReviewSchema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ error: "INVALID_INPUT", message: "没有收到可回顾的笔记", details: parsed.error.flatten() });
@@ -2934,8 +2930,8 @@ const readingBookProfileSchema = z.object({
   book: z.string().trim().min(1).max(60),
 });
 
-// POST /api/buddies/:id/reading/book-profile —— 图书馆里每本书的详情与摘要
-buddiesRouter.post("/:id/reading/book-profile", aiRequestContext, async (req, res) => {
+// POST /api/buddies/reading/book-profile —— 图书馆里每本书的详情与摘要
+buddiesRouter.post("/reading/book-profile", aiRequestContext, async (req, res) => {
   const parsed = readingBookProfileSchema.safeParse(req.body || {});
   if (!parsed.success) {
     return res.status(400).json({ error: "INVALID_INPUT", message: "先告诉我书名" });

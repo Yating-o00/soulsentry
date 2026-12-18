@@ -9,6 +9,7 @@ import {
   fallbackBookProfile,
   fallbackExcerptReply,
   fallbackNoteReview,
+  hasReadingReply,
   isDeepReadingExchange,
   readingNoteTypeLabel,
   readingProgressPct,
@@ -18,7 +19,7 @@ import {
   sanitizeReadingComment,
   summarizeReadingUserContext,
 } from "./readingStudio.js";
-import { buildNoteCommentPatch, buildReadingNoteAddPatch } from "./buddyCapturePatch.js";
+import { buildNoteCommentPatch, buildNoteReplyPatch, buildReadingNoteAddPatch } from "./buddyCapturePatch.js";
 
 test("读书笔记能区分写想法与存摘抄，并兼容旧笔记字段", () => {
   assert.equal(classifyReadingNote({ kind: "excerpt", quote: "原文", text: "原文" }), "excerpt");
@@ -56,34 +57,43 @@ test("深度共读识别只挑出真正有展开的对话", () => {
   );
 });
 
-test("摘抄回应清洗、拼接与本地兜底保持完整结构", () => {
-  const response = sanitizeExcerptReply({
+test("摘抄回应清洗支持连贯成段的 reply，也兼容旧五段式结构与空兜底", () => {
+  const modern = sanitizeExcerptReply({
+    reply: "赫拉利在《人类简史》里讨论认知革命时，把八卦与共同相信的故事联系起来。\n\n你的摘抄正落在「想象的秩序」这条主线上。",
+    question: "如果公司故事没人再相信，它还剩下什么？",
+  });
+  assert.equal(hasReadingReply(modern), true);
+  assert.match(modern.reply, /认知革命/);
+  assert.match(modern.reply, /想象的秩序/);
+  const modernText = composeExcerptReplyText(modern);
+  assert.match(modernText, /留给你的问题/);
+
+  const legacy = sanitizeExcerptReply({
     summary: "这段在说记忆与空间",
     book_lens: "作者借家宅讨论记忆如何依附空间。",
     higher_view: "更高维度：空间是自我的外延。",
     reader_link: "你之前也写到院子。",
     question: "如果搬家，你会带走什么？",
   });
-  assert.equal(response.deeper_lens, "更高维度：空间是自我的外延。");
-  assert.equal(response.personal_link, "你之前也写到院子。");
-  const text = composeExcerptReplyText(response);
-  assert.match(text, /站在书的角度/);
-  assert.match(text, /再往深处想/);
-  assert.match(text, /与你的连接/);
+  assert.equal(legacy.deeper_lens, "更高维度：空间是自我的外延。");
+  assert.equal(legacy.personal_link, "你之前也写到院子。");
+  const legacyText = composeExcerptReplyText(legacy);
+  assert.match(legacyText, /站在书的角度/);
+  assert.match(legacyText, /再往深处想/);
+  assert.match(legacyText, /与你的连接/);
 
-  const fallback = fallbackExcerptReply({ book: "人类简史", quote: "想象的秩序塑造了我们的欲望。".repeat(8), page: "52" });
-  assert.ok(fallback.book_lens.includes("人类简史"));
-  assert.ok(fallback.book_lens.includes("第 52 页"));
-  assert.ok(fallback.deeper_lens.length > 20);
-  assert.ok(fallback.question.length > 0);
+  const fallback = fallbackExcerptReply({ book: "人类简史", quote: "想象的秩序塑造了我们的欲望。", page: "52" });
+  assert.equal(hasReadingReply(fallback), false);
+  assert.equal(fallback.reply, "");
 });
 
-test("笔记回顾与评论结构清洗可用", () => {
+test("笔记回顾与评论结构清洗可用，AI 不可用时不再编造形式化回应", () => {
   const review = sanitizeNoteReview({ reply: "再读时发现你更在意记忆的载体。", question: "如果搬走，哪个角落最难带走？" });
   assert.match(review.reply, /记忆的载体/);
   assert.match(review.question, /角落/);
   const fallback = fallbackNoteReview({ note: { book: "空间的诗学", quote: "家宅是记忆的容器", text: "家宅是记忆的容器" } });
-  assert.ok(fallback.reply.includes("空间的诗学"));
+  assert.equal(fallback.reply, "");
+  assert.equal(fallback.question, "");
   const comment = sanitizeReadingComment({ role: "buddy", text: "  一段回顾  ", at: "" });
   assert.equal(comment.role, "buddy");
   assert.equal(comment.text, "一段回顾");
@@ -176,23 +186,58 @@ test("图书馆封面与进度辅助保持稳定", () => {
   assert.equal(readingProgressPct(500, 400), 100);
 });
 
-test("写想法反馈会生成想法的回声、书的回应与追问", async () => {
+test("写想法反馈支持新的成段回应并兼容旧五段式，空兜底不会伪装成分析", async () => {
   const mod = await import("./readingStudio.js");
   assert.equal(typeof mod.composeThoughtFeedbackText, "function");
   const response = mod.sanitizeExcerptReply({
+    reply: "你在《人类简史》里抓住的「共同相信的故事」，正是赫拉利解释智人为何能跨过血缘规模协作的关键。\n\n不过他随后也追问了这套秩序如何反过来塑造欲望。",
+    question: "哪个共同故事最常影响你的选择？",
+  });
+  assert.equal(mod.hasReadingReply(response), true);
+  const text = mod.composeThoughtFeedbackText(response);
+  assert.match(text, /人类简史/);
+  assert.match(text, /赫拉利/);
+  assert.match(text, /留给你的问题/);
+
+  const legacy = mod.sanitizeExcerptReply({
     summary: "你注意到故事塑造了欲望",
     book_lens: "书中把想象秩序与欲望连在一起，作者可能会赞同并补充这一点。",
     deeper_lens: "更高处看，这是自由意志与集体叙事的问题。",
     personal_link: "你正在读这一章，这个念头和你的消费经验有关。",
     question: "哪个故事最常影响你的选择？",
   });
-  const text = mod.composeThoughtFeedbackText(response);
-  assert.match(text, /想法的回声/);
-  assert.match(text, /书会怎样回应/);
-  assert.match(text, /再往高处想/);
-  assert.match(text, /与你此刻的连接/);
+  const legacyText = mod.composeThoughtFeedbackText(legacy);
+  assert.match(legacyText, /想法的回声/);
+  assert.match(legacyText, /书会怎样回应/);
+  assert.match(legacyText, /再往高处想/);
+  assert.match(legacyText, /与你此刻的连接/);
+
   const fallback = mod.fallbackThoughtFeedback({ book: "人类简史", thought: "语言让陌生人合作" });
-  assert.match(fallback.book_lens, /人类简史/);
-  assert.ok(fallback.deeper_lens.length > 20);
-  assert.ok(fallback.summary.includes("语言让陌生人合作"));
+  assert.equal(mod.hasReadingReply(fallback), false);
+  assert.equal(fallback.reply, "");
+});
+
+test("笔记回应可以单独重写，并保留原文与评论", () => {
+  const state = {
+    notes: [
+      {
+        id: "n1",
+        text: "语言让陌生人合作",
+        book: "人类简史",
+        comments: [{ role: "user", text: "原评论" }],
+        reply: "旧的回应",
+        ai_reply: { summary: "旧结构" },
+      },
+    ],
+  };
+  const result = buildNoteReplyPatch(state, 0, {
+    reply: "新的成段回应\n\n留给你的问题：然后呢？",
+    ai_reply: { reply: "新的成段回应", question: "然后呢？" },
+  });
+  assert.ok(result);
+  assert.equal(result.patch.notes[0].text, "语言让陌生人合作");
+  assert.equal(result.patch.notes[0].comments.length, 1);
+  assert.match(result.patch.notes[0].reply, /新的成段回应/);
+  assert.equal(result.patch.notes[0].ai_reply.reply, "新的成段回应");
+  assert.equal(result.patch.notes[0].ai_reply.question, "然后呢？");
 });

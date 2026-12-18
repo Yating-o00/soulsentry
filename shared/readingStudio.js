@@ -83,17 +83,28 @@ export function isDeepReadingExchange({ text, reply, data = null } = {}) {
 export function sanitizeExcerptReply(raw) {
   const source = isObj(raw) ? raw : {};
   const pick = (key, altKey, max) => clean(source[key] ?? (altKey ? source[altKey] : ""), max);
+  const replySource = source.reply ?? source.comment ?? source.feedback ?? "";
   return {
+    reply: cleanMultiline(replySource, 1800),
     summary: pick("summary", "brief", 80),
-    book_lens: pick("book_lens", "book_view", 220),
-    deeper_lens: pick("deeper_lens", "higher_view", 260),
-    personal_link: pick("personal_link", "reader_link", 220),
-    question: pick("question", "", 100),
+    book_lens: pick("book_lens", "book_view", 260),
+    deeper_lens: pick("deeper_lens", "higher_view", 320),
+    personal_link: pick("personal_link", "reader_link", 240),
+    question: pick("question", "", 120),
   };
+}
+
+/** 新格式是一段连贯、有真实书中内容的 reply；旧笔记的五段式字段仍视为有效回应。 */
+export function hasReadingReply(response) {
+  const safe = sanitizeExcerptReply(response);
+  return Boolean(safe.reply || safe.summary || safe.book_lens || safe.deeper_lens || safe.personal_link);
 }
 
 export function composeExcerptReplyText(response) {
   const safe = sanitizeExcerptReply(response);
+  if (safe.reply) {
+    return [safe.reply, safe.question ? `留给你的问题：${safe.question}` : ""].filter(Boolean).join("\n\n").slice(0, 1800);
+  }
   const parts = [];
   if (safe.summary) parts.push(`摘抄要点：${safe.summary}`);
   if (safe.book_lens) parts.push(`站在书的角度：${safe.book_lens}`);
@@ -105,6 +116,9 @@ export function composeExcerptReplyText(response) {
 
 export function composeThoughtFeedbackText(response) {
   const safe = sanitizeExcerptReply(response);
+  if (safe.reply) {
+    return [safe.reply, safe.question ? `留给你的问题：${safe.question}` : ""].filter(Boolean).join("\n\n").slice(0, 1800);
+  }
   const parts = [];
   if (safe.summary) parts.push(`想法的回声：${safe.summary}`);
   if (safe.book_lens) parts.push(`书会怎样回应：${safe.book_lens}`);
@@ -114,48 +128,30 @@ export function composeThoughtFeedbackText(response) {
   return parts.join("\n\n").slice(0, 1800);
 }
 
-export function fallbackThoughtFeedback({ book = "", thought = "" } = {}) {
-  const title = cleanBookName(book) || "这本书";
-  const snippet = clean(thought, 34);
-  return {
-    summary: snippet ? `这个念头里有一个值得停一停的角度：${snippet}${snippet.length >= 34 ? "…" : ""}` : "这个念头值得再停一停。",
-    book_lens: `把《${title}》放回这句话旁边看：你的想法已经碰到了书里关心的主题。不妨想想书里会赞同哪一部分，又可能从什么角度补充或提出不同意见；如果具体的章节你还没读到，就把它当作接下来阅读时留意的一条线索，不必急着替书下结论。`,
-    deeper_lens: `再往更高处看，这个想法背后还有一个更普遍的问题：我们如何确认自己理解的是作者的意思，而不是自己已有的经验？把个人判断和书里的论证放在一起对照，看看彼此照亮了什么，又漏掉了什么。`,
-    personal_link: `你在读《${title}》时愿意把这个念头写下来，说明它和你的真实经验有连接。可以回想是哪一个细节触发了它，再和你之前写下的想法或摘抄放在一起看，也许会连成一条自己的阅读线索。`,
-    question: "如果作者听到这个想法，你觉得 ta 会先赞同什么，又会追问什么？",
-  };
+// AI 不可用时不再编出「把书放回这句话旁边看」这类放之四海而皆准的形式化论述；
+// 返回空回应，由界面如实提示稍后重新请搭子读这本书再回应。
+function emptyFeedback() {
+  return { reply: "", summary: "", book_lens: "", deeper_lens: "", personal_link: "", question: "" };
 }
 
-export function fallbackExcerptReply({ book = "", quote = "", page = "" } = {}) {
-  const title = cleanBookName(book) || "这本书";
-  const snippet = clean(quote, 36);
-  const pageLabel = clean(page, 10) ? `第 ${clean(page, 10)} 页` : "这一页";
-  return {
-    summary: snippet ? `这段摘抄把注意力放在：${snippet}${snippet.length >= 36 ? "…" : ""}` : "这段摘抄值得慢一点再读一遍。",
-    book_lens: `把它放回《${title}》的${pageLabel}里看：先别急着判断这句话对不对，可以想想作者是在什么处境、回应什么问题或铺垫什么时才写下它。同一本书里的观点往往互相支撑，这一页也可能在和前后文对话。`,
-    deeper_lens: `如果把这段话从书里抽出来，它其实在追问一个更普遍的问题：我们为什么这样理解自己、他人和世界？试着同时看见它的洞见和它的边界——它解释了什么，又可能忽略了什么。`,
-    personal_link: `你此刻愿意把这段话摘下来，说明它碰到了你的某个真实经验。可以回想最近一次让你有同感的瞬间，把它写进这条摘抄的评论里，以后再重读这一页时对照看看。`,
-    question: "如果作者今天重写这一页，你觉得哪一句会改变？",
-  };
+export function fallbackThoughtFeedback() {
+  return emptyFeedback();
+}
+
+export function fallbackExcerptReply() {
+  return emptyFeedback();
 }
 
 export function sanitizeNoteReview(raw) {
   const source = isObj(raw) ? raw : {};
   return {
-    reply: clean(source.reply ?? source.comment ?? source.text, 360),
-    question: clean(source.question, 100),
+    reply: cleanMultiline(source.reply ?? source.comment ?? source.text ?? "", 600),
+    question: clean(source.question, 120),
   };
 }
 
-export function fallbackNoteReview({ note = {}, latestComment = "" } = {}) {
-  const bookTitle = cleanBookName(note.book) || "这本书";
-  const quote = clean(note.quote, 28);
-  const thought = clean(note.text && note.text !== note.quote ? note.text : "", 28);
-  const anchor = quote ? `「${quote}${quote.length >= 28 ? "…" : ""}」` : thought ? `「${thought}${thought.length >= 28 ? "…" : ""}」` : "这条笔记";
-  return {
-    reply: `再回看《${bookTitle}》里的${anchor}，你的想法和当时已经不太一样了也可以。${clean(latestComment, 40) ? `你刚才补上的那句「${clean(latestComment, 30)}」把它和现在的生活接了起来。` : ""}读书笔记不是定稿，而是你和这本书来回对照的痕迹；过一阵再读一次，留意哪里仍然成立，哪里已经松动。`,
-    question: "如果过一个月再读这条笔记，你最想保留哪一句、又想改写哪一句？",
-  };
+export function fallbackNoteReview() {
+  return { reply: "", question: "" };
 }
 
 export function sanitizeBookProfile(raw, book = "") {

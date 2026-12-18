@@ -24,6 +24,7 @@ import { formatShanghai } from "@/lib/timeCore";
 import {
   buildNoteCommentPatch,
   buildNoteRemovePatch,
+  buildNoteReplyPatch,
   buildReadingNoteAddPatch,
   cleanBook,
   readingInProgressBooks,
@@ -32,9 +33,7 @@ import {
   classifyReadingNote,
   composeExcerptReplyText,
   composeThoughtFeedbackText,
-  fallbackExcerptReply,
-  fallbackNoteReview,
-  fallbackThoughtFeedback,
+  hasReadingReply,
   readingNoteTypeLabel,
   sanitizeExcerptReply,
   sanitizeNoteReview,
@@ -63,6 +62,24 @@ function formatCommentTime(value) {
   const formatted = formatShanghai(value, "M月d日 HH:mm");
   if (formatted) return formatted;
   return String(value || "").slice(5, 16);
+}
+
+async function requestThoughtFeedback(book, thought) {
+  const result = await httpRequest("/api/buddies/reading/thought/respond", {
+    method: "POST",
+    body: { book, thought },
+  });
+  const response = sanitizeExcerptReply(result?.response);
+  return { response: hasReadingReply(response) ? response : null, source: result?.source || "ai" };
+}
+
+async function requestExcerptFeedback(book, quote, page = "") {
+  const result = await httpRequest("/api/buddies/reading/excerpt/respond", {
+    method: "POST",
+    body: { book, quote, page, thought: "" },
+  });
+  const response = sanitizeExcerptReply(result?.response);
+  return { response: hasReadingReply(response) ? response : null, source: result?.source || "ai" };
 }
 
 function NoteComments({ note, index, tint, draft, onDraft, onComment, onReview, commenting, reviewing }) {
@@ -160,8 +177,10 @@ function ReadingNoteCard({
   onComment,
   onReview,
   onRemove,
+  onRefreshReply,
   commenting,
   reviewing,
+  refreshing,
 }) {
   const category = classifyReadingNote(note);
   const label = readingNoteTypeLabel(note);
@@ -170,11 +189,24 @@ function ReadingNoteCard({
   const reply = String(note.reply || "").trim();
   const question = String(note.question || "").trim();
   const aiReply = note.ai_reply && typeof note.ai_reply === "object" ? sanitizeExcerptReply(note.ai_reply) : null;
-  const hasAiReply = aiReply && (aiReply.summary || aiReply.book_lens || aiReply.deeper_lens || aiReply.personal_link || aiReply.question);
+  const hasAiReply = aiReply && (aiReply.reply || aiReply.summary || aiReply.book_lens || aiReply.deeper_lens || aiReply.personal_link || aiReply.question);
   const accent = tint?.[2] || "#5b4a76";
   const isExcerpt = category === "excerpt";
   const showLegacyBody = isExcerpt && text && text !== quote;
   const dateLabel = noteDate(note);
+  const canRespond = Boolean(isExcerpt ? (quote || text) : text);
+  const refreshButton = canRespond ? (
+    <button
+      type="button"
+      onClick={() => onRefreshReply?.(note, index)}
+      disabled={refreshing}
+      title={`结合《${noteBook(note)}》的实际内容重新回应`}
+      className="inline-flex items-center gap-1 rounded-full border border-[#ddd3e8] bg-white/80 px-2 py-0.5 text-[9px] font-normal text-[#5b4a76] transition-colors hover:bg-white disabled:opacity-50"
+    >
+      {refreshing ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <RefreshCw className="h-2.5 w-2.5" />}
+      {refreshing ? "重新读这本书…" : "重新回应"}
+    </button>
+  ) : null;
 
   return (
     <article
@@ -253,40 +285,48 @@ function ReadingNoteCard({
           </>
         )}
 
-        {/* AI 专业回应 / 想法深度反馈 / 共读回应 */}
+        {/* 搭子回应：新版是连贯成段的真实内容；旧笔记的五段式回应仍兼容展示 */}
         {hasAiReply ? (
           <div className="mt-3 overflow-hidden rounded-2xl border border-[#e8dff0] bg-[linear-gradient(160deg,#fcfaff_0%,#f8f4fb_100%)]">
             <div className="flex items-center gap-1.5 border-b border-[#eee6f4] px-3 py-2 text-[10px] font-semibold text-[#5b4a76]">
-              <Sparkles className="h-3.5 w-3.5" /> {isExcerpt ? "搭子的专业回应" : "搭子对这条想法的回应"}
-              <span className="ml-auto text-[8px] font-normal text-stone-400">
-                {isExcerpt ? "结合这本书与你的阅读档案" : "结合这本书与你的阅读轨迹"}
-              </span>
+              <Sparkles className="h-3.5 w-3.5" /> 搭子的回应
+              <span className="ml-auto flex items-center">{refreshButton}</span>
             </div>
             <div className="space-y-2.5 px-3 py-3">
-              {aiReply.summary && (
-                <p className="text-[11.5px] font-medium leading-relaxed text-stone-700">{aiReply.summary}</p>
-              )}
-              {aiReply.book_lens && (
-                <div>
-                  <div className="text-[9px] font-medium tracking-wider text-[#786491]">
-                    {isExcerpt ? "站在书的角度" : "书会怎样回应"}
-                  </div>
-                  <p className="mt-0.5 whitespace-pre-wrap text-[11.5px] leading-[1.8] text-stone-600">{aiReply.book_lens}</p>
+              {aiReply.reply ? (
+                <div className="space-y-2">
+                  {aiReply.reply.split(/\n{2,}/).map((paragraph, pIndex) => (
+                    <p key={pIndex} className="whitespace-pre-wrap text-[12px] leading-[1.9] text-stone-700">{paragraph}</p>
+                  ))}
                 </div>
-              )}
-              {aiReply.deeper_lens && (
-                <div>
-                  <div className="text-[9px] font-medium tracking-wider text-[#786491]">
-                    {isExcerpt ? "再往更高维度想" : "再往高处想"}
-                  </div>
-                  <p className="mt-0.5 whitespace-pre-wrap text-[11.5px] leading-[1.8] text-stone-600">{aiReply.deeper_lens}</p>
-                </div>
-              )}
-              {aiReply.personal_link && (
-                <div className="rounded-xl bg-white/80 px-2.5 py-2">
-                  <div className="text-[9px] font-medium tracking-wider text-[#5b4a76]">与你此刻的连接</div>
-                  <p className="mt-0.5 whitespace-pre-wrap text-[11.5px] leading-[1.8] text-stone-600">{aiReply.personal_link}</p>
-                </div>
+              ) : (
+                <>
+                  {aiReply.summary && (
+                    <p className="text-[11.5px] font-medium leading-relaxed text-stone-700">{aiReply.summary}</p>
+                  )}
+                  {aiReply.book_lens && (
+                    <div>
+                      <div className="text-[9px] font-medium tracking-wider text-[#786491]">
+                        {isExcerpt ? "站在书的角度" : "书会怎样回应"}
+                      </div>
+                      <p className="mt-0.5 whitespace-pre-wrap text-[11.5px] leading-[1.8] text-stone-600">{aiReply.book_lens}</p>
+                    </div>
+                  )}
+                  {aiReply.deeper_lens && (
+                    <div>
+                      <div className="text-[9px] font-medium tracking-wider text-[#786491]">
+                        {isExcerpt ? "再往更高维度想" : "再往高处想"}
+                      </div>
+                      <p className="mt-0.5 whitespace-pre-wrap text-[11.5px] leading-[1.8] text-stone-600">{aiReply.deeper_lens}</p>
+                    </div>
+                  )}
+                  {aiReply.personal_link && (
+                    <div className="rounded-xl bg-white/80 px-2.5 py-2">
+                      <div className="text-[9px] font-medium tracking-wider text-[#5b4a76]">与你此刻的连接</div>
+                      <p className="mt-0.5 whitespace-pre-wrap text-[11.5px] leading-[1.8] text-stone-600">{aiReply.personal_link}</p>
+                    </div>
+                  )}
+                </>
               )}
               {aiReply.question && (
                 <p className="border-t border-[#eee6f4] pt-2 text-[10.5px] leading-relaxed text-stone-500">
@@ -299,6 +339,7 @@ function ReadingNoteCard({
           <div className="mt-3 rounded-xl border border-stone-100 bg-[#FAF9F7]/80 px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-medium" style={{ color: accent }}>
               <Sparkles className="h-3 w-3" /> 搭子的共读回应
+              <span className="ml-auto">{refreshButton}</span>
             </div>
             <p className="mt-1 whitespace-pre-wrap text-[12px] leading-[1.8] text-stone-600">{reply}</p>
             {question && (
@@ -306,6 +347,19 @@ function ReadingNoteCard({
                 继续想想 · {question}
               </p>
             )}
+          </div>
+        ) : canRespond ? (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-dashed border-[#ddd3e8] bg-[#fbf9fd] px-3 py-2 text-[10px] text-stone-500">
+            <span>还没有搭子的回应，请它结合《{noteBook(note)}》来读一读。</span>
+            <button
+              type="button"
+              onClick={() => onRefreshReply?.(note, index)}
+              disabled={refreshing}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#ddd3e8] bg-white px-2.5 py-1 text-[10px] font-medium text-[#5b4a76] transition-colors hover:bg-[#faf7fd] disabled:opacity-50"
+            >
+              {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+              {refreshing ? "正在读这本书…" : "请搭子回应"}
+            </button>
           </div>
         ) : null}
 
@@ -453,27 +507,14 @@ export default function ReadingNotes({ tint }) {
     if (!content || savingThought) return;
     setSavingThought(true);
     let response = null;
-    let source = "ai";
     try {
-      try {
-        const result = await httpRequest("/api/buddies/reading/thought/respond", {
-          method: "POST",
-          body: { book: effectiveFormBook, thought: content },
-        });
-        response = sanitizeExcerptReply(result?.response);
-        source = result?.source || "ai";
-        if (!response.book_lens && !response.deeper_lens && !response.personal_link) {
-          response = fallbackThoughtFeedback({ book: effectiveFormBook, thought: content });
-          source = "fallback";
-        }
-      } catch (_error) {
-        response = fallbackThoughtFeedback({ book: effectiveFormBook, thought: content });
-        source = "fallback";
-        toast.info("搭子的回应慢了一点，先用参考回应记下，稍后可以再回顾");
-      }
-      const reply = composeThoughtFeedbackText(response)
-        || response.summary
-        || "这条想法已经为你记下。";
+      const result = await requestThoughtFeedback(effectiveFormBook, content);
+      response = result.response;
+    } catch (_error) {
+      response = null;
+    }
+    const reply = response ? composeThoughtFeedbackText(response) : "";
+    try {
       const result = buildReadingNoteAddPatch(
         latestState(),
         {
@@ -482,8 +523,7 @@ export default function ReadingNotes({ tint }) {
           day: todayKey(),
           kind: "thought",
           source: "quick_thought",
-          reply,
-          ai_reply: response,
+          ...(reply ? { reply, ai_reply: response } : {}),
         },
         todayKey()
       );
@@ -494,14 +534,16 @@ export default function ReadingNotes({ tint }) {
       patch(result.patch);
       syncNoteToJournal({
         title: "写想法",
-        content: `${content}\n\n${reply}`,
+        content: reply ? `${content}\n\n${reply}` : content,
         scene: "读书笔记 · 写想法",
         extraTags: ["写想法"],
       });
       setThoughtText("");
       setTab("thought");
       setActiveBook("__all");
-      toast.success(source === "ai" ? "想法已存入，搭子也写下了回应" : "想法已存入并附上参考回应");
+      toast.success(response
+        ? "想法已存入，搭子也写下了回应"
+        : "想法已存入；搭子刚才没连上，之后可在笔记里点「请搭子回应」");
     } finally {
       setSavingThought(false);
     }
@@ -570,30 +612,13 @@ export default function ReadingNotes({ tint }) {
     setExcerptError("");
     setExcerptBusy("respond");
     let response = null;
-    let source = "ai";
     try {
-      const result = await httpRequest("/api/buddies/reading/excerpt/respond", {
-        method: "POST",
-        body: {
-          book: effectiveFormBook,
-          quote: content,
-          page: excerptPage.trim(),
-          thought: "",
-        },
-      });
-      response = sanitizeExcerptReply(result?.response);
-      source = result?.source || "ai";
-      if (!response.book_lens && !response.deeper_lens && !response.personal_link) {
-        response = fallbackExcerptReply({ book: effectiveFormBook, quote: content, page: excerptPage.trim() });
-        source = "fallback";
-      }
+      const result = await requestExcerptFeedback(effectiveFormBook, content, excerptPage.trim());
+      response = result.response;
     } catch (_error) {
-      response = fallbackExcerptReply({ book: effectiveFormBook, quote: content, page: excerptPage.trim() });
-      source = "fallback";
-      toast.info("搭子的回应慢了一点，先用本地参考回应保存，稍后可以再回顾");
+      response = null;
     }
-    const reply = composeExcerptReplyText(response)
-      || (response.summary || response.book_lens || "这段摘抄已经为你存档。");
+    const reply = response ? composeExcerptReplyText(response) : "";
     try {
       const result = buildReadingNoteAddPatch(
         latestState(),
@@ -606,8 +631,7 @@ export default function ReadingNotes({ tint }) {
           source: excerptMode === "photo" ? "excerpt_photo" : "excerpt_manual",
           image_url: excerptMode === "photo" && excerptImage?.url ? excerptImage.url : "",
           attachment_name: excerptMode === "photo" && excerptImage?.name ? excerptImage.name : "",
-          reply,
-          ai_reply: response,
+          ...(reply ? { reply, ai_reply: response } : {}),
           day: todayKey(),
         },
         todayKey()
@@ -618,11 +642,13 @@ export default function ReadingNotes({ tint }) {
         patch(result.patch);
         syncNoteToJournal({
           title: "存摘抄",
-          content: `${content}\n\n${reply}`,
+          content: reply ? `${content}\n\n${reply}` : content,
           scene: "读书笔记 · 存摘抄",
           extraTags: ["存摘抄"],
         });
-        toast.success(source === "ai" ? "摘抄已存入，搭子也写下了回应" : "摘抄已存入并附上参考回应");
+        toast.success(response
+          ? "摘抄已存入，搭子也写下了回应"
+          : "摘抄已存入；搭子刚才没连上，之后可在笔记里点「请搭子回应」");
       }
       setQuote("");
       setExcerptPage("");
@@ -640,6 +666,7 @@ export default function ReadingNotes({ tint }) {
   const [commentDrafts, setCommentDrafts] = useState({});
   const [commentingIndex, setCommentingIndex] = useState(null);
   const [reviewingIndex, setReviewingIndex] = useState(null);
+  const [replyingIndex, setReplyingIndex] = useState(null);
 
   const addComment = (note, index) => {
     const text = String(commentDrafts[index] || "").trim();
@@ -665,7 +692,6 @@ export default function ReadingNotes({ tint }) {
   const reviewNote = async (note, index) => {
     if (reviewingIndex != null) return;
     setReviewingIndex(index);
-    let response = null;
     try {
       const result = await httpRequest("/api/buddies/reading/notes/review", {
         method: "POST",
@@ -685,23 +711,52 @@ export default function ReadingNotes({ tint }) {
           },
         },
       });
-      response = sanitizeNoteReview(result);
-    } catch (_error) {
-      response = sanitizeNoteReview(fallbackNoteReview({ note }));
+      const response = sanitizeNoteReview(result);
+      if (!response.reply) {
+        toast.info("搭子这次没接上，稍后再试一次");
+        return;
+      }
+      const commentText = [response.reply, response.question ? `留给你的问题：${response.question}` : ""].filter(Boolean).join("\n");
+      const patchResult = buildNoteCommentPatch(latestState(), index, {
+        role: "buddy",
+        kind: "review",
+        text: commentText,
+        at: new Date().toISOString(),
+      });
+      if (patchResult) {
+        patch(patchResult.patch);
+        toast.success("搭子写了一段回顾");
+      }
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "搭子暂时没连上，稍后再试");
+    } finally {
+      setReviewingIndex(null);
     }
-    if (!response.reply) response = sanitizeNoteReview(fallbackNoteReview({ note }));
-    const commentText = [response.reply, response.question ? `留给你的问题：${response.question}` : ""].filter(Boolean).join("\n");
-    const result = buildNoteCommentPatch(latestState(), index, {
-      role: "buddy",
-      kind: "review",
-      text: commentText,
-      at: new Date().toISOString(),
-    });
-    if (result) {
-      patch(result.patch);
-      toast.success("搭子写了一段回顾");
+  };
+
+  const refreshReply = async (note, index) => {
+    if (replyingIndex != null) return;
+    setReplyingIndex(index);
+    try {
+      const book = noteBook(note);
+      const isExcerpt = classifyReadingNote(note) === "excerpt";
+      const result = isExcerpt
+        ? await requestExcerptFeedback(book, String(note.quote || note.text || "").slice(0, 2500), String(note.page || "").slice(0, 20))
+        : await requestThoughtFeedback(book, String(note.text || "").slice(0, 1200));
+      if (!result.response) {
+        toast.info("搭子这次没接上，稍后再试一次");
+        return;
+      }
+      const reply = isExcerpt ? composeExcerptReplyText(result.response) : composeThoughtFeedbackText(result.response);
+      const patchResult = buildNoteReplyPatch(latestState(), index, { reply, ai_reply: result.response });
+      if (!patchResult) return;
+      patch(patchResult.patch);
+      toast.success("搭子重新写了回应");
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "搭子暂时没连上，稍后再试");
+    } finally {
+      setReplyingIndex(null);
     }
-    setReviewingIndex(null);
   };
 
   const removeNote = (index) => {
@@ -957,7 +1012,7 @@ export default function ReadingNotes({ tint }) {
             </button>
           </div>
           <p className="mt-2 text-[9px] leading-relaxed text-stone-400">
-            存入后会结合这本书和你的阅读档案，生成站在书的角度、更高维度与你的连接上的回应。
+            存入后会结合这本书的实际内容与你的阅读档案，由搭子写一段具体回应。
           </p>
         </section>
       )}
@@ -1019,8 +1074,10 @@ export default function ReadingNotes({ tint }) {
             onComment={addComment}
             onReview={reviewNote}
             onRemove={removeNote}
+            onRefreshReply={refreshReply}
             commenting={commentingIndex === index}
             reviewing={reviewingIndex === index}
+            refreshing={replyingIndex === index}
           />
         ))}
       </div>

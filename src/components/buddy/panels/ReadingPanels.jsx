@@ -11,7 +11,7 @@ import {
   readingInProgressBooks,
   shouldCaptureReadingThought,
 } from "@/lib/buddyCapturePatch";
-import { composeThoughtFeedbackText, fallbackThoughtFeedback, isDeepReadingExchange, sanitizeExcerptReply } from "@/lib/readingStudio";
+import { composeThoughtFeedbackText, hasReadingReply, isDeepReadingExchange, sanitizeExcerptReply } from "@/lib/readingStudio";
 import { useCheckins, useCreateCheckin } from "@/components/checkins/useCheckins";
 import { ProgressBar, useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import BuddyChatPanel from "./BuddyChatPanel";
@@ -449,31 +449,32 @@ export function ReadingChatPanel({ buddy, profile, tint, projectTask = null }) {
     const content = cleanReadingThoughtText(text).slice(0, 500);
     if (!content) return false;
     let response = null;
-    let source = "ai";
     try {
       const result = await httpRequest("/api/buddies/reading/thought/respond", {
         method: "POST",
         body: { book, thought: content },
       });
-      response = sanitizeExcerptReply(result?.response);
-      source = result?.source || "ai";
-      if (!response.book_lens && !response.deeper_lens && !response.personal_link) {
-        response = fallbackThoughtFeedback({ book, thought: content });
-        source = "fallback";
-      }
+      const candidate = sanitizeExcerptReply(result?.response);
+      if (hasReadingReply(candidate)) response = candidate;
     } catch (_error) {
-      response = fallbackThoughtFeedback({ book, thought: content });
-      source = "fallback";
-      toast.info("搭子的回应慢了一点，先用参考回应记下，稍后可以再回顾");
+      response = null;
     }
-    const reply = composeThoughtFeedbackText(response) || response.summary || "";
-    const record = addReadingNote({ text: content, kind: "quick_note", source: "quick_note", reply, ai_reply: response });
+    const reply = response ? composeThoughtFeedbackText(response) : "";
+    const record = addReadingNote({
+      text: content,
+      kind: "quick_note",
+      source: "quick_note",
+      reply,
+      ...(response ? { ai_reply: response } : {}),
+    });
     if (!record) {
       toast.info("这条想法已经在笔记里了");
       return false;
     }
     syncNoteToJournal({ title: "读书笔记", content: `${content}${reply ? `\n\n${reply}` : ""}`, scene: "随手笔记" });
-    toast.success(source === "ai" ? "已存进读书笔记，搭子也写下了回应" : "已存进读书笔记并附上参考回应");
+    toast.success(response
+      ? "已存进读书笔记，搭子也写下了回应"
+      : "已存进读书笔记；搭子刚才没连上，之后可在笔记里点「请搭子回应」");
     return true;
   };
 

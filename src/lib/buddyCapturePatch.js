@@ -101,7 +101,7 @@ export function buildReadingNoteAddPatch(state, note, today = "") {
   const imageUrl = cleanText(note?.image_url, 500);
   const attachmentName = cleanText(note?.attachment_name, 120);
   const aiReply = note?.ai_reply && typeof note.ai_reply === "object" ? sanitizeExcerptReply(note.ai_reply) : null;
-  const hasAiReply = aiReply && (aiReply.summary || aiReply.book_lens || aiReply.deeper_lens || aiReply.personal_link || aiReply.question);
+  const hasAiReply = aiReply && (aiReply.reply || aiReply.summary || aiReply.book_lens || aiReply.deeper_lens || aiReply.personal_link || aiReply.question);
   const comments = (Array.isArray(note?.comments) ? note.comments : [])
     .map((item) => sanitizeReadingComment(item))
     .filter((item) => item.text)
@@ -143,6 +143,28 @@ export function buildNoteCommentPatch(state, index, rawComment) {
   return {
     patch: { notes: notes.map((item, idx) => (idx === i ? nextNote : item)) },
     comment,
+    note: nextNote,
+  };
+}
+
+/** 重写一条笔记的搭子回应（保留笔记原文、评论与其他字段不动）。 */
+export function buildNoteReplyPatch(state, index, { reply = "", ai_reply = null } = {}) {
+  const notes = Array.isArray(state?.notes) ? state.notes : [];
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= notes.length) return null;
+  const note = notes[i];
+  if (!note || typeof note !== "object") return null;
+  const cleanReply = cleanNoteMultiline(reply, 1800);
+  const aiReply = ai_reply && typeof ai_reply === "object" ? sanitizeExcerptReply(ai_reply) : null;
+  const hasAiReply = aiReply && (aiReply.reply || aiReply.summary || aiReply.book_lens || aiReply.deeper_lens || aiReply.personal_link || aiReply.question);
+  const nextNote = {
+    ...note,
+    ...(cleanReply ? { reply: cleanReply } : {}),
+    ...(hasAiReply ? { ai_reply: aiReply } : {}),
+    updated_at: new Date().toISOString(),
+  };
+  return {
+    patch: { notes: notes.map((item, idx) => (idx === i ? nextNote : item)) },
     note: nextNote,
   };
 }

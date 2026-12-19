@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  ArrowDown, ArrowUp, Baby, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
+  ArrowDown, ArrowUp, Armchair, Baby, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
   Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, Clapperboard, ClipboardList, CloudSun,
   Compass, Dumbbell, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, LayoutGrid, Library, Lightbulb,
   ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Ruler, Sparkles, StickyNote, Sun,
@@ -24,6 +24,7 @@ const MODULE_ICONS = {
   "calendar-check": CalendarCheck,
   "calendar-days": CalendarDays,
   timer: Timer,
+  armchair: Armchair,
   clapperboard: Clapperboard,
   "clipboard-list": ClipboardList,
   "heart-pulse": HeartPulse,
@@ -87,6 +88,7 @@ const TYPE_ICONS = {
   tarot_answer: MessagesSquare,
   study_plan: CalendarDays,
   study_timer: Timer,
+  study_scene: Armchair,
   language_theater: Clapperboard,
 };
 

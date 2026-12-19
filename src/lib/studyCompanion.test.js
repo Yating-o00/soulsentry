@@ -4,6 +4,7 @@ import {
   buddyReplyFor,
   buddyStudyFor,
   buildAutoReview,
+  focusOf,
   resolveStudyGoal,
 } from "./studyCompanion.js";
 
@@ -73,4 +74,13 @@ test("不同打卡方式得到对应的搭子回应", () => {
   assert.match(buddyReplyFor({ mode: "照片", goal }), /照片/);
   assert.match(buddyReplyFor({ mode: "讲题", goal }), /讲出来/);
   assert.match(buddyReplyFor({ mode: "一句话", goal, text: "今天读完了" }), /今天读完了/);
+});
+
+test("足球、羽毛球、音乐等兴趣目标会被识别成对应领域", () => {
+  assert.equal(focusOf({ title: "学羽毛球", task: "每周练 3 次" }), "sports");
+  assert.equal(focusOf({ title: "练足球", task: "周末踢球" }), "sports");
+  assert.equal(focusOf({ title: "学吉他", task: "每天练 20 分钟" }), "music");
+  assert.equal(focusOf({ title: "学钢琴", task: "练一首曲子" }), "music");
+  assert.equal(focusOf({ title: "雅思 7 分", task: "每天练口语" }), "exam");
+  assert.equal(focusOf({ title: "学做菜", task: "每周学一道菜" }), "skill");
 });

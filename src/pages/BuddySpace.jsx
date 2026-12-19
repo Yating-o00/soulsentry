@@ -26,6 +26,7 @@ import { TravelChatPanel, InspirationPanel } from "@/components/buddy/panels/Tra
 import { StudyChatPanel } from "@/components/buddy/panels/StudyPanels";
 import StudyPlanPanel from "@/components/buddy/panels/StudyPlanPanel";
 import StudyTimerPanel from "@/components/buddy/panels/StudyTimerPanel";
+import StudyScenePanel from "@/components/buddy/panels/StudyScenePanel";
 import { ReadingChatPanel, ShelfPanel, ReadingNotesPanel } from "@/components/buddy/panels/ReadingPanels";
 import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/panels/ParentingPanels";
 import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
@@ -605,6 +606,11 @@ export default function BuddySpace() {
           <StudyPlanPanel tint={tint} projectTask={projectTask} />
         )}
         {activeModule?.type === "study_timer" && <StudyTimerPanel tint={tint} />}
+        {activeModule?.type === "study_scene" && (
+          <PanelErrorBoundary key={activeModule.id} title="学习场景">
+            <StudyScenePanel buddy={buddy} profile={profile} tint={tint} onOpenModule={setTab} />
+          </PanelErrorBoundary>
+        )}
         {activeModule?.type === "language_theater" && (
           <PanelErrorBoundary key={activeModule.id} title="口语剧场">
             <LanguageTheaterPanel buddy={buddy} profile={profile} tint={tint} />

@@ -1,0 +1,347 @@
+/* 学习搭子 · 自习小屋：3D 容器与 CSS 降级小屋 */
+.study-scene {
+  isolation: isolate;
+  touch-action: pan-y;
+}
+.study-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: relative;
+  z-index: 0;
+}
+.study-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background:
+    radial-gradient(ellipse at 50% 24%, transparent 42%, rgba(30, 36, 58, 0.22) 100%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(26, 31, 51, 0.16));
+}
+
+/* ---------- CSS 降级小屋 ---------- */
+.study-scene-css {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  background: linear-gradient(170deg, #dfe5f4 0%, #eef1f8 46%, #c9cfdf 100%);
+}
+.study-scene-css.is-evening,
+.study-scene-css.is-night {
+  background: linear-gradient(170deg, #2b3350 0%, #444d70 48%, #6a7193 100%);
+}
+.study-css-wall {
+  position: absolute;
+  inset: 0 0 34% 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0));
+}
+.study-css-floor {
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  bottom: -18%;
+  height: 56%;
+  transform: perspective(620px) rotateX(58deg);
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.06) 0 2px, transparent 2px 64px),
+    linear-gradient(180deg, #979bb0, #6d728a);
+}
+.study-css-window {
+  position: absolute;
+  right: 12%;
+  top: 12%;
+  width: 25%;
+  height: 34%;
+  border: 5px solid #eef1f8;
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--sky-top, #c7d9f3) 0%, var(--sky-bottom, #eef0f6) 100%);
+  box-shadow: 0 0 0 1px rgba(56, 72, 119, 0.1), 0 12px 30px -18px rgba(20, 28, 52, 0.55);
+  overflow: hidden;
+}
+.study-css-window::before,
+.study-css-window::after {
+  content: "";
+  position: absolute;
+  background: #eef1f8;
+}
+.study-css-window::before {
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  transform: translateX(-50%);
+}
+.study-css-window::after {
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 3px;
+  transform: translateY(-50%);
+}
+.study-css-sun {
+  position: absolute;
+  right: 18%;
+  top: 16%;
+  width: 14%;
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background: var(--sun, #fff1cc);
+  box-shadow: 0 0 24px var(--sun, #fff1cc);
+  opacity: 0.9;
+}
+.study-css-desk {
+  position: absolute;
+  left: 6%;
+  top: 53%;
+  width: 36%;
+  height: 7%;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #c9bfc4, #a79ca4);
+  box-shadow: 0 8px 0 -2px #8e8798, 0 22px 24px -18px rgba(25, 30, 50, 0.5);
+}
+.study-css-desk::before,
+.study-css-desk::after {
+  content: "";
+  position: absolute;
+  bottom: -34px;
+  width: 7px;
+  height: 38px;
+  border-radius: 3px;
+  background: #8a8294;
+}
+.study-css-desk::before { left: 8%; }
+.study-css-desk::after { right: 8%; }
+.study-css-lamp {
+  position: absolute;
+  left: 12%;
+  top: 37%;
+  width: 4px;
+  height: 16%;
+  background: #59617a;
+  border-radius: 2px;
+}
+.study-css-lamp::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: -12px;
+  width: 36px;
+  height: 22px;
+  border-radius: 50% 50% 8px 8px;
+  background: #4d5672;
+}
+.study-css-lamp::after {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 6px;
+  width: 18px;
+  height: 12px;
+  border-radius: 999px;
+  background: #ffe9c2;
+  box-shadow: 0 0 22px 8px rgba(255, 224, 170, 0.55);
+}
+.study-css-sofa {
+  position: absolute;
+  right: 7%;
+  top: 52%;
+  width: 30%;
+  height: 15%;
+  border-radius: 18px 18px 10px 10px;
+  background: linear-gradient(180deg, #98a2c0, #6f799a);
+  box-shadow: 0 14px 22px -18px rgba(20, 26, 46, 0.6);
+}
+.study-css-sofa::before {
+  content: "";
+  position: absolute;
+  left: -6%;
+  right: -6%;
+  top: -36%;
+  height: 58%;
+  border-radius: 20px 20px 8px 8px;
+  background: #7c86a8;
+}
+.study-css-plant {
+  position: absolute;
+  right: 3%;
+  top: 30%;
+  width: 44px;
+  height: 54px;
+  border-radius: 8px 8px 14px 14px;
+  background: #858ba0;
+}
+.study-css-plant::before,
+.study-css-plant::after {
+  content: "";
+  position: absolute;
+  border-radius: 60% 60% 50% 50%;
+  background: #5f8271;
+}
+.study-css-plant::before {
+  width: 32px;
+  height: 42px;
+  left: -16px;
+  top: -34px;
+  transform: rotate(-24deg);
+}
+.study-css-plant::after {
+  width: 30px;
+  height: 40px;
+  right: -12px;
+  top: -30px;
+  transform: rotate(22deg);
+  background: #4d705f;
+}
+.study-css-rug {
+  position: absolute;
+  left: 28%;
+  right: 16%;
+  bottom: 7%;
+  height: 24%;
+  border-radius: 50%;
+  background: rgba(211, 218, 236, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+.study-css-avatar {
+  position: absolute;
+  left: 50%;
+  bottom: 15%;
+  width: 96px;
+  height: 186px;
+  transform: translateX(-50%);
+  transition: left 0.9s ease, bottom 0.9s ease;
+  animation: studySceneBreath 3.8s ease-in-out infinite;
+}
+.study-css-avatar.is-left { left: 25%; bottom: 19%; }
+.study-css-avatar.is-right { left: 70%; bottom: 19%; }
+.study-css-avatar.is-center { left: 50%; bottom: 10%; }
+.study-css-avatar.is-tall { height: 214px; bottom: 10%; }
+.study-css-head {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 72px;
+  height: 76px;
+  transform: translateX(-50%);
+  border-radius: 46% 46% 44% 44%;
+  background: linear-gradient(160deg, #f5d2b6, #e6b795);
+  box-shadow: inset -6px -8px 12px rgba(176, 124, 96, 0.25);
+}
+.study-css-hair {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -8px;
+  height: 42px;
+  border-radius: 46% 46% 36% 30%;
+  background: linear-gradient(160deg, #343b56, #252b40);
+}
+.study-css-hair::after {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: 18px;
+  width: 24px;
+  height: 34px;
+  border-radius: 50%;
+  background: #2b3249;
+}
+.study-css-eyes {
+  position: absolute;
+  left: 50%;
+  top: 38px;
+  display: flex;
+  gap: 14px;
+  transform: translateX(-50%);
+}
+.study-css-eyes span {
+  width: 7px;
+  height: 9px;
+  border-radius: 999px;
+  background: #262b3f;
+  animation: studySceneBlink 4.6s infinite;
+}
+.study-css-mouth {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  width: 12px;
+  height: 4px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: #9b5658;
+}
+.study-css-avatar.is-talking .study-css-mouth {
+  height: 8px;
+  animation: studySceneTalk 0.32s ease-in-out infinite alternate;
+}
+.study-css-avatar.is-thinking .study-css-mouth {
+  width: 7px;
+}
+.study-css-body {
+  position: absolute;
+  left: 50%;
+  top: 70px;
+  width: 78px;
+  height: 92px;
+  transform: translateX(-50%);
+  border-radius: 36px 36px 26px 26px;
+  background: linear-gradient(165deg, #6d7fb1, #4d5f90);
+  box-shadow: inset -8px -8px 16px rgba(30, 40, 72, 0.28);
+}
+.study-css-body::before,
+.study-css-body::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  width: 16px;
+  height: 64px;
+  border-radius: 12px;
+  background: #5b6d9f;
+}
+.study-css-body::before { left: -12px; transform: rotate(8deg); }
+.study-css-body::after { right: -12px; transform: rotate(-8deg); }
+.study-css-avatar.is-talking .study-css-body::after {
+  top: 4px;
+  right: -26px;
+  height: 44px;
+  transform: rotate(-52deg);
+  height: 50px;
+}
+.study-css-legs {
+  position: absolute;
+  left: 50%;
+  top: 154px;
+  display: flex;
+  gap: 12px;
+  transform: translateX(-50%);
+}
+.study-css-legs span {
+  width: 22px;
+  height: 34px;
+  border-radius: 8px 8px 10px 10px;
+  background: #3b4763;
+}
+@keyframes studySceneBreath {
+  0%, 100% { transform: translateX(-50%) translateY(0); }
+  50% { transform: translateX(-50%) translateY(-4px); }
+}
+@keyframes studySceneBlink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.12); }
+}
+@keyframes studySceneTalk {
+  from { transform: translateX(-50%) scaleY(0.7); }
+  to { transform: translateX(-50%) scaleY(1.25); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .study-css-avatar,
+  .study-css-eyes span,
+  .study-css-avatar.is-talking .study-css-mouth {
+    animation: none;
+  }
+}

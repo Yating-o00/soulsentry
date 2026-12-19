@@ -33,6 +33,7 @@ const BUILTIN_ICONS = {
   "装备与知识": "backpack",
   学习计划: "calendar-days",
   番茄钟: "timer",
+  学习场景: "armchair",
   资料: "folder-open",
   作业: "clipboard-list",
   答疑: "messages-square",
@@ -54,7 +55,7 @@ const BUILTIN_ICONS = {
 };
 
 const BUILTIN_RENDER = {
-  study: { 解题: "solve", 周报: "weekly", 学习计划: "study_plan", 番茄钟: "study_timer" },
+  study: { 解题: "solve", 周报: "weekly", 学习计划: "study_plan", 番茄钟: "study_timer", 学习场景: "study_scene" },
   travel: { 清单: "checklist", 灵感: "inspiration" },
   reading: { 书架: "shelf", 笔记: "reading_notes" },
   morning: { 习惯: "habit_chain" },
@@ -68,7 +69,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "language_theater"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "language_theater"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -325,6 +326,7 @@ const TYPE_LABELS = {
   language_theater: "口语剧场",
   study_plan: "学习计划",
   study_timer: "番茄钟",
+  study_scene: "学习场景",
   upcoming: "预告",
 };
 
@@ -807,7 +809,7 @@ function filterVisibleStudyModules(buddy, modules = []) {
   return modules.filter((module) => !isRetiredStudyModule(buddy, module));
 }
 
-/** 学习搭子保留原有布局时补上「番茄钟」；已下架的学习计划入口会被移除。 */
+/** 学习搭子保留原有布局时补上「番茄钟」和「学习场景」；已下架的学习计划入口会被移除。 */
 function padStudyModules(buddy, modules, profile = null) {
   if (buddy?.id !== "study") return modules;
   const archived = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
@@ -815,13 +817,20 @@ function padStudyModules(buddy, modules, profile = null) {
     typeof item === "string" ? item : item?.id,
     typeof item === "object" ? item?.type : "",
   ]).filter(Boolean));
-  const defaults = getDefaultModules(buddy).filter((item) => item.type === "study_timer");
+  const allDefaults = getDefaultModules(buddy);
+  const defaults = allDefaults.filter((item) => item.type === "study_timer" || item.type === "study_scene");
   const out = filterVisibleStudyModules(buddy, [...modules]);
   for (const item of defaults) {
     if (archivedKeys.has(item.id) || archivedKeys.has(item.type)) continue;
     if (out.some((module) => module.id === item.id || module.type === item.type)) continue;
-    const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
-    const insertAt = collabIndex >= 0 ? collabIndex : Math.min(1, out.length);
+    // 按默认顺序插回：优先放在它后面第一个默认板块前，保持「今日 → 番茄钟 → 协同 → 学习场景」。
+    const defaultIndex = allDefaults.findIndex((entry) => entry.id === item.id);
+    const following = allDefaults.slice(defaultIndex + 1);
+    let insertAt = out.findIndex((module) => following.some((entry) => entry.id === module.id || entry.type === module.type));
+    if (insertAt < 0) {
+      const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
+      insertAt = collabIndex >= 0 ? collabIndex : Math.min(1, out.length);
+    }
     out.splice(insertAt, 0, item);
   }
   return out.slice(0, MAX_BUDDY_MODULES);

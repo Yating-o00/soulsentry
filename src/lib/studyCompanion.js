@@ -20,24 +20,29 @@ function normalizeGoal(raw, base) {
   };
 }
 
-function focusOf(goal) {
+export function focusOf(goal) {
   const text = `${goal.title} ${goal.category} ${goal.task}`;
   if (/考研|高考|考公|雅思|托福|教资|考试|四六级|证书|法考|CPA/i.test(text)) return "exam";
+  // 球类与专项运动放在「健身」之前，避免「羽毛球」被泛化成普通锻炼。
+  if (/足球|篮球|羽毛球|乒乓球|网球|排球|台球|棒球|高尔夫|飞盘|游泳|滑板|骑行|武术|拳击|跆拳道|攀岩/.test(text)) return "sports";
+  if (/音乐|唱歌|声乐|乐理|编曲|作曲|乐器|钢琴|键盘|吉他|小提琴|尤克里里|架子鼓|古筝|笛子|二胡|口琴/.test(text)) return "music";
   if (/减肥|减脂|健身|运动|跑步|瑜伽|俯卧撑|锻炼/.test(text)) return "fitness";
   if (/读|书/.test(text)) return "reading";
   if (/编程|代码|开发|算法|程序/.test(text)) return "coding";
   if (/英语|日语|口语|语言|单词|听力/.test(text)) return "language";
-  if (/写作|画画|摄影|乐器|钢琴|吉他|技能|设计/.test(text)) return "skill";
+  if (/写作|画画|摄影|手工|烹饪|厨艺|做菜|菜谱|烘焙|技能|设计/.test(text)) return "skill";
   return "general";
 }
 
 function categoryForFocus(focus) {
   return focus === "exam" ? "考试"
-    : focus === "fitness" ? "健康"
-      : focus === "reading" ? "阅读"
-        : focus === "coding" ? "技能"
-          : focus === "language" ? "语言"
-            : focus === "skill" ? "兴趣" : "我的学习";
+    : focus === "sports" ? "运动"
+      : focus === "music" ? "音乐"
+        : focus === "fitness" ? "健康"
+          : focus === "reading" ? "阅读"
+            : focus === "coding" ? "技能"
+              : focus === "language" ? "语言"
+                : focus === "skill" ? "兴趣" : "我的学习";
 }
 
 function dayOrdinal(dateKey) {
@@ -49,6 +54,14 @@ const FOCUS_TEMPLATES = {
   exam: [
     { note: "我先做了一组小题，把不确定的题标出来，最后统一复盘。先做完再回头，比边做边怀疑更省力。", question: "今天你最有把握的一题，是怎么判断出来的？" },
     { note: "我把今天的知识点合上书讲了一遍，卡住的地方就是还没真正掌握的地方。", question: "如果现在讲给一个同学听，你会先从哪一步讲起？" },
+  ],
+  sports: [
+    { note: "我先热身，再把今天的基本动作练了几组，最后停下来拉伸。今天不追强度，只确认动作稳不稳。", question: "今天哪个动作让你觉得最顺手，哪个还别扭？" },
+    { note: "我把节奏放慢练了一遍，才发现稳定比用力更难，也更有用。", question: "如果明天只改一个动作，你会先改哪里？" },
+  ],
+  music: [
+    { note: "我先听了一遍示范，再放慢速度分段练，卡住的那一小节单独多走了几遍。", question: "今天最顺的那一遍，是什么感觉？" },
+    { note: "我把自己练的录下来回听，能听出一点比昨天稳了，也听出哪里还抢拍。", question: "如果只把一个小节练到满意，你会选哪一段？" },
   ],
   fitness: [
     { note: "我先做了热身，再完成一组基础动作，最后拉伸。今天不追强度，只确认动作稳不稳。", question: "今天身体给你的信号是什么？" },

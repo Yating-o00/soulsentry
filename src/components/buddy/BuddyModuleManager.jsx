@@ -235,7 +235,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   const removeModule = (id) => {
     const target = modules.find((module) => module.id === id);
     // 自定义模块收起后保留定义；重新加回时仍能读到原来的记录。
-    if (target && !target.locked && (target.type === "language_theater" || (!target.builtin && !catalog.some((item) => item.id === id)))) {
+    if (target && !target.locked && (target.type === "language_theater" || target.type === "study_scene" || (!target.builtin && !catalog.some((item) => item.id === id)))) {
       setArchived((current) => (
         current.some((module) => module.id === id) ? current : [...current, target].slice(0, 12)
       ));

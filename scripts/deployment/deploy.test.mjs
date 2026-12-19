@@ -101,8 +101,8 @@ if(command==='npm') {
   }
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, APP_ROOT: app, WEB_ROOT: path.join(root, 'web'), PUBLIC_HEALTH_URL: 'https://example.invalid/api/health' };
   delete env.DEPLOY_GITHUB_REPOSITORY; delete env.SKIP_FRONTEND_BUILD;
-  function start(a = artifact(), extra = {}) {
-    const p = spawn(node, [path.join(repo, 'scripts/deployment/deploy.mjs'), '--deployment-id', a.id, '--artifact', a.file, '--sha256', a.hash], { env: { ...env, ...extra } });
+  function start(a = artifact(), extra = {}, extraArgs = []) {
+    const p = spawn(node, [path.join(repo, 'scripts/deployment/deploy.mjs'), '--deployment-id', a.id, '--artifact', a.file, '--sha256', a.hash, ...extraArgs], { env: { ...env, ...extra } });
     let output = ''; p.stdout.on('data', (x) => output += x); p.stderr.on('data', (x) => output += x);
     p.done = new Promise((resolve) => p.on('close', (code, signal) => resolve({ code, signal, output })));
     return p;
@@ -286,4 +286,25 @@ test('retention preserves pending, running and recent records', (t) => {
     const d = path.join(records, name); fs.mkdirSync(d); atomicJson(path.join(d, 'manifest.json'), { status, githubSync, finishedAt });
   }
   pruneRecords(records); assert.deepEqual(fs.readdirSync(records).sort(), ['pending', 'recent', 'running']);
+});
+
+test('schema changes fail without reviewed migration flag and succeed with an explicit note', async (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.repo, 'backend/prisma/schema.prisma'), '// new schema\n');
+  const git = (...args) => execFileSync('git', args, { cwd: f.repo, encoding: 'utf8' }).trim();
+  git('add', 'backend/prisma/schema.prisma'); git('commit', '-qm', 'change schema');
+  const newSha = git('rev-parse', 'HEAD');
+  const blockedIdentity = { ...f.identity, deploymentId: 'prod-20261125T120010Z-abcdef0-schema1', commitSha: newSha };
+  const blocked = await f.start(f.artifact(blockedIdentity)).done;
+  assert.equal(blocked.code, 1, blocked.output);
+  assert.match(blocked.output, /Schema changes require a separately reviewed migration/);
+  assert.equal(fs.realpathSync(path.join(f.app, 'current')), f.old);
+  assert.equal(f.manifest(blockedIdentity.deploymentId).status, 'failed');
+
+  const allowedIdentity = { ...f.identity, deploymentId: 'prod-20261125T120011Z-abcdef0-schema2', commitSha: newSha };
+  const allowed = await f.start(f.artifact(allowedIdentity), {}, ['--schema-migration-reviewed', 'db backup pre-migration; additive tables only']).done;
+  assert.equal(allowed.code, 0, allowed.output);
+  const manifest = f.manifest(allowedIdentity.deploymentId);
+  assert.equal(manifest.status, 'success');
+  assert.equal(manifest.schemaMigrationReview, 'db backup pre-migration; additive tables only');
 });

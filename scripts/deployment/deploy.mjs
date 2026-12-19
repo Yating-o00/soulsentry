@@ -19,8 +19,11 @@ const service = process.env.SERVICE_NAME || 'soulsentry-backend';
 const options = {};
 for (let i = 2; i < process.argv.length; i += 2) options[process.argv[i]] = process.argv[i + 1];
 const deploymentId = options['--deployment-id'] || process.env.DEPLOYMENT_ID;
+// Schema changes are still never applied by deploy; this only records that an
+// operator already reviewed and applied the migration separately.
+const schemaMigrationReview = String(options['--schema-migration-reviewed'] || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
 if (!deploymentId || !/^prod-\d{8}T\d{6}Z-[a-zA-Z0-9-]{7,80}$/.test(deploymentId)) {
-  console.error('Usage: deploy.sh --deployment-id prod-YYYYMMDDTHHMMSSZ-<unique> --artifact /path/release.tar.gz --sha256 <64 hex>');
+  console.error('Usage: deploy.sh --deployment-id prod-YYYYMMDDTHHMMSSZ-<unique> --artifact /path/release.tar.gz --sha256 <64 hex> [--schema-migration-reviewed <note>]');
   process.exit(64);
 }
 process.umask(0o077);
@@ -233,7 +236,11 @@ try {
   fs.chownSync(runtimeEnv, uid, -1);
   fs.chmodSync(target, 0o755);
   const oldSchema = path.join(previous, 'backend/prisma/schema.prisma');
-  if (digest(oldSchema) !== digest(path.join(target, 'backend/prisma/schema.prisma'))) throw new Error('Schema changes require a separately reviewed migration; deploy does not mutate the database');
+  if (digest(oldSchema) !== digest(path.join(target, 'backend/prisma/schema.prisma'))) {
+    if (!schemaMigrationReview) throw new Error('Schema changes require a separately reviewed migration; deploy does not mutate the database. After reviewing and applying the migration separately, pass --schema-migration-reviewed <note>.');
+    update({ schemaMigrationReview });
+    log(`Schema migration reviewed and applied separately: ${schemaMigrationReview}`);
+  }
   const uploads = path.join(shared, 'uploads');
   const newUploads = fs.mkdirSync(uploads, { recursive: true, mode: 0o700 });
   const oldUploads = path.join(previous, 'backend/uploads');

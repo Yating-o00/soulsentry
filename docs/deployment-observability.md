@@ -1,6 +1,13 @@
 # 可查询的生产部署
 
-部署只消费本地或 CI 构建的前端包，不在生产服务器运行 Vite，也不复用旧 `dist`。源代码、前端包与运行进程必须具有相同的完整 commit SHA 和部署 ID。脚本不修改业务数据库；schema 与上一 release 不同会停止，数据库迁移需要另行评审。
+部署只消费本地或 CI 构建的前端包，不在生产服务器运行 Vite，也不复用旧 `dist`。源代码、前端包与运行进程必须具有相同的完整 commit SHA 和部署 ID。脚本不修改业务数据库；schema 与上一 release 不同会默认停止。
+
+如果确实包含已评审的 schema 变更：
+
+1. 先备份生产数据库（如 `sqlite3 china.db ".backup ..."`）并验证备份完整性。
+2. 用 `prisma migrate diff --from-url ... --to-schema-datamodel ... --script` 审阅迁移 SQL，确认没有意外的删表/改列等破坏性操作。
+3. 人工执行已审阅的迁移（如 `prisma db push`，不接受数据丢失参数），核对原有表数据行数未变化。
+4. 部署时显式附加 `--schema-migration-reviewed "<备份文件名与审阅说明>"`；说明会写入 manifest.json 的 `schemaMigrationReview`。部署脚本仍不会自动修改数据库，未加该参数的 schema 变更依旧会失败。
 
 ## 构建与发布
 

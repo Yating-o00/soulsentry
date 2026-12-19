@@ -11,8 +11,7 @@ import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import { useBuddyAgent, useBuddyState } from "./shared";
 import FullTextBlock from "./FullTextBlock";
 
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
-const MAX_DRAFT_CHARS = 200000;
+const MAX_DRAFT_CHARS = 2000000;
 const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 
 const domainOf = (url) => {
@@ -1077,10 +1076,6 @@ export default function BuddyPaperPanel({ module, buddy, tint }) {
     setUploading(true);
     let added = 0;
     for (const file of files) {
-      if (file.size > MAX_FILE_SIZE) {
-        toast.error(`「${file.name}」超过 20MB，换个小一点的文件`);
-        continue;
-      }
       try {
         const formData = new FormData();
         formData.append("file", file);

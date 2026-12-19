@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, FileText, Loader2, RefreshCw } from "lucide-react";
 import { httpRequest } from "@/api/httpClient";
 
-const MAX_RENDER_CHARS = 80000;
+const MAX_RENDER_CHARS = 200000;
 
 export default function FullTextBlock({ source, buddyId, featureId, tint, className = "" }) {
   const [text, setText] = useState("");

@@ -16,7 +16,6 @@ import { isTraceableSourceUrl } from "@/lib/buddyLayouts";
 import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
 import { calibrateVoiceTranscript } from "@/lib/voiceCalibration";
 
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 
 const uid = () =>
@@ -461,10 +460,6 @@ export default function BuddyFeaturePanel({ module, buddy, mine, tint }) {
     setUploading(true);
     let added = 0;
     for (const file of files) {
-      if (file.size > MAX_FILE_SIZE) {
-        toast.error(`「${file.name}」超过 20MB，换个小一点的文件`);
-        continue;
-      }
       try {
         const formData = new FormData();
         formData.append("file", file);

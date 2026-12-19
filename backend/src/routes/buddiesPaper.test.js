@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sanitizeFeatureArtifact, sanitizePaperResult } from "./buddies.js";
+import { buildAgentPrompt, sanitizeFeatureArtifact, sanitizePaperGenerationResult, sanitizePaperResult } from "./buddies.js";
 
 test("论文结果清洗保留文献、句子标记与下一节框架", () => {
   const result = sanitizePaperResult({
@@ -141,4 +141,98 @@ test("案例结构化字段会被清洗并保留", () => {
     { label: "案号", value: "（2025）京01民终123号" },
     { label: "法院", value: "北京市第一中级人民法院" },
   ]);
+});
+
+test("论文生成结构清洗保留章节、来源并过滤危险链接", () => {
+  const result = sanitizePaperGenerationResult({
+    reply: "  已整理结构  ",
+    title: "人工智能对高校教学的影响",
+    abstract: "研究思路",
+    keywords: ["人工智能", "高校教学", ""],
+    outline: [
+      {
+        id: "s1",
+        title: "一、绪论",
+        purpose: "提出研究问题",
+        points: ["背景", "问题"],
+        evidence: "访谈记录",
+        sources: ["访谈记录.pdf"],
+        word_count: 900,
+      },
+      { title: "" },
+    ],
+    references: [
+      { title: "智慧教育研究", authors: "张三", year: "2025", url: "https://example.com/paper", conclusion: "AI 改善教学反馈" },
+      { title: "危险链接", url: "javascript:alert(1)" },
+    ],
+    material_usage: ["访谈记录.pdf 用于绪论"],
+    notes: ["数据需核对"],
+  }, { action: "outline" });
+  assert.equal(result.action, "outline");
+  assert.equal(result.title, "人工智能对高校教学的影响");
+  assert.equal(result.keywords.length, 2);
+  assert.equal(result.outline.length, 1);
+  assert.equal(result.outline[0].title, "一、绪论");
+  assert.deepEqual(result.outline[0].points, ["背景", "问题"]);
+  assert.equal(result.outline[0].word_count, 900);
+  assert.equal(result.references.length, 2);
+  assert.equal(result.references[0].url, "https://example.com/paper");
+  assert.equal(result.references[1].url, null);
+  assert.deepEqual(result.material_usage, ["访谈记录.pdf 用于绪论"]);
+  assert.deepEqual(result.notes, ["数据需核对"]);
+});
+
+test("论文生成方案清洗保留正文段落与章节", () => {
+  const result = sanitizePaperGenerationResult({
+    title: "论文题目",
+    abstract: "摘要内容",
+    keywords: ["关键词一"],
+    sections: [
+      { title: "一、绪论", content: "第一段。\n\n第二段。", citations: ["来源一", ""] },
+      { title: "", content: "" },
+    ],
+  }, { action: "draft" });
+  assert.equal(result.action, "draft");
+  assert.equal(result.sections.length, 1);
+  assert.equal(result.sections[0].title, "一、绪论");
+  assert.equal(result.sections[0].content, "第一段。\n\n第二段。");
+  assert.deepEqual(result.sections[0].citations, ["来源一"]);
+  assert.equal(result.outline.length, 0);
+});
+
+test("论文生成提示词同时带入主题、资料库与联网来源，并区分结构与方案两步", () => {
+  const buddyMeta = {
+    name: "论文搭子",
+    custom: true,
+    slogan: "陪你把论文写出来",
+    materialContext: "【访谈记录.pdf】（全文）\n受访教师认为 AI 能节省备课时间。",
+    materialCatalog: "资料库共 1 份资料：\n1. 访谈记录.pdf（1200 字，资料库）",
+    materialTotal: 1,
+    materialUsed: [{ name: "访谈记录.pdf", mode: "full" }],
+    webContext: "公开网页资料：某高校发布 AI 教学白皮书。",
+    feature: { label: "生成论文", mode: "paper_generate" },
+  };
+  const outline = buildAgentPrompt("custom_paper", "paper_generate", {
+    action: "outline",
+    topic: "人工智能对高校教学的影响",
+    requirements: "课程论文；3000 字",
+  }, "温柔陪伴型", {}, buddyMeta);
+  assert.match(outline.systemPrompt, /资料库/);
+  assert.match(outline.systemPrompt, /不编造/);
+  assert.match(outline.prompt, /人工智能对高校教学的影响/);
+  assert.match(outline.prompt, /访谈记录\.pdf/);
+  assert.match(outline.prompt, /outline/);
+  assert.match(outline.prompt, /references/);
+  assert.match(outline.prompt, /不要在这一步写论文正文/);
+  assert.match(outline.systemPrompt, /某高校发布 AI 教学白皮书/);
+
+  const draft = buildAgentPrompt("custom_paper", "paper_generate", {
+    action: "draft",
+    topic: "人工智能对高校教学的影响",
+    outline: [{ title: "一、绪论", purpose: "提出研究问题" }],
+  }, "温柔陪伴型", {}, buddyMeta);
+  assert.match(draft.prompt, /一、绪论/);
+  assert.match(draft.prompt, /sections/);
+  assert.match(draft.prompt, /abstract/);
+  assert.match(draft.prompt, /【资料：文件名】/);
 });

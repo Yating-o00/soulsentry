@@ -12,11 +12,11 @@ import { analyzeImage } from "./analyzeImage.js";
 // Agent 读附件的统一入口：文件提文本（pdf/doc/docx/wps/xlsx/txt/html/csv 等），图片走视觉识别管线。
 // 供心流对话、协同空间 Agent、自动执行等需要"读用户附件"的管道复用。
 
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
+const MAX_FILE_SIZE = 200 * 1024 * 1024;
 const DEFAULT_MAX_ATTACHMENT_CHARS = 8000;
 // 资料库/论文原文要保留结构和全文，不能沿用聊天附件的 8000 字截断。
-// 一篇硕士论文常见 5-10 万字，这里按工作稿的上限保留，避免「看到一半」。
-export const MATERIAL_MAX_CHARS = 200000;
+// 论文搭子的资料作为数据库使用，按 200 万字保留完整正文，不再因为 20 万字截断长论文。
+export const MATERIAL_MAX_CHARS = 2_000_000;
 const OCR_PAGE_LIMIT = 6;
 const OCR_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 

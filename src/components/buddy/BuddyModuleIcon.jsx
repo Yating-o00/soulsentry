@@ -2,7 +2,7 @@ import React from "react";
 import {
   ArrowDown, ArrowUp, Armchair, Baby, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
   Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, Clapperboard, ClipboardList, CloudSun,
-  Compass, Dumbbell, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, LayoutGrid, Library, Lightbulb,
+  Compass, Dumbbell, FilePenLine, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, LayoutGrid, Library, Lightbulb,
   ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Ruler, Sparkles, StickyNote, Sun,
   Target, Timer, Trophy, UserCircle, Users, Utensils, Wallet,
 } from "lucide-react";
@@ -42,6 +42,7 @@ const MODULE_ICONS = {
   target: Target,
   moon: Moon,
   "pen-line": PenLine,
+  "file-pen-line": FilePenLine,
   "layout-grid": LayoutGrid,
   "chef-hat": ChefHat,
   "dumbbell": Dumbbell,
@@ -89,6 +90,7 @@ const TYPE_ICONS = {
   study_plan: CalendarDays,
   study_timer: Timer,
   study_scene: Armchair,
+  paper_generate: FilePenLine,
   language_theater: Clapperboard,
 };
 

@@ -61,6 +61,7 @@ import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import BuddyModulePanel from "@/components/buddy/panels/BuddyModulePanel";
 import BuddyFeaturePanel from "@/components/buddy/panels/BuddyFeaturePanel";
 import BuddyPaperPanel from "@/components/buddy/panels/BuddyPaperPanel";
+import PaperGeneratePanel from "@/components/buddy/panels/PaperGeneratePanel";
 import PanelErrorBoundary from "@/components/buddy/panels/PanelErrorBoundary";
 import TutorPomodoroWatcher from "@/components/buddy/TutorPomodoroWatcher";
 import { isTutorBuddy } from "@/lib/tutorBuddy";
@@ -393,8 +394,12 @@ export default function BuddySpace() {
       data-buddy-id={buddy.id}
       className={cn(
         "buddy-room-bg mx-auto px-3 pt-2 md:px-4 md:pt-10 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-10",
-        // 论文修改是双栏工作台，需要比普通搭子页面更宽；其他模块保持原来的阅读宽度。
-        activeModule?.mode === "paper" ? "max-w-7xl" : "max-w-xl md:max-w-3xl lg:max-w-4xl"
+        // 论文修改是双栏工作台，需要比普通搭子页面更宽；生成论文也需要更宽的阅读区。
+        activeModule?.mode === "paper"
+          ? "max-w-7xl"
+          : activeModule?.type === "paper_generate"
+            ? "max-w-5xl"
+            : "max-w-xl md:max-w-3xl lg:max-w-4xl"
       )}
       style={{ "--buddy-accent": buddyStyle.accent, "--buddy-radius": buddyStyle.radius }}
     >
@@ -662,6 +667,11 @@ export default function BuddySpace() {
         {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode === "paper" && (
           <PanelErrorBoundary key={activeModule.id} title="论文工作台">
             <BuddyPaperPanel module={activeModule} buddy={buddy} tint={tint} />
+          </PanelErrorBoundary>
+        )}
+        {activeModule?.type === "paper_generate" && (
+          <PanelErrorBoundary key={activeModule.id} title="生成论文">
+            <PaperGeneratePanel buddy={buddy} profile={profile} tint={tint} modules={modules} onOpenModule={setTab} />
           </PanelErrorBoundary>
         )}
         {activeModule?.type === "assistant" && buddy.custom && !activeModule.builtin && activeModule.mode !== "paper" && (

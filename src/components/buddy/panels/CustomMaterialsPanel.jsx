@@ -3,8 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { httpRequest } from "@/api/httpClient";
+import FullTextBlock from "./FullTextBlock";
 
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ACCEPT = ".pdf,.doc,.docx,.wps,.wpt,.rtf,.odt,.pptx,.txt,.md,.csv,.json,.html,.htm,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.caj";
 
 /**
@@ -17,6 +17,7 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
   const fileRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [previewId, setPreviewId] = useState(null);
   const accent = tint?.[2] || "#384877";
 
   const { data, isLoading } = useQuery({
@@ -34,10 +35,6 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
     setUploading(true);
     let added = 0;
     for (const file of list) {
-      if (file.size > MAX_FILE_SIZE) {
-        toast.error(`「${file.name}」超过 20MB，换个小一点的文件`);
-        continue;
-      }
       try {
         const formData = new FormData();
         formData.append("file", file);
@@ -90,7 +87,7 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold text-stone-900">给{buddy.name}的资料</h2>
             <p className="mt-1 text-[12px] leading-relaxed text-stone-500">
-              上传你熟悉的领域资料，{buddy.name}会先读这些再回答。支持 PDF、Word/WPS、PPT、表格、文本和图片，可一次多选；扫描件会自动尝试 OCR。
+              上传你熟悉的领域资料，{buddy.name}会先读这些再回答。支持 PDF、Word/WPS、PPT、表格、文本和图片，可一次多选；资料不限份数，上传后可随时在论文搭子里调取完整全文。
             </p>
           </div>
         </div>
@@ -111,30 +108,51 @@ export default function CustomMaterialsPanel({ buddy, tint }) {
             </div>
           ) : (
             <ul className="space-y-2">
-              {materials.map((material) => (
-                <li key={material.id} className="flex items-center gap-3 rounded-2xl bg-[#FAF9F7] px-3.5 py-3">
-                  <FileText className="h-4 w-4 shrink-0" style={{ color: accent }} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] text-stone-700">{material.name}</p>
-                    <p className="mt-0.5 text-[10px] text-stone-400">
-                      已提取 {material.chars || 0} 字
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => remove(material.id)}
-                    disabled={deletingId === material.id}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-white hover:text-rose-500 disabled:opacity-50"
-                    aria-label={`移除 ${material.name}`}
-                  >
-                    {deletingId === material.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
+              {materials.map((material) => {
+                const previewing = previewId === material.id;
+                return (
+                  <li key={material.id} className="rounded-2xl bg-[#FAF9F7] px-3.5 py-3">
+                    <div className="flex items-center gap-3">
+                      <FileText className="h-4 w-4 shrink-0" style={{ color: accent }} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13px] text-stone-700">{material.name}</p>
+                        <p className="mt-0.5 text-[10px] text-stone-400">
+                          已提取 {(Number(material.chars) || 0).toLocaleString()} 字
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewId(previewing ? null : material.id)}
+                        className="shrink-0 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[10px] text-stone-500 hover:border-stone-300 hover:text-stone-700"
+                      >
+                        {previewing ? "收起全文" : "看全文"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => remove(material.id)}
+                        disabled={deletingId === material.id}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-white hover:text-rose-500 disabled:opacity-50"
+                        aria-label={`移除 ${material.name}`}
+                      >
+                        {deletingId === material.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                    {previewing && (
+                      <div className="mt-2.5">
+                        <FullTextBlock
+                          source={{ type: "material", material_id: material.id, name: material.name }}
+                          buddyId={buddy.id}
+                          tint={tint}
+                        />
+                      </div>
                     )}
-                  </button>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

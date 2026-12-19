@@ -21,7 +21,7 @@ import {
   sanitizeHandoffSuggestion,
 } from "../services/buddyHandoff.js";
 import { normalizeLedgerDraft, parseLedgerImage } from "../services/ledgerVision.js";
-import { findBuddyFullTextSource, loadBuddyKnowledge } from "../services/buddyKnowledge.js";
+import { findBuddyFullTextSource, loadBuddyKnowledge, loadPaperMaterials } from "../services/buddyKnowledge.js";
 import { appendReadingChatArchive, loadReadingChatArchive } from "../services/buddyChatArchive.js";
 import { buildDestinyChart, buildQimenOnly } from "../services/destinyChart.js";
 import { estimateTutorHomework, runTutorAsk, runTutorCheck, runTutorExplore, runTutorHeart } from "../services/tutorAgent.js";
@@ -328,7 +328,7 @@ function materialExtractionFailure(text, name) {
     return `暂不能读取「${display}」这种格式；请导出为 PDF、Word（.doc/.docx）、WPS、表格或文本后再上传`;
   }
   if (/文件过大/.test(raw)) {
-    return `「${display}」超过 20MB，请压缩或拆分后再上传`;
+    return `「${display}」超过 200MB，请压缩或拆分后再上传`;
   }
   const fileName = String(name || "");
   if (/\.pdf$/i.test(fileName)) {
@@ -1360,7 +1360,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "language_theater"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -1957,6 +1957,88 @@ export function sanitizePaperResult(raw) {
     sentence_detail,
     next_section,
     continuation: cleanPaperText(raw.continuation, 1200),
+  };
+}
+
+function cleanPaperMultiline(value, max = 1200) {
+  return String(value || "")
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, max);
+}
+
+/** 论文生成结果清洗：兼容 outline（结构）与 draft（初步论文方案）两种输出。 */
+export function sanitizePaperGenerationResult(raw, { action = "outline" } = {}) {
+  const safeAction = action === "draft" ? "draft" : "outline";
+  if (!raw || typeof raw !== "object") {
+    return {
+      action: safeAction, reply: "", title: "", abstract: "", keywords: [],
+      outline: [], sections: [], references: [], material_usage: [], notes: [],
+    };
+  }
+  const outline = (Array.isArray(raw.outline) ? raw.outline : [])
+    .slice(0, 24)
+    .filter((item) => item && typeof item === "object" && (
+      cleanPaperText(item?.title || item?.heading, 120)
+      || cleanPaperText(item?.purpose || item?.summary || item?.detail, 400)
+      || (Array.isArray(item?.points) && item.points.some(Boolean))
+    ))
+    .map((item, index) => ({
+      id: cleanPaperText(item?.id, 24) || `s${index + 1}`,
+      title: cleanPaperText(item?.title || item?.heading, 120) || `第 ${index + 1} 节`,
+      purpose: cleanPaperText(item?.purpose || item?.summary || item?.detail, 400),
+      points: (Array.isArray(item?.points) ? item.points : [])
+        .map((point) => cleanPaperText(point, 200))
+        .filter(Boolean)
+        .slice(0, 8),
+      evidence: cleanPaperText(item?.evidence, 400),
+      sources: (Array.isArray(item?.sources) ? item.sources : [])
+        .map((source) => cleanPaperText(source, 160))
+        .filter(Boolean)
+        .slice(0, 8),
+      word_count: Number.isFinite(Number(item?.word_count))
+        ? Math.max(0, Math.min(50000, Math.round(Number(item.word_count))))
+        : 0,
+    }))
+    .filter((item) => item.title);
+  const sections = (Array.isArray(raw.sections) ? raw.sections : [])
+    .slice(0, 24)
+    .map((section) => ({
+      title: cleanPaperText(section?.title || section?.heading, 120),
+      content: cleanPaperMultiline(section?.content || section?.text || section?.body, 12000),
+      citations: (Array.isArray(section?.citations) ? section.citations : [])
+        .map((cite) => cleanPaperText(cite, 160))
+        .filter(Boolean)
+        .slice(0, 10),
+    }))
+    .filter((section) => section.title || section.content);
+  const references = (Array.isArray(raw.references) ? raw.references : [])
+    .slice(0, 30)
+    .map((ref) => sanitizePaperReference(ref, { conclusionMax: 300 }))
+    .filter(hasPaperReference);
+  const keywords = (Array.isArray(raw.keywords) ? raw.keywords : [])
+    .map((keyword) => cleanPaperText(keyword, 30))
+    .filter(Boolean)
+    .slice(0, 8);
+  const stringList = (value, maxItems, maxLen) => (Array.isArray(value) ? value : [])
+    .map((item) => cleanPaperText(item, maxLen))
+    .filter(Boolean)
+    .slice(0, maxItems);
+  return {
+    action: safeAction,
+    reply: cleanPaperText(raw.reply, 200),
+    title: cleanPaperText(raw.title, 200),
+    abstract: cleanPaperMultiline(raw.abstract, 2000),
+    keywords,
+    outline,
+    sections,
+    references,
+    material_usage: stringList(raw.material_usage, 12, 300),
+    notes: stringList(raw.notes, 10, 300),
   };
 }
 
@@ -2620,7 +2702,7 @@ buddiesRouter.post("/:id/features/:featureId/materials/text", async (req, res) =
   if (!parsed.success) {
     return res.status(400).json({
       error: "INVALID_INPUT",
-      message: "正文至少需要 20 个字，最多 20 万字",
+      message: "正文至少需要 20 个字，最多 200 万字",
       details: parsed.error.flatten(),
     });
   }
@@ -2704,6 +2786,50 @@ buddiesRouter.get("/:id/materials/:materialId/text", async (req, res) => {
       text: extracted,
       chars: extracted.length,
     },
+  });
+});
+
+// GET /api/buddies/:id/paper-materials —— 论文搭子的统一资料库：
+// 汇总「资料」模块和所有论文功能里上传的资料（无限份），供生成论文选材与全文查看。
+buddiesRouter.get("/:id/paper-materials", async (req, res) => {
+  const buddyId = req.params.id;
+  const { profile, extra } = await getActiveProfile(req.user.id, buddyId);
+  if (!profile) {
+    return res.status(409).json({ error: "NOT_ACTIVE", message: "这段陪伴还没有开始，或已经毕业" });
+  }
+  const rows = await prisma.buddyMaterial.findMany({
+    where: {
+      userId: req.user.id,
+      AND: [
+        { OR: [{ buddyId }, { buddyId: { startsWith: `${buddyId}::feature::` } }] },
+        excludePaperDrafts(),
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, name: true, fileUrl: true, fileType: true, text: true, createdAt: true, buddyId: true },
+  });
+  const customBuddy = getCustomBuddy(extra, buddyId);
+  const featureLabels = new Map(
+    (Array.isArray(customBuddy?.modules) ? customBuddy.modules : [])
+      .filter((item) => item && (item.type === "assistant" || item.type === "paper_generate"))
+      .map((item) => [String(item.id), String(item.label || "论文资料")])
+  );
+  featureLabels.set("paper_generate", featureLabels.get("paper_generate") || "生成论文");
+  const materials = rows.map((row) => {
+    const rawScope = String(row.buddyId || "");
+    const prefix = `${buddyId}::feature::`;
+    const featureId = rawScope.startsWith(prefix) ? rawScope.slice(prefix.length) : "";
+    return {
+      ...publicMaterial(row),
+      scope: featureId ? "feature" : "buddy",
+      feature_id: featureId || null,
+      scope_label: featureId ? (featureLabels.get(featureId) || "论文资料") : "资料库",
+    };
+  });
+  return res.json({
+    materials,
+    total: materials.length,
+    total_chars: materials.reduce((sum, item) => sum + (Number(item.chars) || 0), 0),
   });
 });
 
@@ -3286,7 +3412,7 @@ buddiesRouter.post("/:id/tutor/heart", aiRequestContext, async (req, res) => {
 
 const paperDraftSchema = z.object({
   material_id: z.string().trim().min(1).max(64),
-  text: z.string().max(200000).optional().default(""),
+  text: z.string().max(MATERIAL_MAX_CHARS).optional().default(""),
 });
 
 async function findPaperSourceMaterial(userId, scope, materialId) {
@@ -3707,7 +3833,7 @@ const PERSONA_TONES = {
 const agentSchema = z.object({
   mode: z.enum([
     "solve_locate", "solve_hint", "solve_quiz", "itinerary", "inspiration", "weekly", "talk",
-    "chat", "greeting", "feature", "expand", "run_parse", "read_parse", "paper",
+    "chat", "greeting", "feature", "expand", "run_parse", "read_parse", "paper", "paper_generate",
     "parenting_growth", "parenting_archive", "family_health", "handoff",
   ]),
   payload: z.record(z.any()).optional().default({}),
@@ -4050,7 +4176,9 @@ export function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, b
     ? `这颗搭子由用户自己设计：主张「${buddyMeta.slogan || ""}」；专业能力是${(buddyMeta.abilities || buddyMeta.actions || []).join("；") || "围绕用户目标给具体指导"}；陪伴动作是${(buddyMeta.actions || []).join("；")}；记忆范围：${buddyMeta.memory || "用户的目标与进展"}。${homeLine}${capabilityLine}${psychologyBuddy ? "回答专业问题时自然用上这些能力，像朋友一样聊，不必每轮都给步骤或框架，不能只做空泛陪伴。" : "回答专业问题时必须用上这些能力，给出具体步骤、方法或示范，不能只做空泛陪伴。"}`
     : "";
   const materialLine = buddyMeta.materialContext
-    ? `\n用户给这颗搭子的资料库上传了资料。下面是从资料库检索到的相关片段（不是全部）；回答时优先依据这些片段，给出具体的专业判断，并尽量说明来自哪份资料。资料没有覆盖的内容就说「资料里没写到，我按一般经验说说」，不要编造：\n${buddyMeta.materialContext}\n`
+    ? mode === "paper_generate"
+      ? `\n用户上传的论文资料库是本次论文生成的数据库（已按主题检索并优先放入用户勾选的资料，未勾选时自动挑出相关片段）。请优先依据这些内容，引用上传资料时用【资料：名称】标注，不要大段照抄：\n${buddyMeta.materialContext}\n`
+      : `\n用户给这颗搭子的资料库上传了资料。下面是从资料库检索到的相关片段（不是全部）；回答时优先依据这些片段，给出具体的专业判断，并尽量说明来自哪份资料。资料没有覆盖的内容就说「资料里没写到，我按一般经验说说」，不要编造：\n${buddyMeta.materialContext}\n`
     : "";
   const positiveLine = psychologyBuddy
     ? "沟通基调：自然、不评判；不需要每轮都用肯定开场，也不用刻意积极；先接住对方此刻说的内容，允许沉默、矛盾和说不清。"
@@ -4244,6 +4372,48 @@ export function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, b
    - actions 优先给「查同类案例」「核对法条时效」等可点击按钮；step action 优先给「核验来源」「生成对照」「查看原文」等一步就能执行的操作。
 8. 输出必须是一份完整闭合的 JSON；宁可少写一条补充信息，也不要在 detail/action 中途被截断。${fullTextRequest ? `
 9. 用户这次明确要求「全文 / 原文 / 完整内容」：系统会自动在结果上方附上可阅读的完整原文。你只需在 cards 里写清案号、法院、裁判要旨、关键事实、争议焦点和适用法条，不要把原文整段复述进 JSON（避免输出被截断）；reply 要告诉用户「完整原文已附在结果上方」。` : ""}`,
+      };
+    }
+    case "paper_generate": {
+      const action = String(payload.action || "outline").trim() === "draft" ? "draft" : "outline";
+      const topic = String(payload.topic || "").trim().slice(0, 300);
+      const requirements = String(payload.requirements || "").trim().slice(0, 1200);
+      const outlineList = (Array.isArray(payload.outline) ? payload.outline : []).slice(0, 24).map((item, index) => ({
+        title: String(item?.title || item?.heading || `第 ${index + 1} 节`).trim().slice(0, 120),
+        purpose: String(item?.purpose || item?.summary || "").trim().slice(0, 400),
+        points: Array.isArray(item?.points) ? item.points.map((point) => String(point || "").trim().slice(0, 200)).filter(Boolean).slice(0, 8) : [],
+        evidence: String(item?.evidence || "").trim().slice(0, 400),
+        sources: Array.isArray(item?.sources) ? item.sources.map((source) => String(source || "").trim().slice(0, 160)).filter(Boolean).slice(0, 8) : [],
+        word_count: Math.max(0, Math.min(50000, Math.round(Number(item?.word_count) || 0))),
+      }));
+      const outlineText = outlineList.map((item, index) => [
+        `${index + 1}. ${item.title}`,
+        item.purpose ? `   目的：${item.purpose}` : "",
+        item.points.length ? `   要点：${item.points.join("；")}` : "",
+        item.evidence ? `   证据/资料：${item.evidence}` : "",
+        item.sources.length ? `   参考资料：${item.sources.join("；")}` : "",
+        item.word_count ? `   建议篇幅：约 ${item.word_count} 字` : "",
+      ].filter(Boolean).join("\n")).join("\n");
+      const catalog = String(buddyMeta.materialCatalog || "").slice(0, 5000);
+      const materialTotal = Number(buddyMeta.materialTotal) || 0;
+      const materialUsed = Array.isArray(buddyMeta.materialUsed) ? buddyMeta.materialUsed : [];
+      const usedLine = materialUsed.length > 0
+        ? materialUsed.map((item) => `${item.name}${item.mode === "full" ? "（已提供全文）" : "（相关片段）"}`).join("、")
+        : "";
+      const commonRules = [
+        "你是论文搭子的论文生成助手。必须同时利用两类依据：①用户上传的资料库（作为数据库，优先级最高，引用时用【资料：文件名】标注）；②联网检索到的公开资料与可直达链接（引用时正文用[1][2]标注，并在 references 中列出）。",
+        "先梳理证据再写作：不要编造数据、作者、年份、期刊、DOI 或链接；无法从资料确认的内容要审慎表述或标注「待核实」；不要大段照抄资料，要归纳、分析并恰当引用。",
+        "输出必须是完整闭合的严格 JSON，不要 Markdown 代码块或额外说明。",
+      ].join("");
+      if (action === "outline") {
+        return {
+          systemPrompt: `${base}${commonRules}`,
+          prompt: `任务：围绕用户给出的论文主题，先检索并梳理资料库与联网来源，再组织一份清晰、可写、可执行的论文结构（不是最终正文）。\n论文主题：${topic}\n补充要求：${requirements || "无"}\n资料库概况（共 ${materialTotal} 份）：\n${catalog || "（资料库为空）"}\n${usedLine ? `本次已提供给模型的资料：${usedLine}\n` : ""}\n请输出严格 JSON：\n{\n  "reply": "给用户的一句话说明（60字内）",\n  "title": "论文题目建议（60字内）",\n  "abstract": "研究思路或核心论点概述（120-220字）",\n  "keywords": ["关键词1", "关键词2"],\n  "outline": [\n    {"id": "s1", "title": "一、绪论", "purpose": "本节要回答的核心问题与论点（80字内）", "points": ["要点1", "要点2"], "evidence": "建议使用的资料/数据/证据", "sources": ["资料名或文献/来源标题"], "word_count": 1200}\n  ],\n  "references": [\n    {"title": "文献或来源标题", "authors": "作者或机构", "year": "2024", "conclusion": "核心观点（80字内）", "quote": "原文摘句，可空", "quote_source": "原文/摘要/资料", "url": "可直达链接或null", "source": "期刊/网站/资料库"}\n  ],\n  "material_usage": ["哪份资料用在了哪一节"],\n  "notes": ["写作建议、需要补充的数据或待核实项"]\n}\n要求：outline 6-10 节（含引言/文献综述/研究方法/分析论证/结论与展望等，按主题合理调整），逻辑递进、不重复；每条 sources 尽量对应资料库中的资料名或联网来源；references 最多 14 条，只放真实存在的来源，url 不确定填 null；keywords 3-6 个；不要在这一步写论文正文。`,
+        };
+      }
+      return {
+        systemPrompt: `${base}${commonRules}`,
+        prompt: `任务：用户已确认论文结构，请在结构基础上生成一份初步论文方案（论文初稿）。\n论文主题：${topic}\n补充要求：${requirements || "无"}\n用户确认的论文结构：\n${outlineText || "（用户未提供结构，请按主题自行安排合理结构）"}\n资料库概况（共 ${materialTotal} 份）：\n${catalog || "（资料库为空）"}\n${usedLine ? `本次已提供给模型的资料：${usedLine}\n` : ""}\n请严格按照确认的结构输出严格 JSON：\n{\n  "reply": "给用户的一句话说明（60字内）",\n  "title": "论文题目（60字内）",\n  "abstract": "摘要（200-350字）",\n  "keywords": ["关键词1", "关键词2"],\n  "sections": [\n    {"title": "一、绪论", "content": "本节正文，段落之间用\\n\\n分隔", "citations": ["对应参考文献标题或资料名"]}\n  ],\n  "references": [\n    {"title": "文献或来源标题", "authors": "作者或机构", "year": "2024", "conclusion": "核心观点（80字内）", "quote": "原文摘句，可空", "quote_source": "原文/摘要/资料", "url": "可直达链接或null", "source": "期刊/网站/资料库"}\n  ],\n  "material_usage": ["哪份资料用在了哪一节"],\n  "notes": ["需要用户确认或补充的数据、待核实项"]\n}\n要求：sections 与确认结构一一对应（可微调标题使更学术），每节正文 220-450 字（中文）或 120-220 词（英文）；开头承接上文、结尾自然过渡；正文中引用文献用[1][2]并与 references 顺序对应，引用上传资料用【资料：文件名】；references 最多 20 条，只放真实来源、不编造链接；不得大段照抄资料；输出完整闭合 JSON。`,
       };
     }
     case "paper": {
@@ -4897,15 +5067,29 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const customBuddy = getCustomBuddy(extra, buddyId);
   let payload = parsed.data.payload || {};
   let feature = null;
-  const isFeatureLike = parsed.data.mode === "feature" || parsed.data.mode === "paper";
+  const isPaperGenerate = parsed.data.mode === "paper_generate";
+  const isFeatureLike = parsed.data.mode === "feature" || parsed.data.mode === "paper" || isPaperGenerate;
   if (isFeatureLike) {
     if (!customBuddy) {
       return res.status(400).json({ error: "INVALID_INPUT", message: "只有自定义搭子可以执行智能功能" });
     }
-    const featureId = String(payload.feature_id || "").trim().slice(0, 48);
-    feature = findCustomFeature(profile, customBuddy, featureId);
-    if (!feature) {
-      return res.status(404).json({ error: "FEATURE_NOT_FOUND", message: "这个功能入口不存在，先在页面模块里添加" });
+    if (isPaperGenerate) {
+      // 生成论文不依赖某个已添加的修改论文功能，虚拟一个开启联网检索的功能上下文。
+      feature = {
+        id: "paper_generate",
+        label: "生成论文",
+        hint: "结合上传资料库与联网检索，先生成论文结构，再生成初步论文方案",
+        instructions: "围绕用户提出的论文主题，结合资料库与联网来源先组织论文结构，再给初步论文方案。",
+        placeholder: "输入论文主题…",
+        web_research: true,
+        mode: "paper_generate",
+      };
+    } else {
+      const featureId = String(payload.feature_id || "").trim().slice(0, 48);
+      feature = findCustomFeature(profile, customBuddy, featureId);
+      if (!feature) {
+        return res.status(404).json({ error: "FEATURE_NOT_FOUND", message: "这个功能入口不存在，先在页面模块里添加" });
+      }
     }
   }
   // 论文功能没有 message：选区检索要把选中的句子/段落当成检索主题，
@@ -4913,12 +5097,17 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const paperSelectionQuery = parsed.data.mode === "paper"
     ? String(payload.sentence || payload.query || "").slice(0, 800)
     : "";
+  const paperGenerateQuery = isPaperGenerate
+    ? [payload.topic, payload.requirements, String(payload.topic || "") && Array.isArray(payload.outline)
+        ? payload.outline.map((item) => `${item?.title || ""} ${item?.purpose || ""}`).join(" ")
+        : ""].filter(Boolean).join(" ").slice(0, 1000)
+    : "";
   const lastUserText = isFeatureLike
-    ? String(payload.message || paperSelectionQuery).slice(0, 2000)
+    ? String(payload.message || (isPaperGenerate ? paperGenerateQuery : paperSelectionQuery)).slice(0, 2000)
     : Array.isArray(payload.messages)
       ? [...payload.messages].reverse().find((m) => m?.role === "user" && typeof m.content === "string")?.content || ""
       : "";
-  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper", "parenting_growth", "parenting_archive", "family_health", "handoff"].includes(parsed.data.mode);
+  const isInteractive = ["chat", "greeting", "talk", "feature", "expand", "paper", "paper_generate", "parenting_growth", "parenting_archive", "family_health", "handoff"].includes(parsed.data.mode);
   const isParentingGrowth = parsed.data.mode === "parenting_growth";
   const isParentingArchive = parsed.data.mode === "parenting_archive";
   const isFamilyHealth = parsed.data.mode === "family_health";
@@ -4934,17 +5123,28 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
 
   // 资料库检索、联网检索、实时上下文互不依赖：并行启动，避免三段等待串行叠加。
   const knowledgePromise = customBuddy
-    ? loadBuddyKnowledge({
-        userId: req.user.id,
-        buddyId,
-        featureId: feature?.id || null,
-        query: lastUserText,
-        limit: 6,
-        maxChars: 7000,
-      }).catch((error) => {
-        console.warn("[buddies/agent] 读取专属资料失败:", error?.message || error);
-        return { text: "", sources: [], total: 0 };
-      })
+    ? (isPaperGenerate
+        ? loadPaperMaterials({
+            userId: req.user.id,
+            buddyId,
+            query: paperGenerateQuery,
+            selectedMaterialIds: Array.isArray(payload.material_ids) ? payload.material_ids.slice(0, 500) : [],
+            maxChars: 36000,
+          }).catch((error) => {
+            console.warn("[buddies/agent] 读取论文资料库失败:", error?.message || error);
+            return { text: "", catalog: "", sources: [], used: [], total: 0 };
+          })
+        : loadBuddyKnowledge({
+            userId: req.user.id,
+            buddyId,
+            featureId: feature?.id || null,
+            query: lastUserText,
+            limit: 6,
+            maxChars: 7000,
+          }).catch((error) => {
+            console.warn("[buddies/agent] 读取专属资料失败:", error?.message || error);
+            return { text: "", sources: [], total: 0 };
+          }))
     : Promise.resolve({ text: "", sources: [], total: 0 });
 
   let webSearchMs = 0;
@@ -4962,6 +5162,8 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
           feature.label,
           // 论文选区检索：把选中的句子/段落放在最前面，而不是只搜功能名称。
           String(payload.sentence || "").slice(0, 300),
+          isPaperGenerate ? String(payload.topic || "").slice(0, 200) : "",
+          isPaperGenerate ? String(payload.requirements || "").slice(0, 120) : "",
           String(payload.query || "").slice(0, 120),
           String(feature.instructions || "").slice(0, 140),
           String(payload.message || "").slice(0, 180),
@@ -5009,8 +5211,10 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     webContext = [
       String(search.answer || "").slice(0, 5000),
       referenceLines
-        ? `可直接打开原文的详情页（cards[].source_url 只能从这里选，优先与该卡片案例/条文对应）：\n${referenceLines}`
-        : "这次没有检索到可直接打开原文的详情页；cards[].source_url 一律填 null，不要用首页、栏目页或搜索结果页代替。",
+        ? isPaperGenerate
+          ? `可直接打开原文的来源链接（references[].url 只能从这里选，优先与论文主题相关的学术来源）：\n${referenceLines}`
+          : `可直接打开原文的详情页（cards[].source_url 只能从这里选，优先与该卡片案例/条文对应）：\n${referenceLines}`
+        : "这次没有检索到可直接打开原文的详情页；链接字段一律填 null，不要用首页、栏目页或搜索结果页代替。",
     ].filter(Boolean).join("\n\n").slice(0, 6800);
     referenceImagesPromise = enrichFeatureReferences(search.references).catch(() => webReferences);
   }
@@ -5028,6 +5232,9 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       : buildCustomHomeFallback(customBuddy),
     materialContext,
     knowledgeSources,
+    materialCatalog: knowledge.catalog || "",
+    materialTotal: knowledge.total || 0,
+    materialUsed: Array.isArray(knowledge.used) ? knowledge.used : [],
     webContext,
     feature: feature ? {
       id: feature.id,
@@ -5036,7 +5243,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       instructions: feature.instructions,
       placeholder: feature.placeholder,
       web_research: feature.web_research !== false,
-      mode: ["language", "paper"].includes(feature.mode) ? feature.mode : "guide",
+      mode: ["language", "paper", "paper_generate"].includes(feature.mode) ? feature.mode : "guide",
     } : null,
   } : {};
   // 用户已认领的其他搭子：让当前搭子知道自己可以把哪些内容接力给谁。
@@ -5221,7 +5428,14 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   // 行程信息更丰富，单独给更大的输出预算和稍长超时；超时/失败自动切 DeepSeek。
   const isItinerary = parsed.data.mode === "itinerary";
   const isExpand = parsed.data.mode === "expand";
-  const isFeature = parsed.data.mode === "feature" || parsed.data.mode === "paper";
+  const isFeature = parsed.data.mode === "feature" || parsed.data.mode === "paper" || isPaperGenerate;
+  const paperGenerateDraft = isPaperGenerate && String(payload.action || "") === "draft";
+  const paperGenerateMaxTokens = paperGenerateDraft ? 10000 : 6000;
+  const paperGenerateFetchTimeout = paperGenerateDraft ? 24000 : 18000;
+  const paperGenerateEndpointTimeouts = paperGenerateDraft
+    ? { primary: 24000, fallback: 18000, deepseek: 42000 }
+    : { primary: 18000, fallback: 14000, deepseek: 32000 };
+  const paperGenerateOuterTimeout = 55000;
   const isStructured = ["itinerary", "inspiration"].includes(parsed.data.mode);
   const structuredMaxTokens = isItinerary ? 8000 : 4000;
   // K2.7 在长 JSON 上经常想很久；给 Kimi 3 秒先试，超时立刻走 DeepSeek。
@@ -5268,14 +5482,14 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
         models: isParentingArchive ? FAST_TEXT_MODELS : isStructured ? STRUCTURED_TEXT_MODELS : isFeature ? FEATURE_TEXT_MODELS : useFast ? FAST_TEXT_MODELS : undefined,
         // Kimi K3 / K2.7 的推理 token 也占输出预算，预算太小会返回空内容；
         // 留足预算，失败时再由 callKimiChat 切 DeepSeek
-        maxTokens: isParentingGrowth ? 8000 : isFamilyHealth || isHandoff ? 6000 : isParentingArchive ? 1600 : isStructured ? structuredMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
-        fetchTimeout: isParentingGrowth ? 45000 : isFamilyHealth || isHandoff ? 40000 : isParentingArchive ? 25000 : isStructured ? structuredFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
-        endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : isPaperMode ? paperEndpointTimeouts : isFeature ? featureEndpointTimeouts : undefined,
+        maxTokens: isParentingGrowth ? 8000 : isFamilyHealth || isHandoff ? 6000 : isParentingArchive ? 1600 : isStructured ? structuredMaxTokens : isPaperGenerate ? paperGenerateMaxTokens : isPaperMode ? paperMaxTokens : isFeature ? featureMaxTokens : isExpand ? 3000 : useFast ? 1500 : 2500,
+        fetchTimeout: isParentingGrowth ? 45000 : isFamilyHealth || isHandoff ? 40000 : isParentingArchive ? 25000 : isStructured ? structuredFetchTimeout : isPaperGenerate ? paperGenerateFetchTimeout : isPaperMode ? paperFetchTimeout : isFeature ? featureFetchTimeout : isExpand ? 30000 : useFast ? 20000 : 45000,
+        endpointFetchTimeouts: isStructured ? structuredEndpointTimeouts : isPaperGenerate ? paperGenerateEndpointTimeouts : isPaperMode ? paperEndpointTimeouts : isFeature ? featureEndpointTimeouts : undefined,
       }),
       new Promise((_, reject) =>
         setTimeout(
           () => reject(new Error("AGENT_TIMEOUT")),
-          isParentingGrowth ? 55000 : isFamilyHealth || isHandoff ? 50000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
+          isParentingGrowth ? 55000 : isFamilyHealth || isHandoff ? 50000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperGenerate ? paperGenerateOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
         )
       ),
     ]);
@@ -5308,6 +5522,51 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     }
     if (parsed.data.mode === "solve_locate" && payload.attachment_text) {
       return res.json({ data: { ...(data && typeof data === "object" ? data : {}), problem_text: payload.attachment_text } });
+    }
+    if (parsed.data.mode === "paper_generate") {
+      const action = String(payload.action || "") === "draft" ? "draft" : "outline";
+      const result = sanitizePaperGenerationResult(data, { action });
+      const enrichStartedAt = Date.now();
+      try {
+        await enrichPaperResult({ literature: result.references }, {
+          query: String(payload.topic || "").slice(0, 300),
+          limit: 6,
+        });
+      } catch (error) {
+        console.warn("[buddies/agent] 论文生成文献元数据补全失败，保留 AI 结果:", error?.message || error);
+      }
+      // 把联网检索到的可追溯来源补充进参考文献，保证外部数据也能被核对。
+      const knownUrls = new Set(result.references.map((ref) => ref.url).filter(Boolean));
+      for (const ref of sanitizeFeatureReferences(webReferences)) {
+        if (result.references.length >= 24) break;
+        if (!ref.url || knownUrls.has(ref.url)) continue;
+        knownUrls.add(ref.url);
+        result.references.push({
+          title: ref.title || "来源",
+          authors: "",
+          year: "",
+          conclusion: "",
+          quote: "",
+          quote_source: "",
+          url: ref.url,
+          source: ref.title || "",
+        });
+      }
+      const enrichedReferences = referenceImagesPromise
+        ? await referenceImagesPromise.catch(() => webReferences)
+        : webReferences;
+      console.log(
+        `[buddies/agent] paper_generate ${buddyId}/${action} done: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms enrich=${Date.now() - enrichStartedAt}ms materials=${knowledge.used?.length || 0}/${knowledge.total || 0} refs=${enrichedReferences.length}`
+      );
+      return res.json({
+        data: {
+          ...result,
+          materials: Array.isArray(knowledge.used) ? knowledge.used : [],
+          material_total: Number(knowledge.total) || 0,
+          web_references: sanitizeFeatureReferences(enrichedReferences),
+          generated_at: new Date().toISOString(),
+        },
+      });
     }
     if (parsed.data.mode === "paper") {
       const result = sanitizePaperResult(data);
@@ -5427,6 +5686,26 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     return res.json({ data });
   } catch (error) {
     console.error(`[buddies/agent] ${buddyId}/${parsed.data.mode} failed:`, error?.message || error);
+    if (isInteractive && parsed.data.mode === "paper_generate") {
+      const action = String(payload.action || "") === "draft" ? "draft" : "outline";
+      console.warn(
+        `[buddies/agent] paper_generate ${buddyId}/${action} degraded: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms reason=${error?.message || error}`
+      );
+      const refs = sanitizeFeatureReferences(webReferences);
+      return res.json({
+        data: {
+          ...sanitizePaperGenerationResult({
+            reply: "这次要生成的内容比较长，还没一次整理完；主题和已选资料都保留着，可以再点一次重试。",
+            title: String(payload.topic || "").slice(0, 120),
+            references: refs.map((ref) => ({ title: ref.title || "来源", url: ref.url, source: ref.title || "" })),
+          }, { action }),
+          materials: Array.isArray(knowledge.used) ? knowledge.used : [],
+          material_total: Number(knowledge.total) || 0,
+          web_references: refs,
+          degraded: true,
+        },
+      });
+    }
     if (isInteractive && parsed.data.mode === "paper") {
       console.warn(
         `[buddies/agent] paper ${buddyId}/${feature.id} degraded: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms reason=${error?.message || error}`

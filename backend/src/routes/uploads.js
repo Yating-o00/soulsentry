@@ -37,7 +37,7 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: {
-    fileSize: 50 * 1024 * 1024
+    fileSize: 200 * 1024 * 1024
   }
 });
 
@@ -48,7 +48,7 @@ uploadsRouter.post("/", (req, res, next) => {
     if (err) {
       console.error("[uploads] multer error", err);
       if (err.code === "LIMIT_FILE_SIZE") {
-        return res.status(413).json({ error: "FILE_TOO_LARGE", message: "文件大小超过 50MB 限制" });
+        return res.status(413).json({ error: "FILE_TOO_LARGE", message: "文件大小超过 200MB 限制" });
       }
       if (err.code === "LIMIT_UNEXPECTED_FILE") {
         return res.status(400).json({ error: "UNEXPECTED_FILE", message: "上传字段名必须是 file" });

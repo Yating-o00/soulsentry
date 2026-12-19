@@ -69,7 +69,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "language_theater"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -327,6 +327,7 @@ const TYPE_LABELS = {
   study_plan: "学习计划",
   study_timer: "番茄钟",
   study_scene: "学习场景",
+  paper_generate: "生成论文",
   upcoming: "预告",
 };
 
@@ -385,6 +386,63 @@ const LANGUAGE_THEATER_MODULE = {
   builtin: false,
   locked: false,
 };
+
+const PAPER_GENERATE_MODULE = {
+  id: "paper_generate",
+  label: "生成论文",
+  type: "paper_generate",
+  icon: "file-pen-line",
+  hint: "提出论文主题，结合资料库与联网检索生成结构、初稿，并同步到论文修改",
+  builtin: false,
+  locked: false,
+};
+
+/** 识别论文搭子：名称/设定或已添加的论文修改功能，任意命中即可。 */
+export function isPaperBuddy(buddy) {
+  if (!buddy) return false;
+  const modules = Array.isArray(buddy.modules) ? buddy.modules : [];
+  if (modules.some((module) => (
+    module?.type === "assistant"
+    && (module.mode === "paper" || PAPER_FEATURE_RE.test(`${module.label || ""} ${module.hint || ""} ${module.instructions || ""}`))
+  ))) return true;
+  const corpus = [
+    buddy.name,
+    buddy.slogan,
+    buddy.expertise,
+    buddy.forWhom,
+    ...(Array.isArray(buddy.abilities) ? buddy.abilities : []),
+    ...(Array.isArray(buddy.actions) ? buddy.actions : []),
+    ...(Array.isArray(buddy.sections) ? buddy.sections : []),
+  ].filter(Boolean).join(" ");
+  return /(论文|学术写?作|paper|thesis)/i.test(corpus);
+}
+
+/** 论文搭子默认带【生成论文】，插在「修改论文」前面；没有修改论文时放在协同之后。 */
+function padPaperGenerateModule(buddy, modules, profile = null) {
+  if (!isPaperBuddy(buddy)) return modules;
+  const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
+  const archived = archivedEntries.some((item) => {
+    if (typeof item === "string") return item === "paper_generate" || item === "生成论文";
+    if (!item || typeof item !== "object") return false;
+    return item.id === "paper_generate" || item.type === "paper_generate" || item.label === "生成论文";
+  });
+  if (archived) return modules;
+  if (modules.some((module) => module?.type === "paper_generate" || module?.id === "paper_generate" || module?.label === "生成论文")) {
+    return modules;
+  }
+  const out = [...modules];
+  const paperIndex = out.findIndex((module) => (
+    module?.type === "assistant"
+    && inferAssistantMode(module, `${module.label || ""} ${module.hint || ""} ${module.instructions || ""}`) === "paper"
+  ));
+  let insertAt = paperIndex;
+  if (insertAt < 0) {
+    const collabIndex = out.findIndex((module) => module.type === "collab" || module.id === "协同");
+    insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
+  }
+  out.splice(insertAt, 0, { ...PAPER_GENERATE_MODULE });
+  return out.slice(0, MAX_BUDDY_MODULES);
+}
 
 /** 口语搭子默认带【口语剧场】，放在首页与协同之后、其他资料之前。 */
 function withLanguageTheaterDefaults(buddy, modules) {
@@ -484,8 +542,12 @@ export function moduleCatalogFor(buddy) {
   const psychologyTemplates = isPsychologyBuddy(buddy)
     ? psychologyModuleTemplates().filter((def) => !existingIds.has(def.id) && !seenLabels.has(def.label))
     : [];
+  const paperGenerateTemplates = isPaperBuddy(buddy)
+    ? [PAPER_GENERATE_MODULE].filter((def) => !existingIds.has(def.id) && !seenLabels.has(def.label))
+    : [];
   return filterVisibleStudyModules(buddy, [
     ...defaults.map((item) => ({ ...item, hint: "" })),
+    ...paperGenerateTemplates,
     ...capabilityModules,
     ...parentingTemplates,
     ...psychologyTemplates,
@@ -865,7 +927,7 @@ export function resolveBuddyModules(buddy, profile) {
       .map(safeCustomModule)
       .filter(Boolean)
       .slice(0, Math.max(0, MAX_BUDDY_MODULES - defaults.length));
-    if (capabilityModules.length === 0) return padLanguageTheaterModule(buddy, padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile), profile), profile)), profile), profile);
+    if (capabilityModules.length === 0) return padPaperGenerateModule(buddy, padLanguageTheaterModule(buddy, padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, defaults, profile), profile), profile), profile)), profile), profile), profile);
     const result = [];
     let inserted = false;
     for (const item of defaults) {
@@ -882,7 +944,7 @@ export function resolveBuddyModules(buddy, profile) {
       seen.add(item.id);
       return true;
     });
-    return padLanguageTheaterModule(buddy, padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile), profile), profile)), profile), profile);
+    return padPaperGenerateModule(buddy, padLanguageTheaterModule(buddy, padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, merged, profile), profile), profile), profile)), profile), profile), profile);
   }
 
   const byId = new Map(defaults.map((item) => [item.id, item]));
@@ -934,7 +996,7 @@ export function resolveBuddyModules(buddy, profile) {
   }
   const base = result.length > 0 ? result : defaults;
   const withTutor = isTutorBuddy(buddy) ? padTutorModules(buddy, base) : base;
-  return padLanguageTheaterModule(buddy, padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, withTutor, profile), profile), profile), profile)), profile), profile);
+  return padPaperGenerateModule(buddy, padLanguageTheaterModule(buddy, padStudyModules(buddy, padTarotModules(buddy, padDestinyModule(buddy, padPsychologyModules(buddy, padFamilyDoctorModule(buddy, padParentingModules(buddy, withTutor, profile), profile), profile), profile)), profile), profile), profile);
 }
 
 // 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，

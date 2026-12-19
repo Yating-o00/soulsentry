@@ -12,9 +12,9 @@ import { looksLikeFamilyDoctorBuddy } from "./familyHealth.js";
 
 const CHUNK_SIZE = 900;
 const CHUNK_OVERLAP = 120;
-const MAX_MATERIALS = 60;
 const MAX_CHUNKS_PER_MATERIAL = 2;
 const DEFAULT_MAX_CHARS = 7000;
+const MATERIAL_PAGE_SIZE = 100;
 
 const STOPWORDS = new Set([
   "的", "了", "和", "与", "及", "或", "是", "在", "有", "我", "你", "他", "她", "它",
@@ -158,8 +158,51 @@ function formatChunks(chunks, maxChars = DEFAULT_MAX_CHARS) {
 }
 
 /**
+ * 分页读取一颗搭子（含各智能功能）的全部资料行，不设份数上限；
+ * 资料作为数据库使用，每页 100 条按 id 游标翻完。
+ */
+async function loadAllBuddyMaterialRows(userId, buddyId, select) {
+  const where = {
+    userId,
+    OR: [
+      { buddyId },
+      { buddyId: { startsWith: `${buddyId}::feature::` } },
+    ],
+  };
+  const rows = [];
+  let cursorId = null;
+  for (;;) {
+    const page = await prisma.buddyMaterial.findMany({
+      where,
+      orderBy: { id: "desc" },
+      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+      take: MATERIAL_PAGE_SIZE,
+      select,
+    });
+    rows.push(...page);
+    if (page.length < MATERIAL_PAGE_SIZE) break;
+    cursorId = page[page.length - 1].id;
+  }
+  return rows.sort((a, b) => {
+    const left = a.createdAt ? new Date(a.createdAt).getTime() || 0 : 0;
+    const right = b.createdAt ? new Date(b.createdAt).getTime() || 0 : 0;
+    return right - left;
+  });
+}
+
+function preserveMaterialText(value) {
+  return String(value || "")
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
  * 读取一颗自定义搭子的资料库（含它在各个智能功能里上传的资料），
- * 根据当前问题挑选最相关的片段。
+ * 根据当前问题挑选最相关的片段。资料份数不设上限（分页读取全部）。
  */
 export async function loadBuddyKnowledge({
   userId,
@@ -170,17 +213,8 @@ export async function loadBuddyKnowledge({
   limit = 6,
 } = {}) {
   if (!userId || !buddyId) return { text: "", sources: [], total: 0 };
-  const rows = await prisma.buddyMaterial.findMany({
-    where: {
-      userId,
-      OR: [
-        { buddyId },
-        { buddyId: { startsWith: `${buddyId}::feature::` } },
-      ],
-    },
-    orderBy: { createdAt: "desc" },
-    take: MAX_MATERIALS,
-    select: { id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true },
+  const rows = await loadAllBuddyMaterialRows(userId, buddyId, {
+    id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true,
   });
   // 论文工作稿是用户在左侧编辑的草稿，不应当成「参考资料」混进对话上下文。
   const usableRows = rows.filter((row) => !isHiddenMaterialRow(row));
@@ -198,6 +232,94 @@ export async function loadBuddyKnowledge({
 }
 
 /**
+ * 论文生成专用的资料库上下文：
+ * - 资料库包含搭子「资料」模块和所有论文功能里上传的全部资料，作为数据库使用；
+ * - 用户勾选的资料优先放入全文；未勾选时按主题从全部资料中检索相关片段；
+ * - 同时返回资料目录与本次实际使用到的资料，前端可展示可追溯的来源。
+ */
+export async function loadPaperMaterials({
+  userId,
+  buddyId,
+  query = "",
+  selectedMaterialIds = [],
+  maxChars = 36000,
+} = {}) {
+  if (!userId || !buddyId) return { text: "", catalog: "", sources: [], used: [], total: 0 };
+  const rows = await loadAllBuddyMaterialRows(userId, buddyId, {
+    id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true,
+  });
+  const usableRows = rows.filter((row) => !isHiddenMaterialRow(row) && normalizeText(row.text));
+  const materials = usableRows.map((row) => ({ ...row, ownerBuddyId: buddyId }));
+  const budget = Math.max(2000, Math.min(60000, Number(maxChars) || 36000));
+  const byId = new Map(materials.map((row) => [row.id, row]));
+  const selectedIds = [...new Set((Array.isArray(selectedMaterialIds) ? selectedMaterialIds : []).map(String).filter(Boolean))]
+    .filter((id) => byId.has(id));
+
+  const blocks = [];
+  let usedChars = 0;
+  const used = [];
+  const pushBlock = (name, body, { id = "", mode = "excerpt", chars = 0 } = {}) => {
+    const header = `【${name}】${mode === "full" ? "（全文）" : "（相关片段）"}\n`;
+    const room = budget - usedChars - header.length;
+    if (room < 80) return false;
+    let text = String(body || "");
+    let truncated = false;
+    if (text.length > room) {
+      text = `${text.slice(0, room)}\n…（资料较长，本次先取前 ${room} 字；可在资料库查看完整原文）`;
+      truncated = true;
+    }
+    blocks.push(`${header}${text}`);
+    usedChars += header.length + text.length;
+    used.push({ id, name, chars: chars || String(body || "").length, mode, truncated });
+    return !truncated;
+  };
+
+  // 1) 用户明确勾选的资料：优先完整放入（在上下文预算内尽量给全文）。
+  for (const id of selectedIds) {
+    const row = byId.get(id);
+    if (!row) continue;
+    const name = normalizeText(row.name).slice(0, 120) || "资料";
+    const fullText = preserveMaterialText(row.text);
+    if (!fullText) continue;
+    const ok = pushBlock(name, fullText, { id: row.id, mode: "full", chars: fullText.length });
+    if (!ok) break;
+  }
+
+  // 2) 再按主题从全部资料里检索相关片段，补足未勾选但相关的资料。
+  if (usedChars < budget - 160) {
+    const { chunks } = rankMaterialChunks(materials, query, { limit: 18 });
+    for (const chunk of chunks) {
+      if (usedChars >= budget - 160) break;
+      if (selectedIds.includes(chunk.materialId)) continue;
+      const row = byId.get(chunk.materialId) || materials.find((item) => normalizeText(item.name).slice(0, 120) === chunk.name);
+      const ok = pushBlock(chunk.name, chunk.text, { id: row?.id || chunk.materialId || "", mode: "excerpt", chars: String(row?.text || chunk.text).length });
+      if (!ok) break;
+    }
+  }
+
+  const catalogLines = usableRows.slice(0, 80).map((row, index) => {
+    const name = normalizeText(row.name).slice(0, 120) || "资料";
+    const featureId = String(row.buddyId || "").startsWith(`${buddyId}::feature::`)
+      ? String(row.buddyId).slice(`${buddyId}::feature::`.length)
+      : "";
+    const chars = preserveMaterialText(row.text).length;
+    return `${index + 1}. ${name}（${chars} 字${featureId ? "，论文功能资料" : "，资料库"}）`;
+  });
+  if (usableRows.length > 80) catalogLines.push(`…以及另外 ${usableRows.length - 80} 份资料`);
+  const catalog = usableRows.length > 0
+    ? `资料库共 ${usableRows.length} 份资料：\n${catalogLines.join("\n")}`
+    : "资料库目前没有可用资料。";
+
+  return {
+    text: blocks.join("\n\n"),
+    catalog,
+    sources: [...new Set(used.map((item) => item.name))],
+    used,
+    total: usableRows.length,
+  };
+}
+
+/**
  * 用户明确要「全文 / 原文」时，找出最匹配的一份已上传资料。
  * 只返回资料的定位信息，不把几十万字塞进对话状态；前端按 material_id 读取全文。
  */
@@ -208,17 +330,8 @@ export async function findBuddyFullTextSource({
   query = "",
 } = {}) {
   if (!userId || !buddyId) return null;
-  const rows = await prisma.buddyMaterial.findMany({
-    where: {
-      userId,
-      OR: [
-        { buddyId },
-        { buddyId: { startsWith: `${buddyId}::feature::` } },
-      ],
-    },
-    orderBy: { createdAt: "desc" },
-    take: MAX_MATERIALS,
-    select: { id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true },
+  const rows = await loadAllBuddyMaterialRows(userId, buddyId, {
+    id: true, name: true, text: true, buddyId: true, fileType: true, createdAt: true,
   });
   const materials = rows
     .filter((row) => !isHiddenMaterialRow(row) && normalizeText(row.text).length >= 100)

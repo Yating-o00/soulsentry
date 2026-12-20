@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  draftSectionsToOutline,
   filterPaperMaterials,
   formatGeneratedPaperText,
+  joinPaperKeywords,
   outlineForPayload,
   paperFeatureFromModules,
   paperTextStats,
+  paperWorkingSnapshot,
+  parsePaperWorkingSnapshot,
+  splitPaperCitations,
+  splitPaperKeywords,
 } from "./paperGeneration.js";
 
 test("定位论文修改功能并忽略口语和引导功能", () => {
@@ -100,4 +106,48 @@ test("资料库本地筛选与方案字数统计", () => {
   assert.equal(stats.sections, 1);
   assert.equal(stats.references, 1);
   assert.equal(stats.outline, 1);
+});
+
+test("关键词输入支持中英文逗号/分号/换行并去重限量", () => {
+  assert.deepEqual(splitPaperKeywords("人工智能，高校教学; 人工智能\n教育公平"), ["人工智能", "高校教学", "教育公平"]);
+  assert.deepEqual(splitPaperKeywords("a,b,c,d", 2), ["a", "b"]);
+  assert.equal(joinPaperKeywords(["人工智能", "高校教学", ""]), "人工智能；高校教学");
+  // 引用来源里的「机构，年份」不能按逗号拆开
+  assert.deepEqual(
+    splitPaperCitations("国家统计局，2024；【资料：访谈记录.pdf】\nWorld Bank, 2023"),
+    ["国家统计局，2024", "【资料：访谈记录.pdf】", "World Bank, 2023"]
+  );
+});
+
+test("手动调整后的初稿章节可继续作为结构传给 AI 更新", () => {
+  const outline = draftSectionsToOutline({
+    sections: [
+      { title: "一、绪论", content: "研究背景与问题。", citations: ["国家统计局，2024", ""] },
+      { title: "二、结论", content: "总结全文。" },
+    ],
+  });
+  assert.equal(outline.length, 2);
+  assert.equal(outline[0].title, "一、绪论");
+  assert.equal(outline[0].purpose, "研究背景与问题。");
+  assert.deepEqual(outline[0].sources, ["国家统计局，2024"]);
+  assert.ok(outline[0].word_count > 0);
+});
+
+test("论文工作区快照可保存并恢复，异常数据安全返回空", () => {
+  const snapshot = paperWorkingSnapshot({
+    topic: "人工智能对高校教学的影响",
+    requirements: "课程论文",
+    revisionNote: "补充数据",
+    selectedMaterialIds: ["m1", "m2"],
+    outlineResult: { title: "论文题目", outline: [{ title: "一、绪论" }] },
+    editedOutline: [{ id: "s1", title: "一、绪论" }],
+    draftResult: { title: "论文题目", sections: [{ title: "一、绪论", content: "正文" }] },
+  });
+  const restored = parsePaperWorkingSnapshot(JSON.stringify(snapshot));
+  assert.equal(restored.topic, "人工智能对高校教学的影响");
+  assert.deepEqual(restored.selectedMaterialIds, ["m1", "m2"]);
+  assert.equal(restored.draftResult.sections[0].content, "正文");
+  assert.equal(restored.outlineResult.title, "论文题目");
+  assert.equal(parsePaperWorkingSnapshot("not-json"), null);
+  assert.equal(parsePaperWorkingSnapshot(null), null);
 });

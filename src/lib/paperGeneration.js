@@ -95,3 +95,74 @@ export function paperTextStats(result = {}) {
     references: Array.isArray(result?.references) ? result.references.length : 0,
   };
 }
+
+/** 关键词/引用列表输入：支持中英文逗号、分号与换行分隔。 */
+export function splitPaperKeywords(value, limit = 8) {
+  const list = String(value || "")
+    .split(/[,，;；\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return [...new Set(list)].slice(0, Math.max(1, Number(limit) || 8));
+}
+
+export function joinPaperKeywords(keywords = []) {
+  return (Array.isArray(keywords) ? keywords : []).filter(Boolean).join("；");
+}
+
+/** 引用/来源列表只用分号或换行分隔，保留「机构，年份」里的逗号。 */
+export function splitPaperCitations(value, limit = 10) {
+  const list = String(value || "")
+    .split(/[;；\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return [...new Set(list)].slice(0, Math.max(1, Number(limit) || 10));
+}
+
+/** 用户手动调整过的初稿章节 → 供 AI 按调整说明更新时继续沿用的结构。 */
+export function draftSectionsToOutline(draft = {}) {
+  const sections = Array.isArray(draft?.sections) ? draft.sections : [];
+  return sections.slice(0, 24).map((section, index) => {
+    const content = String(section?.content || "").trim();
+    return {
+      id: `s${index + 1}`,
+      title: String(section?.title || `第 ${index + 1} 节`).trim().slice(0, 120),
+      purpose: content.replace(/\s+/g, " ").slice(0, 200),
+      points: [],
+      evidence: "",
+      sources: (Array.isArray(section?.citations) ? section.citations : []).filter(Boolean).slice(0, 8),
+      word_count: content.replace(/\s/g, "").length,
+    };
+  }).filter((item) => item.title);
+}
+
+/** 生成工作区快照，用于本机保存未同步的草稿与手动调整。 */
+export function paperWorkingSnapshot({
+  topic = "",
+  requirements = "",
+  revisionNote = "",
+  selectedMaterialIds = [],
+  outlineResult = null,
+  editedOutline = [],
+  draftResult = null,
+} = {}) {
+  return {
+    version: 1,
+    topic: String(topic || "").slice(0, 300),
+    requirements: String(requirements || "").slice(0, 800),
+    revisionNote: String(revisionNote || "").slice(0, 800),
+    selectedMaterialIds: (Array.isArray(selectedMaterialIds) ? selectedMaterialIds : []).map(String).slice(0, 500),
+    outlineResult: outlineResult && typeof outlineResult === "object" ? outlineResult : null,
+    editedOutline: (Array.isArray(editedOutline) ? editedOutline : []).slice(0, 24),
+    draftResult: draftResult && typeof draftResult === "object" ? draftResult : null,
+  };
+}
+
+export function parsePaperWorkingSnapshot(raw) {
+  try {
+    const data = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!data || typeof data !== "object") return null;
+    return paperWorkingSnapshot(data);
+  } catch {
+    return null;
+  }
+}

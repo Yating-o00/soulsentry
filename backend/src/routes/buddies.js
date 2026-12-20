@@ -48,6 +48,7 @@ import { studyPlanContextSummary } from "../../../shared/studyPlan.js";
 import { detectTheaterLanguage } from "../../../shared/languageTheater.js";
 import { PAPER_DRAFT_FILE_TYPE, excludePaperDrafts, paperDraftName } from "../services/paperDrafts.js";
 import { enrichPaperResult } from "../services/paperMetadata.js";
+import { classifyPaperSource, collectPaperResearch } from "../services/paperResearch.js";
 import {
   PARENTING_PHOTO_SYSTEM_PROMPT,
   looksLikeParentingBuddy,
@@ -1815,6 +1816,7 @@ function sanitizePaperReference(ref, { conclusionMax = 260 } = {}) {
     quote_source: cleanPaperText(ref?.quote_source, 40),
     url: isPublicReferenceUrl(ref?.url) ? safeReferenceUrl(ref?.url) : null,
     source: cleanPaperText(ref?.source, 80),
+    quality: cleanPaperText(ref?.quality, 30),
   };
 }
 
@@ -1977,7 +1979,8 @@ export function sanitizePaperGenerationResult(raw, { action = "outline" } = {}) 
   if (!raw || typeof raw !== "object") {
     return {
       action: safeAction, reply: "", title: "", abstract: "", keywords: [],
-      outline: [], sections: [], references: [], material_usage: [], notes: [],
+      outline: [], sections: [], references: [], data_sources: [], professional_advice: [],
+      material_usage: [], notes: [],
     };
   }
   const outline = (Array.isArray(raw.outline) ? raw.outline : [])
@@ -2028,6 +2031,22 @@ export function sanitizePaperGenerationResult(raw, { action = "outline" } = {}) 
     .map((item) => cleanPaperText(item, maxLen))
     .filter(Boolean)
     .slice(0, maxItems);
+  const data_sources = (Array.isArray(raw.data_sources) ? raw.data_sources : [])
+    .slice(0, 16)
+    .map((item) => {
+      const url = isPublicReferenceUrl(item?.url) ? safeReferenceUrl(item?.url) : null;
+      const info = url ? classifyPaperSource(url) : null;
+      return {
+        name: cleanPaperText(item?.name || item?.title || item?.source, 120),
+        publisher: cleanPaperText(item?.publisher || item?.institution || item?.organization, 100),
+        year: cleanPaperText(item?.year, 20),
+        url,
+        quality: cleanPaperText(item?.quality || item?.type, 30) || info?.label || "",
+        source_type: cleanPaperText(item?.source_type, 20) || info?.tier || "",
+        usage: cleanPaperText(item?.usage || item?.note, 240),
+      };
+    })
+    .filter((item) => item.name || item.publisher);
   return {
     action: safeAction,
     reply: cleanPaperText(raw.reply, 200),
@@ -2037,6 +2056,8 @@ export function sanitizePaperGenerationResult(raw, { action = "outline" } = {}) 
     outline,
     sections,
     references,
+    data_sources,
+    professional_advice: stringList(raw.professional_advice || raw.professional_guidance, 10, 400),
     material_usage: stringList(raw.material_usage, 12, 300),
     notes: stringList(raw.notes, 10, 300),
   };
@@ -2247,21 +2268,28 @@ async function enrichFeatureReferences(refs) {
   return enriched;
 }
 
-function sanitizeFeatureReferences(refs) {
+function sanitizeFeatureReferences(refs, { limit = 10, keepOrder = false, withQuality = false } = {}) {
   const seen = new Set();
-  return sortReferences(
-    (Array.isArray(refs) ? refs : [])
-      .map((ref) => ({
+  const list = (Array.isArray(refs) ? refs : [])
+    .map((ref) => {
+      const info = ref?.quality || ref?.source_type ? null : classifyPaperSource(ref?.url);
+      return {
         title: cleanFeatureText(ref?.title || ref?.url, 100),
         url: safeReferenceUrl(ref?.url),
         image: safeReferenceUrl(ref?.image),
-      }))
-      .filter((ref) => {
-        if (!ref.url || seen.has(ref.url)) return false;
-        seen.add(ref.url);
-        return isTraceableReferenceUrl(ref.url);
-      })
-  ).slice(0, 10);
+        ...(withQuality ? {
+          quality: cleanFeatureText(ref?.quality || info?.label || "", 30),
+          source_type: cleanFeatureText(ref?.source_type || info?.tier || "", 20),
+        } : {}),
+      };
+    })
+    .filter((ref) => {
+      if (!ref.url || seen.has(ref.url)) return false;
+      seen.add(ref.url);
+      return isTraceableReferenceUrl(ref.url);
+    });
+  const ordered = keepOrder ? list : sortReferences(list);
+  return ordered.slice(0, Math.max(1, Number(limit) || 10));
 }
 
 function referenceKey(value) {
@@ -4184,7 +4212,9 @@ export function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, b
     ? "沟通基调：自然、不评判；不需要每轮都用肯定开场，也不用刻意积极；先接住对方此刻说的内容，允许沉默、矛盾和说不清。"
     : "沟通基调：自然、尊重、具体；先弄懂用户此刻的处境和情绪，再理性地给出判断和下一步；有可肯定的具体行动时自然带一句，不用每轮刻意鼓励或套话术；不主动说「进度为0」「落后」「没完成」「失败」，把尚未完成表达成「接下来可以…」。";
   const webLine = buddyMeta.webContext
-    ? `\n刚刚从公开网页检索到的背景资料如下。请用它补充专业细节和实际操作步骤，不要编造来源链接；如果网页信息与用户上传资料冲突，以用户资料为准：\n${buddyMeta.webContext}\n`
+    ? mode === "paper_generate"
+      ? `\n以下是围绕论文主题的多路外部检索结果（学术数据库 + 联网检索：学术文献、权威数据与统计、政策与报告、国际研究），已按来源可靠性整理。外部文献、观点与数据必须以这些结果为据：正文引用外部来源必须用 [1][2] 标注并严格对应下方“可引用外部来源”的编号；重要数据要写明发布机构、年份与口径；无法核实的数据标注「待核实」并列入 notes，不得编造统计数字、文献、作者、期刊、DOI 或链接：\n${buddyMeta.webContext}\n`
+      : `\n刚刚从公开网页检索到的背景资料如下。请用它补充专业细节和实际操作步骤，不要编造来源链接；如果网页信息与用户上传资料冲突，以用户资料为准：\n${buddyMeta.webContext}\n`
     : "";
   // 专业能力层：所有搭子都带自己的领域知识、评估角度和说人话的沟通方式；
   // 纯解析模式（跑量/读书截图）不注入，避免干扰结构化提取。
@@ -4378,6 +4408,19 @@ export function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, b
       const action = String(payload.action || "outline").trim() === "draft" ? "draft" : "outline";
       const topic = String(payload.topic || "").trim().slice(0, 300);
       const requirements = String(payload.requirements || "").trim().slice(0, 1200);
+      const revisionInstruction = String(payload.revision_instruction || "").trim().slice(0, 800);
+      const currentDraft = payload.current_draft && typeof payload.current_draft === "object" ? payload.current_draft : null;
+      const currentDraftText = action === "draft" && currentDraft
+        ? [
+            currentDraft?.title ? `当前题目：${String(currentDraft.title).slice(0, 120)}` : "",
+            currentDraft?.abstract ? `当前摘要：${String(currentDraft.abstract).slice(0, 600)}` : "",
+            ...(Array.isArray(currentDraft?.sections)
+              ? currentDraft.sections.slice(0, 16).map((section, index) => (
+                  `${index + 1}. ${String(section?.title || `第 ${index + 1} 节`).slice(0, 80)}${section?.content ? `：${String(section.content).slice(0, 900)}` : ""}`
+                ))
+              : []),
+          ].filter(Boolean).join("\n").slice(0, 7000)
+        : "";
       const outlineList = (Array.isArray(payload.outline) ? payload.outline : []).slice(0, 24).map((item, index) => ({
         title: String(item?.title || item?.heading || `第 ${index + 1} 节`).trim().slice(0, 120),
         purpose: String(item?.purpose || item?.summary || "").trim().slice(0, 400),
@@ -4401,19 +4444,21 @@ export function buildAgentPrompt(buddyId, mode, payload, personaTone, answers, b
         ? materialUsed.map((item) => `${item.name}${item.mode === "full" ? "（已提供全文）" : "（相关片段）"}`).join("、")
         : "";
       const commonRules = [
-        "你是论文搭子的论文生成助手。必须同时利用两类依据：①用户上传的资料库（作为数据库，优先级最高，引用时用【资料：文件名】标注）；②联网检索到的公开资料与可直达链接（引用时正文用[1][2]标注，并在 references 中列出）。",
-        "先梳理证据再写作：不要编造数据、作者、年份、期刊、DOI 或链接；无法从资料确认的内容要审慎表述或标注「待核实」；不要大段照抄资料，要归纳、分析并恰当引用。",
+        "你是论文搭子的论文研究助手，按学术规范完成资料整合、结构设计与初步写作。必须同时利用两类依据：①用户上传的资料库（作为数据库，优先级最高，引用时用【资料：文件名】标注）；②外部检索结果（学术数据库与联网检索，正文引用用[1][2]标注并对应系统给出的外部来源编号，同时写入 references/data_sources）。",
+        "专业性标准：优先采用同行评议期刊/学术数据库（带作者、年份、期刊/DOI）、官方统计与年鉴、政府/国际组织报告、权威研究机构报告；不要把内容农场、百科、问答社区、自媒体或无名转载当作学术依据。",
+        "数据规范：每个关键数据点写明来源机构、年份与口径（如「国家统计局，2024」）；检索结果与资料都无法确认的数据写「待核实」，绝不编造数字、样本量、作者、年份、期刊、DOI 或链接。",
+        "论证规范：研究问题→理论/分析框架→证据与反例→方法局限，概念首次出现给简短界定；区分事实、推断与评价；不要大段照抄资料，要归纳、分析并恰当引用。",
         "输出必须是完整闭合的严格 JSON，不要 Markdown 代码块或额外说明。",
       ].join("");
       if (action === "outline") {
         return {
           systemPrompt: `${base}${commonRules}`,
-          prompt: `任务：围绕用户给出的论文主题，先检索并梳理资料库与联网来源，再组织一份清晰、可写、可执行的论文结构（不是最终正文）。\n论文主题：${topic}\n补充要求：${requirements || "无"}\n资料库概况（共 ${materialTotal} 份）：\n${catalog || "（资料库为空）"}\n${usedLine ? `本次已提供给模型的资料：${usedLine}\n` : ""}\n请输出严格 JSON：\n{\n  "reply": "给用户的一句话说明（60字内）",\n  "title": "论文题目建议（60字内）",\n  "abstract": "研究思路或核心论点概述（120-220字）",\n  "keywords": ["关键词1", "关键词2"],\n  "outline": [\n    {"id": "s1", "title": "一、绪论", "purpose": "本节要回答的核心问题与论点（80字内）", "points": ["要点1", "要点2"], "evidence": "建议使用的资料/数据/证据", "sources": ["资料名或文献/来源标题"], "word_count": 1200}\n  ],\n  "references": [\n    {"title": "文献或来源标题", "authors": "作者或机构", "year": "2024", "conclusion": "核心观点（80字内）", "quote": "原文摘句，可空", "quote_source": "原文/摘要/资料", "url": "可直达链接或null", "source": "期刊/网站/资料库"}\n  ],\n  "material_usage": ["哪份资料用在了哪一节"],\n  "notes": ["写作建议、需要补充的数据或待核实项"]\n}\n要求：outline 6-10 节（含引言/文献综述/研究方法/分析论证/结论与展望等，按主题合理调整），逻辑递进、不重复；每条 sources 尽量对应资料库中的资料名或联网来源；references 最多 14 条，只放真实存在的来源，url 不确定填 null；keywords 3-6 个；不要在这一步写论文正文。`,
+          prompt: `任务：围绕用户给出的论文主题，先梳理资料库与多路外部检索（学术数据库 + 联网检索：学术文献、权威数据与统计、政策与报告、国际研究），再组织一份清晰、可写、专业可执行的论文结构（不是最终正文）。\n论文主题：${topic}\n补充要求：${requirements || "无"}\n资料库概况（共 ${materialTotal} 份）：\n${catalog || "（资料库为空）"}\n${usedLine ? `本次已提供给模型的资料：${usedLine}\n` : ""}\n请输出严格 JSON：\n{\n  "reply": "给用户的一句话说明（60字内）",\n  "title": "论文题目建议（60字内）",\n  "abstract": "研究思路或核心论点概述（120-220字）",\n  "keywords": ["关键词1", "关键词2"],\n  "outline": [\n    {"id": "s1", "title": "一、绪论", "purpose": "本节要回答的核心问题与论点（80字内）", "points": ["要点1", "要点2"], "evidence": "建议使用的资料/数据/证据（注明来源机构与年份）", "sources": ["资料名或外部来源标题"], "word_count": 1200}\n  ],\n  "references": [\n    {"title": "文献或来源标题", "authors": "作者或机构", "year": "2024", "conclusion": "核心观点（80字内）", "quote": "原文摘句，可空", "quote_source": "原文/摘要/资料", "url": "只能从系统提供的可引用外部来源里选，否则填 null", "source": "期刊/网站/资料库"}\n  ],\n  "data_sources": [\n    {"name": "数据/报告/文献名称", "publisher": "发布机构或期刊", "year": "2024", "url": "只能从系统提供的可引用外部来源里选，否则填 null", "quality": "学术期刊|官方统计|政策文件|权威报告", "usage": "支撑哪一节或哪个论点"}\n  ],\n  "professional_advice": ["专业性指导：数据口径、研究方法、论证结构、文献引用或待补证据，4-8 条，具体可执行"],\n  "material_usage": ["哪份资料用在了哪一节"],\n  "notes": ["写作建议、需要补充的数据或待核实项"]\n}\n要求：outline 6-10 节（含引言/文献综述/研究方法/分析论证/结论与展望等，按主题合理调整），逻辑递进、不重复；每条 sources 尽量对应资料库中的资料名或外部来源编号（正文引用外部来源用[1][2]对应系统编号）；references 最多 18 条，优先同行评议期刊、官方统计/报告、政府/国际组织与权威机构来源，url 只能来自系统提供的外部来源列表，不确定填 null；data_sources 3-8 条；professional_advice 4-8 条，写清如何补数据、完善研究方法与论证；keywords 3-6 个；不要在这一步写论文正文。`,
         };
       }
       return {
         systemPrompt: `${base}${commonRules}`,
-        prompt: `任务：用户已确认论文结构，请在结构基础上生成一份初步论文方案（论文初稿）。\n论文主题：${topic}\n补充要求：${requirements || "无"}\n用户确认的论文结构：\n${outlineText || "（用户未提供结构，请按主题自行安排合理结构）"}\n资料库概况（共 ${materialTotal} 份）：\n${catalog || "（资料库为空）"}\n${usedLine ? `本次已提供给模型的资料：${usedLine}\n` : ""}\n请严格按照确认的结构输出严格 JSON：\n{\n  "reply": "给用户的一句话说明（60字内）",\n  "title": "论文题目（60字内）",\n  "abstract": "摘要（200-350字）",\n  "keywords": ["关键词1", "关键词2"],\n  "sections": [\n    {"title": "一、绪论", "content": "本节正文，段落之间用\\n\\n分隔", "citations": ["对应参考文献标题或资料名"]}\n  ],\n  "references": [\n    {"title": "文献或来源标题", "authors": "作者或机构", "year": "2024", "conclusion": "核心观点（80字内）", "quote": "原文摘句，可空", "quote_source": "原文/摘要/资料", "url": "可直达链接或null", "source": "期刊/网站/资料库"}\n  ],\n  "material_usage": ["哪份资料用在了哪一节"],\n  "notes": ["需要用户确认或补充的数据、待核实项"]\n}\n要求：sections 与确认结构一一对应（可微调标题使更学术），每节正文 220-450 字（中文）或 120-220 词（英文）；开头承接上文、结尾自然过渡；正文中引用文献用[1][2]并与 references 顺序对应，引用上传资料用【资料：文件名】；references 最多 20 条，只放真实来源、不编造链接；不得大段照抄资料；输出完整闭合 JSON。`,
+        prompt: `任务：用户已确认论文结构与资料，请在结构基础上生成/调整一份初步论文方案（论文初稿）。\n论文主题：${topic}\n补充要求：${requirements || "无"}\n用户确认的论文结构：\n${outlineText || "（用户未提供结构，请按主题自行安排合理结构）"}\n${revisionInstruction ? `用户对当前方案的调整要求：${revisionInstruction}\n` : ""}${currentDraftText ? `当前方案（供调整参考；用户没有要求改动的部分尽量保留，同时按专业标准补强数据依据与论证）：\n${currentDraftText}\n` : ""}资料库概况（共 ${materialTotal} 份）：\n${catalog || "（资料库为空）"}\n${usedLine ? `本次已提供给模型的资料：${usedLine}\n` : ""}\n请严格按照确认的结构${revisionInstruction ? "与调整要求" : ""}输出严格 JSON：\n{\n  "reply": "给用户的一句话说明（60字内）",\n  "title": "论文题目（60字内）",\n  "abstract": "摘要（200-350字）",\n  "keywords": ["关键词1", "关键词2"],\n  "sections": [\n    {"title": "一、绪论", "content": "本节正文，段落之间用\\n\\n分隔；关键数据写明来源机构、年份与口径", "citations": ["对应参考文献标题或资料名"]}\n  ],\n  "references": [\n    {"title": "文献或来源标题", "authors": "作者或机构", "year": "2024", "conclusion": "核心观点（80字内）", "quote": "原文摘句，可空", "quote_source": "原文/摘要/资料", "url": "只能从系统提供的可引用外部来源里选，否则填 null", "source": "期刊/网站/资料库"}\n  ],\n  "data_sources": [\n    {"name": "数据/报告/文献名称", "publisher": "发布机构或期刊", "year": "2024", "url": "只能从系统提供的可引用外部来源里选，否则填 null", "quality": "学术期刊|官方统计|政策文件|权威报告", "usage": "支撑哪一节或哪个论点"}\n  ],\n  "professional_advice": ["专业性指导：数据口径、研究方法、论证结构、文献引用或待补证据，4-8 条，具体可执行"],\n  "material_usage": ["哪份资料用在了哪一节"],\n  "notes": ["需要用户确认或补充的数据、待核实项"]\n}\n要求：sections 与确认结构/当前方案对应（可微调标题使更学术；未要求改动的内容尽量保留），每节正文 260-500 字（中文）或 150-250 词（英文）；开头承接上文、结尾自然过渡；涉及数据必须写清来源机构、年份与口径并用[1][2]对应外部来源，引用上传资料用【资料：文件名】；references 最多 24 条，优先同行评议期刊、官方统计/报告与权威机构来源，url 只能来自系统提供的外部来源列表；data_sources 3-8 条；professional_advice 4-8 条；不得大段照抄资料；输出完整闭合 JSON。`,
       };
     }
     case "paper": {
@@ -5151,6 +5196,27 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const webSearchPromise = feature && feature.web_research !== false
     ? (async () => {
         const searchStartedAt = Date.now();
+        if (isPaperGenerate) {
+          try {
+            return await collectPaperResearch({
+              topic: String(payload.topic || ""),
+              requirements: String(payload.requirements || ""),
+              search: invokeKimiWebSearch,
+              models: FEATURE_TEXT_MODELS,
+              webTotalTimeout: 16000,
+              webFetchTimeout: 7000,
+              maxWebRounds: 2,
+              scholarlyLimit: 8,
+              maxReferences: 24,
+              maxAnswerChars: 9000,
+            });
+          } catch (error) {
+            console.warn("[buddies/agent] 论文专业检索失败，继续使用资料:", error?.message || error);
+            return null;
+          } finally {
+            webSearchMs = Date.now() - searchStartedAt;
+          }
+        }
         const historyHint = (Array.isArray(payload.history) ? payload.history : [])
           .filter((item) => item && typeof item.content === "string")
           .slice(-2)
@@ -5203,20 +5269,29 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   let referenceImagesPromise = null;
   const search = await webSearchPromise;
   if (search) {
+    const paperSearch = isPaperGenerate;
     // 只用能直达正文的链接；头图抓取放在后台和模型生成并行，不再阻塞主结果。
-    webReferences = sanitizeFeatureReferences(search.references);
+    webReferences = sanitizeFeatureReferences(search.references, paperSearch
+      ? { limit: 24, keepOrder: true, withQuality: true }
+      : {});
     const referenceLines = webReferences
-      .map((ref, index) => `${index + 1}. ${ref.title || ref.url}: ${ref.url}`)
+      .map((ref, index) => (paperSearch
+        ? `${index + 1}. [${ref.quality || "公开来源"}] ${ref.title || ref.url}: ${ref.url}`
+        : `${index + 1}. ${ref.title || ref.url}: ${ref.url}`))
       .join("\n");
     webContext = [
-      String(search.answer || "").slice(0, 5000),
+      String(search.answer || "").slice(0, paperSearch ? 9000 : 5000),
       referenceLines
-        ? isPaperGenerate
-          ? `可直接打开原文的来源链接（references[].url 只能从这里选，优先与论文主题相关的学术来源）：\n${referenceLines}`
+        ? paperSearch
+          ? `可引用外部来源（按可信度排序；正文引用必须使用对应编号 [n]；references[].url 只能从这里选，优先学术期刊/数据库、官方统计与政府/国际组织报告）：\n${referenceLines}`
           : `可直接打开原文的详情页（cards[].source_url 只能从这里选，优先与该卡片案例/条文对应）：\n${referenceLines}`
-        : "这次没有检索到可直接打开原文的详情页；链接字段一律填 null，不要用首页、栏目页或搜索结果页代替。",
-    ].filter(Boolean).join("\n\n").slice(0, 6800);
-    referenceImagesPromise = enrichFeatureReferences(search.references).catch(() => webReferences);
+        : paperSearch
+          ? "这次没有检索到可追溯的外部来源；外部数据、文献和链接一律标注「待核实」或留 null，绝不编造来源、DOI 或统计数字。"
+          : "这次没有检索到可直接打开原文的详情页；链接字段一律填 null，不要用首页、栏目页或搜索结果页代替。",
+    ].filter(Boolean).join("\n\n").slice(0, paperSearch ? 14000 : 6800);
+    if (!paperSearch) {
+      referenceImagesPromise = enrichFeatureReferences(search.references).catch(() => webReferences);
+    }
   }
   const buddyMeta = customBuddy ? {
     name: customBuddy.name,
@@ -5526,6 +5601,20 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     if (parsed.data.mode === "paper_generate") {
       const action = String(payload.action || "") === "draft" ? "draft" : "outline";
       const result = sanitizePaperGenerationResult(data, { action });
+      const isLowQualitySource = (url) => Boolean(url) && classifyPaperSource(url).tier === "low";
+      // 给参考文献和数据来源标注可信度分级，并挡掉内容农场/问答社区等低可信链接。
+      result.references = result.references
+        .map((ref) => ({
+          ...ref,
+          quality: ref.quality || (ref.url ? classifyPaperSource(ref.url).label : ""),
+        }))
+        .filter((ref) => !isLowQualitySource(ref.url));
+      result.data_sources = result.data_sources
+        .map((item) => ({
+          ...item,
+          quality: item.quality || (item.url ? classifyPaperSource(item.url).label : ""),
+        }))
+        .filter((item) => !isLowQualitySource(item.url));
       const enrichStartedAt = Date.now();
       try {
         await enrichPaperResult({ literature: result.references }, {
@@ -5535,35 +5624,73 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       } catch (error) {
         console.warn("[buddies/agent] 论文生成文献元数据补全失败，保留 AI 结果:", error?.message || error);
       }
-      // 把联网检索到的可追溯来源补充进参考文献，保证外部数据也能被核对。
+      // Crossref 补全链接后再次补上可信度标签。
+      result.references = result.references.map((ref) => ({
+        ...ref,
+        quality: ref.quality || (ref.url ? classifyPaperSource(ref.url).label : ""),
+      }));
+      // 把外部检索到的可追溯高质量来源补充进参考文献，保证数据与文献能核对。
       const knownUrls = new Set(result.references.map((ref) => ref.url).filter(Boolean));
-      for (const ref of sanitizeFeatureReferences(webReferences)) {
+      const searchPool = Array.isArray(search?.references) ? search.references : [];
+      for (const rawRef of searchPool) {
         if (result.references.length >= 24) break;
-        if (!ref.url || knownUrls.has(ref.url)) continue;
+        const ref = sanitizePaperReference(rawRef, { conclusionMax: 300 });
+        if (!ref.url || knownUrls.has(ref.url) || isLowQualitySource(ref.url)) continue;
+        const info = classifyPaperSource(ref.url);
         knownUrls.add(ref.url);
         result.references.push({
+          ...ref,
           title: ref.title || "来源",
-          authors: "",
-          year: "",
-          conclusion: "",
-          quote: "",
-          quote_source: "",
-          url: ref.url,
-          source: ref.title || "",
+          source: ref.source || ref.title || "",
+          quality: ref.quality || info.label || "",
         });
+      }
+      // 模型没有单列数据来源时，用高可信检索来源兜底，保证专业性依据可见。
+      if (result.data_sources.length === 0) {
+        const seenSources = new Set();
+        result.data_sources = result.references
+          .filter((ref) => {
+            if (!ref.url || seenSources.has(ref.url)) return false;
+            const info = classifyPaperSource(ref.url);
+            if (!["official", "academic", "institution"].includes(info.tier)) return false;
+            seenSources.add(ref.url);
+            return true;
+          })
+          .slice(0, 6)
+          .map((ref) => {
+            const info = classifyPaperSource(ref.url);
+            return {
+              name: ref.title || ref.source || "外部来源",
+              publisher: ref.source || ref.authors || "",
+              year: ref.year || "",
+              url: ref.url,
+              quality: ref.quality || info.label,
+              source_type: info.tier,
+              usage: "外部检索来源，可用于支撑相关论点或数据（请以原文核对年份与口径）",
+            };
+          });
+      }
+      if (result.professional_advice.length === 0) {
+        result.professional_advice = [
+          result.data_sources.length > 0
+            ? "文中涉及的数据请按「数据来源」核对发布机构、年份与统计口径，再写入正文并标注引用。"
+            : "涉及具体数据时优先补充国家统计局、部委或国际组织发布的原始统计与年鉴，避免使用二手转述。",
+          "研究方法一节建议写清样本/数据来源、分析方法和适用范围，并说明局限。",
+          "参考文献优先选用同行评议期刊、官方报告与权威机构发布，并统一引用格式。",
+        ];
       }
       const enrichedReferences = referenceImagesPromise
         ? await referenceImagesPromise.catch(() => webReferences)
         : webReferences;
       console.log(
-        `[buddies/agent] paper_generate ${buddyId}/${action} done: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms enrich=${Date.now() - enrichStartedAt}ms materials=${knowledge.used?.length || 0}/${knowledge.total || 0} refs=${enrichedReferences.length}`
+        `[buddies/agent] paper_generate ${buddyId}/${action} done: search=${webSearchMs}ms generate=${Date.now() - generationStartedAt}ms enrich=${Date.now() - enrichStartedAt}ms materials=${knowledge.used?.length || 0}/${knowledge.total || 0} refs=${enrichedReferences.length} sources=${result.data_sources.length}`
       );
       return res.json({
         data: {
           ...result,
           materials: Array.isArray(knowledge.used) ? knowledge.used : [],
           material_total: Number(knowledge.total) || 0,
-          web_references: sanitizeFeatureReferences(enrichedReferences),
+          web_references: sanitizeFeatureReferences(enrichedReferences, { limit: 24, keepOrder: true, withQuality: true }),
           generated_at: new Date().toISOString(),
         },
       });

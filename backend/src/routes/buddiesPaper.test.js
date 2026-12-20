@@ -236,3 +236,69 @@ test("论文生成提示词同时带入主题、资料库与联网来源，并�
   assert.match(draft.prompt, /abstract/);
   assert.match(draft.prompt, /【资料：文件名】/);
 });
+
+test("论文生成结果保留专业性指导与数据来源并过滤危险链接", () => {
+  const result = sanitizePaperGenerationResult({
+    reply: "已给出专业指导",
+    professional_advice: ["先补国家统计局年度数据", "  ", "研究方法要写清数据口径与局限"],
+    data_sources: [
+      {
+        name: "中国统计年鉴 2024",
+        publisher: "国家统计局",
+        year: "2024",
+        url: "https://www.stats.gov.cn/sj/ndsj/2024/indexch.htm",
+        quality: "官方统计",
+        usage: "支撑绪论中的宏观背景",
+      },
+      { name: "危险来源", url: "javascript:alert(1)", quality: "公开来源" },
+      { name: "", publisher: "", year: "2024" },
+    ],
+  }, { action: "draft" });
+  assert.deepEqual(result.professional_advice, ["先补国家统计局年度数据", "研究方法要写清数据口径与局限"]);
+  assert.equal(result.data_sources.length, 2);
+  assert.equal(result.data_sources[0].publisher, "国家统计局");
+  assert.equal(result.data_sources[0].source_type, "official");
+  assert.equal(result.data_sources[1].url, null);
+  assert.deepEqual(sanitizePaperGenerationResult(null).professional_advice, []);
+  assert.deepEqual(sanitizePaperGenerationResult(null).data_sources, []);
+});
+
+test("论文生成提示词要求高质量外部来源与专业性指导，并支持按说明调整方案", () => {
+  const buddyMeta = {
+    name: "论文搭子",
+    custom: true,
+    slogan: "陪你把论文写出来",
+    materialContext: "",
+    webContext: "可引用外部来源：\n1. [官方统计/政府/国际组织] 中国教育统计公报: https://www.moe.gov.cn/example.html",
+    feature: { label: "生成论文", mode: "paper_generate" },
+  };
+  const outline = buildAgentPrompt("custom_paper", "paper_generate", {
+    action: "outline",
+    topic: "人工智能对高校教学的影响",
+    requirements: "课程论文",
+  }, "温柔陪伴型", {}, buddyMeta);
+  assert.match(outline.systemPrompt, /同行评议/);
+  assert.match(outline.systemPrompt, /官方统计/);
+  assert.match(outline.systemPrompt, /内容农场/);
+  assert.match(outline.systemPrompt, /可引用外部来源/);
+  assert.match(outline.prompt, /data_sources/);
+  assert.match(outline.prompt, /professional_advice/);
+  assert.match(outline.prompt, /\[1\]\[2\]/);
+
+  const draft = buildAgentPrompt("custom_paper", "paper_generate", {
+    action: "draft",
+    topic: "人工智能对高校教学的影响",
+    outline: [{ title: "一、绪论", purpose: "提出研究问题" }],
+    revision_instruction: "补充近三年权威数据，并把研究方法写具体",
+    current_draft: {
+      title: "旧题目",
+      abstract: "旧摘要",
+      sections: [{ title: "一、绪论", content: "旧正文内容" }],
+    },
+  }, "温柔陪伴型", {}, buddyMeta);
+  assert.match(draft.prompt, /补充近三年权威数据/);
+  assert.match(draft.prompt, /旧正文内容/);
+  assert.match(draft.prompt, /data_sources/);
+  assert.match(draft.prompt, /professional_advice/);
+  assert.match(draft.prompt, /每节正文 260-500 字/);
+});

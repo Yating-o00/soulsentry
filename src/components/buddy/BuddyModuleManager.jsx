@@ -13,7 +13,7 @@ import {
 import BuddyModuleIcon from "@/components/buddy/BuddyModuleIcon";
 import {
   MAX_BUDDY_MODULES, archivedModulesFromProfile, createCustomModule, getDefaultModules,
-  isRetiredStudyModule, moduleCatalogFor, moduleTypeLabel, resolveBuddyModules, serializeArchivedModules,
+  isPaperBuddy, isRetiredStudyModule, moduleCatalogFor, moduleTypeLabel, resolveBuddyModules, serializeArchivedModules,
   serializeBuddyModules,
 } from "@/lib/buddyModules";
 
@@ -189,6 +189,8 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   }, [open, buddy?.id]);
 
   const catalog = useMemo(() => moduleCatalogFor(buddy), [buddy]);
+  // 论文搭子目录固定为生成论文、论文修改、文献检索、资料、协同，不再增删或收起其它栏目。
+  const fixedDirectory = isPaperBuddy(buddy);
   const buddyStyle = BUDDY_STYLES[buddy?.id] || BUDDY_STYLES.study;
   const customTypes = buddy?.custom
     ? [...CUSTOM_TYPES, { value: "assistant", label: "智能功能", hint: "AI 回答" }]
@@ -516,7 +518,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
             </div>
           )}
 
-          {availableBuiltins.length > 0 && (
+          {!fixedDirectory && availableBuiltins.length > 0 && (
             <div>
               <div className="mb-1.5 text-[11px] font-medium text-stone-600">页面板块</div>
               <div className="grid grid-cols-2 gap-1.5">
@@ -527,7 +529,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
             </div>
           )}
 
-          {availableProfessional.length > 0 && (
+          {!fixedDirectory && availableProfessional.length > 0 && (
             <div>
               <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-stone-600">
                 <Sparkles className="h-3.5 w-3.5 text-[#B89A6A]" /> 专业模块
@@ -540,7 +542,13 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
             </div>
           )}
 
-          {availableArchived.length > 0 && (
+          {fixedDirectory && (
+            <p className="rounded-xl bg-[#FAF9F7] px-3 py-2 text-[10px] leading-relaxed text-stone-400">
+              论文搭子的目录固定为生成论文、论文修改、文献检索、资料、协同。
+            </p>
+          )}
+
+          {!fixedDirectory && availableArchived.length > 0 && (
             <div>
               <div className="mb-1.5 text-[11px] font-medium text-stone-600">已收起</div>
               <div className="grid grid-cols-2 gap-1.5">
@@ -551,7 +559,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
             </div>
           )}
 
-          {!customOpen ? (
+          {fixedDirectory ? null : !customOpen ? (
             <button
               type="button"
               onClick={() => {
@@ -686,13 +694,15 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
         </div>
 
         <DialogFooter className="mt-1 flex-row items-center justify-between gap-2 sm:justify-between">
-          <button
-            type="button"
-            onClick={resetModules}
-            className="inline-flex items-center gap-1 text-[10px] text-stone-400 hover:text-stone-600"
-          >
-            <RotateCcw className="h-3 w-3" /> 恢复默认
-          </button>
+          {fixedDirectory ? <span /> : (
+            <button
+              type="button"
+              onClick={resetModules}
+              className="inline-flex items-center gap-1 text-[10px] text-stone-400 hover:text-stone-600"
+            >
+              <RotateCcw className="h-3 w-3" /> 恢复默认
+            </button>
+          )}
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" className="buddy-btn-secondary min-h-[36px] text-xs" onClick={() => onOpenChange(false)}>
               取消

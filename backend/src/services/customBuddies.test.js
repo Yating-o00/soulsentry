@@ -168,3 +168,50 @@ test("自定义搭子的能力模块可被页面布局直接接入", () => {
   const checklist = buddy.modules.find((module) => module.id === "cap_checklist");
   assert.deepEqual(checklist.items, ["确认搬家公司", "打包厨房"]);
 });
+
+test("论文搭子读取时补齐论文修改与文献检索默认功能", () => {
+  const buddy = hydrateCustomBuddy({
+    id: "custom_paper",
+    name: "论文搭子",
+    slogan: "陪你把论文写出来",
+  });
+  const revision = buddy.modules.find((module) => module.id === "paper_revision");
+  const search = buddy.modules.find((module) => module.id === "paper_literature_search");
+  assert.equal(revision?.mode, "paper");
+  assert.equal(revision?.label, "论文修改");
+  assert.equal(search?.mode, "guide");
+  assert.equal(search?.label, "文献检索");
+
+  const photo = hydrateCustomBuddy({ id: "custom_photo", name: "摄影搭子" });
+  assert.equal(photo.modules.some((module) => module.id === "paper_revision"), false);
+  assert.equal(photo.modules.some((module) => module.id === "paper_literature_search"), false);
+});
+
+test("论文搭子已有的论文修改功能会被保留，不重复补默认模块", () => {
+  const buddy = hydrateCustomBuddy({
+    id: "custom_paper_existing",
+    name: "论文搭子",
+    modules: [
+      {
+        id: "ft_paper",
+        label: "修改论文",
+        type: "assistant",
+        mode: "paper",
+        icon: "book-open",
+        instructions: "逐句对照文献修改论文",
+      },
+      {
+        id: "ft_search",
+        label: "文献检索",
+        type: "assistant",
+        mode: "guide",
+        icon: "book-open",
+        instructions: "根据论文句子检索相关学术文献",
+      },
+    ],
+  });
+  assert.ok(buddy.modules.some((module) => module.id === "ft_paper"));
+  assert.ok(buddy.modules.some((module) => module.id === "ft_search"));
+  assert.equal(buddy.modules.some((module) => module.id === "paper_revision"), false);
+  assert.equal(buddy.modules.some((module) => module.id === "paper_literature_search"), false);
+});

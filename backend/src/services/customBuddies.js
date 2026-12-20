@@ -10,6 +10,7 @@ import {
   describeCapabilityDelivery,
   normalizeCapabilities,
 } from "./buddyCapabilities.js";
+import { ensurePaperFeatureModules } from "../../../shared/paperBuddy.js";
 
 const CUSTOM_TINTS = [
   ["#e7eff8", "#4f7396", "#355a7b"], // 雾蓝
@@ -567,6 +568,9 @@ export function hydrateCustomBuddy(raw = {}) {
         home,
         planLines: Array.isArray(raw.plan?.lines) ? raw.plan.lines : [],
       });
+  // 论文搭子固定目录需要「论文修改」「文献检索」两个智能功能；缺省时补齐，
+  // 让前端目录与后端 features 接口使用同一个模块 ID。
+  const hydratedModules = ensurePaperFeatureModules(raw, modules);
   const quickActions = dedupeQuickActions([
     ...buildCapabilityQuickActions(capabilities),
     ...(Array.isArray(home.quick_actions) ? home.quick_actions : []),
@@ -579,7 +583,7 @@ export function hydrateCustomBuddy(raw = {}) {
       ...(capabilities.some((item) => item.key === "language_practice") ? { kind: "language" } : {}),
     },
     capabilities,
-    modules,
+    modules: hydratedModules,
     ability_delivery: describeCapabilityDelivery(
       Array.isArray(raw.abilities) ? raw.abilities : [],
       Array.isArray(raw.actions) ? raw.actions : [],

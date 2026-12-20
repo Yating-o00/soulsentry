@@ -10,6 +10,10 @@ import { isTarotBuddy, tarotModules, tarotModuleTemplates } from "./tarotBuddy.j
 import { isPsychologyBuddy, psychologyModuleTemplates } from "./psychologyBuddy.js";
 import { isTutorBuddy } from "./tutorBuddy.js";
 import { isLanguagePracticeBuddy } from "./voiceLanguages.js";
+import {
+  PAPER_FEATURE_RE, PAPER_REVISION_DEFAULT, PAPER_SEARCH_DEFAULT,
+  findPaperRevisionModule, findPaperSearchModule, isPaperBuddyMeta,
+} from "../../shared/paperBuddy.js";
 
 export const MAX_BUDDY_MODULES = 8;
 
@@ -399,22 +403,69 @@ const PAPER_GENERATE_MODULE = {
 
 /** 识别论文搭子：名称/设定或已添加的论文修改功能，任意命中即可。 */
 export function isPaperBuddy(buddy) {
-  if (!buddy) return false;
-  const modules = Array.isArray(buddy.modules) ? buddy.modules : [];
-  if (modules.some((module) => (
-    module?.type === "assistant"
-    && (module.mode === "paper" || PAPER_FEATURE_RE.test(`${module.label || ""} ${module.hint || ""} ${module.instructions || ""}`))
-  ))) return true;
-  const corpus = [
-    buddy.name,
-    buddy.slogan,
-    buddy.expertise,
-    buddy.forWhom,
-    ...(Array.isArray(buddy.abilities) ? buddy.abilities : []),
-    ...(Array.isArray(buddy.actions) ? buddy.actions : []),
-    ...(Array.isArray(buddy.sections) ? buddy.sections : []),
-  ].filter(Boolean).join(" ");
-  return /(论文|学术写?作|paper|thesis)/i.test(corpus);
+  return isPaperBuddyMeta(buddy);
+}
+
+/** 论文搭子的固定目录：生成论文、论文修改、文献检索、资料、协同；不保留聊天、画像等其它栏目。 */
+export function paperModules(buddy, profile = null) {
+  const candidates = [];
+  const seen = new Set();
+  const collect = (entry) => {
+    if (!entry || typeof entry !== "object") return;
+    const safe = safeCustomModule(entry);
+    if (!safe || safe.type !== "assistant" || seen.has(safe.id)) return;
+    seen.add(safe.id);
+    candidates.push(safe);
+  };
+  const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : [];
+  for (const entry of saved) collect(entry);
+  const configured = Array.isArray(buddy?.modules) ? buddy.modules : [];
+  for (const entry of configured) collect(entry);
+
+  const existingRevision = findPaperRevisionModule(candidates);
+  const revision = existingRevision || { ...PAPER_REVISION_DEFAULT };
+  const existingSearch = findPaperSearchModule(candidates, revision.id);
+  const search = existingSearch || { ...PAPER_SEARCH_DEFAULT };
+
+  return [
+    { ...PAPER_GENERATE_MODULE, label: "生成论文", builtin: false, locked: true },
+    {
+      ...revision,
+      label: "论文修改",
+      type: "assistant",
+      mode: "paper",
+      icon: revision.icon || "book-open",
+      builtin: false,
+      locked: true,
+    },
+    {
+      ...search,
+      label: "文献检索",
+      type: "assistant",
+      mode: "guide",
+      icon: search.icon || "book-open",
+      builtin: false,
+      locked: true,
+    },
+    {
+      id: "资料",
+      label: "资料",
+      type: "custom_materials",
+      icon: "folder-open",
+      hint: "上传论文、笔记、数据或 PDF 等资料，作为论文搭子的统一资料库",
+      builtin: true,
+      locked: true,
+    },
+    {
+      id: "协同",
+      label: "协同",
+      type: "collab",
+      icon: "users",
+      hint: "和搭子、朋友一起推进约定，资料与进展同步",
+      builtin: true,
+      locked: true,
+    },
+  ];
 }
 
 /** 论文搭子默认带【生成论文】，插在「修改论文」前面；没有修改论文时放在协同之后。 */
@@ -480,6 +531,7 @@ function padLanguageTheaterModule(buddy, modules, profile = null) {
 /** 当前搭子的默认页面（来自 buddy.sections），首页 / 协同固定在前两栏 */
 export function getDefaultModules(buddy) {
   if (isTarotBuddy(buddy)) return tarotModules();
+  if (isPaperBuddy(buddy)) return paperModules(buddy, null);
   if (isDestinyBuddy(buddy)) return destinyModules();
   if (isTutorBuddy(buddy)) {
     return TUTOR_MODULES.map((module, index) => ({
@@ -518,6 +570,7 @@ export function getDefaultModules(buddy) {
 /** 内置板块 + 该搭子的专业模块目录（不含已经添加的模块，由界面筛选） */
 export function moduleCatalogFor(buddy) {
   if (isTarotBuddy(buddy)) return tarotModules().map((item) => ({ ...item, hint: "" }));
+  if (isPaperBuddy(buddy)) return paperModules(buddy, null).map((item) => ({ ...item }));
   const defaults = getDefaultModules(buddy);
   const key = buddy?.custom ? "custom" : buddy?.id;
   const existingIds = new Set(defaults.map((item) => item.id));
@@ -901,6 +954,7 @@ function padStudyModules(buddy, modules, profile = null) {
 export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
   if (isTarotBuddy(buddy)) return tarotModules();
+  if (isPaperBuddy(buddy)) return paperModules(buddy, profile);
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;
@@ -1001,7 +1055,6 @@ export function resolveBuddyModules(buddy, profile) {
 
 // 旧版「论文修改」功能可能只存了 mode=guide；按名称/说明推断出论文或口语模式，
 // 让已有搭子也能直接进入双栏论文工作台，而不必让用户重新建功能。
-const PAPER_FEATURE_RE = /论文(修改|润色|编辑|写作|工作稿)|修改论文|(paper|thesis).*(edit|revis|writ)|左侧上传论文|逐句.*(文献|改写)/i;
 const LANGUAGE_FEATURE_RE = /(口语|陪练|发音|朗读|英语对话|日语对话|韩语对话|法语对话|西语对话|english speaking|pronunciation|language practice)/i;
 
 function inferAssistantMode(entry, text) {

@@ -12,50 +12,52 @@ function setup(t) {
   t.mock.method(console, "log", () => {});
 }
 
-const toolCallResponse = (ref) => new Response(JSON.stringify({
-  choices: [{
-    message: {
-      role: "assistant",
-      content: "",
-      tool_calls: [{
-        id: "call_1",
-        type: "function",
-        function: { name: "$web_search", arguments: JSON.stringify({ refs: [ref] }) },
-      }],
-    },
-    finish_reason: "tool_calls",
-  }],
-}));
-
-test("联网检索总结轮次超时时，仍保留第一轮已拿到的来源", async (t) => {
+test("联网检索调用 Kimi 新版 /tools/search 接口并整理答案与来源", async (t) => {
   setup(t);
-  let calls = 0;
-  t.mock.method(globalThis, "fetch", async (_url, request) => {
-    calls += 1;
-    if (calls === 1) {
-      return toolCallResponse({ title: "中国裁判文书网", url: "https://wenshu.court.gov.cn/example" });
-    }
-    return new Promise((_resolve, reject) => {
-      request.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
-    });
+  process.env.KIMI_BASE_URL = "https://kimi.test/v1";
+  let requestedUrl = "";
+  let requestBody = null;
+  let authHeader = "";
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    requestedUrl = String(url);
+    requestBody = JSON.parse(request.body);
+    authHeader = request.headers.Authorization;
+    return new Response(JSON.stringify({
+      search_results: [
+        {
+          title: "2024 年中国高校数字化发展报告",
+          url: "https://itc.huat.edu.cn/report.pdf",
+          snippet: "人工智能赋能高校教学，比例从 52.5% 提升到 72.0%。",
+          site_name: "huat.edu.cn",
+          date: "2024",
+        },
+        {
+          title: "重复来源",
+          url: "https://itc.huat.edu.cn/report.pdf",
+          snippet: "重复链接会被去重",
+        },
+        {
+          title: "没有链接的来源",
+          url: "javascript:alert(1)",
+          snippet: "不应进入来源列表",
+        },
+      ],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
   });
 
-  const startedAt = Date.now();
-  const search = await invokeKimiWebSearch({
-    query: "指导案例105号",
-    maxRounds: 2,
-    fetchTimeout: 30,
-    totalTimeout: 250,
-    models: ["kimi-test-fast"],
-  });
+  const search = await invokeKimiWebSearch({ query: "高校人工智能教学", limit: 5 });
 
-  assert.ok(Date.now() - startedAt < 1500);
-  assert.equal(search.answer, "");
+  assert.equal(requestedUrl, "https://kimi.test/v1/tools/search");
+  assert.equal(requestBody.text_query, "高校人工智能教学");
+  assert.equal(requestBody.limit, 5);
+  assert.equal(authHeader, "Bearer sk-test");
+  assert.match(search.answer, /2024 年中国高校数字化发展报告/);
+  assert.match(search.answer, /52\.5%/);
   assert.equal(search.references.length, 1);
-  assert.equal(search.references[0].url, "https://wenshu.court.gov.cn/example");
+  assert.equal(search.references[0].url, "https://itc.huat.edu.cn/report.pdf");
 });
 
-test("联网检索达到总时限后返回，不拖住整个功能请求", async (t) => {
+test("联网检索达到总时限后返回空结果，不拖住整个功能请求", async (t) => {
   setup(t);
   t.mock.method(globalThis, "fetch", async (_url, request) => new Promise((_resolve, reject) => {
     request.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
@@ -64,10 +66,7 @@ test("联网检索达到总时限后返回，不拖住整个功能请求", async
   const startedAt = Date.now();
   const search = await invokeKimiWebSearch({
     query: "案例检索",
-    maxRounds: 2,
-    fetchTimeout: 1000,
     totalTimeout: 60,
-    models: ["kimi-test-fast"],
   });
 
   assert.ok(Date.now() - startedAt < 1500);
@@ -75,43 +74,26 @@ test("联网检索达到总时限后返回，不拖住整个功能请求", async
   assert.deepEqual(search.references, []);
 });
 
-test("检索答案正文里的具体详情链接也会进入来源", async (t) => {
+test("联网检索在主端点认证失败时尝试备用端点", async (t) => {
   setup(t);
-  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({
-    choices: [{
-      message: {
-        role: "assistant",
-        content: "可查阅[中国裁判文书网案例](https://wenshu.court.gov.cn/website/wenshu/181107ANFZ0BXSK4/index.html?docId=abc123)核对原文。",
-      },
-      finish_reason: "stop",
-    }],
-  })));
-
-  const search = await invokeKimiWebSearch({ query: "案例检索", maxRounds: 1 });
-
-  assert.ok(search.references.some((ref) => ref.url.includes("docId=abc123")));
-  assert.ok(search.references.some((ref) => ref.title.includes("裁判文书网")));
-});
-
-test("联网检索优先使用调用方指定的快速模型", async (t) => {
-  setup(t);
-  let requestedModel = "";
-  t.mock.method(globalThis, "fetch", async (_url, request) => {
-    requestedModel = JSON.parse(request.body).model;
+  process.env.KIMI_BASE_URL = "https://primary.test/v1";
+  process.env.KIMI_FALLBACK_API_KEY = "sk-fallback";
+  process.env.KIMI_FALLBACK_BASE_URL = "https://fallback.test/v1";
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    urls.push(String(url));
+    if (String(url).includes("primary.test")) {
+      return new Response(JSON.stringify({ error: { message: "unauthorized" } }), { status: 401 });
+    }
     return new Response(JSON.stringify({
-      choices: [{ message: { role: "assistant", content: "检索结果" }, finish_reason: "stop" }],
-    }));
+      search_results: [{ title: "备用来源", url: "https://example.org/report", snippet: "备用端点检索成功" }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
   });
 
-  const search = await invokeKimiWebSearch({
-    query: "案例检索",
-    maxRounds: 2,
-    totalTimeout: 2000,
-    models: ["kimi-test-fast", "kimi-test-strong"],
-  });
-
-  assert.equal(requestedModel, "kimi-test-fast");
-  assert.equal(search.answer, "检索结果");
+  const search = await invokeKimiWebSearch({ query: "案例检索" });
+  assert.deepEqual(urls, ["https://primary.test/v1/tools/search", "https://fallback.test/v1/tools/search"]);
+  assert.equal(search.references[0].url, "https://example.org/report");
+  assert.match(search.answer, /备用端点检索成功/);
 });
 
 test("preferDeepSeek 的延迟敏感任务直接走 DeepSeek", async (t) => {

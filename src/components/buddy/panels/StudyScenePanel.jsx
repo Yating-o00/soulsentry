@@ -328,15 +328,19 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
     persistMessages(base);
     stopTalking();
 
-    const local = localSceneReply({
-      text,
-      goal,
-      persona,
-      block: currentBlock,
-      day,
-      buddyRecord: todayBuddyRecord,
-      userDay: todayUserDay,
-    });
+    // 只有「你现在在做什么」「待会去哪」这类事实性快问在本地秒回，其余对话交给模型自然回应。
+    const matchedQuick = SCENE_QUICK_PROMPTS.find((prompt) => prompt.text === text);
+    const local = matchedQuick && ["你在做什么？", "待会去哪？"].includes(matchedQuick.label)
+      ? localSceneReply({
+          text,
+          goal,
+          persona,
+          block: currentBlock,
+          day,
+          buddyRecord: todayBuddyRecord,
+          userDay: todayUserDay,
+        })
+      : null;
     if (local) {
       const reply = { role: "buddy", content: local, at: new Date().toISOString() };
       const next = [...base, reply].slice(-16);
@@ -363,15 +367,25 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
       });
       const data = await call({ mode: "chat", payload: { messages: history, context } });
       const replyText = String(data?.reply || "").trim()
-        || `我先把「${currentBlock?.label || "手里的事"}」放一放，陪你把今天这一步走完。`;
+        || "我先停一下，听你说。慢慢来，我在呢。";
       const reply = { role: "buddy", content: replyText, at: new Date().toISOString() };
       const next = [...base, reply].slice(-16);
       setMessages(next);
       persistMessages(next);
       speakFor(replyText);
     } catch (_error) {
-      const fallbackTask = shortText(currentBlock?.task || goal.task || "今天的小事", 18);
-      const fallback = `刚才网有点卡，我没太听全，但我在呢。你先歇口气，不用急着一次做完；把「${fallbackTask}」挑最小的一步做 5 分钟，做完和我说说感觉怎么样，我们再一起调整。`;
+      const localFallback = localSceneReply({
+        text,
+        goal,
+        persona,
+        block: currentBlock,
+        day,
+        buddyRecord: todayBuddyRecord,
+        userDay: todayUserDay,
+      });
+      const fallbackTask = shortText(currentBlock?.task || day?.goalTask || "今天的学习内容", 18);
+      const fallback = localFallback
+        || `刚才网有点卡，我没太听全，但我在呢。你先歇口气，把「${fallbackTask}」挑最小的一步做 5 分钟，做完和我说说感觉怎么样。`;
       const reply = { role: "buddy", content: fallback, at: new Date().toISOString() };
       const next = [...base, reply].slice(-16);
       setMessages(next);
@@ -418,16 +432,11 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
 
   return (
     <div className="space-y-3">
-      {/* 小屋说明 */}
-      <section className="rounded-2xl border border-stone-200 bg-white px-3.5 py-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[10px] tracking-widest text-stone-400">
-              <Sparkles className="h-3 w-3 text-[#384877]" /> 搭子的自习小屋
-            </div>
-            <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-stone-500">
-              {buddyName}每天按自己的节奏学习、练习，也会出门见朋友、逛街、开会、参加活动，或者偶尔放松一下。你可以在下面自定义它今天的学习内容，让它和你学同一份内容；需要的时候叫住它，它会停下来陪你聊状态、聊方法。
-            </p>
+      {/* 小屋标题 */}
+      <section className="rounded-2xl border border-stone-200 bg-white px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-stone-700">
+            <Sparkles className="h-3.5 w-3.5 text-[#384877]" /> {buddyName}的自习小屋
           </div>
           <span className="shrink-0 rounded-full bg-[#f2f5fc] px-2.5 py-1 text-[9px] text-[#4d6180]">
             {PERSONA_LABELS[persona] || PERSONA_LABELS.gentle}
@@ -509,7 +518,7 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
           {!chatOpen && (
             <div className="pointer-events-none absolute inset-x-0 top-[42%] z-[5] flex justify-center">
               <span className="rounded-full bg-[#1f2740]/35 px-2.5 py-1 text-[9px] text-white/90 opacity-0 backdrop-blur-sm transition-opacity duration-300 group-hover:opacity-100">
-                点一下画面，叫住正在学习的搭子
+                点画面叫住搭子
               </span>
             </div>
           )}
@@ -624,14 +633,9 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
 
       {/* 自定义搭子的学习内容 */}
       <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[10px] tracking-widest text-stone-400">
-              <PencilLine className="h-3 w-3" /> 自定义搭子的学习内容
-            </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
-              写下你今天要学的内容，{buddyName}会把它排进今天的 5 段学习里，和你保持同一份节奏；不设定时按共同目标安排。
-            </p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-widest text-stone-500">
+            <PencilLine className="h-3 w-3" /> 自定义搭子的学习内容
           </div>
           <span className={cn(
             "shrink-0 rounded-full px-2.5 py-1 text-[9px]",
@@ -641,7 +645,7 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
           </span>
         </div>
 
-        {customStudy.length > 0 ? (
+        {customStudy.length > 0 && (
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {customStudy.map((item, index) => (
               <span key={`${item}-${index}`} className="inline-flex items-center gap-1 rounded-full border border-[#d8e2f0] bg-[#f7f9fd] px-2.5 py-1 text-[9.5px] text-[#384877]">
@@ -657,10 +661,6 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
               </span>
             ))}
           </div>
-        ) : (
-          <p className="mt-2 rounded-xl border border-dashed border-stone-200 bg-[#FAF9F7] px-2.5 py-2 text-[9.5px] leading-relaxed text-stone-400">
-            还没有自定义内容。可以手动添加，也可以直接点「跟我的今日计划一致」，让搭子学你今天正在学的东西。
-          </p>
         )}
 
         <div className="mt-2 flex items-center gap-1.5">
@@ -673,7 +673,7 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
                 addCustomStudyItem();
               }
             }}
-            placeholder="例如：背 50 个单词、做两篇阅读、复盘错题 30 分钟…"
+            placeholder="添加今天的学习内容，如背 50 个单词、做两篇阅读…"
             className="min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-[10px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-[#384877]"
           />
           <button
@@ -690,9 +690,10 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
           <button
             type="button"
             onClick={syncCustomWithUserPlan}
-            className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-[#d8e2f0] bg-[#f7f9fd] px-2.5 text-[9px] font-medium text-[#384877] transition-colors hover:bg-[#eef3fb]"
+            disabled={userStudyContent.items.length === 0}
+            className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-[#d8e2f0] bg-[#f7f9fd] px-2.5 text-[9px] font-medium text-[#384877] transition-colors hover:bg-[#eef3fb] disabled:opacity-40"
           >
-            <Check className="h-3 w-3" /> 跟我的今日计划一致
+            <Check className="h-3 w-3" /> 同步今日计划{userStudyContent.items.length > 0 ? `（${userStudyContent.items.length}）` : ""}
           </button>
           {customStudy.length > 0 && (
             <button
@@ -703,22 +704,16 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
               <X className="h-2.5 w-2.5" /> 恢复默认
             </button>
           )}
-          <span className="min-w-0 flex-1 truncate text-[8.5px] text-stone-400">
-            你的今日内容：{userStudyContent.items.length > 0 ? shortText(userStudyContent.items.join("、"), 42) : "还没有"}
-          </span>
         </div>
       </section>
 
       {/* 今天的节奏 */}
       <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-[10px] tracking-widest text-stone-400">今天的节奏</div>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-stone-600">{day.headline}</p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-widest text-stone-400">
+            今天的节奏
           </div>
-          <span className="shrink-0 rounded-full bg-[#FAF9F7] px-2 py-0.5 text-[8.5px] text-stone-400">
-            {customStudy.length > 0 ? `已按你的自定义内容安排 · ${customStudy.length} 项` : "每天的小安排都会有一点不一样"}
-          </span>
+          <span className="shrink-0 text-[9px] text-stone-400">{day.headline}</span>
         </div>
 
         <div ref={timelineRef} className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
@@ -781,14 +776,7 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
 
       {/* 搭子记录 vs 你的记录 */}
       <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-[10px] tracking-widest text-stone-400">记录对照</div>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-stone-600">
-              {buddyName}每天会记下自己学了什么，再和你的记录对一对，看看我们各自走到了哪里。
-            </p>
-          </div>
-        </div>
+        <div className="text-[10px] font-medium tracking-widest text-stone-400">记录对照</div>
 
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {dates.map((dateKey) => {
@@ -851,10 +839,8 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
                 })}
               </div>
             ) : (
-              <p className="mt-2 rounded-xl border border-dashed border-[#cfdaee] bg-white/60 px-2.5 py-3 text-center text-[9px] leading-relaxed text-stone-400">
-                {recordDate === today
-                  ? "这个时间还没留下今天的记录，等会儿它会把自己学到、做到的事记在这里。"
-                  : "这一天没有留下记录。"}
+              <p className="mt-2 rounded-xl border border-dashed border-[#cfdaee] bg-white/60 px-2.5 py-3 text-center text-[9px] text-stone-400">
+                {recordDate === today ? "还没有记录" : "这一天没有记录"}
               </p>
             )}
 
@@ -899,10 +885,8 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
                 )}
               </div>
             ) : (
-              <p className="mt-2 rounded-xl border border-dashed border-stone-200 bg-white/70 px-2.5 py-3 text-center text-[9px] leading-relaxed text-stone-400">
-                {recordDate === today
-                  ? "今天还没记下什么。写一句你学到或做到的，就能和搭子对上进度。"
-                  : "这一天还没有留下记录。"}
+              <p className="mt-2 rounded-xl border border-dashed border-stone-200 bg-white/70 px-2.5 py-3 text-center text-[9px] text-stone-400">
+                {recordDate === today ? "还没有记录" : "这一天没有记录"}
               </p>
             )}
 
@@ -917,7 +901,7 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
                       addQuickNote();
                     }
                   }}
-                  placeholder="今天学到的、做到的一小步…"
+                  placeholder="记一句今天学到的…"
                   className="min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-2.5 py-1.5 text-[9px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-[#384877]"
                 />
                 <button

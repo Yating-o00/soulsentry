@@ -214,19 +214,44 @@ export function sanitizeCustomStudyItems(value) {
   return items;
 }
 
+/** 没有信息量的占位任务（如「今天完成一小步」），不能直接写进计划和记录。 */
+export function isGenericStudyTask(value) {
+  const text = String(value || "").replace(/\s+/g, "").trim();
+  if (!text) return true;
+  if (/^(?:我的学习目标|学习目标|学习任务)$/.test(text)) return true;
+  return /^(?:今天|今日|每天|每日)?(?:的)?(?:完成)?(?:今天|今日|每天|每日)?(?:的)?(?:一小步|一点|一小段|学习任务|任务|小事)$/.test(text);
+}
+
+const DEFAULT_STUDY_TASKS = {
+  exam: "高频考点和典型题",
+  sports: "基本功和专项练习",
+  music: "要练的曲子和节奏",
+  fitness: "基础动作和拉伸",
+  reading: "阅读章节和核心观点",
+  coding: "要实现的小功能和边界处理",
+  language: "高频词和 3 个常用句",
+  skill: "要练的小作品和细节",
+  general: "核心内容和 3 个关键问题",
+};
+
+export function defaultStudyTaskFor(focus) {
+  return DEFAULT_STUDY_TASKS[focus] || DEFAULT_STUDY_TASKS.general;
+}
+
 /** 用户今天的计划与「每天的小事」，用来一键同步成搭子的学习内容。 */
 export function collectUserStudyContent({ state = {}, goal = {}, dateKey, today = dateKey } = {}) {
   const date = validDateKey(dateKey) || validDateKey(today) || "";
   const plan = sanitizeStudyPlan(state?.study_plan, date || today);
   const planItems = plan.tasks
-    .filter((task) => task.date === date && String(task.title || "").trim())
+    .filter((task) => task.date === date && !isGenericStudyTask(task.title))
     .map((task) => String(task.title).trim());
   const goalTask = String(goal?.task || "").trim();
-  const items = sanitizeCustomStudyItems([...planItems, goalTask]);
+  const goalItems = isGenericStudyTask(goalTask) ? [] : [goalTask];
+  const items = sanitizeCustomStudyItems([...planItems, ...goalItems]);
   return {
     dateKey: date,
     items,
-    source: planItems.length > 0 ? "plan" : goalTask ? "goal" : "",
+    source: planItems.length > 0 ? "plan" : goalItems.length > 0 ? "goal" : "",
   };
 }
 
@@ -242,7 +267,7 @@ const CUSTOM_STUDY_DETAILS = [
 // 记录对照不是只报“完成了几段”，而是模拟搭子真实做完的具体内容：做了多少、错在哪里、怎么处理的。
 const TASK_KIND_RECORD_POOLS = {
   vocab: [
-    "背「{task}」里的 20 个词：遮住中文回想能说出 14 个，剩下 6 个里 3 个总混；把总混的写成 3 组小卡片。",
+    "围绕「{task}」记了 20 个词：遮住中文回想能说出 14 个，剩下 6 个里 3 个总混；把总混的写成 3 组小卡片。",
     "把「{task}」的新词分成 3 组过了一遍：第一组全对，第二组错 2 个，第三组错 3 个；错词重新抄写并读了两遍。",
     "用「{task}」的 15 个词各造了一个短句，其中 2 个搭配拿不准，查完例句后改过来，又把整句读顺了一遍。",
     "睡前快速回顾「{task}」的 30 个词：第一遍想起 22 个，把漏掉的 8 个过完后只剩 2 个没记住。",
@@ -287,11 +312,11 @@ const STUDY_RECORD_POOLS = {
     "把「{task}」今天的错题按原因分了类：概念不清 2 题、计算失误 2 题、审题问题 1 题；明天先重做最常犯的一类。",
   ],
   reading: [
-    "读了「{task}」今天的 18 页，划了 3 句最想留下的；合上书复述时记住了主线，但中间一个概念没讲顺，又翻回去看了 2 页。",
+    "围绕「{task}」读了今天的 18 页，划了 3 句最想留下的；合上书复述时记住了主线，但中间一个概念没讲顺，又翻回去看了 2 页。",
     "围绕「{task}」读了一节，随手记下 4 个关键词；读完后用自己的话写成 3 句话，其中一句总想照抄原文，说明还没完全吃透。",
-    "先回看了昨天读「{task}」的 6 页，再接着读新的一节；发现昨天划的一句今天更有感觉，补了 1 条批注。",
+    "先回看了昨天「{task}」的 6 页，再接着读新的一节；发现昨天划的一句今天更有感觉，补了 1 条批注。",
     "把「{task}」里出现的人物或线索画成一张小图，标出 5 个节点；画到一半发现漏了一条线，翻书补上后清楚多了。",
-    "读「{task}」最后 12 页时停下来问了 2 个问题，带着问题回读找到了 1 个答案，另一个记成明天继续想的点。",
+    "推进「{task}」到最后 12 页时停下来问了 2 个问题，带着问题回读找到了 1 个答案，另一个记成明天继续想的点。",
   ],
   coding: [
     "把「{task}」拆成最小可运行版本，先让主流程跑通；中间卡在数据没对齐，加了 3 处打印后找到原因，又补了 2 个边界判断。",
@@ -489,8 +514,12 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, cus
   const safePersona = PERSONA_OPENINGS[persona] ? persona : "gentle";
   const ordinal = dayOrdinal(date);
   const customList = sanitizeCustomStudyItems(Array.isArray(customStudy) ? customStudy : customStudy?.items);
-  const rng = mulberry32(hashText(`${date}|${safeGoal.title}|${safeGoal.task}|${safePersona}|${customList.join("|")}`));
   const focus = focusOf(customList.length > 0 ? { ...safeGoal, task: customList.join(" ") } : safeGoal);
+  const effectiveGoal = {
+    ...safeGoal,
+    task: isGenericStudyTask(safeGoal.task) ? defaultStudyTaskFor(focus) : safeGoal.task,
+  };
+  const rng = mulberry32(hashText(`${date}|${effectiveGoal.title}|${effectiveGoal.task}|${safePersona}|${customList.join("|")}`));
   const studyPool = STUDY_TEMPLATES[focus] || STUDY_TEMPLATES.general;
   const studyRotate = ((ordinal % studyPool.length) + studyPool.length) % studyPool.length;
   const customRotate = customList.length > 0 ? ((ordinal % customList.length) + customList.length) % customList.length : 0;
@@ -581,19 +610,19 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, cus
     const customItem = customList.length > 0
       ? customList[(customRotate + offset) % customList.length]
       : "";
-    const itemTask = customItem || safeGoal.task;
+    const itemTask = customItem || effectiveGoal.task;
     const label = customItem ? shortText(customItem, 20) : template.label;
     const detail = customItem
-      ? fillTemplate(CUSTOM_STUDY_DETAILS[(studyRotate + offset) % CUSTOM_STUDY_DETAILS.length], { ...safeGoal, task: customItem })
-      : fillTemplate(template.detail, safeGoal);
+      ? fillTemplate(CUSTOM_STUDY_DETAILS[(studyRotate + offset) % CUSTOM_STUDY_DETAILS.length], { ...effectiveGoal, task: customItem })
+      : fillTemplate(template.detail, effectiveGoal);
     let prop = "";
-    const propSource = { title: safeGoal.title, task: `${safeGoal.task} ${itemTask}` };
+    const propSource = { title: effectiveGoal.title, task: `${effectiveGoal.task} ${itemTask}` };
     if (safeAnim === "sports") prop = sportPropFor(propSource);
     else if (template.instrument || safeAnim === "music_practice") prop = musicInstrumentFor(propSource);
     const recordPool = recordPoolFor(focus, itemTask);
     const recordDetail = fillTemplate(
       recordPool[((ordinal + offset) % recordPool.length + recordPool.length) % recordPool.length],
-      { ...safeGoal, task: itemTask }
+      { ...effectiveGoal, task: itemTask }
     );
     return addBlock({
       minutes: jitter(baseMinutes, 10),
@@ -721,8 +750,8 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, cus
     dateKey: date,
     persona: safePersona,
     focus,
-    goalTitle: safeGoal.title,
-    goalTask: safeGoal.task,
+    goalTitle: effectiveGoal.title,
+    goalTask: effectiveGoal.task,
     customStudy: customList.length > 0,
     customItems: customList,
     blocks,
@@ -733,7 +762,7 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, cus
     studyMinutes,
     leisureCount: leisureBlocks.length,
     headline: `今天排了 ${planBits.join("、")}`,
-    variant: `${ordinal}_${hashText(`${safeGoal.task}${safePersona}${customList.join("|")}`) % 97}`,
+    variant: `${ordinal}_${hashText(`${effectiveGoal.task}${safePersona}${customList.join("|")}`) % 97}`,
   };
 }
 
@@ -1026,15 +1055,15 @@ function methodGuidance(kind, task, persona) {
   if (kind === "vocab") return `${lead}用「回想 + 例句」背词：先遮住中文过一遍「${t}」的 20 个词，筛出没记住的 5-8 个，每个造一个短句或搭配；睡前和第二天早上各回想一次，比反复抄写更牢。`;
   if (kind === "speaking") return `${lead}别一上来就背整段，用「关键词 + 录音回听」：先用 3-4 个关键词准备「${t}」，脱稿说 1 分钟并录音，回听只挑一个最卡的地方（停顿、发音或句型）改，再说第二遍。`;
   if (kind === "listening") return `${lead}用「盲听抓大意 → 逐句精听 → 跟读」：先完整听一遍「${t}」，再挑 1 分钟逐句听写，把没听出的连读或生词标出来，最后跟读 2 遍。`;
-  if (kind === "writing") return `${lead}先列 3-4 个要点再动笔写「${t}」，写完只做一轮检查：删重复、把长句拆短、补一句过渡；比一上来追求华丽句式更有效。`;
-  if (kind === "exercise" || kind === "exam") return `${lead}别急着刷更多题，用「限时做题 + 错题归因」：挑「${t}」里最典型的 5-10 题限时做，错题别抄整题，只写错因和第几步卡住，隔天再做一遍同类题。`;
-  if (kind === "reading") return `${lead}读「${t}」时别急着翻下一页：读完一小节就合上书，用 1 分钟讲给自己听，讲不顺的地方再回去看；今天只抓 3 个关键词或一句最想留下的话，再写一句自己的理解。`;
-  if (kind === "coding") return `${lead}写「${t}」先做最小可运行版本，把输入、处理、输出写清楚；卡住超过 10 分钟就把「预期—实际—报错」写下来，再二分注释定位。每次只让一步跑通，最后补一个边界用例。`;
+  if (kind === "writing") return `${lead}先列 3-4 个要点再动笔写「${t}」，写完只做一轮检查：删重复、把长句拆短、补一句过渡；再试用费曼学习法讲一遍你的论点，讲不顺的地方补上例子。`;
+  if (kind === "exercise" || kind === "exam") return `${lead}别急着刷更多题，用「限时做题 + 错题归因」：挑「${t}」里最典型的 5-10 题限时做，错题别抄整题，只写错因和第几步卡住，隔天再做一遍同类题；最后用费曼学习法，把今天最核心的一个考点讲给完全不懂的人听，讲不顺就回去补。`;
+  if (kind === "reading") return `${lead}读「${t}」时别急着翻下一页：读完一小节就合上书，用 1 分钟讲给自己听，讲不顺的地方再回去看；再用费曼学习法把这一节讲给一个完全不懂的人听，卡壳处回去重读。`;
+  if (kind === "coding") return `${lead}写「${t}」先做最小可运行版本，把输入、处理、输出写清楚；卡住超过 10 分钟就把「预期—实际—报错」写下来，再二分注释定位。最后补一个边界用例，再用费曼学习法把这段逻辑讲一遍。`;
   if (kind === "sports") return `${lead}练「${t}」先把动作放慢：热身 5 分钟，挑一个最不顺的动作慢练 10 次，照镜子或录一段看重心；最后做 2 组完整动作。今天不追强度，先把一个动作稳住。`;
   if (kind === "music") return `${lead}练「${t}」用「分段慢练 + 录音回听」：把最难的小节拆成两句，开节拍器放慢练 5 遍，再录一遍回听，只找一个最影响流畅的点改；最后从头连一遍。`;
   if (kind === "fitness") return `${lead}做「${t}」先把动作标准放第一位：热身 5 分钟，做 2-3 组基础动作，每组留 2 次余力；做完记一下哪里发酸、哪里代偿，最后拉伸 5 分钟。`;
-  if (kind === "skill") return `${lead}练「${t}」先看一遍示范，再拆成一个小步骤独立做；做完别急着重来，只挑一个最想改的细节调 2 遍，把卡住的地方记成下次的第一步。`;
-  return `${lead}把「${t}」拆成 5 分钟能开始的一小步，先做再调整；做完合上资料回忆刚学的 3 个点，卡住的记下来，睡前再看 2 分钟。`;
+  if (kind === "skill") return `${lead}练「${t}」先看一遍示范，再拆成一个小步骤独立做；做完别急着重来，只挑一个最想改的细节调 2 遍，再用费曼学习法把步骤讲一遍，讲不清的地方就是下次重点。`;
+  return `${lead}把「${t}」拆成 5 分钟能开始的一小步，先做再调整；做完用费曼学习法，合上资料把它讲给一个完全不懂的人听，讲不顺的地方就是还没掌握的，再回去补一遍。`;
 }
 
 function tinyStartStep(kind, task) {
@@ -1077,12 +1106,12 @@ export function sceneChatContext({
   const bits = [
     `今天是 ${day?.dateKey || ""}。`,
     `${buddyName}正在按今天的日程活动；用户现在叫住了你，你已经停下手里的事，专门面向用户回应。`,
-    `共同学习目标：${goal?.title || "未设置"}；每天的小事：${goal?.task || "未设置"}。`,
+    `共同学习目标：${goal?.title || day?.goalTitle || "未设置"}；今天的学习内容：${day?.goalTask || goal?.task || "未设置"}。`,
     day?.customItems?.length
       ? `用户给今天设定的共同学习内容：${day.customItems.join("、")}；你今天的 5 段学习就是围绕这些内容展开的。`
       : null,
     block ? `你刚才在做：${block.start}–${block.end}「${block.label}」——${block.detail}` : null,
-    "对话要求：像一起自习的朋友那样自然接话，不要列清单、不要说教或客服腔。先具体接住用户的情绪和状态：如果对方累、焦虑、卡住或想放弃，先帮 TA 松一口气（肯定已经很不容易、允许先停两分钟喝口水或慢慢呼吸），再给 1 个今天就能开始的最小动作，并自然带出 1 个适合当前学习内容的具体方法（如合书回忆、错题只记错因、5 分钟起步、讲一遍/费曼、间隔回看、拆小步骤等）。结合你们今天实际做到的具体内容来鼓励和对照；如果用户问学习内容或方法，就基于当前任务给出具体可执行的指导，不要泛泛说“加油”。回复 2-4 句，口语化、简短、有温度，让用户感到你们在一起进步、一起加油。你的生活不只有学习，也可以自然地分享见朋友、逛街、开会、运动和练琴这些日常。",
+    "对话要求：你就是正在自习、刚停下手里的学习来陪用户聊天的学习搭子，语气自然、真诚、有来有往，不要列清单、不要说教或客服腔。按用户这句话选择回应方式：①情绪低落、焦虑或学不进去时，先具体共情、帮 TA 松一口气（允许停两分钟、喝口水、慢慢呼吸），再给一个马上能做的小动作；②问学习方法或效率时，结合当前任务给 1 个真正好用的方法，例如费曼学习法（合上资料，用自己的话讲给一个完全不懂的人听，卡住的地方再回去补）、合书回忆、错题归因、间隔回看、拆小步骤、限时练习等，讲清楚怎么做；③问学习内容、题目或概念时，认真答疑，用通俗例子讲明白，再邀请用户反过来讲一遍；④问计划进度或闲聊时，结合你今天真实做到的具体内容自然分享、鼓励用户，也可以聊你的朋友、运动、音乐、练琴等日常。回复 2-4 句、口语化、有温度，结合双方今天真实做到的具体内容，让用户感到你们在一起进步、一起加油；不要空泛喊加油，也不要编造自己没做过的事。",
     `你今天已经完成的记录：${buddyRecord?.summary || "还没开始"}${buddyNotes ? `；具体做到了：${buddyNotes}` : ""}。`,
     `你今天放松过的片段：${buddyRecord?.leisureSummary || "还没有"}。`,
     upcoming ? `你接下来的安排：${upcoming}。` : null,
@@ -1098,6 +1127,7 @@ export const SCENE_QUICK_PROMPTS = [
   { label: "待会去哪？", text: "你今天接下来还有什么安排呀？" },
   { label: "今天学到哪了", text: "你今天学到哪了？和我对对进度吧。" },
   { label: "怎么学更有效", text: "怎么学更有效？给我一点方法建议吧。" },
+  { label: "费曼学习法", text: "费曼学习法怎么用？结合我今天的内容教教我。" },
   { label: "有点学不进去", text: "我有点学不进去，想和你说说话。" },
   { label: "一起加油", text: "我们都要加油，一起往前走！" },
 ];
@@ -1115,7 +1145,11 @@ export function localSceneReply({
   if (!raw) return null;
   const safePersona = PERSONA_OPENINGS[persona] ? persona : "gentle";
   const customItems = Array.isArray(day?.customItems) ? day.customItems : [];
-  const task = shortText(block?.task || customItems[0] || goal?.task || "今天的小事", 24);
+  const baseFocus = focusOf(goal && typeof goal === "object" ? goal : {});
+  const fallbackTask = day?.goalTask
+    || (isGenericStudyTask(goal?.task) ? defaultStudyTaskFor(baseFocus) : goal?.task)
+    || "今天的学习内容";
+  const task = shortText(block?.task || customItems[0] || fallbackTask, 24);
   const focus = focusOf({ ...goal, task });
   const kind = taskKindOf(focus, task);
   const latestBuddyNote = [...(Array.isArray(buddyRecord?.notes) ? buddyRecord.notes : [])].reverse()[0] || null;
@@ -1136,6 +1170,9 @@ export function localSceneReply({
     if (!block) return "我在按今天的日程慢慢来呢。";
     return `我刚在「${block.label}」（${block.start}–${block.end}），${block.detail}听到你叫我，就先停下来啦。`;
   }
+  if (/费曼/.test(raw)) {
+    return `费曼学习法很简单：挑「${task}」里今天最核心的一个点，合上资料，假装讲给一个完全不懂的人听；卡住或说不清的地方标出来，回去查明白，再用更通俗的话讲第二遍。能讲清楚、能举出例子，才算真的掌握。今天可以先试着讲 1 分钟给我听，我帮你听哪里卡住了。`;
+  }
   if (/(学不进|不想学|焦虑|好累|累了|烦|压力|坚持不下去|没动力|好难|太难|崩溃|想放弃|静不下心)/.test(raw)) {
     const relax = "先停两分钟，喝口水、慢慢呼几口气，或者站起来伸个懒腰，让脑子缓一缓。";
     const tiny = tinyStartStep(kind, task);
@@ -1147,7 +1184,7 @@ export function localSceneReply({
     }
     return `先别急着逼自己，学不进去的时候硬扛只会更累。${relax}今天不用把「${task}」一次做完，先只做最小的一步：${tiny}，做完就很好；做完先合上书，把刚学到的一个点讲给我听，我在这儿陪你慢慢来。`;
   }
-  if (/(怎么学|怎么复习|怎么记|记不住|方法|技巧|效率|怎么背|怎么练|怎么提分|重点|规划|怎么安排)/.test(raw)) {
+  if (/(怎么学|怎么复习|怎么记|记不住|方法|学习法|费曼|技巧|效率|怎么背|怎么练|怎么提分|重点|规划|怎么安排)/.test(raw)) {
     const opener = safePersona === "strict" ? "好，先别急着加量。" : safePersona === "buddy" ? "我在呢，咱别硬啃。" : "我在呢，慢慢来。";
     return `${opener}${methodGuidance(kind, task, safePersona)}今天先把这一小步做完就算数，不用一下子全做到。`;
   }

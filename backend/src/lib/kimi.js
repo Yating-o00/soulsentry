@@ -483,135 +483,99 @@ export async function invokeKimiWebSearch(options = {}) {
   return runAiTaskContext("model.web_search", () => invokeKimiWebSearchInContext(options));
 }
 
-/** 从检索答案里再捞一层链接：工具 refs 有时只给栏目页，答案正文反而带具体详情页。 */
-function extractContentReferences(content) {
-  const text = String(content || "");
-  const refs = [];
-  const markdownRe = /\[([^\]]{1,120})\]\((https?:\/\/[^\s)]+)\)/g;
-  let match;
-  while ((match = markdownRe.exec(text)) !== null) {
-    if (match[2]) refs.push({ title: match[1].trim(), url: match[2].trim() });
+function isHttpUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol);
+  } catch {
+    return false;
   }
-  const bareRe = /https?:\/\/[^\s<>"'）】」，。；)\]]+/g;
-  while ((match = bareRe.exec(text)) !== null) {
-    const url = match[0].replace(/[.,;:]+$/, "");
-    if (url && !refs.some((ref) => ref.url === url)) refs.push({ title: "", url });
-  }
-  return refs;
 }
 
+/** 用 Kimi 新版联网搜索接口 /v1/tools/search 整理检索答案与可追溯来源。 */
 async function invokeKimiWebSearchInContext({
   query,
-  language = "zh",
-  maxRounds = 6,
+  limit = 8,
   fetchTimeout,
-  // 整段联网检索的总时限：到点就带着已收集的来源返回，避免功能请求被检索拖死。
+  // 整段联网检索的总时限：超时返回空结果，避免拖住功能主流程。
   totalTimeout,
-  // 检索本身也优先走快速模型；K3 只作为该轮内的备选。
-  models,
 } = {}) {
-  const systemPrompt = language === "en"
-    ? "You are a research assistant. Use the builtin web search tool to answer with concise, up-to-date information. End with references. Prefer direct links to the specific document/detail page; never use homepages, category pages, search-result pages, or database entry pages as a source."
-    : "你是一名联网研究助手。请使用内置联网搜索工具检索最新信息后作答，回答简洁并附上参考链接。优先给出能直接打开原文/详情页的具体链接；不要用首页、栏目页、搜索结果页或数据库入口页充当来源。";
+  const cleanQuery = String(query || "").replace(/\s+/g, " ").trim().slice(0, 400);
+  if (!cleanQuery) return { answer: "", references: [] };
+  const endpoints = getEndpointConfigs(false);
+  const timeoutMs = Math.max(
+    100,
+    Math.min(20000, Number(totalTimeout) || (Number(fetchTimeout) > 0 ? Number(fetchTimeout) * 2 : 15000))
+  );
+  const resultLimit = Math.max(1, Math.min(20, Number(limit) || 8));
+  let lastError = null;
 
-  const tools = [
-    {
-      type: "builtin_function",
-      function: { name: "$web_search" }
-    }
-  ];
-
-  const messages = [
-    { role: "system", content: systemPrompt },
-    { role: "user", content: query }
-  ];
-
-  const references = [];
-  let finalContent = "";
-  const rounds = Math.min(6, Math.max(1, Number(maxRounds) || 6));
-  const deadline = Number(totalTimeout) > 0 ? Date.now() + Number(totalTimeout) : 0;
-
-  for (let i = 0; i < rounds; i += 1) {
-    if (deadline && Date.now() >= deadline) break;
-    const remaining = deadline ? deadline - Date.now() : 0;
-    const callTimeout = fetchTimeout
-      ? (deadline ? Math.min(fetchTimeout, remaining) : fetchTimeout)
-      : (deadline ? remaining : undefined);
-    // AbortSignal 限制的是整轮耗时，防止 callKimiChat 在多个模型间把总时间拖长。
-    const controller = deadline ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), Math.max(1, remaining)) : null;
-    let result;
+  for (const endpoint of endpoints) {
+    const startedAt = performance.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      result = await callKimiChat({
-        messages,
-        tools,
-        temperature: 0.2,
-        maxTokens: 3000,
-        ...(models && models.length > 0 ? { models } : {}),
-        ...(callTimeout ? { fetchTimeout: callTimeout } : {}),
-        ...(controller ? { signal: controller.signal } : {})
+      console.log(`[kimiWebSearch] start: endpoint=${endpoint.label}, limit=${resultLimit}, timeout=${timeoutMs}ms`);
+      const response = await fetch(`${endpoint.baseUrl}/tools/search`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${endpoint.apiKey}`
+        },
+        body: JSON.stringify({ text_query: cleanQuery, limit: resultLimit }),
+        signal: controller.signal
       });
-    } catch (error) {
-      // 总时限用完，或已经拿到来源但后续总结失败时，保留已收集的来源（参考链接仍然可用），
-      // 不把异常继续抛给功能主流程。
-      if (controller?.signal.aborted || (deadline && Date.now() >= deadline) || references.length > 0) break;
-      throw error;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-
-    const message = result.message;
-    if (!message) break;
-
-    messages.push(message);
-
-    if (result.finishReason === "tool_calls" && Array.isArray(message.tool_calls)) {
-      for (const toolCall of message.tool_calls) {
-        let toolArgs = {};
-        try {
-          toolArgs = JSON.parse(toolCall.function?.arguments || "{}");
-        } catch (_error) {
-          toolArgs = {};
-        }
-
-        if (Array.isArray(toolArgs.refs)) {
-          toolArgs.refs.forEach((ref) => {
-            if (ref?.url) {
-              references.push({
-                title: ref.title || ref.url,
-                url: ref.url
-              });
-            }
-          });
-        }
-
-        messages.push({
-          role: "tool",
-          tool_call_id: toolCall.id,
-          name: toolCall.function?.name,
-          content: JSON.stringify(toolArgs)
-        });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        const error = new Error(`Kimi 联网搜索失败 (HTTP ${response.status})${text ? `: ${text.slice(0, 160)}` : ""}`);
+        error.status = response.status;
+        lastError = error;
+        console.warn(`[kimiWebSearch] http error: endpoint=${endpoint.label}, status=${response.status}, duration=${Math.round(performance.now() - startedAt)}ms`);
+        // 400 多半是请求参数问题，换端点也会失败；认证/限流/服务错误才继续尝试下一个端点。
+        if (response.status === 400) break;
+        continue;
       }
+      const data = await response.json();
+      const results = Array.isArray(data?.search_results) ? data.search_results : [];
+      const references = [];
+      const answerLines = [];
+      const seenUrls = new Set();
+      let rank = 0;
+      for (const item of results.slice(0, 12)) {
+        const url = isHttpUrl(item?.url) ? String(item.url).trim() : "";
+        const title = String(item?.title || item?.site_name || url || "").replace(/\s+/g, " ").trim().slice(0, 160);
+        const snippet = String(item?.text || item?.snippet || "").replace(/\s+/g, " ").trim();
+        if (!title && !snippet) continue;
+        rank += 1;
+        const meta = [item?.site_name, item?.date].filter(Boolean).join("，");
+        answerLines.push(
+          `${rank}. ${title || "来源"}${meta ? `（${meta}）` : ""}${url ? ` ${url}` : ""}${snippet ? `\n   ${snippet.slice(0, 600)}` : ""}`
+        );
+        if (url && !seenUrls.has(url)) {
+          seenUrls.add(url);
+          references.push({ title: title || url, url });
+        }
+      }
+      console.log(`[kimiWebSearch] success: endpoint=${endpoint.label}, results=${results.length}, duration=${Math.round(performance.now() - startedAt)}ms`);
+      return {
+        answer: answerLines.join("\n"),
+        references: references.slice(0, 20)
+      };
+    } catch (error) {
+      const aborted = controller.signal.aborted || error?.name === "AbortError";
+      lastError = error;
+      if (aborted) {
+        console.warn(`[kimiWebSearch] timeout: endpoint=${endpoint.label}, duration=${Math.round(performance.now() - startedAt)}ms`);
+        return { answer: "", references: [] };
+      }
+      console.warn(`[kimiWebSearch] failed: endpoint=${endpoint.label}, reason=${error?.message || error}`);
       continue;
+    } finally {
+      clearTimeout(timer);
     }
-
-    finalContent = message.content || "";
-    break;
   }
 
-  for (const ref of extractContentReferences(finalContent)) {
-    if (ref.url) references.push({ title: ref.title || ref.url, url: ref.url });
-  }
-
-  const seen = new Set();
-  const uniqueReferences = references.filter((ref) => {
-    if (!ref?.url || seen.has(ref.url)) return false;
-    seen.add(ref.url);
-    return true;
-  });
-
-  return {
-    answer: finalContent,
-    references: uniqueReferences.slice(0, 20)
-  };
+  const error = lastError || new Error("Kimi 联网搜索失败");
+  if (!error.status) error.status = 502;
+  throw error;
 }

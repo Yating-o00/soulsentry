@@ -9,6 +9,7 @@ import {
   compareStudyDay,
   findSceneBlock,
   formatSceneClock,
+  isGenericStudyTask,
   localSceneReply,
   periodOfDay,
   recentSceneDateKeys,
@@ -367,5 +368,52 @@ test("停下来聊天会自然接住情绪、帮用户解压，并给出贴合�
   const context = sceneChatContext({ buddyName: "学习搭子", goal, persona: "gentle", block, day, buddyRecord: record, userDay });
   assert.match(context, /背 50 个单词/);
   assert.match(context, /松一口气/);
-  assert.match(context, /具体方法/);
+  assert.match(context, /费曼学习法/);
+  assert.match(context, /真正好用的方法/);
+
+  const feynman = localSceneReply({ text: "费曼学习法怎么用？", goal, persona: "gentle", block, day, buddyRecord: record, userDay });
+  assert.match(feynman, /费曼学习法/);
+  assert.match(feynman, /合上资料/);
+  assert.match(feynman, /完全不懂的人听/);
+});
+
+test("「完成今天的一小步」这类泛化任务不会进入搭子计划与记录", () => {
+  assert.equal(isGenericStudyTask("完成今天的一小步"), true);
+  assert.equal(isGenericStudyTask("每天完成一小步"), true);
+  assert.equal(isGenericStudyTask("今天完成一小步"), true);
+  assert.equal(isGenericStudyTask("今天的小事"), true);
+  assert.equal(isGenericStudyTask("每天练 20 分钟口语"), false);
+
+  const genericGoal = { title: "我的学习目标", task: "完成今天的一小步", category: "考试" };
+  const day = buildStudySceneDay({ goal: genericGoal, persona: "gentle", dateKey: "2026-12-19" });
+  assert.ok(day.goalTask.length > 0);
+  assert.equal(day.goalTask.includes("一小步"), false);
+  assert.equal(day.headline.includes("一小步"), false);
+  assert.ok(day.studyBlocks.every((block) => (
+    !block.task.includes("一小步")
+    && !block.detail.includes("一小步")
+    && !block.recordDetail.includes("一小步")
+  )));
+  assert.ok(day.studyBlocks.every((block) => block.task === day.goalTask));
+  const record = buildBuddyStudyRecord(day, { nowMinutes: null });
+  assert.ok(record.notes.every((note) => !note.detail.includes("一小步")));
+  assert.ok(record.notes.every((note) => note.detail.length > 30 && /\d/.test(note.detail)));
+  const compared = compareStudyDay({
+    day,
+    buddyRecord: buildBuddyStudyRecord(day, { nowMinutes: 0 }),
+    userDay: { count: 0, items: [], summary: "" },
+    persona: "gentle",
+  });
+  assert.equal(compared.message.includes("一小步"), false);
+  const synced = collectUserStudyContent({
+    state: {
+      study_plan: {
+        tasks: [{ id: "t1", title: "完成今天的一小步", date: "2026-12-19" }],
+      },
+    },
+    goal: genericGoal,
+    dateKey: "2026-12-19",
+    today: "2026-12-19",
+  });
+  assert.deepEqual(synced.items, []);
 });

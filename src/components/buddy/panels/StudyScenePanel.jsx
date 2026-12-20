@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen, Brain, Briefcase, Check, ChevronRight, Clock3, CloudSun, Coffee, CupSoda, Flower2, Gamepad2,
-  Headphones, Leaf, Loader2, MessageCircle, Moon, Music2, NotebookPen, PencilLine, Play, Send, ShoppingBag,
+  Headphones, Leaf, Loader2, MessageCircle, Moon, Music2, NotebookPen, PencilLine, Play, Plus, Send, ShoppingBag,
   Sparkles, Sun, Sunrise, Sunset, Ticket, Users, Volleyball, X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -12,17 +12,20 @@ import { useBuddyAgent, useBuddyState, todayKey } from "./shared";
 import { VoiceInputButton, appendVoiceText } from "./VoiceInput";
 import StudyScene3D from "../scene/StudyScene3D";
 import {
+  CUSTOM_STUDY_MAX_ITEMS,
   SCENE_KIND_LABELS,
   SCENE_PERIOD_LABELS,
   SCENE_QUICK_PROMPTS,
   buildBuddyStudyRecord,
   buildStudySceneDay,
+  collectUserStudyContent,
   collectUserStudyDay,
   compareStudyDay,
   findSceneBlock,
   localSceneReply,
   periodOfDay,
   recentSceneDateKeys,
+  sanitizeCustomStudyItems,
   sceneBubbleLine,
   sceneChatContext,
   sceneDateLabel,
@@ -123,10 +126,18 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
   const goal = useMemo(() => resolveStudyGoal(state, profile), [state, profile]);
   const persona = profile?.persona || buddy?.defaultPersona || "gentle";
   const buddyName = buddy?.name || "学习搭子";
+  const customStudy = useMemo(
+    () => sanitizeCustomStudyItems(state?.study_scene_custom?.items),
+    [state?.study_scene_custom]
+  );
+  const userStudyContent = useMemo(
+    () => collectUserStudyContent({ state, goal, dateKey: today, today }),
+    [state, goal, today]
+  );
 
   const day = useMemo(
-    () => buildStudySceneDay({ goal, persona, dateKey: today }),
-    [goal, persona, today]
+    () => buildStudySceneDay({ goal, persona, dateKey: today, customStudy }),
+    [goal, persona, today, customStudy]
   );
   const current = useMemo(() => findSceneBlock(day, nowMinutes), [day, nowMinutes]);
   const currentBlock = current?.block || day.blocks[0];
@@ -146,8 +157,8 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
     if (!dates.includes(recordDate)) setRecordDate(today);
   }, [dates, recordDate, today]);
   const recordDay = useMemo(
-    () => (recordDate === today ? day : buildStudySceneDay({ goal, persona, dateKey: recordDate })),
-    [recordDate, today, day, goal, persona]
+    () => (recordDate === today ? day : buildStudySceneDay({ goal, persona, dateKey: recordDate, customStudy })),
+    [recordDate, today, day, goal, persona, customStudy]
   );
   const recordBuddy = useMemo(
     () => buildBuddyStudyRecord(recordDay, { nowMinutes: recordDate === today ? nowMinutes : null }),
@@ -161,6 +172,47 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
     () => compareStudyDay({ day: recordDay, buddyRecord: recordBuddy, userDay: recordUser, persona }),
     [recordDay, recordBuddy, recordUser, persona]
   );
+
+  // ---- 自定义搭子的学习内容：让搭子每天和自己学同一份内容 ----
+  const [customInput, setCustomInput] = useState("");
+  const saveCustomStudy = (items) => {
+    patch({
+      study_scene_custom: {
+        items: sanitizeCustomStudyItems(items),
+        updated_at: new Date().toISOString(),
+      },
+    });
+  };
+  const addCustomStudyItem = () => {
+    const text = customInput.trim();
+    if (!text) return;
+    if (customStudy.includes(text)) {
+      toast.info("这条已经在搭子的学习内容里了");
+      return;
+    }
+    if (customStudy.length >= CUSTOM_STUDY_MAX_ITEMS) {
+      toast.info(`最多先设 ${CUSTOM_STUDY_MAX_ITEMS} 项，挑今天最重要的几项就好`);
+      return;
+    }
+    saveCustomStudy([...customStudy, text.slice(0, 80)]);
+    setCustomInput("");
+    toast.success("已加入搭子今天的学习内容");
+  };
+  const removeCustomStudyItem = (index) => {
+    saveCustomStudy(customStudy.filter((_, itemIndex) => itemIndex !== index));
+  };
+  const syncCustomWithUserPlan = () => {
+    if (userStudyContent.items.length === 0) {
+      toast.info("今天还没有学习计划，先写下今天的小事，或直接添加内容");
+      return;
+    }
+    saveCustomStudy(userStudyContent.items);
+    toast.success(`已按你的今日内容同步 ${userStudyContent.items.length} 项，搭子今天会和你学同一份内容`);
+  };
+  const clearCustomStudy = () => {
+    patch({ study_scene_custom: { items: [], updated_at: new Date().toISOString() } });
+    toast.success("已恢复按共同目标安排学习内容");
+  };
 
   // 时间轴当前选中的时段（未手动选择时跟随当前时段）
   const [selectedBlockId, setSelectedBlockId] = useState(null);
@@ -318,7 +370,8 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
       persistMessages(next);
       speakFor(replyText);
     } catch (_error) {
-      const fallback = `刚才网有点卡，我没太听全。不过我在呢——先把「${shortText(goal.task, 16)}」做最小的一步，我们慢慢来，一起加油。`;
+      const fallbackTask = shortText(currentBlock?.task || goal.task || "今天的小事", 18);
+      const fallback = `刚才网有点卡，我没太听全，但我在呢。你先歇口气，不用急着一次做完；把「${fallbackTask}」挑最小的一步做 5 分钟，做完和我说说感觉怎么样，我们再一起调整。`;
       const reply = { role: "buddy", content: fallback, at: new Date().toISOString() };
       const next = [...base, reply].slice(-16);
       setMessages(next);
@@ -373,7 +426,7 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
               <Sparkles className="h-3 w-3 text-[#384877]" /> 搭子的自习小屋
             </div>
             <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-stone-500">
-              {buddyName}每天按自己的节奏学习、练习，也会出门见朋友、逛街、开会、参加活动，或者偶尔放松一下。你需要它的时候，它会停下手里的活动，转过身听你说。
+              {buddyName}每天按自己的节奏学习、练习，也会出门见朋友、逛街、开会、参加活动，或者偶尔放松一下。你可以在下面自定义它今天的学习内容，让它和你学同一份内容；需要的时候叫住它，它会停下来陪你聊状态、聊方法。
             </p>
           </div>
           <span className="shrink-0 rounded-full bg-[#f2f5fc] px-2.5 py-1 text-[9px] text-[#4d6180]">
@@ -569,6 +622,93 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
         )}
       </section>
 
+      {/* 自定义搭子的学习内容 */}
+      <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[10px] tracking-widest text-stone-400">
+              <PencilLine className="h-3 w-3" /> 自定义搭子的学习内容
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-stone-500">
+              写下你今天要学的内容，{buddyName}会把它排进今天的 5 段学习里，和你保持同一份节奏；不设定时按共同目标安排。
+            </p>
+          </div>
+          <span className={cn(
+            "shrink-0 rounded-full px-2.5 py-1 text-[9px]",
+            customStudy.length > 0 ? "bg-[#eef2fb] text-[#384877]" : "bg-[#FAF9F7] text-stone-400"
+          )}>
+            {customStudy.length > 0 ? `已同步 ${customStudy.length} 项` : "跟随共同目标"}
+          </span>
+        </div>
+
+        {customStudy.length > 0 ? (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {customStudy.map((item, index) => (
+              <span key={`${item}-${index}`} className="inline-flex items-center gap-1 rounded-full border border-[#d8e2f0] bg-[#f7f9fd] px-2.5 py-1 text-[9.5px] text-[#384877]">
+                <span className="max-w-[220px] truncate">{item}</span>
+                <button
+                  type="button"
+                  onClick={() => removeCustomStudyItem(index)}
+                  aria-label={`移除 ${item}`}
+                  className="rounded-full p-0.5 text-stone-400 transition-colors hover:bg-white hover:text-rose-500"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2 rounded-xl border border-dashed border-stone-200 bg-[#FAF9F7] px-2.5 py-2 text-[9.5px] leading-relaxed text-stone-400">
+            还没有自定义内容。可以手动添加，也可以直接点「跟我的今日计划一致」，让搭子学你今天正在学的东西。
+          </p>
+        )}
+
+        <div className="mt-2 flex items-center gap-1.5">
+          <input
+            value={customInput}
+            onChange={(event) => setCustomInput(event.target.value.slice(0, 80))}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                addCustomStudyItem();
+              }
+            }}
+            placeholder="例如：背 50 个单词、做两篇阅读、复盘错题 30 分钟…"
+            className="min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-[10px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-[#384877]"
+          />
+          <button
+            type="button"
+            onClick={addCustomStudyItem}
+            disabled={!customInput.trim()}
+            className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-full bg-[#384877] px-3 text-[9.5px] font-medium text-white disabled:opacity-40"
+          >
+            <Plus className="h-3 w-3" /> 添加
+          </button>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={syncCustomWithUserPlan}
+            className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-[#d8e2f0] bg-[#f7f9fd] px-2.5 text-[9px] font-medium text-[#384877] transition-colors hover:bg-[#eef3fb]"
+          >
+            <Check className="h-3 w-3" /> 跟我的今日计划一致
+          </button>
+          {customStudy.length > 0 && (
+            <button
+              type="button"
+              onClick={clearCustomStudy}
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 text-[9px] text-stone-500 transition-colors hover:border-stone-300"
+            >
+              <X className="h-2.5 w-2.5" /> 恢复默认
+            </button>
+          )}
+          <span className="min-w-0 flex-1 truncate text-[8.5px] text-stone-400">
+            你的今日内容：{userStudyContent.items.length > 0 ? shortText(userStudyContent.items.join("、"), 42) : "还没有"}
+          </span>
+        </div>
+      </section>
+
       {/* 今天的节奏 */}
       <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -577,7 +717,7 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
             <p className="mt-0.5 text-[11px] leading-relaxed text-stone-600">{day.headline}</p>
           </div>
           <span className="shrink-0 rounded-full bg-[#FAF9F7] px-2 py-0.5 text-[8.5px] text-stone-400">
-            每天的小安排都会有一点不一样
+            {customStudy.length > 0 ? `已按你的自定义内容安排 · ${customStudy.length} 项` : "每天的小安排都会有一点不一样"}
           </span>
         </div>
 

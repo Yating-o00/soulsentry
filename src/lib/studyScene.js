@@ -193,6 +193,168 @@ const EVENING_LIFE_TEMPLATES = [
   { kind: "activity", label: "社区晚间活动", detail: "晚上去社区参加了一个小活动，帮了一点忙，也认识了几位新邻居。", icon: "activity", anim: "chat", place: "outdoor_chat", scene: "outdoor" },
 ];
 
+// ---------- 自定义搭子的学习内容 ----------
+export const CUSTOM_STUDY_MAX_ITEMS = 8;
+
+export function sanitizeCustomStudyItems(value) {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(/[\n；;]+/)
+      : [];
+  const seen = new Set();
+  const items = [];
+  for (const item of raw) {
+    const text = String(item || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    items.push(text);
+    if (items.length >= CUSTOM_STUDY_MAX_ITEMS) break;
+  }
+  return items;
+}
+
+/** 用户今天的计划与「每天的小事」，用来一键同步成搭子的学习内容。 */
+export function collectUserStudyContent({ state = {}, goal = {}, dateKey, today = dateKey } = {}) {
+  const date = validDateKey(dateKey) || validDateKey(today) || "";
+  const plan = sanitizeStudyPlan(state?.study_plan, date || today);
+  const planItems = plan.tasks
+    .filter((task) => task.date === date && String(task.title || "").trim())
+    .map((task) => String(task.title).trim());
+  const goalTask = String(goal?.task || "").trim();
+  const items = sanitizeCustomStudyItems([...planItems, goalTask]);
+  return {
+    dateKey: date,
+    items,
+    source: planItems.length > 0 ? "plan" : goalTask ? "goal" : "",
+  };
+}
+
+const CUSTOM_STUDY_DETAILS = [
+  "按和你对齐的内容，先把「{task}」推进了一段：先看清今天要做到哪一步，再专注做了 25 分钟，中途卡住的地方先做了标记。",
+  "接着做「{task}」：把刚才没顺的地方拆成两小步重新过了一遍，其中一处反复卡了 3 次，最后慢下来才顺下来。",
+  "继续「{task}」：先合上资料回忆了一遍要点，能说出 4 个，剩下 1 个没想起来，翻回去核对后补在笔记边上。",
+  "围绕「{task}」做了一轮小练习和复盘：挑出最容易错或最不顺的 3 处重新处理，记下每一步卡在哪里。",
+  "把今天「{task}」的内容收了个尾：整理成一页短笔记，写下 2 个明天要先处理的问题，没有硬拖到很晚。",
+];
+
+// ---------- 搭子当天的实质学习记录 ----------
+// 记录对照不是只报“完成了几段”，而是模拟搭子真实做完的具体内容：做了多少、错在哪里、怎么处理的。
+const TASK_KIND_RECORD_POOLS = {
+  vocab: [
+    "背「{task}」里的 20 个词：遮住中文回想能说出 14 个，剩下 6 个里 3 个总混；把总混的写成 3 组小卡片。",
+    "把「{task}」的新词分成 3 组过了一遍：第一组全对，第二组错 2 个，第三组错 3 个；错词重新抄写并读了两遍。",
+    "用「{task}」的 15 个词各造了一个短句，其中 2 个搭配拿不准，查完例句后改过来，又把整句读顺了一遍。",
+    "睡前快速回顾「{task}」的 30 个词：第一遍想起 22 个，把漏掉的 8 个过完后只剩 2 个没记住。",
+    "把「{task}」里形近或近义的 10 组词整理成对照表，每组写了一个例句，重点标出 4 组最容易混的。",
+  ],
+  speaking: [
+    "围绕「{task}」练了 3 个常见话题：每个话题先说 1 分钟并录音，第 2 个卡了 2 次；回听时把停顿最多的两句重新说顺了。",
+    "跟读「{task}」的 6 句示范，其中 2 句连读跟不上；单独放慢练了 5 遍，又录了一遍回听，比第一遍顺了不少。",
+    "用「{task}」准备了一段 1 分钟回答：先写 4 个关键词再脱稿说，第一次漏了 1 个点，第二遍补上后完整说完了。",
+    "回听昨天「{task}」的录音，标出 3 处卡顿和 1 个总说错的音；今天把那三句慢练了 5 遍，再连起来说了一遍。",
+    "对着题卡练「{task}」的临场回应：抽了 2 道题各说 45 秒，第二道明显更顺；把没接上的表达记成 3 条小卡片。",
+  ],
+  listening: [
+    "精听「{task}」的一段 2 分钟材料：先盲听抓大意，再逐句听写，错了 4 处（连读 2 处、生词 2 处），最后跟读了一遍。",
+    "听「{task}」的 5 道选择题：第一遍对 3 道，回放时把 2 道错题的关键句听清了，记下 3 个没反应过来的表达。",
+    "泛听「{task}」15 分钟后挑了一段做听写，听不出的地方回放 3 遍，最后对照原文补全了 5 个空。",
+    "把「{task}」里的 8 个连读、弱读句单独截出来反复听，跟读 3 遍后能跟上原速，还标了 2 个总听漏的音。",
+    "听了一段和「{task}」相关的材料并做 1 分钟复述：记住了主线和 2 个例子，漏掉一个数字，回听时补上了。",
+  ],
+  writing: [
+    "围绕「{task}」写了 2 段共 260 字：写完后删掉 3 处重复表达，补了 1 个例子，读起来比初稿顺。",
+    "先列了「{task}」的 4 个写作要点，再写成 3 段；第二段论据有点空，回头补了一个具体场景。",
+    "改「{task}」的旧段落：把 5 句长句拆短，换了 3 个更准确的动词，并补了 1 句过渡。",
+    "用「{task}」练了一段开头和结尾，各写了 2 版；第二版更简洁，把最好的一句留了下来。",
+    "对照范例改了「{task}」里的 2 个逻辑跳跃，补上「因为—所以」的连接，并把最后一段收得更明确。",
+  ],
+  exercise: [
+    "做「{task}」的 12 道题，限时 20 分钟：对 9 道、错 3 道；错因是审题漏条件 1 道、概念不清 2 道，已记进错题本。",
+    "重做「{task}」昨天错的 6 道题：独立做对 4 道，2 道看了半截解析才顺下来；把卡住的那一步重写了一遍。",
+    "给「{task}」做了一次 15 题小测：选择错 2 道，主观题漏了 1 个得分点；对照答案后补了关键词。",
+    "把「{task}」的错题按原因分类：概念不清 2 题、计算失误 2 题、审题问题 1 题；明天先重做最常犯的那一类。",
+    "挑「{task}」里最典型的 5 道题慢慢做，做完不急着对答案，先自己检查了一遍，结果改出 1 道看错选项的题。",
+  ],
+};
+
+const STUDY_RECORD_POOLS = {
+  exam: [
+    "围绕「{task}」做了 2 组限时练习：第一组 12 题错 2 题，第二组 8 题错 1 题；错题分别标了审题和概念问题，已订正。",
+    "用 25 分钟背「{task}」的 18 个高频点，合书默写写对 13 个、漏 5 个；漏掉的又看了一遍，其中 2 个总混的抄成小卡片。",
+    "重做「{task}」昨天错的 6 道题：独立做对 4 道，另外 2 道看了半截解析才顺下来；把卡住的一步用自己的话重写了一遍。",
+    "给「{task}」做了一次 20 分钟小测：客观题错 2 道，主观题漏 1 个得分点；对照答案补了关键词，发现没先列要点。",
+    "把「{task}」今天的错题按原因分了类：概念不清 2 题、计算失误 2 题、审题问题 1 题；明天先重做最常犯的一类。",
+  ],
+  reading: [
+    "读了「{task}」今天的 18 页，划了 3 句最想留下的；合上书复述时记住了主线，但中间一个概念没讲顺，又翻回去看了 2 页。",
+    "围绕「{task}」读了一节，随手记下 4 个关键词；读完后用自己的话写成 3 句话，其中一句总想照抄原文，说明还没完全吃透。",
+    "先回看了昨天读「{task}」的 6 页，再接着读新的一节；发现昨天划的一句今天更有感觉，补了 1 条批注。",
+    "把「{task}」里出现的人物或线索画成一张小图，标出 5 个节点；画到一半发现漏了一条线，翻书补上后清楚多了。",
+    "读「{task}」最后 12 页时停下来问了 2 个问题，带着问题回读找到了 1 个答案，另一个记成明天继续想的点。",
+  ],
+  coding: [
+    "把「{task}」拆成最小可运行版本，先让主流程跑通；中间卡在数据没对齐，加了 3 处打印后找到原因，又补了 2 个边界判断。",
+    "调「{task}」里最烦的那个报错用了 40 分钟：先复现、再二分注释，最后定位到一处空值判断；修完顺手写了 3 行验证。",
+    "给「{task}」加了 2 个正常用例和 1 个异常用例，其中一个用例暴露出之前没考虑的空数组情况，补了判断后全部通过。",
+    "读了一段和「{task}」相关的示例代码，把处理流程画成输入→处理→输出三步；发现自己之前卡住的是中间状态没存下来。",
+    "把今天写「{task}」踩过的坑整理成 4 条短笔记：变量命名 1 条、边界条件 2 条、调试方法 1 条，明天写之前先看一眼。",
+  ],
+  language: [
+    "把「{task}」的 12 个新词或短语写进例句本，每个造了 1 句；其中有 3 个搭配不确定，查完后改了过来。",
+    "围绕「{task}」做了 15 分钟朗读练习，录了一段回听，标出 2 个发音不稳的词并慢读 5 遍。",
+    "用「{task}」的 4 个句型各说了一句自己的话，卡住 2 次，回看例句后重新说顺了。",
+    "听写「{task}」里的 8 个句子，对了 6 句，错的地方是单复数和时态，已把错句抄下来。",
+    "把「{task}」今天学的内容合上资料复述了 1 分钟，能说出 3 个要点，漏掉 1 个表达，回头补记在卡片上。",
+  ],
+  sports: [
+    "热身 8 分钟后练「{task}」：基础动作做了 3 组，每组 15 次；第一组节奏乱，第三组能连续做完，中间歇了 1 分钟。",
+    "约朋友对练「{task}」30 分钟，记了 3 个失分点：两次回球太高、一次脚步没跟上；最后 10 分钟专门练了低回球。",
+    "看了一段「{task}」的教学视频，记下 2 个动作要点，对着镜子或空拍慢练了 12 分钟，发现转身时重心总提前移动。",
+    "把今天练「{task}」最不顺的 3 个动作写下来，逐个慢练 10 次；其中 2 个顺了，剩下 1 个还是会抢节奏。",
+    "做了一组和「{task}」相关的体能练习：折返跑 4 组、核心 2 组；最后一组明显累了，但动作没有变形。",
+  ],
+  music: [
+    "先听了一遍「{task}」的示范，跟着打拍子过了 2 遍；最喜欢的那个段落记住了旋律走向，哼的时候还有 1 处进早了。",
+    "把「{task}」拆成 2 段慢练，第一段 8 遍、第二段 6 遍；第 3 小节总抢拍，开节拍器单独练了 5 遍，最后能连着过一遍。",
+    "对着谱子把「{task}」的音阶或基本音型练了 15 分钟，手指慢慢跟得上节奏，但换把时还是会停半拍。",
+    "录了「{task}」的一段练习回听：节奏比昨天稳，第 5 小节有几个音偏轻；又针对那几个音慢练了 6 遍。",
+    "把今天练「{task}」从头到尾合了一遍，中间停了 2 次；停下来时能马上找到是哪一小节不熟，记下来明天先练它。",
+  ],
+  fitness: [
+    "热身 6 分钟后完成「{task}」的基础组数：动作做了 3 组，每组 12 次；最后一组腿有点抖，但姿势没塌。",
+    "把「{task}」的动作放慢做了 2 组，每组 10 次；发现先收紧核心再发力，腰不会代偿。",
+    "记下做完「{task}」后的身体感受：大腿前侧发酸、肩膀有点紧；拉伸了 8 分钟，肩膀松下来一些。",
+    "回看「{task}」的动作要点，对着镜子练了 15 分钟，把自己容易塌腰的地方用便签贴在墙边提醒。",
+    "做完「{task}」后认真拉伸 10 分钟，做了 3 个拉伸动作各保持 30 秒，呼吸慢下来后整个人松了不少。",
+  ],
+  skill: [
+    "先完整看了一遍「{task}」的示范，再照着做了 1 次；第一个步骤卡了 3 遍，最后放慢速度完成了。",
+    "不看示范独立完成「{task}」里的 2 个小步骤，其中 1 步做得还不顺，但作品完整收尾了。",
+    "从「{task}」里挑了 1 个最想改的细节，反复调了 4 次；第 4 次比第一版顺眼很多，也把改动原因记了下来。",
+    "把练「{task}」时最卡的那一下写下来，发现是起手方向不对；照着正确方向单独练了 6 遍，明显稳了。",
+    "翻出前几天的练习和今天「{task}」放在一起看：步骤比一开始稳，下一步想把速度再提一点。",
+  ],
+  general: [
+    "按计划把「{task}」推进了一段：先列了 3 个小步骤，完成了前 2 步，第 3 步卡住后把原因记了下来。",
+    "专注 25 分钟做「{task}」，中途停了一次看时间；最后把完成的 4 个要点写成短笔记，还有 1 处没弄明白。",
+    "把「{task}」里最难的一处拆成 3 个小步，先做通了其中 2 步；发现真正难的是第一步，不是后面。",
+    "回看昨天「{task}」的记录，重新做了最卡的 2 处；这回有 1 处顺了，另 1 处还需要明天再练。",
+    "收尾时把今天「{task}」的内容整理成 5 条笔记，并写下明天最先做的 2 件事，没有把问题留到晚上。",
+  ],
+};
+
+function recordPoolFor(focus, task) {
+  const text = String(task || "");
+  if (/单词|词汇|背词|词根|词组/.test(text)) return TASK_KIND_RECORD_POOLS.vocab;
+  if (/口语|跟读|朗读|发音|对话|说英语|说日语/.test(text)) return TASK_KIND_RECORD_POOLS.speaking;
+  if (/听力|精听|泛听|听写/.test(text)) return TASK_KIND_RECORD_POOLS.listening;
+  if (/作文|写作|论文|翻译|改文章/.test(text)) return TASK_KIND_RECORD_POOLS.writing;
+  if (/刷题|错题|做题|练习题|模拟题|真题/.test(text)) return TASK_KIND_RECORD_POOLS.exercise;
+  if (/阅读|读完|读书|看书/.test(text)) return STUDY_RECORD_POOLS.reading;
+  return STUDY_RECORD_POOLS[focus] || STUDY_RECORD_POOLS.general;
+}
+
 const PERSONA_OPENINGS = {
   gentle: (label) => `我先停下啦，刚才在「${label}」。你想说什么，我都在听。`,
   strict: (label) => `好，我先停一下。刚才在「${label}」，你说，我们一件一件来。`,
@@ -318,7 +480,7 @@ export function musicInstrumentFor(goal = {}) {
  * 包含 5 段学习/练习、1-2 件生活安排（社交/外出/开会/活动）、3 次放松与休息；
  * 学习内容与生活安排按天轮换、时长小幅浮动，同一天永远得到同一份日程。
  */
-export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey } = {}) {
+export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, customStudy = [] } = {}) {
   const safeGoal = {
     title: String(goal?.title || "我的学习目标").trim() || "我的学习目标",
     task: String(goal?.task || "今天完成一小步").trim() || "今天完成一小步",
@@ -326,10 +488,12 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey } = 
   const date = validDateKey(dateKey) || "2026-01-01";
   const safePersona = PERSONA_OPENINGS[persona] ? persona : "gentle";
   const ordinal = dayOrdinal(date);
-  const rng = mulberry32(hashText(`${date}|${safeGoal.title}|${safeGoal.task}|${safePersona}`));
-  const focus = focusOf(safeGoal);
+  const customList = sanitizeCustomStudyItems(Array.isArray(customStudy) ? customStudy : customStudy?.items);
+  const rng = mulberry32(hashText(`${date}|${safeGoal.title}|${safeGoal.task}|${safePersona}|${customList.join("|")}`));
+  const focus = focusOf(customList.length > 0 ? { ...safeGoal, task: customList.join(" ") } : safeGoal);
   const studyPool = STUDY_TEMPLATES[focus] || STUDY_TEMPLATES.general;
   const studyRotate = ((ordinal % studyPool.length) + studyPool.length) % studyPool.length;
+  const customRotate = customList.length > 0 ? ((ordinal % customList.length) + customList.length) % customList.length : 0;
   const leisureRotate = (((ordinal * 3) % LEISURE_TEMPLATES.length) + LEISURE_TEMPLATES.length) % LEISURE_TEMPLATES.length;
   const breakRotate = ((ordinal % OUTDOOR_BREAKS.length) + OUTDOOR_BREAKS.length) % OUTDOOR_BREAKS.length;
   const pickStudy = (offset) => studyPool[(studyRotate + offset) % studyPool.length];
@@ -340,7 +504,20 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey } = 
   let lastScene = "room";
 
   const jitter = (base, spread) => roundToStep(base + (rng() * 2 - 1) * spread, 5);
-  const addBlock = ({ minutes, kind, label, detail, icon, anim, place, scene, prop = "" }) => {
+  const addBlock = ({
+    minutes,
+    kind,
+    label,
+    detail,
+    icon,
+    anim,
+    place,
+    scene,
+    prop = "",
+    custom = false,
+    task = "",
+    recordDetail = "",
+  }) => {
     const duration = Math.max(5, Math.round(minutes));
     const startMin = cursor;
     const endMin = clamp(startMin + duration, startMin + 5, DAY_MINUTES);
@@ -364,6 +541,9 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey } = 
       place: place || placeForAnim(safeAnim),
       scene: safeScene,
       prop,
+      custom: Boolean(custom),
+      task,
+      recordDetail,
     };
     blocks.push(block);
     cursor = endMin;
@@ -398,19 +578,36 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey } = 
   const addStudy = (offset, baseMinutes) => {
     const template = pickStudy(offset);
     const safeAnim = template.anim || "desk_write";
+    const customItem = customList.length > 0
+      ? customList[(customRotate + offset) % customList.length]
+      : "";
+    const itemTask = customItem || safeGoal.task;
+    const label = customItem ? shortText(customItem, 20) : template.label;
+    const detail = customItem
+      ? fillTemplate(CUSTOM_STUDY_DETAILS[(studyRotate + offset) % CUSTOM_STUDY_DETAILS.length], { ...safeGoal, task: customItem })
+      : fillTemplate(template.detail, safeGoal);
     let prop = "";
-    if (safeAnim === "sports") prop = sportPropFor(safeGoal);
-    else if (template.instrument || safeAnim === "music_practice") prop = musicInstrumentFor(safeGoal);
+    const propSource = { title: safeGoal.title, task: `${safeGoal.task} ${itemTask}` };
+    if (safeAnim === "sports") prop = sportPropFor(propSource);
+    else if (template.instrument || safeAnim === "music_practice") prop = musicInstrumentFor(propSource);
+    const recordPool = recordPoolFor(focus, itemTask);
+    const recordDetail = fillTemplate(
+      recordPool[((ordinal + offset) % recordPool.length + recordPool.length) % recordPool.length],
+      { ...safeGoal, task: itemTask }
+    );
     return addBlock({
       minutes: jitter(baseMinutes, 10),
       kind: "study",
-      label: template.label,
-      detail: fillTemplate(template.detail, safeGoal),
+      label,
+      detail,
       icon: template.icon,
       anim: safeAnim,
       place: template.place || placeForAnim(safeAnim),
       scene: template.scene || "room",
       prop,
+      custom: Boolean(customItem),
+      task: itemTask,
+      recordDetail,
     });
   };
   const addLeisure = (offset, baseMinutes, { short = false } = {}) => {
@@ -512,7 +709,11 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey } = 
   const lifeBlocks = blocks.filter((block) => LIFE_KIND_SET.has(block.kind));
   const studyMinutes = studyBlocks.reduce((total, block) => total + block.minutes, 0);
   const tone = safePersona === "strict" ? "按计划" : safePersona === "buddy" ? "陪跑" : "慢慢";
-  const planBits = [`${studyBlocks.length} 段${tone}学习`];
+  const planBits = [
+    customList.length > 0
+      ? `按你设定的内容排了 ${studyBlocks.length} 段学习`
+      : `${studyBlocks.length} 段${tone}学习`,
+  ];
   if (lifeBlocks.length > 0) planBits.push(`${lifeBlocks.length} 件生活安排`);
   planBits.push(`${leisureBlocks.length} 次放松`);
 
@@ -522,6 +723,8 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey } = 
     focus,
     goalTitle: safeGoal.title,
     goalTask: safeGoal.task,
+    customStudy: customList.length > 0,
+    customItems: customList,
     blocks,
     studyBlocks,
     leisureBlocks,
@@ -530,7 +733,7 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey } = 
     studyMinutes,
     leisureCount: leisureBlocks.length,
     headline: `今天排了 ${planBits.join("、")}`,
-    variant: `${ordinal}_${hashText(`${safeGoal.task}${safePersona}`) % 97}`,
+    variant: `${ordinal}_${hashText(`${safeGoal.task}${safePersona}${customList.join("|")}`) % 97}`,
   };
 }
 
@@ -571,9 +774,12 @@ export function buildBuddyStudyRecord(day, { nowMinutes = null } = {}) {
   const noteOf = (block) => ({
     id: block.id,
     kind: block.kind,
+    task: block.task || "",
+    custom: Boolean(block.custom),
     time: `${block.start}–${block.end}`,
     label: block.label,
-    detail: block.detail,
+    // 记录对照展示的是搭子真实做完的具体内容，而不是日程框架。
+    detail: block.kind === "study" ? (block.recordDetail || block.detail) : block.detail,
     minutes: block.minutes,
     icon: block.icon,
   });
@@ -668,7 +874,7 @@ export function collectUserStudyDay({ state = {}, goal = {}, dateKey, today = da
   };
 }
 
-/** 搭子记录 vs 用户记录：生成一段不指责、能一起往前走的话（也会提到搭子的生活安排）。 */
+/** 搭子记录 vs 用户记录：结合实际做完的内容，生成一段不指责、能一起往前走的话。 */
 export function compareStudyDay({ day, buddyRecord, userDay, persona = "gentle" } = {}) {
   const safePersona = PERSONA_OPENINGS[persona] ? persona : "gentle";
   const studyCount = Number(buddyRecord?.studyCount) || 0;
@@ -676,6 +882,13 @@ export function compareStudyDay({ day, buddyRecord, userDay, persona = "gentle" 
   const userCount = Number(userDay?.count) || 0;
   const lifeCount = Number(buddyRecord?.lifeCount) || 0;
   const lifeLabels = shortText((buddyRecord?.lifeLabels || []).join("、"), 20);
+  const latestNote = [...(Array.isArray(buddyRecord?.notes) ? buddyRecord.notes : [])].reverse()[0] || null;
+  const buddySnippet = latestNote
+    ? shortText(`${latestNote.label}：${latestNote.detail}`, 96)
+    : "";
+  const latestUserItem = (Array.isArray(userDay?.items) ? userDay.items : []).find((item) => item?.text);
+  const userSnippet = latestUserItem ? shortText(latestUserItem.text, 48) : "";
+  const task = shortText(day?.customItems?.[0] || day?.goalTask || "今天的小事", 24);
   const mood = studyCount > 0 && userCount > 0
     ? "together"
     : studyCount > 0
@@ -683,26 +896,34 @@ export function compareStudyDay({ day, buddyRecord, userDay, persona = "gentle" 
       : userCount > 0
         ? "waiting_buddy"
         : "starting";
+  const buddyEvidence = buddySnippet
+    ? `刚记下「${buddySnippet}」`
+    : studyCount > 0
+      ? `今天完成了 ${studyCount} 段、共 ${studyMinutes} 分钟`
+      : "";
+  const userEvidence = userCount > 0
+    ? `你留下了 ${userCount} 条记录${userSnippet ? `，最近一条是“${userSnippet}”` : ""}`
+    : "你今天还没记";
   const lines = {
     together: {
-      gentle: `今天我按自己的节奏学了 ${studyMinutes} 分钟，你也留下了 ${userCount} 条记录。我们都在慢慢往前走，这样就很好。`,
-      strict: `我完成了 ${studyCount} 段、共 ${studyMinutes} 分钟；你留下了 ${userCount} 条记录。节奏对上了，明天继续把最卡的一处拿下。`,
-      buddy: `我今天学了 ${studyMinutes} 分钟，你也记下了 ${userCount} 条——咱俩今天都往前拱了一步，明天谁先开始？`,
+      gentle: `今天我学了 ${studyMinutes} 分钟，${buddyEvidence || `完成了 ${studyCount} 段`}；${userEvidence}。我们都在按自己的节奏往前走，这样就很好；明天挑一个最卡的小处继续就好。`,
+      strict: `我完成了 ${studyCount} 段、共 ${studyMinutes} 分钟：${buddyEvidence}。${userEvidence}，节奏对上了；明天先把你记录里最卡的一处再确认一遍。`,
+      buddy: `我今天学了 ${studyMinutes} 分钟，${buddyEvidence}；${userEvidence}——咱俩今天都往前拱了一步，明天谁先开始？`,
     },
     waiting_user: {
-      gentle: `我今天已经学完 ${studyCount} 段啦，你还没记也没关系。等你写下一条，我们就对上今天的进度。`,
-      strict: `我这边完成了 ${studyCount} 段（${studyMinutes} 分钟）。你今天的那一条还没落下，哪怕只写一句也算数。`,
-      buddy: `我先跑了一段，你今天还没记呢。来，写一句你学到的，咱俩把进度对上。`,
+      gentle: `${buddyEvidence || `我今天已经学完 ${studyCount} 段啦`}。你还没记也没关系，先喝口水歇一下；哪怕写一句今天学了什么或卡在哪里，我们就对上进度了。`,
+      strict: `我这边完成了 ${studyCount} 段（${studyMinutes} 分钟）：${buddyEvidence || "按计划把今天的内容做完了"}。你今天的那一条还没落下，写一句也算数，从最小的一个动作开始。`,
+      buddy: `我先跑了一段：${buddyEvidence || `今天学了 ${studyMinutes} 分钟`}。你今天还没记呢，来，写一句你学到的，咱俩把进度对上。`,
     },
     waiting_buddy: {
-      gentle: `你今天已经留下了 ${userCount} 条记录，很踏实。我的学习时段还没结束，等会儿我也把今天的收获写下来。`,
-      strict: `你已经留下了 ${userCount} 条记录。我今天的时段还没到，到点我会按计划完成，再和你对照。`,
-      buddy: `你先冲了！我还没到学习时段，等我这一轮结束，咱俩再对一下今天谁更扎实。`,
+      gentle: `${userEvidence}，很踏实。我的学习时段还没结束，等会儿我也把今天做成的具体内容记下来，再和你对照。`,
+      strict: `${userEvidence}。我今天的时段还没到，到点我会按计划把「${task}」做完，再和你对照。`,
+      buddy: `你先冲了${userSnippet ? `（“${userSnippet}”）` : ""}！我还没到学习时段，等我这一轮结束，咱俩再对一下今天谁更扎实。`,
     },
     starting: {
-      gentle: "新的一天才刚开始，我们都还没写下什么。等今天过一点，再把各自的收获放到这里对照。",
-      strict: "今天还没开始记录。先从最小的一步做起，晚点我们在这里核对。",
-      buddy: "今天还没开张呢，咱俩从第一小步开始，谁先完成谁先说。",
+      gentle: `新的一天才刚开始，我们都还没写下什么。我准备从「${task}」开始，你也可以先写下今天最想弄懂的一件事，晚点把各自的收获放到这里对照。`,
+      strict: `今天还没开始记录。先从「${task}」最小的一步做起，晚点我们在这里核对。`,
+      buddy: `今天还没开张呢，咱俩从「${task}」第一小步开始，谁先完成谁先说。`,
     },
   };
   const cheers = {
@@ -723,6 +944,8 @@ export function compareStudyDay({ day, buddyRecord, userDay, persona = "gentle" 
     message: `${lines[mood][safePersona]}${lifeNote}`,
     cheer: cheers[safePersona],
     lifeNote,
+    buddyHighlight: buddySnippet,
+    userHighlight: userSnippet,
     buddySummary: buddyRecord?.summary || "还没开始今天的学习",
     userSummary: userDay?.summary || "这一天还没有留下记录",
   };
@@ -780,6 +1003,54 @@ export function sceneOpeningLine({ persona = "gentle", block } = {}) {
   return PERSONA_OPENINGS[safePersona](block?.label || "整理今天的笔记");
 }
 
+/** 按当前学习任务判断更具体的方法类型（口语/背词/听力/写作/做题/阅读），避免只按大目标给泛泛建议。 */
+function taskKindOf(focus, task) {
+  const text = String(task || "");
+  if (/单词|词汇|背词|词根|词组/.test(text)) return "vocab";
+  if (/口语|跟读|朗读|发音|对话|说英语|说日语/.test(text)) return "speaking";
+  if (/听力|精听|泛听|听写/.test(text)) return "listening";
+  if (/作文|写作|论文|翻译|改文章/.test(text)) return "writing";
+  if (/刷题|错题|做题|练习题|模拟题|真题/.test(text)) return "exercise";
+  if (/阅读|读完|读书|看书/.test(text)) return "reading";
+  return focus;
+}
+
+function methodGuidance(kind, task, persona) {
+  const safePersona = PERSONA_OPENINGS[persona] ? persona : "gentle";
+  const lead = safePersona === "strict"
+    ? "方法比硬撑时长更重要："
+    : safePersona === "buddy"
+      ? "来，咱用一个顺手的办法："
+      : "可以试试这个小方法：";
+  const t = shortText(task, 24);
+  if (kind === "vocab") return `${lead}用「回想 + 例句」背词：先遮住中文过一遍「${t}」的 20 个词，筛出没记住的 5-8 个，每个造一个短句或搭配；睡前和第二天早上各回想一次，比反复抄写更牢。`;
+  if (kind === "speaking") return `${lead}别一上来就背整段，用「关键词 + 录音回听」：先用 3-4 个关键词准备「${t}」，脱稿说 1 分钟并录音，回听只挑一个最卡的地方（停顿、发音或句型）改，再说第二遍。`;
+  if (kind === "listening") return `${lead}用「盲听抓大意 → 逐句精听 → 跟读」：先完整听一遍「${t}」，再挑 1 分钟逐句听写，把没听出的连读或生词标出来，最后跟读 2 遍。`;
+  if (kind === "writing") return `${lead}先列 3-4 个要点再动笔写「${t}」，写完只做一轮检查：删重复、把长句拆短、补一句过渡；比一上来追求华丽句式更有效。`;
+  if (kind === "exercise" || kind === "exam") return `${lead}别急着刷更多题，用「限时做题 + 错题归因」：挑「${t}」里最典型的 5-10 题限时做，错题别抄整题，只写错因和第几步卡住，隔天再做一遍同类题。`;
+  if (kind === "reading") return `${lead}读「${t}」时别急着翻下一页：读完一小节就合上书，用 1 分钟讲给自己听，讲不顺的地方再回去看；今天只抓 3 个关键词或一句最想留下的话，再写一句自己的理解。`;
+  if (kind === "coding") return `${lead}写「${t}」先做最小可运行版本，把输入、处理、输出写清楚；卡住超过 10 分钟就把「预期—实际—报错」写下来，再二分注释定位。每次只让一步跑通，最后补一个边界用例。`;
+  if (kind === "sports") return `${lead}练「${t}」先把动作放慢：热身 5 分钟，挑一个最不顺的动作慢练 10 次，照镜子或录一段看重心；最后做 2 组完整动作。今天不追强度，先把一个动作稳住。`;
+  if (kind === "music") return `${lead}练「${t}」用「分段慢练 + 录音回听」：把最难的小节拆成两句，开节拍器放慢练 5 遍，再录一遍回听，只找一个最影响流畅的点改；最后从头连一遍。`;
+  if (kind === "fitness") return `${lead}做「${t}」先把动作标准放第一位：热身 5 分钟，做 2-3 组基础动作，每组留 2 次余力；做完记一下哪里发酸、哪里代偿，最后拉伸 5 分钟。`;
+  if (kind === "skill") return `${lead}练「${t}」先看一遍示范，再拆成一个小步骤独立做；做完别急着重来，只挑一个最想改的细节调 2 遍，把卡住的地方记成下次的第一步。`;
+  return `${lead}把「${t}」拆成 5 分钟能开始的一小步，先做再调整；做完合上资料回忆刚学的 3 个点，卡住的记下来，睡前再看 2 分钟。`;
+}
+
+function tinyStartStep(kind, task) {
+  const t = shortText(task, 22);
+  if (kind === "vocab") return `先遮住中文回想「${t}」里的 5 个词`;
+  if (kind === "speaking") return `先用 2 个关键词说 30 秒「${t}」`;
+  if (kind === "listening") return `先盲听 1 分钟「${t}」抓大意`;
+  if (kind === "writing") return `先列「${t}」的 3 个要点`;
+  if (kind === "exercise" || kind === "exam") return `先做「${t}」里最典型的 2 道题`;
+  if (kind === "reading") return `先读「${t}」的一小节`;
+  if (kind === "coding") return `先写下「${t}」的输入和第一步`;
+  if (kind === "sports" || kind === "fitness") return `先热身 3 分钟再做一个基础动作`;
+  if (kind === "music") return `先把「${t}」最难的小节慢练 3 遍`;
+  return `先做「${t}」里最小的 5 分钟`;
+}
+
 /** 给后端对话模型的场景上下文：让它知道搭子刚刚在做什么、双方今天各自做了什么、接下来还有什么安排。 */
 export function sceneChatContext({
   buddyName = "学习搭子",
@@ -807,13 +1078,16 @@ export function sceneChatContext({
     `今天是 ${day?.dateKey || ""}。`,
     `${buddyName}正在按今天的日程活动；用户现在叫住了你，你已经停下手里的事，专门面向用户回应。`,
     `共同学习目标：${goal?.title || "未设置"}；每天的小事：${goal?.task || "未设置"}。`,
+    day?.customItems?.length
+      ? `用户给今天设定的共同学习内容：${day.customItems.join("、")}；你今天的 5 段学习就是围绕这些内容展开的。`
+      : null,
     block ? `你刚才在做：${block.start}–${block.end}「${block.label}」——${block.detail}` : null,
-    `你今天已经完成的记录：${buddyRecord?.summary || "还没开始"}${buddyNotes ? `；${buddyNotes}` : ""}。`,
+    "对话要求：像一起自习的朋友那样自然接话，不要列清单、不要说教或客服腔。先具体接住用户的情绪和状态：如果对方累、焦虑、卡住或想放弃，先帮 TA 松一口气（肯定已经很不容易、允许先停两分钟喝口水或慢慢呼吸），再给 1 个今天就能开始的最小动作，并自然带出 1 个适合当前学习内容的具体方法（如合书回忆、错题只记错因、5 分钟起步、讲一遍/费曼、间隔回看、拆小步骤等）。结合你们今天实际做到的具体内容来鼓励和对照；如果用户问学习内容或方法，就基于当前任务给出具体可执行的指导，不要泛泛说“加油”。回复 2-4 句，口语化、简短、有温度，让用户感到你们在一起进步、一起加油。你的生活不只有学习，也可以自然地分享见朋友、逛街、开会、运动和练琴这些日常。",
+    `你今天已经完成的记录：${buddyRecord?.summary || "还没开始"}${buddyNotes ? `；具体做到了：${buddyNotes}` : ""}。`,
     `你今天放松过的片段：${buddyRecord?.leisureSummary || "还没有"}。`,
     upcoming ? `你接下来的安排：${upcoming}。` : null,
     `用户今天的学习记录：${userDay?.count ? `${userDay.summary}；${userItems}` : "还没有记录"}。`,
     `你的人格是「${PERSONA_LABELS[persona] || PERSONA_LABELS.gentle}」。`,
-    "回应用户时先接住对方的情绪和具体处境，再给一个很小、今天就能做的下一步；结合你们各自今天真实做到的事来对照和鼓励，让用户感到你们在一起进步、一起加油。你的生活不只有学习，也可以自然地分享见朋友、逛街、开会、运动和练琴这些日常。口语化、简短，不要列清单，不要客服腔。",
   ];
   return bits.filter(Boolean).join("");
 }
@@ -823,6 +1097,7 @@ export const SCENE_QUICK_PROMPTS = [
   { label: "你在做什么？", text: "你现在在做什么呀？" },
   { label: "待会去哪？", text: "你今天接下来还有什么安排呀？" },
   { label: "今天学到哪了", text: "你今天学到哪了？和我对对进度吧。" },
+  { label: "怎么学更有效", text: "怎么学更有效？给我一点方法建议吧。" },
   { label: "有点学不进去", text: "我有点学不进去，想和你说说话。" },
   { label: "一起加油", text: "我们都要加油，一起往前走！" },
 ];
@@ -839,7 +1114,13 @@ export function localSceneReply({
   const raw = String(text || "").trim();
   if (!raw) return null;
   const safePersona = PERSONA_OPENINGS[persona] ? persona : "gentle";
-  const task = shortText(goal?.task || "今天的小事", 24);
+  const customItems = Array.isArray(day?.customItems) ? day.customItems : [];
+  const task = shortText(block?.task || customItems[0] || goal?.task || "今天的小事", 24);
+  const focus = focusOf({ ...goal, task });
+  const kind = taskKindOf(focus, task);
+  const latestBuddyNote = [...(Array.isArray(buddyRecord?.notes) ? buddyRecord.notes : [])].reverse()[0] || null;
+  const latestUserItem = (Array.isArray(userDay?.items) ? userDay.items : []).find((item) => item?.text);
+
   if (/(待会|接下来|一会儿|后面.*安排|有什么安排|去哪|几点.*(去|做))/.test(raw)) {
     const upcoming = (Array.isArray(day?.blocks) ? day.blocks : [])
       .filter((item) => block && item.startMin >= block.endMin)
@@ -851,34 +1132,55 @@ export function localSceneReply({
     }
     return "今天剩下的时间我打算收拾收拾、早点休息，明天再继续。";
   }
-  if (/(在干|在做|忙什么|在做什么|干嘛呢)/.test(raw)) {
+  if (/(在干|在做|忙什么|在做什么|在学什么|学什么|干嘛呢)/.test(raw)) {
     if (!block) return "我在按今天的日程慢慢来呢。";
     return `我刚在「${block.label}」（${block.start}–${block.end}），${block.detail}听到你叫我，就先停下来啦。`;
   }
-  if (/(加油|一起|冲|努力|共勉)/.test(raw)) {
-    if (safePersona === "strict") return `好，一起把今天这一步走稳。你的「${task}」做了多少？做完和我说一声。`;
-    if (safePersona === "buddy") return `收到！咱俩一起加油——我这边已经完成 ${buddyRecord?.studyCount || 0} 段了，你写下一条，我们就对上进度。`;
-    return `嗯，一起加油。不用一下子做很多，今天把「${task}」往前挪一点点，就已经很好了。`;
+  if (/(学不进|不想学|焦虑|好累|累了|烦|压力|坚持不下去|没动力|好难|太难|崩溃|想放弃|静不下心)/.test(raw)) {
+    const relax = "先停两分钟，喝口水、慢慢呼几口气，或者站起来伸个懒腰，让脑子缓一缓。";
+    const tiny = tinyStartStep(kind, task);
+    if (safePersona === "strict") {
+      return `先别急着否定今天，累和烦都是正常信号，不是偷懒。${relax}然后把目标缩小：${tiny}，只做 5 分钟就停；做完先合上资料回想刚才的 1 个点，再告诉我感觉怎么样。`;
+    }
+    if (safePersona === "buddy") {
+      return `我也有卡住、想摆烂的时候，先别跟自己较劲。${relax}然后咱只做最小的一步：${tiny}，定个 5 分钟计时器，做到就算赢；做完咱一起把刚才那个点讲一遍，我陪你一起。`;
+    }
+    return `先别急着逼自己，学不进去的时候硬扛只会更累。${relax}今天不用把「${task}」一次做完，先只做最小的一步：${tiny}，做完就很好；做完先合上书，把刚学到的一个点讲给我听，我在这儿陪你慢慢来。`;
   }
-  if (/(学不进|不想学|焦虑|好累|累了|烦|坚持不下去|没动力|好难|太难)/.test(raw)) {
-    if (safePersona === "strict") return `先别急着否定今天。把「${task}」缩成 5 分钟能开始的第一步，做完我们再决定要不要继续。`;
-    if (safePersona === "buddy") return `我也有卡住的时候。来，先只做「${task}」里最小的那一步，我陪你一起，做完就停。`;
-    return `先停一下，喝口水。学不进去的时候不用硬扛，我们把「${task}」缩到最小的一步，做完就算今天没白过。`;
+  if (/(怎么学|怎么复习|怎么记|记不住|方法|技巧|效率|怎么背|怎么练|怎么提分|重点|规划|怎么安排)/.test(raw)) {
+    const opener = safePersona === "strict" ? "好，先别急着加量。" : safePersona === "buddy" ? "我在呢，咱别硬啃。" : "我在呢，慢慢来。";
+    return `${opener}${methodGuidance(kind, task, safePersona)}今天先把这一小步做完就算数，不用一下子全做到。`;
+  }
+  if (/(加油|共勉|一起努力|一起往前|冲鸭|冲呀)/.test(raw)) {
+    if (safePersona === "strict") {
+      return `好，一起把今天这一步走稳。你的「${task}」做了多少？先完成最小的一段，做完和我说一声。`;
+    }
+    if (safePersona === "buddy") {
+      return `收到！咱俩一起加油——我这边已经完成 ${buddyRecord?.studyCount || 0} 段了，你写下一条，我们就对上进度；我先继续下一小段。`;
+    }
+    return `嗯，一起加油。不用一下子做很多，今天把「${task}」往前挪一点点，就已经很好了；你写下一条记录，我们就对上今天的进度。`;
   }
   if (/(进度|对照|记录|学到哪|今天学|做什么了|做了什么)/.test(raw)) {
     const lifeBit = buddyRecord?.lifeCount
       ? `，还去做了 ${shortText(buddyRecord.lifeSummary, 20)}`
       : "";
-    const buddyLine = buddyRecord?.studyCount
-      ? `我今天完成了 ${buddyRecord.studyCount} 段、${buddyRecord.studyMinutesDone} 分钟${lifeBit}`
-      : "我今天还没开始学习时段";
+    const studyCount = Number(buddyRecord?.studyCount) || 0;
+    const studyMinutes = Number(buddyRecord?.studyMinutesDone) || 0;
+    const buddyLine = latestBuddyNote
+      ? `我今天「${latestBuddyNote.label}」时，${shortText(latestBuddyNote.detail, 70)}（完成 ${studyCount} 段、${studyMinutes} 分钟${lifeBit}）`
+      : studyCount
+        ? `我今天完成了 ${studyCount} 段、${studyMinutes} 分钟${lifeBit}`
+        : "我今天还没开始学习时段";
     const userLine = userDay?.count
-      ? `你已经留下了 ${userDay.count} 条记录`
+      ? `你已经留下了 ${userDay.count} 条记录${latestUserItem?.text ? `，最近一条是“${shortText(latestUserItem.text, 36)}”` : ""}`
       : "你今天还没记，写一句就能对上";
-    return `${buddyLine}，${userLine}。${safePersona === "buddy" ? "咱俩继续保持，明天谁先开始？" : "我们都在往前走，慢慢来就好。"}`;
+    const tail = safePersona === "buddy"
+      ? "你写的这条挺实在，咱俩继续保持，明天谁先开始？"
+      : "我们都在往前走；把最卡的一处也记下来，明天可以先处理它。";
+    return `${buddyLine}；${userLine}。${tail}`;
   }
   if (/^(你好|在吗|嗨|hi|hello|嗨喽)/i.test(raw)) {
-    return `我在呢，刚把手里的事停下来。想聊学习、聊聊今天的状态，都可以。`;
+    return `我在呢，刚停下手里的「${block?.label || "学习"}」。想聊聊今天的状态，还是说说学到了哪儿？`;
   }
   return null;
 }

@@ -4,6 +4,7 @@ import {
   DAY_MINUTES,
   buildBuddyStudyRecord,
   buildStudySceneDay,
+  collectUserStudyContent,
   collectUserStudyDay,
   compareStudyDay,
   findSceneBlock,
@@ -11,6 +12,7 @@ import {
   localSceneReply,
   periodOfDay,
   recentSceneDateKeys,
+  sanitizeCustomStudyItems,
   sceneBubbleLine,
   sceneChatContext,
   sceneOpeningLine,
@@ -277,4 +279,93 @@ test("时间与日期辅助函数按北京时间输出", () => {
   assert.equal(periodOfDay(20 * 60), "evening");
   assert.equal(periodOfDay(23 * 60), "night");
   assert.deepEqual(recentSceneDateKeys("2026-12-19", 3), ["2026-12-19", "2026-12-18", "2026-12-17"]);
+});
+
+test("自定义学习内容会进入搭子当天的 5 段学习，并可同步用户今日计划", () => {
+  assert.deepEqual(sanitizeCustomStudyItems(["背 50 个单词", "做两篇阅读", "背 50 个单词", "  "]), ["背 50 个单词", "做两篇阅读"]);
+  const customStudy = ["背 50 个单词", "做两篇阅读"];
+  const day = buildStudySceneDay({ goal, persona: "gentle", dateKey: "2026-12-19", customStudy });
+  assert.equal(day.customStudy, true);
+  assert.deepEqual(day.customItems, customStudy);
+  assert.equal(day.studyBlocks.length, 5);
+  assert.ok(day.studyBlocks.every((block) => block.custom && customStudy.includes(block.task)));
+  assert.ok(day.studyBlocks.some((block) => block.detail.includes("背 50 个单词")));
+  assert.ok(day.studyBlocks.some((block) => block.detail.includes("做两篇阅读")));
+  assert.ok(day.studyBlocks.every((block) => block.recordDetail && block.recordDetail.length > 30));
+  assert.match(day.headline, /按你设定的内容/);
+
+  const next = buildStudySceneDay({ goal, persona: "gentle", dateKey: "2026-12-20", customStudy });
+  assert.notEqual(next.studyBlocks[0].task, day.studyBlocks[0].task);
+
+  const content = collectUserStudyContent({
+    state: {
+      study_plan: {
+        tasks: [
+          { id: "t1", title: "做两篇阅读", date: "2026-12-19" },
+          { id: "t2", title: "背单词", date: "2026-12-18" },
+        ],
+      },
+    },
+    goal,
+    dateKey: "2026-12-19",
+    today: "2026-12-19",
+  });
+  assert.deepEqual(content.items, ["做两篇阅读", "每天练 20 分钟口语"]);
+  assert.equal(content.source, "plan");
+  const goalOnly = collectUserStudyContent({ state: {}, goal, dateKey: "2026-12-19", today: "2026-12-19" });
+  assert.deepEqual(goalOnly.items, ["每天练 20 分钟口语"]);
+  assert.equal(goalOnly.source, "goal");
+});
+
+test("记录对照展示真实做完的实质内容，而不是只报框架和数量", () => {
+  const day = buildStudySceneDay({ goal, persona: "gentle", dateKey: "2026-12-19", customStudy: ["背 50 个单词", "做两篇阅读"] });
+  const record = buildBuddyStudyRecord(day, { nowMinutes: null });
+  assert.ok(record.notes.length >= 5);
+  for (const note of record.notes) {
+    assert.ok(note.detail.length >= 30);
+    assert.ok(note.detail.includes(note.task));
+    assert.match(note.detail, /\d/);
+    assert.notEqual(note.detail, note.label);
+  }
+  const studyBlockDetails = new Set(day.studyBlocks.map((block) => block.detail));
+  assert.ok(record.notes.every((note) => !studyBlockDetails.has(note.detail)));
+
+  const userDay = {
+    dateKey: "2026-12-19",
+    count: 1,
+    items: [{ mode: "一句话", text: "跟读了 5 句口语，第 3 句总卡壳", at: "" }],
+    summary: "留下 1 条记录",
+  };
+  const compared = compareStudyDay({ day, buddyRecord: record, userDay, persona: "gentle" });
+  assert.ok(compared.buddyHighlight.length > 20);
+  assert.ok(compared.message.includes(compared.buddyHighlight.slice(0, 12)));
+  assert.ok(compared.message.includes("跟读了 5 句口语"));
+  assert.match(compared.message, /分钟/);
+});
+
+test("停下来聊天会自然接住情绪、帮用户解压，并给出贴合任务的学习方法", () => {
+  const day = buildStudySceneDay({ goal, persona: "gentle", dateKey: "2026-12-19", customStudy: ["背 50 个单词", "做两篇阅读"] });
+  const block = day.studyBlocks[0];
+  const record = buildBuddyStudyRecord(day, { nowMinutes: null });
+  const userDay = { count: 1, items: [{ mode: "一句话", text: "背了 20 个单词", at: "" }], summary: "留下 1 条记录" };
+
+  const method = localSceneReply({ text: "怎么背单词更有效？", goal, persona: "gentle", block, day, buddyRecord: record, userDay });
+  assert.match(method, /回想|例句|单词/);
+  assert.match(method, /小方法|方法/);
+
+  const stressed = localSceneReply({ text: "我有点学不进去，好累", goal, persona: "gentle", block, day, buddyRecord: record, userDay });
+  assert.match(stressed, /喝口水|呼几口气/);
+  assert.match(stressed, /最小/);
+  assert.match(stressed, /背 50 个单词/);
+  assert.match(stressed, /回想|讲给我听/);
+
+  const progress = localSceneReply({ text: "今天学到哪了？", goal, persona: "buddy", block, day, buddyRecord: record, userDay });
+  const latestNote = record.notes[record.notes.length - 1];
+  assert.ok(progress.includes(latestNote.label));
+  assert.match(progress, /背了 20 个单词/);
+
+  const context = sceneChatContext({ buddyName: "学习搭子", goal, persona: "gentle", block, day, buddyRecord: record, userDay });
+  assert.match(context, /背 50 个单词/);
+  assert.match(context, /松一口气/);
+  assert.match(context, /具体方法/);
 });

@@ -1160,28 +1160,6 @@ export default function FamilyDoctorPanel({ buddy, mine, tint, section = null })
                 <Plus className="h-3 w-3" /> 添加成员
               </button>
             </div>
-            <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-0.5">
-              {members.map((member) => {
-                const latest = latestRecordForMember(records, member.id);
-                const bits = latest
-                  ? latest.metrics.slice(0, 3).map((metric) => `${metric.label} ${metric.value}${metric.unit}`).join(" · ")
-                  : "还没有健康记录";
-                return (
-                  <button
-                    key={`overview-${member.id}`}
-                    type="button"
-                    onClick={() => selectMember(member.id)}
-                    className={`min-w-[calc(50%_-_0.1875rem)] flex-1 shrink-0 rounded-xl border px-2.5 py-1.5 text-left transition-colors ${member.id === selectedId ? "border-stone-300 bg-[#FAF9F7]" : "border-stone-100 hover:border-stone-200"}`}
-                  >
-                    <span className="flex min-w-0 items-center justify-between gap-1.5">
-                      <span className="truncate text-[10px] font-medium text-stone-700">{familyMemberLabel(member)}</span>
-                      <span className="shrink-0 text-[8px] text-stone-400">{latest ? latest.date.slice(5) : "待录入"}</span>
-                    </span>
-                    <span className={`mt-0.5 block truncate text-[9px] ${latest ? "text-stone-500" : "text-stone-300"}`}>{bits}</span>
-                  </button>
-                );
-              })}
-            </div>
           </>
         ) : (
           <div className="mt-2.5 rounded-xl border border-dashed border-stone-200 px-3 py-4 text-center">

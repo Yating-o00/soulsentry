@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildRehearsalFallbackScene,
+  describeTheaterSceneIssues,
   evaluateTheaterAnswer,
   fallbackTheaterScenes,
   isLanguagePracticeBuddyMeta,
@@ -155,4 +157,71 @@ test("语义判分：参考答案原句直接通过，空白回答直接拒绝�
   });
   assert.equal(empty.correct, false);
   assert.equal(empty.source, "local");
+});
+
+
+test("同传实操记录可兜底编排成可演出的口语剧场场景", () => {
+  const brief = {
+    title: "咖啡店点单",
+    description: "用户刚刚在真实生活中完成了「咖啡店点单」这段真实沟通。真实沟通过的内容：我想要一杯少冰的拿铁 → Could I get a latte with less ice?。",
+    user_role: "这段真实沟通中的一方",
+    goal: "在类似真实场景中自然、专业地完成这次沟通",
+    custom_content: "我想要一杯少冰的拿铁；可以刷卡吗？",
+    must_use: "Could I get a latte with less ice, swapped to oat milk?；Can I pay by card?",
+    level: "intermediate",
+    language: "en-US",
+  };
+  const rehearsal = {
+    entries: [
+      {
+        source_text: "我想要一杯少冰的拿铁",
+        translation: "Could I get a latte with less ice?",
+        direction: "to_target",
+        language: "en-US",
+        native_expressions: [
+          { text: "Could I get a latte with less ice, swapped to oat milk?", translation: "可以给我一杯少冰拿铁，换燕麦奶吗？", style: "自然" },
+          { text: "I'd like a latte, light ice, please.", translation: "我想要一杯拿铁，少冰。", style: "礼貌" },
+        ],
+        reply_suggestions: [
+          { text: "Sure, anything else?", translation: "好的，还需要别的吗？" },
+        ],
+      },
+      {
+        source_text: "可以刷卡吗？",
+        translation: "Can I pay by card?",
+        direction: "to_target",
+        language: "en-US",
+        native_expressions: [],
+        reply_suggestions: [],
+      },
+    ],
+  };
+  const scene = buildRehearsalFallbackScene({ language: "en-US", level: "intermediate", brief, rehearsal });
+  assert.ok(scene);
+  assert.equal(validateTheaterScene(scene), true);
+  assert.deepEqual(describeTheaterSceneIssues(scene), []);
+  assert.equal(scene.beats.length, 5);
+  assert.deepEqual(scene.beats.map((beat) => beat.type), ["exchange", "user", "exchange", "user", "exchange"]);
+  assert.match(scene.title, /咖啡店点单/);
+  const allText = JSON.stringify(scene);
+  assert.match(allText, /Could I get a latte with less ice/);
+  assert.match(allText, /Could I get a latte with less ice, swapped to oat milk\?/);
+  assert.match(allText, /Can I pay by card\?/);
+  const userBeat = scene.beats.find((beat) => beat.type === "user");
+  assert.ok(userBeat.reference_answers.length >= 2);
+  assert.ok(userBeat.reference_answers.every((ref) => ref.text && ref.translation));
+});
+
+test("场景结构问题会被明确指出，便于重试与兜底", () => {
+  const scene = sanitizeTheaterScene({
+    title: "只有两回合",
+    characters: [{ id: "a", name: "Mia" }, { id: "b", name: "Ben" }],
+    beats: [
+      { id: "b1", type: "exchange", lines: [{ speaker: "a", text: "Hi there.", translation: "你好。" }, { speaker: "b", text: "Hello.", translation: "你好。" }] },
+      { id: "b2", type: "user", speaker: "a", prompt_text: "What would you like?", prompt_translation: "你想要什么？", meaning: "说出需求", reference_answers: [{ text: "A latte.", translation: "一杯拿铁。" }] },
+    ],
+  }, { language: "en-US", level: "beginner" });
+  const issues = describeTheaterSceneIssues(scene);
+  assert.ok(issues.some((item) => /beats/.test(item) || /user 回合只有/.test(item)));
+  assert.ok(issues.some((item) => /reference_answers/.test(item)));
 });

@@ -1503,6 +1503,26 @@ const theaterScenesSchema = z.object({
   exclude: z.array(z.string().trim().max(40)).max(8).optional().default([]),
 });
 
+const theaterRehearsalSchema = z.object({
+  entries: z.array(z.object({
+    source_text: z.string().max(400).optional().default(""),
+    translation: z.string().max(500).optional().default(""),
+    direction: z.enum(["to_target", "to_native"]).optional(),
+    language: z.string().max(16).optional(),
+    native_expressions: z.array(z.object({
+      text: z.string().max(240),
+      translation: z.string().max(240),
+      style: z.string().max(24).optional(),
+      note: z.string().max(120).optional(),
+    })).max(4).optional().default([]),
+    reply_suggestions: z.array(z.object({
+      text: z.string().max(240),
+      translation: z.string().max(240),
+      note: z.string().max(80).optional(),
+    })).max(4).optional().default([]),
+  })).max(12).optional().default([]),
+}).optional().default({ entries: [] });
+
 const theaterCustomSchema = z.object({
   level: z.string().trim().max(24).optional().default("beginner"),
   language: z.string().trim().max(16).optional(),
@@ -1512,6 +1532,7 @@ const theaterCustomSchema = z.object({
   goal: z.string().trim().max(200).optional().default(""),
   custom_content: z.string().trim().max(300).optional().default(""),
   must_use: z.string().trim().max(200).optional().default(""),
+  rehearsal: theaterRehearsalSchema,
 });
 
 const theaterEvaluateSchema = z.object({
@@ -1604,6 +1625,7 @@ buddiesRouter.post("/:id/theater/custom", aiRequestContext, async (req, res) => 
         custom_content: parsed.data.custom_content,
         must_use: parsed.data.must_use,
       },
+      rehearsal: parsed.data.rehearsal,
     });
     return res.json(result);
   } catch (error) {

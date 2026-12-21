@@ -20,6 +20,9 @@ import {
   theaterCleanText as cleanText,
   theaterCleanMultiline as cleanMultiline,
 } from "../../../shared/languageTheater.js";
+import {
+  sanitizeTranslateHistory as sanitizeRehearsalEntries,
+} from "../../../shared/languageTranslate.js";
 
 const TONES = new Set(["warm", "happy", "curious", "surprised", "thinking", "neutral", "playful", "polite", "serious", "laugh", "apologetic", "loud"]);
 const GENDERS = new Set(["female", "male", "neutral"]);
@@ -204,7 +207,7 @@ export function sanitizeTheaterScene(raw, { language = "en-US", level = "beginne
           return {
             speaker: resolveSpeaker(line.speaker, characters),
             text,
-            translation: cleanText(line.translation, 300),
+            translation: cleanText(line.translation || line.zh || line.chinese || line.translation_zh, 300),
             tone: TONES.has(String(line.tone || "").toLowerCase()) ? String(line.tone).toLowerCase() : "neutral",
           };
         })
@@ -220,13 +223,13 @@ export function sanitizeTheaterScene(raw, { language = "en-US", level = "beginne
         if (!item || typeof item !== "object") return null;
         return {
           text: cleanText(item.text, 240),
-          translation: cleanText(item.translation, 240),
+          translation: cleanText(item.translation || item.zh || item.chinese || item.translation_zh, 240),
           style: cleanText(item.style, 24),
         };
       })
       .filter((item) => item && item.text)
       .slice(0, 4);
-    const meaning = cleanText(rawBeat.meaning, 240);
+    const meaning = cleanText(rawBeat.meaning || rawBeat.meaning_zh || rawBeat.intent, 240);
     const accepted = stringList(rawBeat.accepted_meanings, 5, 160);
     const keyPoints = stringList(rawBeat.key_points, 5, 120);
     beats.push({
@@ -234,7 +237,7 @@ export function sanitizeTheaterScene(raw, { language = "en-US", level = "beginne
       type: "user",
       speaker: resolveSpeaker(rawBeat.speaker, characters),
       prompt_text: promptText,
-      prompt_translation: cleanText(rawBeat.prompt_translation, 300),
+      prompt_translation: cleanText(rawBeat.prompt_translation || rawBeat.prompt_zh || rawBeat.translation, 300),
       meaning: meaning || accepted[0] || cleanText(promptText, 240),
       accepted_meanings: accepted.length > 0 ? accepted : (meaning ? [meaning] : []),
       key_points: keyPoints.length > 0 ? keyPoints : (meaning ? [meaning] : []),
@@ -1216,23 +1219,47 @@ const SCENE_JSON_SPEC = `只输出严格 JSON，不要 markdown 代码块、注�
       "tips": ["2-3 条中文口语小提醒"],
       "beats": [
         {"id": "b1", "type": "exchange", "lines": [
-          {"speaker": "a", "text": "目标语言台词", "translation": "准确中文翻译", "tone": "warm|happy|curious|surprised|thinking|neutral|playful|polite|serious|laugh|apologetic"}
+          {"speaker": "a", "text": "开场：a 用目标语言说一句", "translation": "准确中文翻译", "tone": "warm"},
+          {"speaker": "b", "text": "开场：b 用目标语言自然接话", "translation": "准确中文翻译", "tone": "curious"}
         ]},
         {"id": "b2", "type": "user", "speaker": "a",
           "prompt_text": "虚拟人转向用户提出的目标语言问题",
           "prompt_translation": "准确中文翻译",
           "meaning": "用户这一句需要表达的交际意思（中文）",
-          "accepted_meanings": ["2-4 条可接受的意思（中文），包含非标准/口语/间接但意思正确的表达"],
+          "accepted_meanings": ["2-4 条可接受的意思（中文）"],
           "key_points": ["2-4 个必须覆盖的语义要点（中文）"],
           "reference_answers": [
             {"text": "标准目标语言说法", "translation": "准确中文翻译", "style": "标准"},
             {"text": "另一种自然说法", "translation": "准确中文翻译", "style": "自然"},
-            {"text": "更口语/非标准但意思正确的说法", "translation": "准确中文翻译", "style": "口语/非标准"}
+            {"text": "更口语/非标准但意思正确的说法", "translation": "准确中文翻译", "style": "口语"}
           ],
-          "avoid_meanings": ["1-3 条不应被接受的意思（相反/跑题/缺关键信息）"],
-          "hint": "中文提示：这句话要表达什么、可用什么句型",
-          "hint_translation": "提示中引用的目标语言关键词（可留空）"
-        }
+          "avoid_meanings": ["1-3 条不应被接受的意思（中文）"],
+          "hint": "中文提示：这句话要表达什么",
+          "hint_translation": "提示中的目标语言关键词（可留空）"
+        ]},
+        {"id": "b3", "type": "exchange", "lines": [
+          {"speaker": "b", "text": "回应用户上一句（目标语言）", "translation": "准确中文翻译", "tone": "happy"},
+          {"speaker": "a", "text": "继续推进剧情（目标语言）", "translation": "准确中文翻译", "tone": "neutral"}
+        ]},
+        {"id": "b4", "type": "user", "speaker": "b",
+          "prompt_text": "虚拟人进一步追问的目标语言问题",
+          "prompt_translation": "准确中文翻译",
+          "meaning": "用户第二句需要表达的交际意思（中文）",
+          "accepted_meanings": ["2-4 条可接受的意思（中文）"],
+          "key_points": ["2-4 个必须覆盖的语义要点（中文）"],
+          "reference_answers": [
+            {"text": "标准目标语言说法", "translation": "准确中文翻译", "style": "标准"},
+            {"text": "另一种自然说法", "translation": "准确中文翻译", "style": "自然"},
+            {"text": "更口语的说法", "translation": "准确中文翻译", "style": "口语"}
+          ],
+          "avoid_meanings": ["1-3 条不应被接受的意思（中文）"],
+          "hint": "中文提示：这句话要表达什么",
+          "hint_translation": "提示中的目标语言关键词（可留空）"
+        ]},
+        {"id": "b5", "type": "exchange", "lines": [
+          {"speaker": "a", "text": "收尾：a 回应并自然结束（目标语言）", "translation": "准确中文翻译", "tone": "warm"},
+          {"speaker": "b", "text": "收尾：b 道别（目标语言）", "translation": "准确中文翻译", "tone": "happy"}
+        ]}
       ]
     }
   ]
@@ -1248,7 +1275,7 @@ const ACCURACY_RULES = `准确性与演出要求（必须全部满足）：
    → exchange（两位虚拟人对用户上一句的自然反应并推进剧情，2 句）
    → user 第 2 回合（进一步追问或需要补充信息）
    → exchange 收尾（两位虚拟人回应并自然结束场景，2 句）
-   共 5 个 beats，id 依次为 b1…b5。只有用户表达出相对正确的意思，虚拟人才会继续 interaction；因此 user 回合的 meaning 必须清晰无歧义，reference_answers 要覆盖标准、自然、非标准/口语三类说法（3 条，均带准确中文翻译）。
+   beats 数组必须严格为 5 个元素，id 依次为 b1…b5，顺序固定为 exchange、user、exchange、user、exchange，绝不能只输出 2 个或省略 b3–b5。只有用户表达出相对正确的意思，虚拟人才会继续 interaction；因此 user 回合的 meaning 必须清晰无歧义，reference_answers 要覆盖标准、自然、非标准/口语三类说法（3 条，均带准确中文翻译）。
 5. reference_answers 是理解用户意思的参考，不是唯一答案：不同措辞、同义替换、缩短句、省略主语、口语缩写、稍微不完整但交际意图正确的说法都要能判对；accepted_meanings 要写出这些可接受的意思；avoid_meanings 写清相反、跑题或让对话无法继续的情况。
 6. 两个 user 回合要有难度递进：第 1 回合直接回应，第 2 回合需要补充信息、描述或做一个小协商。
 7. 难度严格匹配水平：入门用短句、高频词、语速慢、问题直接；进阶用完整句和具体细节、自然追问；高阶用委婉表达、条件句、地道搭配和临场协商，但仍要清楚可答。
@@ -1271,9 +1298,17 @@ ${ACCURACY_RULES}
 
 function parseJsonScenes(data) {
   if (Array.isArray(data)) return data;
-  if (data && typeof data === "object" && Array.isArray(data.scenes)) return data.scenes;
-  if (data && typeof data === "object" && data.scene && typeof data.scene === "object") return [data.scene];
-  return [];
+  if (!data || typeof data !== "object") return [];
+  if (Array.isArray(data.scenes)) return data.scenes;
+  if (data.scenes && typeof data.scenes === "object" && (Array.isArray(data.scenes.beats) || data.scenes.title)) return [data.scenes];
+  if (data.scene && typeof data.scene === "object") return [data.scene];
+  // 有些模型会直接输出单个场景对象，而不是包在 scenes 数组里
+  if (Array.isArray(data.beats) || (data.title && Array.isArray(data.characters))) return [data];
+  const nested = Object.values(data).find((value) => (
+    value && typeof value === "object" && !Array.isArray(value)
+    && (Array.isArray(value.beats) || value.title && Array.isArray(value.characters))
+  ));
+  return nested ? [nested] : [];
 }
 
 const SCENE_CACHE = new Map();
@@ -1419,7 +1454,310 @@ function findMissingCustomElements(scene, brief) {
   return chunks.filter((chunk) => !text.includes(chunk)).slice(0, 3);
 }
 
-export async function generateCustomTheaterScene({ language = "en-US", level = "beginner", brief } = {}) {
+/** 说明场景为什么不能被演出，便于重试与日志定位。 */
+export function describeTheaterSceneIssues(scene) {
+  const issues = [];
+  if (!scene || typeof scene !== "object") return ["场景不是对象"];
+  if (!cleanText(scene.title, 40)) issues.push("缺少 title");
+  const characters = Array.isArray(scene.characters) ? scene.characters : [];
+  if (characters.length < 2) issues.push("characters 需要 2 位虚拟人");
+  const beats = Array.isArray(scene.beats) ? scene.beats : [];
+  if (beats.length < 3) issues.push(`beats 只有 ${beats.length} 个，需要完整的 5 个回合`);
+  const userBeats = beats.filter((beat) => beat?.type === "user");
+  const exchangeBeats = beats.filter((beat) => beat?.type === "exchange");
+  if (userBeats.length < 2) issues.push(`user 回合只有 ${userBeats.length} 个，需要 2 个`);
+  if (exchangeBeats.length < 1) issues.push("缺少 exchange 回合");
+  exchangeBeats.forEach((beat, index) => {
+    const lines = Array.isArray(beat.lines) ? beat.lines : [];
+    if (lines.length === 0) issues.push(`第 ${index + 1} 段 exchange 没有台词`);
+    lines.forEach((line, lineIndex) => {
+      if (!cleanText(line?.text, 300) || !cleanText(line?.translation, 300)) {
+        issues.push(`第 ${index + 1} 段 exchange 第 ${lineIndex + 1} 句缺少双语`);
+      }
+    });
+  });
+  userBeats.forEach((beat, index) => {
+    if (!cleanText(beat.prompt_text, 300)) issues.push(`第 ${index + 1} 个 user 回合缺少 prompt_text`);
+    if (!cleanText(beat.prompt_translation, 300)) issues.push(`第 ${index + 1} 个 user 回合缺少 prompt_translation`);
+    if (!cleanText(beat.meaning, 240)) issues.push(`第 ${index + 1} 个 user 回合缺少 meaning`);
+    const refs = Array.isArray(beat.reference_answers) ? beat.reference_answers : [];
+    if (refs.length < 2) issues.push(`第 ${index + 1} 个 user 回合的 reference_answers 少于 2 条`);
+    refs.forEach((ref, refIndex) => {
+      if (!cleanText(ref?.text, 240) || !cleanText(ref?.translation, 240)) {
+        issues.push(`第 ${index + 1} 个 user 回合第 ${refIndex + 1} 条参考表达缺少双语`);
+      }
+    });
+  });
+  return issues.slice(0, 8);
+}
+
+const REHEARSAL_DIALOGUE = {
+  "en-US": {
+    prompts: [
+      { text: "Could you tell me what you'd like to say?", translation: "你想说什么？" },
+      { text: "Could you add a bit more detail?", translation: "你能再补充一点细节吗？" },
+    ],
+    pad: { text: "Could you help me with this, please?", translation: "能请你帮我一下吗？" },
+    open: [
+      { text: "Hi, thanks for coming over. How can I help?", translation: "你好，谢谢你过来。有什么可以帮你的吗？" },
+      { text: "Let's go through this together, step by step.", translation: "我们一起一步一步把这件事说清楚。" },
+    ],
+    middle: [
+      { text: "Thanks for explaining that. That makes sense.", translation: "谢谢你的解释，这下清楚了。" },
+      { text: "Great, let's check the next detail.", translation: "很好，我们继续确认下一个细节。" },
+    ],
+    close: [
+      { text: "That's everything for now. Thanks for your help!", translation: "目前就这些了，谢谢你的帮助！" },
+      { text: "You're welcome. Have a great day!", translation: "不客气，祝你今天愉快！" },
+    ],
+  },
+  "zh-CN": {
+    prompts: [
+      { text: "请说说你想表达什么？", translation: "请说说你想表达什么？" },
+      { text: "你能再补充一点细节吗？", translation: "你能再补充一点细节吗？" },
+    ],
+    pad: { text: "能请你帮我一下吗？", translation: "能请你帮我一下吗？" },
+    open: [
+      { text: "你好，谢谢你过来，有什么可以帮你的吗？", translation: "你好，谢谢你过来，有什么可以帮你的吗？" },
+      { text: "我们一步一步把这件事说清楚。", translation: "我们一步一步把这件事说清楚。" },
+    ],
+    middle: [
+      { text: "谢谢你的解释，这下清楚了。", translation: "谢谢你的解释，这下清楚了。" },
+      { text: "好，我们继续确认下一个细节。", translation: "好，我们继续确认下一个细节。" },
+    ],
+    close: [
+      { text: "目前就这些了，谢谢你的帮助！", translation: "目前就这些了，谢谢你的帮助！" },
+      { text: "不客气，祝你今天愉快！", translation: "不客气，祝你今天愉快！" },
+    ],
+  },
+  "ja-JP": {
+    prompts: [
+      { text: "どのように伝えたいですか？", translation: "你想怎么表达？" },
+      { text: "もう少し詳しく教えてもらえますか？", translation: "你能再详细说一点吗？" },
+    ],
+    pad: { text: "すみません、もう一度お願いできますか？", translation: "不好意思，能再说一遍吗？" },
+    open: [
+      { text: "こんにちは。今日はどのようなご用件ですか？", translation: "你好，今天有什么事吗？" },
+      { text: "ゆっくり確認していきましょう。", translation: "我们慢慢确认吧。" },
+    ],
+    middle: [
+      { text: "なるほど、よく分かりました。", translation: "原来如此，我明白了。" },
+      { text: "では、次の点も確認しましょう。", translation: "那我们再确认一下下一点吧。" },
+    ],
+    close: [
+      { text: "ありがとうございます。以上で大丈夫です。", translation: "谢谢，这样就没问题了。" },
+      { text: "どういたしまして。良い一日を。", translation: "不客气，祝你今天愉快。" },
+    ],
+  },
+  "ko-KR": {
+    prompts: [
+      { text: "어떻게 말하고 싶으세요?", translation: "你想怎么说？" },
+      { text: "조금 더 자세히 말씀해 주시겠어요?", translation: "你能再详细说一下吗？" },
+    ],
+    pad: { text: "죄송하지만 다시 한 번 말씀해 주시겠어요?", translation: "不好意思，能再说一遍吗？" },
+    open: [
+      { text: "안녕하세요. 오늘은 무슨 일로 오셨나요?", translation: "你好，今天有什么事吗？" },
+      { text: "천천히 하나씩 확인해 봅시다.", translation: "我们慢慢一项一项确认吧。" },
+    ],
+    middle: [
+      { text: "아, 그렇군요. 잘 알겠습니다.", translation: "啊，原来如此，我明白了。" },
+      { text: "그럼 다음 내용도 확인해 볼까요?", translation: "那我们再确认一下接下来的内容吧？" },
+    ],
+    close: [
+      { text: "감사합니다. 이제 다 됐습니다.", translation: "谢谢，现在都好了。" },
+      { text: "천만에요. 좋은 하루 보내세요.", translation: "不客气，祝你今天愉快。" },
+    ],
+  },
+  "fr-FR": {
+    prompts: [
+      { text: "Comment voulez-vous le dire ?", translation: "你想怎么说？" },
+      { text: "Pourriez-vous donner un peu plus de détails ?", translation: "你能再补充一点细节吗？" },
+    ],
+    pad: { text: "Pourriez-vous répéter, s'il vous plaît ?", translation: "能请您再说一遍吗？" },
+    open: [
+      { text: "Bonjour, comment puis-je vous aider ?", translation: "你好，有什么可以帮您？" },
+      { text: "Prenons les choses étape par étape.", translation: "我们一步一步来。" },
+    ],
+    middle: [
+      { text: "Je vois, merci pour l'explication.", translation: "明白了，谢谢你的解释。" },
+      { text: "Vérifions le point suivant ensemble.", translation: "我们一起确认下一个细节吧。" },
+    ],
+    close: [
+      { text: "Merci beaucoup, c'est tout pour moi.", translation: "非常感谢，我这边就这些了。" },
+      { text: "Je vous en prie, bonne journée !", translation: "不客气，祝您今天愉快！" },
+    ],
+  },
+  "es-ES": {
+    prompts: [
+      { text: "¿Cómo te gustaría decirlo?", translation: "你想怎么说？" },
+      { text: "¿Podrías dar un poco más de detalle?", translation: "你能再补充一点细节吗？" },
+    ],
+    pad: { text: "¿Podría repetirlo, por favor?", translation: "能请您再说一遍吗？" },
+    open: [
+      { text: "Hola, ¿en qué puedo ayudarte?", translation: "你好，有什么可以帮你的吗？" },
+      { text: "Vamos a revisarlo paso a paso.", translation: "我们一步一步来确认吧。" },
+    ],
+    middle: [
+      { text: "Entiendo, gracias por explicarlo.", translation: "明白了，谢谢你的解释。" },
+      { text: "Sigamos con el siguiente detalle.", translation: "我们继续确认下一个细节吧。" },
+    ],
+    close: [
+      { text: "Muchas gracias, eso es todo por ahora.", translation: "非常感谢，目前就这些了。" },
+      { text: "De nada, ¡que tengas un buen día!", translation: "不客气，祝你今天愉快！" },
+    ],
+  },
+};
+
+/**
+ * 用实时翻译留下的真实表达兜底编排一个可演出的口语剧场场景：
+ * AI 场景生成不可用或格式不完整时，仍能用用户实际说过的内容完成专业表达演练。
+ */
+export function buildRehearsalFallbackScene({ language = "en-US", level = "beginner", brief, rehearsal = null } = {}) {
+  const lang = normalizeTheaterLanguage(language);
+  const safeLevel = normalizeTheaterLevel(level);
+  const safeBrief = sanitizeCustomSceneBrief({ ...(brief || {}), language: lang, level: safeLevel });
+  const entries = sanitizeRehearsalEntries(Array.isArray(rehearsal?.entries) ? rehearsal.entries : Array.isArray(rehearsal) ? rehearsal : []);
+  const dialogue = REHEARSAL_DIALOGUE[lang] || REHEARSAL_DIALOGUE["en-US"];
+  const chars = defaultSceneCharacters(lang).slice(0, 2).map((character) => ({ ...character }));
+
+  const collectRefs = (entry) => {
+    const refs = [];
+    const seen = new Set();
+    const push = (text, translation, style) => {
+      const target = cleanText(text, 240);
+      const zh = cleanText(translation, 240);
+      if (!target || !zh) return;
+      const key = target.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      refs.push({ text: target, translation: zh, style: cleanText(style, 24) || "自然" });
+    };
+    if (entry.direction === "to_native") {
+      for (const reply of entry.reply_suggestions || []) push(reply.text, reply.translation, "回应");
+      for (const expr of entry.native_expressions || []) push(expr.text, expr.translation, expr.style || "地道");
+      push(entry.source_text, entry.translation, "原文");
+    } else {
+      push(entry.translation, entry.source_text, "标准");
+      for (const expr of entry.native_expressions || []) push(expr.text, expr.translation, expr.style || "地道");
+    }
+    if (refs.length < 2) push(dialogue.pad.text, dialogue.pad.translation, "备用");
+    if (refs.length < 2 && refs[0]) refs.push({ ...refs[0], style: "重复练习" });
+    return refs.slice(0, 3);
+  };
+
+  const briefExpressions = String(safeBrief.must_use || "")
+    .split(/[；;\n]+/)
+    .map((item) => cleanText(item, 120))
+    .filter(Boolean);
+
+  const buildUserBeat = (index, speakerId) => {
+    const entry = entries.length > 0 ? entries[index % entries.length] : null;
+    if (entry) {
+      const refs = collectRefs(entry);
+      const reverse = entry.direction === "to_native";
+      const prompt = reverse
+        ? { text: entry.source_text, translation: entry.translation }
+        : dialogue.prompts[index % dialogue.prompts.length];
+      const meaning = reverse
+        ? (entry.reply_suggestions?.[0]?.translation || entry.translation || "回应对方刚才说的话")
+        : (entry.source_text || entry.translation);
+      return {
+        type: "user",
+        speaker: speakerId,
+        prompt_text: prompt.text,
+        prompt_translation: prompt.translation,
+        meaning,
+        accepted_meanings: [meaning],
+        key_points: [meaning],
+        reference_answers: refs,
+        avoid_meanings: ["答非所问或无法继续沟通"],
+        hint: meaning,
+        hint_translation: "",
+      };
+    }
+    const refs = briefExpressions.slice(0, 3).map((expr, exprIndex) => ({
+      text: expr,
+      translation: exprIndex === 0 ? "今天的重点表达" : "补充表达",
+      style: "重点",
+    }));
+    if (refs.length < 2) refs.push({ text: dialogue.pad.text, translation: dialogue.pad.translation, style: "备用" });
+    if (refs.length < 2) refs.push({ text: dialogue.prompts[index % dialogue.prompts.length].text, translation: dialogue.prompts[index % dialogue.prompts.length].translation, style: "备用" });
+    const prompt = dialogue.prompts[index % dialogue.prompts.length];
+    const meaning = index === 0
+      ? (safeBrief.goal || "在真实场景里清楚表达自己的需求")
+      : (safeBrief.custom_content || safeBrief.goal || "补充信息并确认细节");
+    return {
+      type: "user",
+      speaker: speakerId,
+      prompt_text: prompt.text,
+      prompt_translation: prompt.translation,
+      meaning,
+      accepted_meanings: [meaning],
+      key_points: [meaning],
+      reference_answers: refs.slice(0, 3),
+      avoid_meanings: ["答非所问或无法继续沟通"],
+      hint: meaning,
+      hint_translation: "",
+    };
+  };
+
+  const keyPhrases = [];
+  const seenPhrases = new Set();
+  for (const entry of entries) {
+    const candidates = [
+      ...(entry.native_expressions || []).map((item) => ({ text: item.text, translation: item.translation })),
+      ...(entry.direction === "to_native" ? [{ text: entry.source_text, translation: entry.translation }] : [{ text: entry.translation, translation: entry.source_text }]),
+    ];
+    for (const candidate of candidates) {
+      const text = cleanText(candidate.text, 180);
+      const translation = cleanText(candidate.translation, 180);
+      if (!text || !translation || seenPhrases.has(text.toLowerCase())) continue;
+      seenPhrases.add(text.toLowerCase());
+      keyPhrases.push({ text, translation });
+      if (keyPhrases.length >= 5) break;
+    }
+    if (keyPhrases.length >= 5) break;
+  }
+  if (keyPhrases.length === 0) {
+    for (const expr of briefExpressions.slice(0, 5)) keyPhrases.push({ text: expr, translation: "今天的重点表达" });
+  }
+
+  const raw = {
+    id: "custom-scene",
+    title: safeBrief.title || "真实场景演练",
+    subtitle: cleanText(safeBrief.description, 100) || safeBrief.goal,
+    location: cleanText(safeBrief.title || "真实沟通场景", 80),
+    time: "一个平常的日子",
+    atmosphere: "自然、友好",
+    background: inferBackground("", `${safeBrief.title} ${safeBrief.description} ${safeBrief.goal}`),
+    props: ["手机", "便签"],
+    goal: safeBrief.goal || "在类似真实场景中自然、专业地完成这次沟通",
+    user_role: safeBrief.user_role || "这段真实沟通中的一方",
+    characters: chars,
+    key_phrases: keyPhrases,
+    tips: [
+      "先把核心意思说清楚，再补充细节；语速放慢会更自然。",
+      "参考表达不必逐字背诵，能表达出相对正确的意思就能继续对话。",
+    ],
+    beats: [
+      { id: "b1", type: "exchange", lines: dialogue.open.map((line, index) => ({ speaker: chars[index % chars.length].id, text: line.text, translation: line.translation, tone: index === 0 ? "warm" : "curious" })) },
+      { id: "b2", ...buildUserBeat(0, chars[0].id) },
+      { id: "b3", type: "exchange", lines: dialogue.middle.map((line, index) => ({ speaker: chars[(index + 1) % chars.length].id, text: line.text, translation: line.translation, tone: index === 0 ? "happy" : "neutral" })) },
+      { id: "b4", ...buildUserBeat(1, chars[1].id) },
+      { id: "b5", type: "exchange", lines: dialogue.close.map((line, index) => ({ speaker: chars[index % chars.length].id, text: line.text, translation: line.translation, tone: index === 0 ? "warm" : "happy" })) },
+    ],
+  };
+  const scene = sanitizeTheaterScene(raw, {
+    language: lang,
+    level: safeLevel,
+    custom: true,
+    index: 0,
+    brief: safeBrief,
+  });
+  return validateTheaterScene(scene) ? scene : null;
+}
+
+export async function generateCustomTheaterScene({ language = "en-US", level = "beginner", brief, rehearsal = null } = {}) {
   const lang = normalizeTheaterLanguage(language);
   const safeLevel = normalizeTheaterLevel(level);
   const safeBrief = sanitizeCustomSceneBrief({ ...brief, language: lang, level: safeLevel });
@@ -1428,18 +1766,26 @@ export async function generateCustomTheaterScene({ language = "en-US", level = "
     error.status = 400;
     throw error;
   }
+  const hasRehearsalEntries = Array.isArray(rehearsal?.entries) && rehearsal.entries.length > 0;
   let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const attempts = hasRehearsalEntries ? 1 : 2;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
+      const retryHint = attempt > 0
+        ? (lastError?.issues?.length
+          ? `\n上次输出不符合结构要求：${lastError.issues.join("；")}。请务必输出完整 scenes 数组与 5 个 beats（b1 exchange、b2 user、b3 exchange、b4 user、b5 exchange），每条台词和参考表达都要带目标语言与中文翻译。`
+          : `\n上次结果缺少用户指定内容：${findMissingCustomElements(lastError?.scene, safeBrief).join("、") || "部分细节"}，这次务必自然写入对话与参考答案。`)
+        : "";
       const result = await invokeKimiText({
-        systemPrompt: "你是「口语剧场」的编剧与场景导演。根据用户的自定义设定创作准确、自然、可直接演出的双语场景，必须忠实保留用户指定的地点、人物、物品和表达，只输出严格 JSON。",
-        prompt: buildCustomPrompt({ language: lang, level: safeLevel, brief: safeBrief })
-          + (attempt > 0 ? `\n上次结果缺少用户指定内容：${findMissingCustomElements(lastError?.scene, safeBrief).join("、") || "部分细节"}，这次务必自然写入对话与参考答案。` : ""),
+        systemPrompt: "你是「口语剧场」的编剧与场景导演。根据用户的自定义设定创作准确、自然、可直接演出的双语场景，必须忠实保留用户指定的地点、人物、物品和表达。场景必须恰好包含 5 个 beats（exchange、user、exchange、user、exchange），每个 user 回合至少 2 条带中文翻译的参考表达。只输出严格 JSON。",
+        prompt: buildCustomPrompt({ language: lang, level: safeLevel, brief: safeBrief }) + retryHint,
         responseJsonSchema: true,
         models: FAST_TEXT_MODELS,
-        maxTokens: 7500,
-        temperature: 0.65,
-        fetchTimeout: 45000,
+        maxTokens: 6000,
+        temperature: 0.5,
+        fetchTimeout: 25000,
+        // 实时翻译转口语剧场是交互操作，优先走 DeepSeek 快速通道，避免 Kimi 推理模型长时间等待。
+        preferDeepSeek: true,
       });
       const rawScenes = parseJsonScenes(result);
       const raw = rawScenes[0];
@@ -1450,9 +1796,15 @@ export async function generateCustomTheaterScene({ language = "en-US", level = "
         index: 0,
         brief: safeBrief,
       });
-      if (!validateTheaterScene(scene)) throw new Error("自定义场景结构不完整");
+      const issues = describeTheaterSceneIssues(scene);
+      if (issues.length > 0) {
+        const invalidError = new Error(`自定义场景结构不完整：${issues.join("；")}`);
+        invalidError.scene = scene;
+        invalidError.issues = issues;
+        throw invalidError;
+      }
       const missing = findMissingCustomElements(scene, safeBrief);
-      if (missing.length > 0 && attempt === 0) {
+      if (missing.length > 0 && attempt === 0 && !hasRehearsalEntries) {
         const missingError = new Error("自定义场景遗漏了用户指定的内容");
         missingError.scene = scene;
         throw missingError;
@@ -1470,7 +1822,28 @@ export async function generateCustomTheaterScene({ language = "en-US", level = "
     } catch (error) {
       lastError = error;
       console.warn(`[language-theater] 自定义场景生成第 ${attempt + 1} 次失败:`, error?.message || error);
+      // 已经带有真实翻译记录时，第一次失败就直接用真实表达兜底编排，不再反复等待模型。
+      if (hasRehearsalEntries) break;
     }
+  }
+  const fallbackScene = buildRehearsalFallbackScene({
+    language: lang,
+    level: safeLevel,
+    brief: safeBrief,
+    rehearsal,
+  });
+  if (fallbackScene && validateTheaterScene(fallbackScene)) {
+    console.warn("[language-theater] 使用同传实操内容生成兜底场景");
+    return {
+      scene: {
+        ...fallbackScene,
+        id: `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        title: fallbackScene.title || safeBrief.title || "我的自定义场景",
+        custom_content: safeBrief.custom_content || fallbackScene.custom_content,
+        brief: safeBrief,
+      },
+      source: "fallback",
+    };
   }
   const error = new Error("自定义场景暂时没编排出来，可以再试一次，或把场景描述写得更具体一点。");
   error.status = 502;

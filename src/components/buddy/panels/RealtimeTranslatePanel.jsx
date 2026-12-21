@@ -327,9 +327,11 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
   const aliveRef = useRef(true);
   const transcriptEndRef = useRef(null);
   const recognitionRef = useRef(null);
+  const historyRef = useRef(history);
 
   useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
   useEffect(() => { autoReadRef.current = autoRead; }, [autoRead]);
+  useEffect(() => { historyRef.current = history; }, [history]);
   useEffect(() => {
     if (!showCompletion) setCompletionNotes("");
   }, [showCompletion]);
@@ -416,13 +418,18 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
         language,
       }, 0);
       if (!entry) throw new Error("翻译结果不完整，请再试一次");
-      const nextHistory = sanitizeTranslateHistory([entry, ...history]).slice(0, MAX_TRANSLATE_HISTORY);
-      await patchAsync({
+      const nextHistory = sanitizeTranslateHistory([entry, ...historyRef.current]).slice(0, MAX_TRANSLATE_HISTORY);
+      historyRef.current = nextHistory;
+      // 先用乐观更新把译文展示出来，再在后台保存状态，不把保存网络的耗时挡在实时翻译前面。
+      const savePromise = patchAsync({
         language_translate: {
           active_session: session,
           completed_session: null,
           history: nextHistory,
         },
+      });
+      savePromise.catch((saveError) => {
+        console.warn("[translate] 保存同传记录失败:", saveError?.message || saveError);
       });
       if (!aliveRef.current) return;
       setInput("");
@@ -439,7 +446,6 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
     activeEntries,
     buddy.id,
     effectiveActiveSession,
-    history,
     input,
     language,
     level,
@@ -633,6 +639,23 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
         language,
         level,
       });
+      const rehearsalEntries = entries.slice(0, 10).map((entry) => ({
+        source_text: entry.source_text,
+        translation: entry.translation,
+        direction: entry.direction,
+        language: entry.language,
+        native_expressions: (entry.native_expressions || []).map((item) => ({
+          text: item.text,
+          translation: item.translation,
+          style: item.style,
+          note: item.note,
+        })),
+        reply_suggestions: (entry.reply_suggestions || []).map((item) => ({
+          text: item.text,
+          translation: item.translation,
+          note: item.note,
+        })),
+      }));
       const response = await httpRequest(`/api/buddies/${buddy.id}/theater/custom`, {
         method: "POST",
         body: {
@@ -644,6 +667,7 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
           goal: brief.goal,
           custom_content: brief.custom_content,
           must_use: brief.must_use,
+          rehearsal: { entries: rehearsalEntries },
         },
       });
       const scene = response?.scene;

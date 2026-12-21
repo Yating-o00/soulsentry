@@ -16,7 +16,7 @@ import {
   translateTargetText,
 } from "../../../shared/languageTranslate.js";
 
-const HISTORY_LIMIT = 6;
+const HISTORY_LIMIT = 3;
 
 export function buildTranslateSystemPrompt({ language = "en-US" } = {}) {
   const meta = theaterLanguageMeta(normalizeTheaterLanguage(language));
@@ -67,9 +67,10 @@ ${historyLines ? `这段真实沟通里刚才的逐句同传记录（保持术�
   ]
 }
 要求：
-- native_expressions 给 2-3 条，必须与主译文不同且更具体地覆盖不同语气/场合；目标语言必须是 native 表达，中文翻译必须准确。
-- tips 给 2-3 条，只说这次表达相关的实用建议，不要空话。
-- reply_suggestions 给 2-3 条：to_target 时是对方听到你这句话后可能怎么回应；to_native 时是你可以用来接话的目标语言表达。
+- native_expressions 给 2 条即可，必须与主译文不同且覆盖不同语气；目标语言必须是 native 表达，中文翻译必须准确。
+- tips 给 2 条简短实用的建议，不要空话。
+- reply_suggestions 给 2 条：to_target 时是对方可能怎么回应；to_native 时是你可以怎么接话。
+- 全文务必精简，控制在 350 字以内，保证实时返回速度。
 - ${meta.label}难度贴合「${levelMeta.label}」水平，但表达要专业、地道，不用生硬直译；不得在 JSON 外输出文字。`;
 }
 
@@ -100,9 +101,11 @@ export async function interpretRealtimeText({
       }),
       responseJsonSchema: true,
       models: FAST_TEXT_MODELS,
-      maxTokens: 2200,
-      temperature: 0.35,
-      fetchTimeout: 30000,
+      maxTokens: 1400,
+      temperature: 0.2,
+      fetchTimeout: 12000,
+      // 实时翻译对延迟敏感：直接走 DeepSeek 快速通道，避免 Kimi 推理模型先等十几秒再降级。
+      preferDeepSeek: true,
     });
   } catch (error) {
     console.warn("[language-translate] 同声传译失败:", error?.message || error);

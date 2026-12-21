@@ -628,6 +628,12 @@ export default function TarotPanel({ buddy }) {
                               <h4>结合你的问题</h4>
                               <p>{position.reading}</p>
                             </div>
+                            {position.guidance && (
+                              <div className="tarot-reading-block tarot-reading-guidance">
+                                <h4>给你的指导</h4>
+                                <p>{position.guidance}</p>
+                              </div>
+                            )}
                             <div className="tarot-reading-block muted">
                               <h4>牌面依据</h4>
                               <p>{position.evidence}</p>

@@ -476,3 +476,7 @@ button.tarot-card-shell:hover .tarot-card-inner.flipped { transform: translateY(
   0% { opacity: 0; transform: translateY(-18px) scale(0.82); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+.tarot-reading-block.tarot-reading-guidance { padding: 8px 10px; border-left: 2px solid var(--t-gold); border-radius: 0 10px 10px 0; background: rgba(216,185,120,0.08); }
+.tarot-reading-block.tarot-reading-guidance h4 { color: var(--t-cream-bright); }
+.tarot-reading-block.tarot-reading-guidance p { color: var(--t-cream); }

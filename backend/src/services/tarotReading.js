@@ -2,6 +2,7 @@
 // 生成结构化的反思性解读；不做宿命论预测，也不替代医疗、法律或投资判断。
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
 import { tarotDeck, TAROT_SUITS, spreadMeta, spreadPositions } from "../../../shared/tarotDeck.js";
+import { analyzeTarotQuestion, buildTarotLocalInterpretation } from "../../../shared/tarotGuidance.js";
 
 const TAROT_STRONG_RE = /(塔罗|塔羅|tarot|牌阵|大阿尔克那|大阿卡纳|阿尔克那|阿卡纳|韦特|抽牌|翻牌)/i;
 const TAROT_EXCLUDE_RE = /(命理|八字|四柱|紫微|斗数|奇门|六壬|梅花|排盘)/i;
@@ -54,45 +55,22 @@ function normalizedDraws(spread, cards) {
   });
 }
 
-/** 本地牌义综合（模型不可用时的专业兜底，保证与牌阵结构一一对应） */
+/** 本地牌义综合（模型不可用时的专业兜底，保证与牌阵结构一一对应，并给出结合问题的指导） */
 export function buildFallbackTarotInterpretation({ question = "", theme = "", spread = "single", cards = [] } = {}) {
-  const draws = normalizedDraws(spread, cards);
-  const spreadName = spreadMeta.find((item) => item.id === spread)?.name || "单张指引";
-  const questionText = cleanText(question, 300) || "此刻，我有什么值得看见？";
-  const essences = draws.map((item) => item.card.essence);
-  const reversedCount = draws.filter((item) => item.reversed).length;
-  return {
-    summary: `这次「${spreadName}」围绕「${questionText}」展开。牌面从「${essences.join(" → ")}」经过，核心主题落在「${essences[0] || "当下"}」与「${essences[1] || essences[0] || "行动"}」之间。${reversedCount > 0 ? `其中有 ${reversedCount} 张逆位牌，提示部分能量可能受阻、过度或转向内在，适合先放慢再判断。` : "牌面均为正位，主题更偏向可被看见、可被使用的方向。"}${theme ? `在「${theme}」主题下，` : ""}请把牌义当作观察假设，而不是对结果的定论。`,
-    synthesis: `整组牌的主线是「${essences.join(" → ")}」。${draws.map((item) => `${item.position.name}是${item.card.name}${item.reversed ? "逆位" : "正位"}（${(item.reversed ? item.card.reversed : item.card.upright).join("、")}）`).join("；")}。可以留意哪些主题在你的工作、关系与日常中重复出现，再选择一个最小、可验证的行动。`,
-    positions: draws.map((item) => {
-      const keywords = item.reversed ? item.card.reversed : item.card.upright;
-      const meaning = item.reversed ? item.card.reversedText : item.card.uprightText;
-      return {
-        index: item.index,
-        position: item.position.name,
-        card: item.card.name,
-        reversed: item.reversed,
-        heading: `${item.card.essence} · ${keywords.slice(0, 2).join(" / ")}`,
-        reading: `${item.position.description}。${meaning} 把它放回你的问题「${questionText}」里，可以先观察这种模式最近是否在相似情境中反复出现，而不是急着把它当成结论。`,
-        evidence: `牌面：${item.card.name}（${item.card.english}），原型「${item.card.essence}」；${item.reversed ? "逆位" : "正位"}关键词：${keywords.join("、")}。`,
-        work_life: `在工作与日常里，「${item.card.essence}」的主题可能出现在任务推进、沟通协作或独处复盘时；留意「${keywords[0] || item.card.essence}」什么时候在帮助你，什么时候让你付出过多。`,
-        reflection: item.card.prompt,
-      };
-    }),
-    advice: [...new Set(draws.map((item) => item.card.action).filter(Boolean))].slice(0, 4),
-    verification: `接下来 7 天，留意一次与「${essences[0] || "当下"}」有关的真实事件：它是否让你更清楚自己的需要？记录事实、感受和下一步行动，再回来看这组牌是否有帮助。`,
-  };
+  return buildTarotLocalInterpretation({ question, theme, spread, cards });
 }
 
 export function buildTarotPrompt({ question = "", theme = "", spread = "single", cards = [] } = {}) {
   const draws = normalizedDraws(spread, cards);
   const spreadInfo = spreadMeta.find((item) => item.id === spread) || spreadMeta[0];
+  const analysis = analyzeTarotQuestion(question, theme, spread);
   const drawLines = draws.map((item) => {
     const keywords = item.reversed ? item.card.reversed : item.card.upright;
     const meaning = item.reversed ? item.card.reversedText : item.card.uprightText;
     return `${item.index + 1}. 位置「${item.position.name}」（${item.position.description}）：${item.card.name} ${item.card.english} · ${suitLabelOf(item.card)} · ${item.reversed ? "逆位" : "正位"} · 原型：${item.card.essence} · 关键词：${keywords.join("、")} · 参考牌义：${meaning}`;
   }).join("\n");
   return `用户的问题：${cleanText(question, 400) || "此刻，我有什么值得看见？"}
+问题类型判断：${analysis.domainLabel}（请按这一类型的问题给出有针对性、能落到现实的指导；如果问题本身模糊，先点明你的理解，再给条件化的建议）
 探索主题：${cleanText(theme, 30) || "自我成长"}
 牌阵：${spreadInfo.name}（${spreadInfo.tagline}；${spreadInfo.bestFor}）
 抽出的牌（完整 78 张韦特体系牌组：22 张大阿尔克那 + 56 张小阿尔克那；请按牌阵位置逐一回应）：
@@ -100,15 +78,16 @@ ${drawLines}
 
 小阿尔克那解读提示：权杖对应火元素（行动、热情、创造），圣杯对应水元素（情感、关系、直觉），宝剑对应风元素（思绪、沟通、冲突与决断），星币对应土元素（现实、工作、金钱、身体与稳定）；数字牌结合数字阶段，侍从/骑士/王后/国王结合宫廷角色与成熟度来读，不要把小牌当作大牌的缩小版。
 
-请用专业塔罗解读师的方法完成这次解读：
-1. 先看整体结构：牌面气质、正逆位比例、大牌原型在这个问题上的分量，以及牌与牌之间的呼应、张力、推进或停滞。
-2. 再逐位置解读：把该位置的牌义落到用户的具体问题，不要只复述牌义；说明「牌面象征 / 正逆位为什么支持这个判断」，并区分传统象征与你的推论。
-3. 逆位不要简单说成坏结果：说明它是受阻、过度、内化、延迟还是需要换一种表达；正位也说明可能过度使用的风险。
-4. 给出可被用户对照的日常与工作/关系表现，帮助用户在真实经验里验证，而不是制造确定感。
-5. 提供 3-4 条具体、温和、可执行的行动建议，并给一个验证解读的现实观察点。
-6. 不做宿命论预测，不制造恐惧，不诊断心理或医疗问题，不替用户做法律/投资决定；不编造用户经历。
+请用专业塔罗解读师的方法完成这次深度解读：
+1. 先看整体结构：牌面气质、正逆位比例、大牌原型在这个问题上的分量，以及牌与牌之间的呼应、张力、推进或停滞；summary 要直接回答用户的问题在问什么。
+2. 再逐位置深度解读：每张牌的 reading 必须完成三层——①这张牌在此位置的象征与心理动力；②把它放回用户的具体问题（点出问题中的对象、选择、关系或处境）意味着什么、可能对应哪些真实场景；③它提示的盲点、资源或取舍。禁止只复述牌库参考牌义，禁止用「观察假设」「镜子」等套话代替具体分析。
+3. 每张牌还要给 guidance：针对用户问题的具体指导（可判断、可执行，例如该怎么沟通、先比较什么、这周先验证什么），必须结合该牌位置与正逆位，不能与 reading 重复或空泛。
+4. 逆位不要简单说成坏结果：说明它在这个问题里是受阻、过度、内化、延迟还是需要换一种表达；正位也要说明可能过度使用的风险。
+5. work_life 要贴合用户问题对应的场景（工作、关系、学习、选择、财务等）写出具体表现；reflection 必须直接扣住用户的问题。
+6. 提供 3-4 条与问题直接相关、具体可执行的行动建议，并给一个验证解读的现实观察点。
+7. 不做宿命论预测，不制造恐惧，不诊断心理或医疗问题，不替用户做法律/投资决定；不编造用户经历；不同牌位不要使用相同句式。
 只输出严格 JSON（不要 Markdown 代码块或 JSON 之外的文字）：
-{"summary":"整体核心主题（120-200字，先回答这次牌阵在说什么）","synthesis":"牌阵关系与动态（120-220字，说明牌与牌之间如何呼应/冲突/推进，以及逆位比例的意义）","positions":[{"index":0,"position":"位置名","card":"牌名","reversed":false,"heading":"一句话核心洞察（16字内）","reading":"结合用户问题与位置的深度解读（160-280字）","evidence":"牌面象征与正逆位依据（60-120字）","work_life":"在日常/工作/关系里可能怎样表现（70-130字）","reflection":"一个可用于现实验证的反思问题（30-60字）"}],"advice":["具体可执行的建议1","建议2","建议3"],"verification":"如何在接下来一周用现实证据验证这次解读（60-100字）"}`;
+{"summary":"整体核心主题（140-220字，先回答这次牌阵在说什么）","synthesis":"牌阵关系与动态（140-240字，说明牌与牌之间如何呼应/冲突/推进，以及逆位比例的意义）","positions":[{"index":0,"position":"位置名","card":"牌名","reversed":false,"heading":"一句话核心洞察（16字内）","reading":"结合用户问题与位置的深度解读（220-360字，必须包含牌面象征→放回用户问题→盲点/资源三层）","guidance":"针对用户问题的具体指导（80-160字，可判断、可执行，不能空泛套话）","evidence":"牌面象征、正逆位与位置依据（70-120字）","work_life":"贴合用户问题场景的具体表现（80-140字）","reflection":"一个直接扣住用户问题的现实验证反思问题（30-60字）"}],"advice":["针对用户问题的具体可执行建议1","建议2","建议3"],"verification":"如何在接下来一周围绕用户问题用现实证据验证这次解读（60-100字）"}`;
 }
 
 /** 清洗模型返回，并把位置/牌名/正逆位强制对齐真实抽牌结果，避免模型错位。 */
@@ -132,10 +111,11 @@ export function normalizeTarotInterpretation(raw, { question = "", theme = "", s
       card: draw.card.name,
       reversed: draw.reversed,
       heading: cleanText(item.heading, 48) || base.heading,
-      reading: cleanText(item.reading, 560) || base.reading,
+      reading: cleanText(item.reading, 720) || base.reading,
+      guidance: cleanText(item.guidance ?? item.action_guide ?? item.advice, 380) || base.guidance,
       evidence: cleanText(item.evidence, 260) || base.evidence,
-      work_life: cleanText(item.work_life ?? item.daily_life, 280) || base.work_life,
-      reflection: cleanText(item.reflection ?? item.question, 160) || base.reflection,
+      work_life: cleanText(item.work_life ?? item.daily_life, 300) || base.work_life,
+      reflection: cleanText(item.reflection ?? item.question, 180) || base.reflection,
     };
   });
   const summary = cleanText(data.summary, 420);
@@ -157,7 +137,7 @@ export async function runTarotInterpret({ question = "", theme = "", spread = "s
   const context = { question: cleanText(question, 500), theme: cleanText(theme, 30), spread: safeSpread, cards };
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是心栈的专业塔罗解读师，熟悉完整 78 张韦特—史密斯体系（大阿尔克那、四花色小阿尔克那与宫廷牌）及荣格原型视角，擅长把象征转译为可理解的心理动力与现实行动。你的解读必须结构清晰、有层次、具体而不武断：先整体后逐位，区分牌面象征、传统牌义与个人推论；不做宿命论预言，不制造恐惧，不诊断心理或医疗问题，不替用户做法律或投资决定。语气温和、克制、专业，不写空泛神秘话术。只输出严格 JSON。",
+      systemPrompt: "你是心栈的专业塔罗解读师，熟悉完整 78 张韦特—史密斯体系（大阿尔克那、四花色小阿尔克那与宫廷牌）及荣格原型视角，擅长把象征转译为可理解的心理动力与现实行动。你的解读必须结构清晰、有层次、具体而不武断：先整体后逐位，每张牌都要先讲清牌面象征，再明确放回用户的具体问题与处境，指出其中的盲点或资源，并给出针对这个问题的具体指导与他人可执行的现实动作；不同牌位使用不同分析角度，不重复套话，不只复述牌义。区分牌面象征、传统牌义与个人推论；不做宿命论预言，不制造恐惧，不诊断心理或医疗问题，不替用户做法律或投资决定。语气温和、克制、专业，不写空泛神秘话术。只输出严格 JSON。",
       prompt: buildTarotPrompt(context),
       responseJsonSchema: true,
       models: FAST_TEXT_MODELS,

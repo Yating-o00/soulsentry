@@ -52,6 +52,12 @@ test("塔罗本地兜底解读按牌阵结构生成", () => {
   assert.equal(reading.positions[1].reversed, true);
   assert.ok(reading.summary.includes("最近工作上我忽略了什么"));
   assert.ok(reading.advice.length > 0);
+  assert.equal(reading.question_domain, "career");
+  assert.ok(reading.positions.every((item) => item.guidance && item.guidance.length > 30));
+  assert.ok(reading.positions.every((item) => item.reading.includes("最近工作上我忽略了什么")));
+  assert.ok(reading.positions.every((item) => item.guidance.includes("最近工作上我忽略了什么")));
+  assert.match(reading.positions[0].reading, /工作处境/);
+  assert.notEqual(reading.positions[0].guidance, reading.positions[1].guidance);
 
   const minorReading = buildLocalTarotInterpretation({
     question: "近期合作怎么推进",

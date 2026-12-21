@@ -37,6 +37,10 @@ test("专业解读提示词包含牌阵位置、正逆位与深度解读要求",
   assert.match(prompt, /权杖/);
   assert.match(prompt, /星币/);
   assert.match(prompt, /小阿尔克那/);
+  assert.match(prompt, /问题类型判断：工作与事业/);
+  assert.match(prompt, /"guidance"/);
+  assert.match(prompt, /禁止只复述牌库参考牌义/);
+  assert.match(prompt, /针对用户问题的具体指导/);
 });
 
 test("本地兜底按真实抽牌位置生成完整解读", () => {
@@ -58,6 +62,29 @@ test("本地兜底按真实抽牌位置生成完整解读", () => {
   assert.ok(fallback.synthesis.includes("力量"));
   assert.ok(fallback.advice.length >= 2);
   assert.ok(fallback.verification.length > 20);
+  assert.ok(fallback.positions.every((item) => item.guidance && item.guidance.length > 30));
+  assert.ok(fallback.positions.every((item) => item.reading.includes("要不要换工作")));
+  assert.ok(fallback.positions.every((item) => item.guidance.includes("要不要换工作")));
+  assert.notEqual(fallback.positions[0].guidance, fallback.positions[1].guidance);
+  assert.ok(fallback.positions[0].reading.includes("工作"));
+  assert.match(fallback.summary, /重要选择|工作与事业/);
+});
+
+test("本地解读会按问题类型给出不同落点的指导", () => {
+  const cards = [{ cardId: 0, reversed: false }, { cardId: 8, reversed: true }, { cardId: 17, reversed: false }];
+  const career = buildFallbackTarotInterpretation({ question: "面对现在的工作，我忽略了什么？", theme: "工作事业", spread: "triple", cards });
+  const relationship = buildFallbackTarotInterpretation({ question: "我和他最近总是争执，我该怎么沟通？", theme: "关系情感", spread: "triple", cards });
+  const choice = buildFallbackTarotInterpretation({ question: "我该不该接受新的工作 offer", theme: "重要选择", spread: "triple", cards });
+  assert.equal(career.question_domain, "career");
+  assert.equal(relationship.question_domain, "relationship");
+  assert.equal(choice.question_domain, "choice");
+  assert.match(career.positions[0].reading, /工作处境/);
+  assert.match(relationship.positions[0].reading, /对方|关系/);
+  assert.match(choice.positions[0].reading, /选择/);
+  assert.match(career.positions[0].guidance, /工作目标|工作/);
+  assert.match(relationship.positions[0].guidance, /对方|沟通/);
+  assert.match(choice.positions[0].guidance, /选项|选择/);
+  assert.notEqual(career.positions[0].reading, relationship.positions[0].reading);
 });
 
 test("78 张完整牌库中的小阿尔克那与新增牌阵都能正常解读", () => {
@@ -103,6 +130,7 @@ test("模型返回错位时仍按真实抽牌对齐位置、牌名与正逆位",
       reversed: false,
       heading: "核心洞察",
       reading: "针对问题的深度解读",
+      guidance: "针对问题的具体指导",
       evidence: "牌面依据",
       work_life: "工作生活表现",
       reflection: "反思问题",
@@ -114,8 +142,16 @@ test("模型返回错位时仍按真实抽牌对齐位置、牌名与正逆位",
   assert.equal(normalized.positions[0].card, "命运之轮");
   assert.equal(normalized.positions[0].reversed, true);
   assert.equal(normalized.positions[0].reading, "针对问题的深度解读");
+  assert.equal(normalized.positions[0].guidance, "针对问题的具体指导");
   assert.equal(normalized.advice[0], "行动一");
   assert.equal(normalizeTarotInterpretation({}, context), null);
+
+  const withoutGuidance = normalizeTarotInterpretation({
+    summary: "整体主题",
+    synthesis: "牌阵动态",
+    positions: [{ index: 0, heading: "核心洞察", reading: "针对问题的深度解读" }],
+  }, context);
+  assert.ok(withoutGuidance.positions[0].guidance && withoutGuidance.positions[0].guidance.length > 20);
 });
 
 test("塔罗解答可以用牌库回答具体牌义，并带上对话历史与边界", () => {

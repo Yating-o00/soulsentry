@@ -1506,6 +1506,53 @@ export function compareStudyDay({ day, buddyRecord, userDay, persona = "gentle" 
   };
 }
 
+/** 学习场景「今日 · 一起成长」对照行：搭子内容与用户内容逐项对应。 */
+export function buildStudyGrowthRows({ buddyRecord = null, userDay = null, dateKey = "", today = dateKey, nextDay = null } = {}) {
+  const isToday = !dateKey || dateKey === today;
+  const dayWord = isToday ? "今天" : "这一天";
+  const records = Array.isArray(buddyRecord?.records) ? buddyRecord.records : [];
+  const notes = Array.isArray(buddyRecord?.notes) ? buddyRecord.notes : [];
+  const detailList = (records.length > 0 ? records : notes).slice(-4);
+  const buddyActivity = detailList.length > 0
+    ? detailList.map((note) => `${note.label}：${shortText(note.detail, 72)}`).join("；")
+    : `${dayWord}${buddyRecord?.summary && !/还没开始/.test(buddyRecord.summary) ? buddyRecord.summary : "还没有学习记录"}`;
+  const latestStudy = [...notes].reverse()[0] || null;
+  const buddyLearned = latestStudy
+    ? `在「${latestStudy.label}」里，我把最卡的 1 处又核对了一遍：${shortText(latestStudy.detail, 56)}`
+    : `${dayWord}还没有完成学习记录，完成后再来对照。`;
+  const nextTask = Array.isArray(nextDay?.studyBlocks) ? nextDay.studyBlocks[0]?.task : "";
+  const buddyTomorrow = nextTask
+    ? `明天先练「${nextTask}」，再把${dayWord}没顺的 1 处补上。`
+    : "明天继续按节奏推进，把今天没弄明白的地方再确认一次。";
+  const userItems = Array.isArray(userDay?.items) ? userDay.items : [];
+  const userActivity = userItems.slice(0, 3)
+    .map((item) => `${item.mode || "记录"}：${shortText(item.text || "学习记录", 48)}`)
+    .join("；");
+  return [
+    {
+      key: "activity",
+      label: `${dayWord}做了什么`,
+      buddy: buddyActivity,
+      defaultUser: userActivity,
+      placeholder: `写下你${dayWord}做了什么…`,
+    },
+    {
+      key: "learned",
+      label: "各自学到什么",
+      buddy: buddyLearned,
+      defaultUser: "",
+      placeholder: "写下你的收获…",
+    },
+    {
+      key: "tomorrow",
+      label: "明天再做什么",
+      buddy: buddyTomorrow,
+      defaultUser: "",
+      placeholder: "写下一个明天的方向…",
+    },
+  ];
+}
+
 export function recentSceneDateKeys(todayKey, count = 5) {
   const safeToday = validDateKey(todayKey);
   if (!safeToday) return [];

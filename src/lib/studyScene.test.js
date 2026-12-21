@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DAY_MINUTES,
   buildBuddyStudyRecord,
+  buildStudyGrowthRows,
   buildStudySceneDay,
   collectUserStudyContent,
   collectUserStudyDay,
@@ -487,4 +488,50 @@ test("自定义大类学习内容会展开成具体事项，多个兴趣类型�
     customStudy: ["课业学习", "足球", "摄影", "健身", "商务英语"],
   });
   assert.notDeepEqual(nextDay.studyBlocks.map((block) => block.task), day.studyBlocks.map((block) => block.task));
+});
+
+test("今日 · 一起成长按三项逐行对应搭子与用户的内容", () => {
+  const dateKey = "2026-12-19";
+  const day = buildStudySceneDay({ goal, persona: "gentle", dateKey });
+  const nextDay = buildStudySceneDay({ goal, persona: "gentle", dateKey: "2026-12-20" });
+  const buddyRecord = buildBuddyStudyRecord(day, { nowMinutes: null });
+  const userDay = collectUserStudyDay({
+    state: {
+      study_journal: [{
+        id: "j1",
+        date: dateKey,
+        goal: goal.title,
+        mode: "一句话",
+        text: "跟读了 3 段口语并录下自己卡顿的地方",
+        at: "2026-12-19T10:00:00.000Z",
+      }],
+    },
+    goal,
+    dateKey,
+    today: dateKey,
+  });
+  const rows = buildStudyGrowthRows({ buddyRecord, userDay, dateKey, today: dateKey, nextDay });
+  assert.deepEqual(rows.map((row) => row.key), ["activity", "learned", "tomorrow"]);
+  assert.deepEqual(rows.map((row) => row.label), ["今天做了什么", "各自学到什么", "明天再做什么"]);
+  assert.ok(rows.every((row) => row.buddy && row.buddy.length > 6));
+  assert.ok(rows[0].defaultUser.includes("跟读了 3 段口语"));
+  assert.ok(rows[0].defaultUser.includes("一句话"));
+  assert.ok(rows[2].buddy.includes(nextDay.studyBlocks[0].task));
+  assert.equal(rows[1].defaultUser, "");
+  assert.equal(rows[2].defaultUser, "");
+
+  const pastRows = buildStudyGrowthRows({ buddyRecord, userDay, dateKey, today: "2026-12-21", nextDay });
+  assert.equal(pastRows[0].label, "这一天做了什么");
+  assert.ok(pastRows[0].buddy.startsWith("这一天") || pastRows[0].buddy.includes("："));
+  const emptyRows = buildStudyGrowthRows({
+    buddyRecord: null,
+    userDay: { items: [] },
+    dateKey,
+    today: dateKey,
+    nextDay: null,
+  });
+  assert.ok(emptyRows[0].buddy.includes("还没有"));
+  assert.equal(emptyRows[0].defaultUser, "");
+  assert.ok(emptyRows[1].buddy.includes("还没有"));
+  assert.ok(emptyRows[2].buddy.length > 4);
 });

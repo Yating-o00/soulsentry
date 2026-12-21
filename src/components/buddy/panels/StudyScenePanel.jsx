@@ -2,21 +2,26 @@
 // 再和用户真实留下的记录做对照；用户叫住它时它会停下来，转身和用户聊两句。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen, Brain, Briefcase, Check, ChevronRight, Clock3, CloudSun, Coffee, CupSoda, Flower2, Gamepad2,
-  Headphones, Leaf, Loader2, MessageCircle, Moon, Music2, NotebookPen, PencilLine, Play, Plus, Send, ShoppingBag,
+  BookOpen, Brain, Briefcase, CalendarPlus, Camera, Check, ChevronRight, Clock3, CloudSun, Coffee, CupSoda, Flower2, Gamepad2,
+  Headphones, Loader2, MessageCircle, MessageSquare, Mic, Moon, Music2, NotebookPen, PencilLine, Play, Plus, Send, ShoppingBag,
   Sparkles, Sun, Sunrise, Sunset, Ticket, Users, Volleyball, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useBuddyAgent, useBuddyState, todayKey } from "./shared";
-import { VoiceInputButton, appendVoiceText } from "./VoiceInput";
+import { VoiceInputButton, VoiceTextarea, appendVoiceText } from "./VoiceInput";
 import StudyScene3D from "../scene/StudyScene3D";
+import { useCheckins, useCreateCheckin, uploadCheckinPhoto } from "@/components/checkins/useCheckins";
+import StudyTodayCard from "@/components/study/StudyTodayCard";
+import StudyGoalEditor from "@/components/study/StudyGoalEditor";
+import StudyGrowthComparison from "@/components/study/StudyGrowthComparison";
 import {
   CUSTOM_STUDY_MAX_ITEMS,
   SCENE_KIND_LABELS,
   SCENE_PERIOD_LABELS,
   SCENE_QUICK_PROMPTS,
   buildBuddyStudyRecord,
+  buildStudyGrowthRows,
   buildStudySceneDay,
   collectUserStudyContent,
   collectUserStudyDay,
@@ -32,7 +37,7 @@ import {
   sceneOpeningLine,
   shanghaiMinutesOfDay,
 } from "@/lib/studyScene";
-import { buddyReplyFor, resolveStudyGoal, shortText } from "@/lib/studyCompanion";
+import { buddyReplyFor, buddyStudyFor, buildAutoReview, resolveStudyGoal, shortText } from "@/lib/studyCompanion";
 
 const BLOCK_ICONS = {
   book: BookOpen,
@@ -78,6 +83,15 @@ const KIND_TONES = {
 
 const PERSONA_LABELS = { gentle: "温柔陪伴", strict: "严格督学", buddy: "战友互卷" };
 
+const CHECKIN_MODES = [
+  { key: "一句话", icon: MessageSquare, placeholder: "一句话记下今天做到的事…" },
+  { key: "语音", icon: Mic, placeholder: "点麦克风说一句今天的学习…" },
+  { key: "照片", icon: Camera, placeholder: "给照片留一句话（可不填）…" },
+  { key: "讲题", icon: BookOpen, placeholder: "把这道题按你的思路讲一遍…" },
+  { key: "自定义", icon: Sparkles, placeholder: "写下今天值得留下的学习片段…" },
+  { key: "补卡", icon: CalendarPlus, placeholder: "补记那天的学习…" },
+];
+
 function BlockIcon({ block, className = "h-3 w-3" }) {
   const Icon = BLOCK_ICONS[block?.icon] || BookOpen;
   return <Icon className={className} />;
@@ -102,7 +116,7 @@ function blockStatus(block, nowMinutes) {
   return "接下来";
 }
 
-export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = null }) {
+export default function StudyScenePanel({ buddy, profile, tint, projectTask = null, onOpenModule = null }) {
   const { state, patch, loaded } = useBuddyState("study");
   const { call } = useBuddyAgent(buddy.id);
   const [now, setNow] = useState(() => new Date());
@@ -126,6 +140,19 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
   const goal = useMemo(() => resolveStudyGoal(state, profile), [state, profile]);
   const persona = profile?.persona || buddy?.defaultPersona || "gentle";
   const buddyName = buddy?.name || "学习搭子";
+  const journal = useMemo(
+    () => (Array.isArray(state?.study_journal) ? state.study_journal : []),
+    [state?.study_journal]
+  );
+  const feedbackList = useMemo(
+    () => (Array.isArray(state?.study_feedback) ? state.study_feedback : []),
+    [state?.study_feedback]
+  );
+  const { data: checkinData } = useCheckins(projectTask?.id || "", {
+    enabled: projectTask?.category === "checkin" && Boolean(projectTask),
+  });
+  const createCheckin = useCreateCheckin(projectTask?.id || "");
+  const todayDone = Boolean(checkinData?.done_today);
   const customStudy = useMemo(
     () => sanitizeCustomStudyItems(state?.study_scene_custom?.items),
     [state?.study_scene_custom]
@@ -154,8 +181,8 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
   const dates = useMemo(() => recentSceneDateKeys(today, 5), [today]);
   const [recordDate, setRecordDate] = useState(today);
   useEffect(() => {
-    if (!dates.includes(recordDate)) setRecordDate(today);
-  }, [dates, recordDate, today]);
+    if (!recordDate) setRecordDate(today);
+  }, [recordDate, today]);
   const recordDay = useMemo(
     () => (recordDate === today ? day : buildStudySceneDay({ goal, persona, dateKey: recordDate, customStudy })),
     [recordDate, today, day, goal, persona, customStudy]
@@ -396,29 +423,162 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
     }
   };
 
-  // ---- 在对照区快速记一笔自己的学习 ----
-  const [quickNote, setQuickNote] = useState("");
-  const addQuickNote = () => {
-    const text = quickNote.trim();
-    if (!text) {
-      toast.info("写一句今天学到的，再记下");
+  // ---- 今日打卡：学习任务、记录与补卡（从学习搭子首页迁移到学习场景） ----
+  const [recordMode, setRecordMode] = useState("一句话");
+  const [recordNote, setRecordNote] = useState("");
+  const [recordPhoto, setRecordPhoto] = useState(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [savingRecord, setSavingRecord] = useState(false);
+  const [makeupDate, setMakeupDate] = useState(() => todayKey(-1));
+  const [goalOpen, setGoalOpen] = useState(false);
+  const growthRef = useRef(null);
+  const isMakeup = recordMode === "补卡";
+  const recordModeInfo = CHECKIN_MODES.find((item) => item.key === recordMode) || CHECKIN_MODES[0];
+  const todayJournal = useMemo(
+    () => journal.filter((entry) => entry?.date === today && (!entry.goal || entry.goal === goal.title)),
+    [journal, today, goal.title]
+  );
+  const feedbackForDate = useCallback(
+    (date) => feedbackList.find((item) => item?.date === date && (!item.goal || item.goal === goal.title)) || null,
+    [feedbackList, goal.title]
+  );
+  const recordFeedback = useMemo(() => feedbackForDate(recordDate), [feedbackForDate, recordDate]);
+
+  const nextDayForRecord = useMemo(() => {
+    const base = recordDate || today;
+    const parsed = new Date(`${base}T12:00:00Z`);
+    if (Number.isNaN(parsed.getTime())) return null;
+    parsed.setUTCDate(parsed.getUTCDate() + 1);
+    const nextKey = parsed.toISOString().slice(0, 10);
+    return buildStudySceneDay({ goal, persona, dateKey: nextKey, customStudy });
+  }, [recordDate, today, goal, persona, customStudy]);
+
+  const growthRows = useMemo(
+    () => buildStudyGrowthRows({
+      buddyRecord: recordBuddy,
+      userDay: recordUser,
+      dateKey: recordDate,
+      today,
+      nextDay: nextDayForRecord,
+    }),
+    [recordBuddy, recordUser, recordDate, today, nextDayForRecord]
+  );
+
+  const sceneReviewStudy = useMemo(() => {
+    const base = buddyStudyFor(goal, persona, recordDate);
+    const latestNote = [...(Array.isArray(recordBuddy.notes) ? recordBuddy.notes : [])].reverse()[0] || null;
+    const records = Array.isArray(recordBuddy.records) ? recordBuddy.records : [];
+    const activity = records.length > 0
+      ? records.slice(-3).map((note) => `${note.label}：${shortText(note.detail, 70)}`).join("；")
+      : base.activity;
+    const learned = latestNote
+      ? `在「${latestNote.label}」里，${shortText(latestNote.detail, 80)}`
+      : base.learned;
+    const nextTask = nextDayForRecord?.studyBlocks?.[0]?.task || "";
+    const tomorrow = nextTask
+      ? `明天先练「${nextTask}」，再把今天没顺的 1 处补上。`
+      : base.tomorrow;
+    return { ...base, activity, learned, tomorrow };
+  }, [goal, persona, recordDate, recordBuddy, nextDayForRecord]);
+
+  const review = useMemo(
+    () => buildAutoReview({
+      entries: recordUser.items,
+      feedback: recordFeedback,
+      study: sceneReviewStudy,
+      goal,
+    }),
+    [recordUser.items, recordFeedback, sceneReviewStudy, goal]
+  );
+  const hasReview = recordUser.items.length > 0 || Boolean(recordFeedback?.activity || recordFeedback?.learned || recordFeedback?.tomorrow);
+
+  const uploadPhoto = async (fileList) => {
+    const file = fileList?.[0];
+    if (!file || uploadingPhoto) return;
+    setUploadingPhoto(true);
+    try {
+      const url = await uploadCheckinPhoto(file);
+      if (url) setRecordPhoto({ url, name: file.name });
+    } catch (error) {
+      toast.error(error?.message || "照片上传失败");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const saveRecord = async () => {
+    if (savingRecord) return;
+    const text = recordNote.trim();
+    if (recordMode === "照片" && !recordPhoto) {
+      toast.info("先选择一张照片");
       return;
     }
-    const entry = {
-      id: `study_${Date.now().toString(36)}`,
-      date: today,
+    if (!text && !recordPhoto) {
+      toast.info("写一句，或放一张照片");
+      return;
+    }
+    if (isMakeup && !/^\d{4}-\d{2}-\d{2}$/.test(makeupDate)) {
+      toast.info("选一个要补记的日期");
+      return;
+    }
+    const targetDate = isMakeup ? makeupDate : today;
+    setSavingRecord(true);
+    try {
+      const entry = {
+        id: `study_${Date.now().toString(36)}`,
+        date: targetDate,
+        goal: goal.title,
+        at: new Date().toISOString(),
+        kind: isMakeup ? "makeup" : "checkin",
+        mode: recordMode,
+        text: text.slice(0, 300),
+        photo_url: recordPhoto?.url || "",
+        buddy: buddyReplyFor({ mode: recordMode, goal, makeup: isMakeup, text }).slice(0, 160),
+      };
+      patch({ study_journal: [entry, ...journal].slice(0, 40) });
+      setRecordNote("");
+      setRecordPhoto(null);
+      if (!isMakeup && projectTask?.category === "checkin" && !todayDone) {
+        try {
+          await createCheckin.mutateAsync({
+            note: `[${recordMode}] ${text || "今日学习记录"}`.slice(0, 500),
+            ...(recordPhoto?.url ? { photo_url: recordPhoto.url } : {}),
+            source: "study_buddy",
+          });
+        } catch (error) {
+          if (error?.status !== 409 && error?.data?.error !== "ALREADY_CHECKED_TODAY") {
+            console.warn("[study] 打卡同步失败:", error?.message || error);
+          }
+        }
+      }
+      if (recordMode === "讲题" && text) {
+        const prompt = `我来给你讲讲今天这道题：${text}`;
+        startChat();
+        setDraft(prompt.slice(0, 500));
+      }
+      toast.success(isMakeup ? "补卡已记下" : "已记下");
+    } finally {
+      setSavingRecord(false);
+    }
+  };
+
+  const saveGoal = (nextGoal) => {
+    patch({ study_goal: { ...nextGoal, updated_at: new Date().toISOString() } });
+    setGoalOpen(false);
+    toast.success("学习内容已更新");
+  };
+
+  const saveGrowth = (draft) => {
+    const remaining = feedbackList.filter((item) => !(item?.date === recordDate && (!item.goal || item.goal === goal.title)));
+    const next = {
+      ...(recordFeedback || {}),
+      ...draft,
+      date: recordDate,
       goal: goal.title,
       at: new Date().toISOString(),
-      kind: "checkin",
-      mode: "一句话",
-      text: text.slice(0, 300),
-      photo_url: "",
-      buddy: buddyReplyFor({ mode: "一句话", goal, text }).slice(0, 160),
     };
-    const journal = Array.isArray(state?.study_journal) ? state.study_journal : [];
-    patch({ study_journal: [entry, ...journal].slice(0, 40) });
-    setQuickNote("");
-    toast.success("已记到你的今天里");
+    patch({ study_feedback: [next, ...remaining].slice(0, 10) });
+    toast.success("已保存你的对照");
   };
 
   const lastBuddyMessage = [...messages].reverse().find((message) => message.role === "buddy");
@@ -428,7 +588,6 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
   const PeriodIcon = PERIOD_ICONS[period] || Sun;
   const currentTone = KIND_TONES[currentBlock.kind] || KIND_TONES.study;
   const selectedStatus = blockStatus(selectedBlock, nowMinutes);
-  const selectedIsToday = recordDate === today;
 
   return (
     <div className="space-y-3">
@@ -631,6 +790,185 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
         )}
       </section>
 
+      {/* 今日打卡：共同学习内容、今日任务、记录与补卡 */}
+      <section className="space-y-2.5">
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#eef2fb] text-[#384877]">
+                <NotebookPen className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[10px] font-medium tracking-widest text-stone-500">今日打卡 · 共同学习内容</div>
+                <div className="mt-0.5 truncate text-[11.5px] font-medium text-stone-800">{goal.task}</div>
+                <div className="truncate text-[8.5px] text-stone-400">{goal.title}</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setGoalOpen(true)}
+              className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 text-[9px] text-stone-500 transition-colors hover:border-stone-300"
+            >
+              <PencilLine className="h-3 w-3" /> 调整
+            </button>
+          </div>
+        </div>
+
+        <StudyTodayCard
+          state={state}
+          patch={patch}
+          tint={tint}
+          projectTask={projectTask}
+          todayDone={todayDone}
+          createCheckin={createCheckin}
+          onOpenTimer={onOpenModule ? () => onOpenModule("番茄钟") : null}
+        />
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[10px] font-medium tracking-widest text-stone-500">
+              <NotebookPen className="h-3 w-3" /> 记一笔今天
+            </div>
+            {projectTask?.category === "checkin" && (
+              <span className={cn(
+                "shrink-0 rounded-full px-2.5 py-1 text-[9px]",
+                todayDone ? "bg-[#eaf3ef] text-[#4a6b5d]" : "bg-[#FAF9F7] text-stone-400"
+              )}>
+                {todayDone ? "今天已同步打卡" : "记录后同步今日打卡"}
+              </span>
+            )}
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {CHECKIN_MODES.map((mode) => {
+              const Icon = mode.icon;
+              const active = recordMode === mode.key;
+              return (
+                <button
+                  key={mode.key}
+                  type="button"
+                  onClick={() => setRecordMode(mode.key)}
+                  aria-pressed={active}
+                  className={cn(
+                    "inline-flex min-h-[30px] items-center gap-1 rounded-full border px-2.5 text-[9.5px] transition-colors",
+                    active
+                      ? "border-[#384877] bg-[#384877] font-medium text-white"
+                      : "border-stone-200 bg-white text-stone-500 hover:border-stone-300"
+                  )}
+                >
+                  <Icon className="h-3 w-3" /> {mode.key}
+                </button>
+              );
+            })}
+          </div>
+
+          {isMakeup && (
+            <label className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2">
+              <span className="text-[10px] text-stone-500">要补记哪一天</span>
+              <input
+                type="date"
+                value={makeupDate}
+                max={todayKey(-1)}
+                onChange={(event) => setMakeupDate(event.target.value || todayKey(-1))}
+                className="rounded-lg border border-stone-200 bg-white px-2 py-1 text-[10px] text-stone-700 outline-none focus:border-[#384877]"
+              />
+            </label>
+          )}
+
+          <div className="mt-2">
+            <VoiceTextarea
+              value={recordNote}
+              onChange={(value) => setRecordNote(String(value || "").slice(0, 300))}
+              rows={3}
+              maxLength={300}
+              placeholder={recordModeInfo.placeholder}
+              inputClassName="text-[11px]"
+            />
+          </div>
+
+          {recordMode === "照片" && (
+            <div className="mt-2">
+              {recordPhoto ? (
+                <div className="flex items-center gap-2 rounded-xl border border-[#dce5f3] bg-[#f7f9fd] p-2">
+                  <img src={recordPhoto.url} alt={recordPhoto.name || "学习照片"} className="h-12 w-12 rounded-lg object-cover" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[10px] font-medium text-stone-700">{recordPhoto.name || "已上传照片"}</div>
+                    <div className="text-[8.5px] text-stone-400">会一起记进今天的学习记录</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRecordPhoto(null)}
+                    aria-label="移除照片"
+                    className="rounded-full p-1 text-stone-400 hover:bg-white hover:text-stone-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <label className={cn(
+                  "flex min-h-[54px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-stone-300 bg-[#FAF9F7] px-3 text-[10px] text-stone-500 transition-colors hover:border-[#384877]",
+                  uploadingPhoto && "opacity-60"
+                )}>
+                  {uploadingPhoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                  {uploadingPhoto ? "照片上传中…" : "选择一张学习照片"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(event) => {
+                      uploadPhoto(event.target.files);
+                      event.target.value = "";
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <span className="text-[8.5px] text-stone-400">
+              {isMakeup ? "补卡会记到所选日期，不会重复占今天的打卡" : "记下后同步到搭子的学习记录"}
+            </span>
+            <button
+              type="button"
+              onClick={saveRecord}
+              disabled={savingRecord || uploadingPhoto || (!recordNote.trim() && !recordPhoto)}
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-4 text-[10.5px] font-medium text-white transition-opacity active:opacity-80 disabled:opacity-40"
+              style={{ backgroundColor: tint?.[2] || "#384877" }}
+            >
+              {savingRecord ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              {isMakeup ? "记下补卡" : "记下今天"}
+            </button>
+          </div>
+
+          {todayJournal.length > 0 && (
+            <div className="mt-3 border-t border-stone-100 pt-2.5">
+              <div className="text-[9px] font-medium text-stone-400">今天的记录 · {todayJournal.length}</div>
+              <div className="mt-1.5 space-y-1.5">
+                {todayJournal.slice(0, 4).map((entry) => (
+                  <div key={entry.id} className="rounded-xl border border-stone-100 bg-[#FAF9F7]/70 px-2.5 py-2">
+                    <div className="flex items-center justify-between gap-2 text-[8px] text-stone-400">
+                      <span className="font-medium text-stone-500">{entry.mode}{entry.kind === "makeup" ? " · 补卡" : ""}</span>
+                      <span>{clockOf(entry.at)}</span>
+                    </div>
+                    {entry.photo_url && (
+                      <img src={entry.photo_url} alt="学习记录照片" className="mt-1.5 h-24 w-full rounded-lg object-cover" />
+                    )}
+                    {entry.text && <p className="mt-0.5 whitespace-pre-wrap text-[9.5px] leading-relaxed text-stone-700">{entry.text}</p>}
+                    {entry.buddy && (
+                      <p className="mt-1 text-[9px] leading-relaxed text-[#4d6180]">{buddyName}：{entry.buddy}</p>
+                    )}
+                  </div>
+                ))}
+                {todayJournal.length > 4 && (
+                  <p className="text-[8px] text-stone-400">还有 {todayJournal.length - 4} 条记录…</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* 自定义搭子的学习内容 */}
       <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -774,9 +1112,12 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
         </div>
       </section>
 
-      {/* 搭子记录 vs 你的记录 */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
-        <div className="text-[10px] font-medium tracking-widest text-stone-400">记录对照</div>
+      {/* 记录对照：搭子与用户逐项对应的「今日 · 一起成长」 */}
+      <section ref={growthRef} className="rounded-2xl border border-stone-200 bg-white p-3.5 scroll-mt-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[10px] font-medium tracking-widest text-stone-400">记录对照</div>
+          <span className="text-[9px] text-stone-400">{sceneDateLabel(recordDate, today)} · {recordBuddy.summary}</span>
+        </div>
 
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           {dates.map((dateKey) => {
@@ -800,131 +1141,16 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
           })}
         </div>
 
-        <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-          {/* 搭子的记录 */}
-          <article className="rounded-2xl border border-[#dce5f3] bg-[#f7f9fd] p-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-[#384877] ring-1 ring-[#dce5f3]">
-                  <BookOpen className="h-3 w-3" />
-                </span>
-                <div className="min-w-0">
-                  <div className="truncate text-[10px] font-medium text-stone-800">{buddyName}的记录</div>
-                  <div className="text-[8.5px] text-[#4d6180]">{sceneDateLabel(recordDate, today)}</div>
-                </div>
-              </div>
-              <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[8.5px] font-medium text-[#384877]">
-                {recordBuddy.summary}
-              </span>
-            </div>
-
-            {recordBuddy.records.length > 0 ? (
-              <div className="mt-2 space-y-1.5">
-                {recordBuddy.records.slice(-4).map((note) => {
-                  const tone = KIND_TONES[note.kind] || KIND_TONES.study;
-                  return (
-                    <div key={note.id} className="rounded-xl border border-white bg-white/85 px-2 py-1.5">
-                      <div className="flex items-center justify-between gap-1.5 text-[8px] text-stone-400">
-                        <span className="flex min-w-0 items-center gap-1">
-                          <span className={cn("inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[7px] font-medium", tone.chip)}>
-                            {SCENE_KIND_LABELS[note.kind] || "记录"}
-                          </span>
-                          <span className="truncate font-medium text-[#384877]">{note.label}</span>
-                        </span>
-                        <span className="shrink-0">{note.time}</span>
-                      </div>
-                      <p className="mt-0.5 text-[9px] leading-4 text-stone-600">{note.detail}</p>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="mt-2 rounded-xl border border-dashed border-[#cfdaee] bg-white/60 px-2.5 py-3 text-center text-[9px] text-stone-400">
-                {recordDate === today ? "还没有记录" : "这一天没有记录"}
-              </p>
-            )}
-
-            <div className="mt-2 flex items-center gap-1.5 text-[8.5px] text-[#4d6180]">
-              <Leaf className="h-2.5 w-2.5" />
-              {recordBuddy.leisureDone.length > 0
-                ? `放松：${recordBuddy.leisureSummary}`
-                : "还没到放松的时间"}
-            </div>
-          </article>
-
-          {/* 用户的记录 */}
-          <article className="rounded-2xl border border-stone-200 bg-[#FAF9F7] p-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-stone-500 ring-1 ring-stone-200">
-                  <PencilLine className="h-3 w-3" />
-                </span>
-                <div className="min-w-0">
-                  <div className="truncate text-[10px] font-medium text-stone-800">你的记录</div>
-                  <div className="text-[8.5px] text-stone-400">{sceneDateLabel(recordDate, today)}</div>
-                </div>
-              </div>
-              <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[8.5px] font-medium text-stone-600 ring-1 ring-stone-200">
-                {recordUser.summary}
-              </span>
-            </div>
-
-            {recordUser.items.length > 0 ? (
-              <div className="mt-2 space-y-1.5">
-                {recordUser.items.slice(0, 4).map((item) => (
-                  <div key={item.id} className="rounded-xl border border-stone-100 bg-white px-2 py-1.5">
-                    <div className="flex items-center justify-between gap-1.5 text-[8px] text-stone-400">
-                      <span className="font-medium text-stone-500">{item.mode}</span>
-                      <span>{clockOf(item.at)}</span>
-                    </div>
-                    <p className="mt-0.5 text-[9px] leading-4 text-stone-600">{item.text}</p>
-                  </div>
-                ))}
-                {recordUser.items.length > 4 && (
-                  <p className="text-[8px] text-stone-400">还有 {recordUser.items.length - 4} 条记录…</p>
-                )}
-              </div>
-            ) : (
-              <p className="mt-2 rounded-xl border border-dashed border-stone-200 bg-white/70 px-2.5 py-3 text-center text-[9px] text-stone-400">
-                {recordDate === today ? "还没有记录" : "这一天没有记录"}
-              </p>
-            )}
-
-            {recordDate === today ? (
-              <div className="mt-2 flex items-center gap-1.5">
-                <input
-                  value={quickNote}
-                  onChange={(event) => setQuickNote(event.target.value.slice(0, 120))}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      addQuickNote();
-                    }
-                  }}
-                  placeholder="记一句今天学到的…"
-                  className="min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-2.5 py-1.5 text-[9px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-[#384877]"
-                />
-                <button
-                  type="button"
-                  onClick={addQuickNote}
-                  disabled={!quickNote.trim()}
-                  className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-full bg-[#384877] px-2.5 text-[9px] font-medium text-white disabled:opacity-40"
-                >
-                  <Check className="h-3 w-3" /> 记下
-                </button>
-              </div>
-            ) : (
-              onOpenModule && (
-                <button
-                  type="button"
-                  onClick={() => onOpenModule("今日")}
-                  className="mt-2 inline-flex min-h-[26px] items-center gap-0.5 rounded-full border border-stone-200 bg-white px-2.5 text-[8.5px] text-stone-500 hover:border-stone-300"
-                >
-                  去「今日」补记这一天 <ChevronRight className="h-2.5 w-2.5" />
-                </button>
-              )
-            )}
-          </article>
+        <div className="mt-2.5">
+          <StudyGrowthComparison
+            key={recordDate}
+            buddy={buddy}
+            rows={growthRows}
+            feedback={recordFeedback}
+            onSave={saveGrowth}
+            dateLabel={sceneDateLabel(recordDate, today) === "今天" ? "今日" : sceneDateLabel(recordDate, today)}
+            tint={tint}
+          />
         </div>
 
         <div className="mt-2.5 rounded-2xl border border-[#dce5f3] bg-gradient-to-r from-[#f5f8fd] to-[#fbf9f5] px-3 py-2.5">
@@ -939,6 +1165,112 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
           </div>
         </div>
       </section>
+
+      {/* 自动复盘：根据所选日期的真实记录与搭子当天的学习生成 */}
+      <section className="rounded-2xl border border-stone-200 bg-white p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[10px] font-medium tracking-widest text-stone-400">自动复盘</div>
+            <div className="mt-0.5 text-[9px] text-stone-400">{sceneDateLabel(recordDate, today)} · {recordUser.summary}</div>
+          </div>
+          <label className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[9px] text-stone-500">
+            <span>看哪一天</span>
+            <input
+              type="date"
+              value={recordDate}
+              max={today}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (next) setRecordDate(next);
+              }}
+              className="bg-transparent text-[9px] text-stone-700 outline-none"
+            />
+          </label>
+        </div>
+
+        {!hasReview ? (
+          <div className="mt-2.5 rounded-xl border border-dashed border-stone-200 bg-[#FAF9F7] px-3 py-4 text-center">
+            <p className="text-[10px] font-medium text-stone-600">这一天还没有记录</p>
+            <p className="mt-1 text-[9px] leading-relaxed text-stone-400">
+              {recordDate === today
+                ? "先在上方「今日打卡」记一笔，或在「记录对照」里写下今天做了什么，复盘会自动生成。"
+                : "可以切换到有记录的一天，或在「今日打卡」用补卡记下这一天。"}
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+              <article className="rounded-2xl border border-stone-200 bg-[#FAF9F7] p-2.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-medium text-stone-700">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-stone-500 ring-1 ring-stone-200">
+                    <PencilLine className="h-3 w-3" />
+                  </span>
+                  你的复盘
+                </div>
+                <dl className="mt-2 space-y-1.5">
+                  <div>
+                    <dt className="text-[8.5px] font-medium text-stone-400">做了什么</dt>
+                    <dd className="mt-0.5 text-[9.5px] leading-relaxed text-stone-700">{review.user.action}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[8.5px] font-medium text-stone-400">收获了什么</dt>
+                    <dd className="mt-0.5 text-[9.5px] leading-relaxed text-stone-700">{review.user.insight}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[8.5px] font-medium text-stone-400">下一步方向</dt>
+                    <dd className="mt-0.5 text-[9.5px] leading-relaxed text-stone-700">{review.user.direction}</dd>
+                  </div>
+                </dl>
+              </article>
+
+              <article className="rounded-2xl border border-[#dce5f3] bg-[#f7f9fd] p-2.5">
+                <div className="flex items-center gap-1.5 text-[10px] font-medium text-stone-800">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-[#384877] ring-1 ring-[#dce5f3]">
+                    <BookOpen className="h-3 w-3" />
+                  </span>
+                  搭子复盘
+                </div>
+                <dl className="mt-2 space-y-1.5">
+                  <div>
+                    <dt className="text-[8.5px] font-medium text-[#64789b]">做了什么</dt>
+                    <dd className="mt-0.5 text-[9.5px] leading-relaxed text-stone-700">{review.buddy.action}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[8.5px] font-medium text-[#64789b]">收获了什么</dt>
+                    <dd className="mt-0.5 text-[9.5px] leading-relaxed text-stone-700">{review.buddy.insight}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[8.5px] font-medium text-[#64789b]">下一步方向</dt>
+                    <dd className="mt-0.5 text-[9.5px] leading-relaxed text-stone-700">{review.buddy.direction}</dd>
+                  </div>
+                </dl>
+              </article>
+            </div>
+
+            <div className="mt-2.5 rounded-2xl border border-stone-100 bg-[#FAF9F7] px-3 py-2.5">
+              <div className="text-[9px] font-medium text-stone-500">再想一想</div>
+              <p className="mt-1 text-[9.5px] leading-relaxed text-stone-600">{review.gainPrompt}</p>
+              <p className="mt-1 text-[9.5px] leading-relaxed text-stone-600">{review.nextPrompt}</p>
+              <button
+                type="button"
+                onClick={() => growthRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                className="mt-2 inline-flex min-h-[30px] items-center gap-1 rounded-full border border-[#d8e2f0] bg-white px-3 text-[9.5px] font-medium text-[#384877] transition-colors hover:bg-[#f4f7fd]"
+              >
+                写下我的答案 <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+
+      {goalOpen && (
+        <StudyGoalEditor
+          goal={goal}
+          tint={tint}
+          onSave={saveGoal}
+          onClose={() => setGoalOpen(false)}
+        />
+      )}
     </div>
   );
 }

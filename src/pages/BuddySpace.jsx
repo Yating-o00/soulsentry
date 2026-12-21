@@ -614,7 +614,7 @@ export default function BuddySpace() {
         {activeModule?.type === "study_timer" && <StudyTimerPanel tint={tint} />}
         {activeModule?.type === "study_scene" && (
           <PanelErrorBoundary key={activeModule.id} title="学习场景">
-            <StudyScenePanel buddy={buddy} profile={profile} tint={tint} onOpenModule={setTab} />
+            <StudyScenePanel buddy={buddy} profile={profile} tint={tint} projectTask={projectTask} onOpenModule={setTab} />
           </PanelErrorBoundary>
         )}
         {activeModule?.type === "language_theater" && (

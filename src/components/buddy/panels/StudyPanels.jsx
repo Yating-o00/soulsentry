@@ -1,14 +1,13 @@
-// 学习搭子第一栏：陪学对话 + 今日学习任务卡 / 打卡 / 成长对照；
+// 学习搭子第一栏：陪学对话（今日打卡、自动复盘已迁移到「学习场景」）；
 // 对话框里的番茄钟、任务打卡与灵活排期指令在本地直接落库，不走慢模型。
 import React, { useRef } from "react";
 import { toast } from "sonner";
 import BuddyChatPanel from "./BuddyChatPanel";
-import StudyCompanionPanel from "./StudyCompanionPanel";
 import { useBuddyState } from "./shared";
 import { useCreateCheckin } from "@/components/checkins/useCheckins";
 import { interpretStudyChatCommand, studyPlanDateKey } from "@/lib/studyPlan";
 
-export function StudyChatPanel({ buddy, profile, tint, projectTask = null, onOpenModule = null }) {
+export function StudyChatPanel({ buddy, profile, tint, projectTask = null }) {
   const { state, patchAsync } = useBuddyState(buddy.id);
   const createCheckin = useCreateCheckin(projectTask?.id || "");
   const stateRef = useRef(state);
@@ -67,18 +66,6 @@ export function StudyChatPanel({ buddy, profile, tint, projectTask = null, onOpe
       tint={tint}
       projectTask={projectTask}
       onBeforeSend={handleBeforeSend}
-      artifacts={({ prefill, send, focusChat }) => (
-        <StudyCompanionPanel
-          buddy={buddy}
-          profile={profile}
-          tint={tint}
-          projectTask={projectTask}
-          prefill={prefill}
-          send={send}
-          focusChat={focusChat}
-          onOpenModule={onOpenModule}
-        />
-      )}
     />
   );
 }

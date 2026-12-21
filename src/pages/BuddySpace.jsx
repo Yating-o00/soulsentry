@@ -34,6 +34,7 @@ import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import TarotPanel from "@/components/buddy/panels/TarotPanel";
 import TarotAnswerPanel from "@/components/buddy/panels/TarotAnswerPanel";
 import LanguageTheaterPanel from "@/components/buddy/panels/LanguageTheaterPanel";
+import RealtimeTranslatePanel from "@/components/buddy/panels/RealtimeTranslatePanel";
 import PsychologyTestPanel from "@/components/buddy/panels/PsychologyTestPanel";
 import PsychologyTodayPanel from "@/components/buddy/panels/PsychologyTodayPanel";
 import PsychologyCompanionCard from "@/components/buddy/panels/PsychologyCompanionCard";
@@ -619,6 +620,16 @@ export default function BuddySpace() {
         {activeModule?.type === "language_theater" && (
           <PanelErrorBoundary key={activeModule.id} title="口语剧场">
             <LanguageTheaterPanel buddy={buddy} profile={profile} tint={tint} />
+          </PanelErrorBoundary>
+        )}
+        {activeModule?.type === "language_translate" && (
+          <PanelErrorBoundary key={activeModule.id} title="实时翻译">
+            <RealtimeTranslatePanel
+              buddy={buddy}
+              profile={profile}
+              tint={tint}
+              onOpenModule={modules.some((module) => module.type === "language_theater") ? setTab : null}
+            />
           </PanelErrorBoundary>
         )}
         {activeModule?.type === "solve" && <SolvePanel tint={tint} persona={persona} projectTask={projectTask} />}

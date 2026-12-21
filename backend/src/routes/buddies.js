@@ -43,6 +43,7 @@ import {
   generateTheaterScenes,
   isLanguagePracticeBuddyMeta,
 } from "../services/languageTheater.js";
+import { interpretRealtimeText } from "../services/languageTranslate.js";
 import { generateBookProfile, respondToReadingExcerpt, respondToReadingThought, reviewReadingNote } from "../services/readingStudio.js";
 import { studyPlanContextSummary } from "../../../shared/studyPlan.js";
 import { detectTheaterLanguage } from "../../../shared/languageTheater.js";
@@ -1361,7 +1362,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -1475,7 +1476,7 @@ buddiesRouter.post("/:id/plan/extract", aiRequestContext, async (req, res) => {
 
 /* ---------- 口语剧场：场景生成、自定义场景与语义判分 ---------- */
 
-async function requireTheaterBuddy(req, res) {
+async function requireTheaterBuddy(req, res, notAllowedMessage = "只有口语/语言练习搭子可以打开口语剧场") {
   const buddyId = req.params.id;
   const { profile, extra } = await getActiveProfile(req.user.id, buddyId);
   if (!isKnownBuddyId(BUDDY_IDS, extra, buddyId)) {
@@ -1489,7 +1490,7 @@ async function requireTheaterBuddy(req, res) {
   const customBuddy = getCustomBuddy(extra, buddyId);
   const buddy = customBuddy || { id: buddyId, name: buddyId };
   if (!isLanguagePracticeBuddyMeta(buddy)) {
-    res.status(400).json({ error: "INVALID_INPUT", message: "只有口语/语言练习搭子可以打开口语剧场" });
+    res.status(400).json({ error: "INVALID_INPUT", message: notAllowedMessage });
     return null;
   }
   return { buddyId, profile, extra, customBuddy };
@@ -1610,6 +1611,46 @@ buddiesRouter.post("/:id/theater/custom", aiRequestContext, async (req, res) => 
     return res.status(error?.status || 500).json({
       error: error?.code || "THEATER_CUSTOM_FAILED",
       message: error?.message || "自定义场景暂时没编排出来，请稍后再试",
+    });
+  }
+});
+
+/* ---------- 实时翻译：场景化翻译 + native 表达建议 ---------- */
+
+const translateSchema = z.object({
+  text: z.string().trim().min(1).max(800),
+  language: z.string().trim().max(16).optional(),
+  level: z.string().trim().max(24).optional().default("beginner"),
+  history: z.array(z.object({
+    source_text: z.string().max(300).optional().default(""),
+    translation: z.string().max(400).optional().default(""),
+    direction: z.enum(["to_target", "to_native"]).optional(),
+    language: z.string().max(16).optional(),
+  })).max(8).optional().default([]),
+});
+
+// POST /api/buddies/:id/translate —— 口语搭子同声传译（不预设场景，支持中文↔目标语言双向）
+buddiesRouter.post("/:id/translate", aiRequestContext, async (req, res) => {
+  const parsed = translateSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先说一句要翻译的话", details: parsed.error.flatten() });
+  }
+  const active = await requireTheaterBuddy(req, res, "只有口语/语言练习搭子可以打开实时翻译");
+  if (!active) return;
+  const language = parsed.data.language || detectTheaterLanguage(active.customBuddy || {}, active.profile);
+  try {
+    const result = await interpretRealtimeText({
+      text: parsed.data.text,
+      language,
+      level: parsed.data.level,
+      history: parsed.data.history,
+    });
+    return res.json({ result });
+  } catch (error) {
+    console.warn("[buddies/translate] 同声传译失败:", error?.message || error);
+    return res.status(error?.status || 500).json({
+      error: error?.code || "TRANSLATE_FAILED",
+      message: error?.message || "同声传译暂时不可用，请稍后再试",
     });
   }
 });

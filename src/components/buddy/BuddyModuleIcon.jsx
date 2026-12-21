@@ -2,7 +2,7 @@ import React from "react";
 import {
   ArrowDown, ArrowUp, Armchair, Baby, Backpack, BadgeCheck, BarChart3, BookOpen, Bookmark, Bot, Brain,
   Briefcase, CalendarCheck, CalendarDays, CheckCircle2, ChefHat, Circle, Clapperboard, ClipboardList, CloudSun,
-  Compass, Dumbbell, FilePenLine, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, LayoutGrid, Library, Lightbulb,
+  Compass, Dumbbell, FilePenLine, FolderOpen, Footprints, Fuel, Gauge, HeartPulse, History, Languages, LayoutGrid, Library, Lightbulb,
   ListChecks, MapPin, MessagesSquare, Moon, NotebookPen, PenLine, Ruler, Sparkles, StickyNote, Sun,
   Target, Timer, Trophy, UserCircle, Users, Utensils, Wallet,
 } from "lucide-react";
@@ -26,6 +26,7 @@ const MODULE_ICONS = {
   timer: Timer,
   armchair: Armchair,
   clapperboard: Clapperboard,
+  languages: Languages,
   "clipboard-list": ClipboardList,
   "heart-pulse": HeartPulse,
   backpack: Backpack,
@@ -92,6 +93,7 @@ const TYPE_ICONS = {
   study_scene: Armchair,
   paper_generate: FilePenLine,
   language_theater: Clapperboard,
+  language_translate: Languages,
 };
 
 /** 统一渲染搭子模块图标，避免每个页面各维护一套映射。 */

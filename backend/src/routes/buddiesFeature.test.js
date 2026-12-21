@@ -517,17 +517,20 @@ test("所有搭子对话都注入领域专业知识和说人话的沟通要求",
   assert.doesNotMatch(reading.systemPrompt, /先判断用户此刻的情绪/);
 });
 
-test("口语剧场模块类型可以通过布局校验并随布局保存", () => {
+test("口语剧场与实时翻译模块类型可以通过布局校验并随布局保存", () => {
   const parsed = layoutModuleSchema.safeParse({
     modules: [
       { id: "今天" },
       { id: "协同" },
       { id: "language_theater" },
+      { id: "language_translate" },
     ],
     archived: [
       { id: "language_theater", label: "口语剧场", type: "language_theater", icon: "clapperboard" },
+      { id: "language_translate", label: "实时翻译", type: "language_translate", icon: "languages" },
     ],
   });
   assert.equal(parsed.success, true);
   assert.equal(parsed.data.archived[0].type, "language_theater");
+  assert.equal(parsed.data.archived[1].type, "language_translate");
 });

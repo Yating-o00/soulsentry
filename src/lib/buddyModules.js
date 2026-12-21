@@ -56,6 +56,7 @@ const BUILTIN_ICONS = {
   牌阵方案: "layout-grid",
   塔罗解答: "messages-square",
   口语剧场: "clapperboard",
+  实时翻译: "languages",
 };
 
 const BUILTIN_RENDER = {
@@ -73,7 +74,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -328,6 +329,7 @@ const TYPE_LABELS = {
   tarot_spreads: "牌阵方案",
   tarot_answer: "塔罗解答",
   language_theater: "口语剧场",
+  language_translate: "实时翻译",
   study_plan: "学习计划",
   study_timer: "番茄钟",
   study_scene: "学习场景",
@@ -390,6 +392,18 @@ const LANGUAGE_THEATER_MODULE = {
   builtin: false,
   locked: false,
 };
+
+const LANGUAGE_TRANSLATE_MODULE = {
+  id: "language_translate",
+  label: "实时翻译",
+  type: "language_translate",
+  icon: "languages",
+  hint: "遇到任何需要翻译的真实沟通直接说，逐句同声传译；完成后可转为口语剧场再演练",
+  builtin: false,
+  locked: false,
+};
+
+const LANGUAGE_DEFAULT_MODULES = [LANGUAGE_THEATER_MODULE, LANGUAGE_TRANSLATE_MODULE];
 
 const PAPER_GENERATE_MODULE = {
   id: "paper_generate",
@@ -495,36 +509,50 @@ function padPaperGenerateModule(buddy, modules, profile = null) {
   return out.slice(0, MAX_BUDDY_MODULES);
 }
 
-/** 口语搭子默认带【口语剧场】，放在首页与协同之后、其他资料之前。 */
+function hasLanguageModule(modules, def) {
+  return modules.some((module) => (
+    module?.type === def.type || module?.id === def.id || module?.label === def.label
+  ));
+}
+
+function isArchivedLanguageModule(archivedEntries, def) {
+  return archivedEntries.some((item) => {
+    if (typeof item === "string") return item === def.id || item === def.label;
+    if (!item || typeof item !== "object") return false;
+    return item.id === def.id || item.id === def.label || item.type === def.type || item.label === def.label;
+  });
+}
+
+function languageModuleInsertIndex(modules, def) {
+  if (def.type === "language_translate") {
+    const theaterIndex = modules.findIndex((item) => item.type === "language_theater" || item.id === "language_theater" || item.label === "口语剧场");
+    if (theaterIndex >= 0) return theaterIndex + 1;
+  }
+  const collabIndex = modules.findIndex((item) => item.type === "collab" || item.id === "协同");
+  return collabIndex >= 0 ? collabIndex + 1 : Math.min(1, modules.length);
+}
+
+/** 口语搭子默认带【口语剧场】和【实时翻译】，放在首页与协同之后、其他资料之前。 */
 function withLanguageTheaterDefaults(buddy, modules) {
   if (!isLanguagePracticeBuddy(buddy)) return modules;
-  if (modules.some((module) => module.type === "language_theater" || module.id === "language_theater" || module.label === "口语剧场")) {
-    return modules;
-  }
   const out = [...modules];
-  const collabIndex = out.findIndex((item) => item.type === "collab" || item.id === "协同");
-  const insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
-  out.splice(insertAt, 0, { ...LANGUAGE_THEATER_MODULE });
+  for (const def of LANGUAGE_DEFAULT_MODULES) {
+    if (hasLanguageModule(out, def)) continue;
+    out.splice(languageModuleInsertIndex(out, def), 0, { ...def });
+  }
   return out.slice(0, MAX_BUDDY_MODULES);
 }
 
-/** 口语搭子旧布局里没有口语剧场时自动补上；用户主动收起的除外。 */
+/** 口语搭子旧布局里缺少口语剧场/实时翻译时自动补上；用户主动收起的除外。 */
 function padLanguageTheaterModule(buddy, modules, profile = null) {
   if (!isLanguagePracticeBuddy(buddy)) return modules;
   const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
-  const archived = archivedEntries.some((item) => {
-    if (typeof item === "string") return item === "language_theater" || item === "口语剧场";
-    if (!item || typeof item !== "object") return false;
-    return item.id === "language_theater" || item.id === "口语剧场" || item.type === "language_theater" || item.label === "口语剧场";
-  });
-  if (archived) return modules;
-  if (modules.some((module) => module?.type === "language_theater" || module?.id === "language_theater" || module?.label === "口语剧场")) {
-    return modules;
-  }
   const out = [...modules];
-  const collabIndex = out.findIndex((item) => item.type === "collab" || item.id === "协同");
-  const insertAt = collabIndex >= 0 ? collabIndex + 1 : Math.min(1, out.length);
-  out.splice(insertAt, 0, { ...LANGUAGE_THEATER_MODULE });
+  for (const def of LANGUAGE_DEFAULT_MODULES) {
+    if (isArchivedLanguageModule(archivedEntries, def)) continue;
+    if (hasLanguageModule(out, def)) continue;
+    out.splice(languageModuleInsertIndex(out, def), 0, { ...def });
+  }
   return out.slice(0, MAX_BUDDY_MODULES);
 }
 

@@ -583,6 +583,22 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
     }
   };
 
+  // 从「实时翻译」转为口语剧场时，会自动带着待开演的 brief 进来，直接开演。
+  const pendingBriefHandledRef = useRef("");
+  const enterSavedCustomRef = useRef(null);
+  enterSavedCustomRef.current = enterSavedCustom;
+  useEffect(() => {
+    if (!loaded) return;
+    const pendingId = String(theaterState.pending_brief_id || "");
+    if (!pendingId || pendingBriefHandledRef.current === pendingId) return;
+    const briefList = Array.isArray(theaterState.custom_scenes) ? theaterState.custom_scenes : [];
+    const brief = briefList.find((item) => item && typeof item === "object" && item.id === pendingId);
+    pendingBriefHandledRef.current = pendingId;
+    queuePatch({ language_theater: { pending_brief_id: null } });
+    if (!brief) return;
+    enterSavedCustomRef.current?.(sanitizeCustomSceneBrief(brief));
+  }, [loaded, theaterState.pending_brief_id, theaterState.custom_scenes, queuePatch]);
+
   const removeCustomBrief = (brief) => {
     const latestBriefs = Array.isArray(theaterState.custom_scenes)
       ? theaterState.custom_scenes.filter((item) => item && typeof item === "object")

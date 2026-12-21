@@ -32,7 +32,8 @@ test("搭子的一天覆盖 24 小时且包含学习、放松和休息", () => {
   assert.ok(day.studyBlocks.length >= 5);
   assert.ok(day.leisureBlocks.length >= 2);
   assert.ok(day.blocks.some((block) => block.kind === "rest"));
-  assert.ok(day.studyBlocks.every((block) => block.detail.includes("每天练 20 分钟口语")));
+  assert.ok(day.studyBlocks.every((block) => block.task && block.detail.includes(block.task)));
+  assert.ok(day.studyBlocks.some((block) => /口语|跟读|高频词|自我介绍/.test(block.task)));
   assert.match(day.headline, /学习/);
   assert.match(day.headline, /放松/);
 });
@@ -45,8 +46,12 @@ test("同一天排期稳定，换一天内容会有一点小变化", () => {
   const next = buildStudySceneDay({ goal, persona: "gentle", dateKey: "2026-12-20" });
   const signature = (day) => day.blocks.map((block) => `${block.label}@${block.start}-${block.end}`).join("|");
   assert.notEqual(signature(a), signature(next));
-  // 每天的学习仍围绕同一个目标，只是节奏和取材轮换
-  assert.ok(next.studyBlocks.every((block) => block.detail.includes("每天练 20 分钟口语")));
+  // 每天的学习事项都具体可执行，并且会随日期轮换
+  assert.ok(next.studyBlocks.every((block) => block.task && block.detail.includes(block.task)));
+  assert.notDeepEqual(
+    next.studyBlocks.map((block) => block.task),
+    a.studyBlocks.map((block) => block.task)
+  );
 });
 
 test("不同人格的搭子作息略有区别", () => {
@@ -81,7 +86,7 @@ test("搭子记录只统计已经完成的时段，整天记录可回看", () =>
   const afterOne = buildBuddyStudyRecord(day, { nowMinutes: firstStudy.endMin });
   assert.equal(afterOne.studyCount, 1);
   assert.equal(afterOne.studyMinutesDone, firstStudy.minutes);
-  assert.ok(afterOne.notes[0].detail.includes("每天练 20 分钟口语"));
+  assert.ok(afterOne.notes[0].detail.includes(firstStudy.task));
 
   const full = buildBuddyStudyRecord(day, { nowMinutes: null });
   assert.equal(full.studyCount, day.studyBlocks.length);
@@ -212,7 +217,8 @@ test("足球、羽毛球、音乐等兴趣目标有对应的练习内容和场�
   const badminton = buildStudySceneDay({ goal: { title: "学羽毛球", task: "每周练 3 次羽毛球" }, persona: "buddy", dateKey: "2026-12-19" });
   assert.equal(badminton.focus, "sports");
   assert.ok(badminton.studyBlocks.some((block) => block.anim === "sports" && block.scene === "outdoor" && block.prop === "badminton"));
-  assert.ok(badminton.studyBlocks.every((block) => block.detail.includes("每周练 3 次羽毛球")));
+  assert.ok(badminton.studyBlocks.every((block) => block.task && block.detail.includes(block.task)));
+  assert.ok(badminton.studyBlocks.some((block) => block.task.includes("羽毛球")));
   // 户外练完接上的短休息应该留在场边
   const outdoorIndex = badminton.blocks.findIndex((block) => block.anim === "sports");
   const nextBlock = badminton.blocks[outdoorIndex + 1];
@@ -223,17 +229,21 @@ test("足球、羽毛球、音乐等兴趣目标有对应的练习内容和场�
   const football = buildStudySceneDay({ goal: { title: "练足球", task: "每周踢两次足球" }, persona: "buddy", dateKey: "2026-12-19" });
   assert.equal(football.focus, "sports");
   assert.ok(football.studyBlocks.some((block) => block.prop === "football" && block.anim === "sports"));
-  assert.ok(football.studyBlocks.every((block) => block.detail.includes("每周踢两次足球")));
+  assert.ok(football.studyBlocks.every((block) => block.task && block.detail.includes(block.task)));
+  assert.ok(football.studyBlocks.some((block) => /颠球|传接球|绕桩|射门|对抗|录像|折返跑/.test(block.task)));
 
   const piano = buildStudySceneDay({ goal: { title: "学钢琴", task: "每天练 20 分钟钢琴" }, persona: "gentle", dateKey: "2026-12-19" });
   assert.equal(piano.focus, "music");
   assert.ok(piano.studyBlocks.some((block) => block.anim === "music_practice" && block.prop === "keys"));
   assert.ok(piano.studyBlocks.every((block) => block.scene === "room"));
+  assert.ok(piano.studyBlocks.every((block) => block.task && block.detail.includes(block.task)));
+  assert.ok(piano.studyBlocks.some((block) => block.task.includes("钢琴")));
 
   const guitar = buildStudySceneDay({ goal: { title: "学吉他", task: "每天练 20 分钟吉他" }, persona: "gentle", dateKey: "2026-12-19" });
   assert.equal(guitar.focus, "music");
   assert.ok(guitar.studyBlocks.some((block) => block.anim === "music_practice" && block.prop === "guitar"));
-  assert.ok(guitar.studyBlocks.every((block) => block.detail.includes("每天练 20 分钟吉他")));
+  assert.ok(guitar.studyBlocks.every((block) => block.task && block.detail.includes(block.task)));
+  assert.ok(guitar.studyBlocks.some((block) => block.task.includes("吉他")));
 });
 
 test("搭子的当天记录同时包含学习与生活安排，对照时也会提到", () => {
@@ -394,7 +404,8 @@ test("「完成今天的一小步」这类泛化任务不会进入搭子计划�
     && !block.detail.includes("一小步")
     && !block.recordDetail.includes("一小步")
   )));
-  assert.ok(day.studyBlocks.every((block) => block.task === day.goalTask));
+  assert.ok(day.studyBlocks.every((block) => block.task && block.task !== "完成今天的一小步"));
+  assert.ok(day.studyBlocks.some((block) => /阅读 30 页|复习数学考试 1 张试卷|物理选择题/.test(block.task)));
   const record = buildBuddyStudyRecord(day, { nowMinutes: null });
   assert.ok(record.notes.every((note) => !note.detail.includes("一小步")));
   assert.ok(record.notes.every((note) => note.detail.length > 30 && /\d/.test(note.detail)));
@@ -416,4 +427,64 @@ test("「完成今天的一小步」这类泛化任务不会进入搭子计划�
     today: "2026-12-19",
   });
   assert.deepEqual(synced.items, []);
+});
+
+
+test("今日节奏按具体事项排期，并根据不同学习内容给出对应任务", () => {
+  const cases = [
+    { goal: { title: "课业学习", task: "" }, pattern: /阅读 30 页|数学考试|高频词|语文课文|物理选择题|错题本/ },
+    { goal: { title: "足球", task: "每周踢两次足球" }, pattern: /颠球|传接球|绕桩|射门|对抗|录像|折返跑/ },
+    { goal: { title: "摄影", task: "每周练摄影" }, pattern: /拍照|顺光|人像样片|构图|旧照片|相机|外拍/ },
+    { goal: { title: "健身", task: "每周健身 3 次" }, pattern: /深蹲|俯卧撑|平板支撑|慢跑|哑铃|拉伸|核心训练/ },
+    { goal: { title: "商务英语", task: "每天学 30 分钟" }, pattern: /商务英语|英文会议|邮件|商务电话|商务英语阅读|英文工作/ },
+  ];
+  for (const item of cases) {
+    for (const dateKey of ["2026-12-19", "2026-12-20", "2026-12-21"]) {
+      const day = buildStudySceneDay({ goal: item.goal, persona: "gentle", dateKey });
+      assert.equal(day.studyBlocks.length, 5);
+      for (const block of day.studyBlocks) {
+        assert.ok(block.task && block.task.length >= 4);
+        assert.match(block.task, /\d/);
+        assert.doesNotMatch(block.task, /完成今天的一小步|把最难的一处拆小|核心内容和 3 个关键问题/);
+        assert.ok(block.detail.includes(block.task));
+        assert.ok(block.recordDetail.includes(block.task));
+      }
+      assert.ok(day.studyBlocks.some((block) => item.pattern.test(block.task)), `缺少对应内容：${item.goal.title}`);
+      const record = buildBuddyStudyRecord(day, { nowMinutes: null });
+      assert.ok(record.notes.length >= 5);
+      for (const note of record.notes) {
+        assert.ok(note.detail.includes(note.task));
+        assert.match(note.detail, /\d/);
+        assert.doesNotMatch(note.detail, /核心内容和 3 个关键问题|重新做了最卡的 2 处/);
+      }
+    }
+  }
+});
+
+test("自定义大类学习内容会展开成具体事项，多个兴趣类型都能排进当天", () => {
+  const day = buildStudySceneDay({
+    goal: { title: "我的学习目标", task: "完成今天的一小步" },
+    persona: "gentle",
+    dateKey: "2026-12-19",
+    customStudy: ["课业学习", "足球", "摄影", "健身", "商务英语"],
+  });
+  assert.equal(day.customStudy, true);
+  assert.equal(day.studyBlocks.length, 5);
+  assert.ok(day.studyBlocks.every((block) => block.custom));
+  const tasks = day.studyBlocks.map((block) => block.task).join("；");
+  assert.match(tasks, /阅读 30 页|数学考试|高频词|语文课文|物理选择题|错题本/);
+  assert.match(tasks, /颠球|传接球|绕桩|射门|对抗|录像|折返跑/);
+  assert.match(tasks, /拍照|顺光|人像样片|构图|旧照片|相机|外拍/);
+  assert.match(tasks, /深蹲|俯卧撑|平板支撑|慢跑|哑铃|拉伸|核心训练/);
+  assert.match(tasks, /商务英语|英文会议|邮件|商务电话|商务英语阅读|英文工作/);
+  assert.doesNotMatch(tasks, /完成今天的一小步|把最难的一处拆小|核心内容和 3 个关键问题/);
+  const record = buildBuddyStudyRecord(day, { nowMinutes: null });
+  assert.ok(record.notes.every((note) => note.detail.length >= 30 && /\d/.test(note.detail)));
+  const nextDay = buildStudySceneDay({
+    goal: { title: "我的学习目标", task: "完成今天的一小步" },
+    persona: "gentle",
+    dateKey: "2026-12-20",
+    customStudy: ["课业学习", "足球", "摄影", "健身", "商务英语"],
+  });
+  assert.notDeepEqual(nextDay.studyBlocks.map((block) => block.task), day.studyBlocks.map((block) => block.task));
 });

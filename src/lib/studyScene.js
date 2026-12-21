@@ -128,17 +128,17 @@ const STUDY_TEMPLATES = {
   ],
   skill: [
     roomTpl("看示范跟着做", "book", "desk_read", "先完整看了一遍「{task}」的示范，再照着做了一次，不急着一次做好。"),
-    roomTpl("独立完成一小步", "write", "desk_write", "这次不看示范，自己独立完成了「{task}」里的一小步，停在一个不完美但完成的作品上。"),
+    roomTpl("独立完成一个小练习", "write", "desk_write", "这次不看示范，自己独立完成了「{task}」里的关键一步，停在一个不完美但完成的作品上。"),
     roomTpl("改一个小细节", "write", "desk_write", "从「{task}」里挑了一个最想改的细节，慢慢调到自己满意为止。"),
     roomTpl("记下卡住的地方", "think", "desk_think", "把练「{task}」时最卡的那一下写了下来，发现是起手的方向不对。"),
     roomTpl("回看之前的练习", "review", "desk_think", "翻出前几天的练习和今天「{task}」放在一起看，确实比一开始顺了一点。"),
   ],
   general: [
-    roomTpl("完成今天的一小步", "write", "desk_write", "照着约定把「{task}」认真做了一遍，记下最卡的一步，没有追求一次做好。"),
-    roomTpl("把最难的一处拆小", "think", "desk_think", "把「{task}」里最难的一处拆成了更小的两步，先只做第一步。"),
-    roomTpl("整理今天的笔记", "write", "desk_write", "把「{task}」里新学到的东西写成几条短笔记，方便明天回看。"),
-    roomTpl("回看昨天的记录", "book", "desk_read", "先翻回昨天留下的记录，再接着今天「{task}」往下推进。"),
-    roomTpl("写下明天的第一步", "review", "desk_think", "收尾时写下了明天「{task}」的第一个动作，让它小到马上就能开始。"),
+    roomTpl("专项练习 25 分钟", "write", "desk_write", "围绕「{task}」专注做了 25 分钟，记下 1 个卡住的步骤和 2 个已经确认的要点。"),
+    roomTpl("难点拆解与重做", "think", "desk_think", "把「{task}」里最难的 1 步拆成 2 个小步骤，重做了一遍，确认第 2 步已经能独立完成。"),
+    roomTpl("整理今日要点笔记", "write", "desk_write", "把「{task}」新学到的内容整理成 4 条短笔记，标出明天要复习的 2 条。"),
+    roomTpl("回看昨天内容并订正", "book", "desk_read", "回看昨天「{task}」的记录，订正了 2 处错误，再把今天的新内容接上。"),
+    roomTpl("写下明天的具体任务", "review", "desk_think", "收尾时写下明天「{task}」的 3 个具体动作和预计用时，方便明天直接开始。"),
   ],
 };
 
@@ -223,16 +223,472 @@ export function isGenericStudyTask(value) {
 }
 
 const DEFAULT_STUDY_TASKS = {
-  exam: "高频考点和典型题",
-  sports: "基本功和专项练习",
-  music: "要练的曲子和节奏",
-  fitness: "基础动作和拉伸",
-  reading: "阅读章节和核心观点",
-  coding: "要实现的小功能和边界处理",
-  language: "高频词和 3 个常用句",
-  skill: "要练的小作品和细节",
-  general: "核心内容和 3 个关键问题",
+  exam: "复习数学考试 1 张试卷",
+  sports: "基本功 3 组 + 专项练习 30 分钟",
+  music: "分段慢练 1 首曲子 20 分钟",
+  fitness: "热身 8 分钟 + 基础动作 3 组",
+  reading: "阅读 30 页并划出 3 处重点",
+  coding: "实现 1 个最小功能并跑通 3 个测试用例",
+  language: "背 20 个高频词并跟读 5 句",
+  skill: "完成 1 个 15 分钟小练习并改 1 个细节",
+  general: "阅读 30 页并完成 1 张练习试卷",
 };
+
+
+// ---------- 具体学习内容包 ----------
+// 不把「今天完成一小步」这类空话排进节奏：按搭子被设定的学习内容（课业、足球、摄影、健身、
+// 商务英语等）直接排出能照着做的具体事项，记录也对应这些事项的完成情况。
+const packItem = (task, detail, record) => ({ task, detail, record });
+
+const ACADEMIC_PACK = {
+  id: "academic",
+  templateFocus: "exam",
+  items: [
+    packItem(
+      "阅读 30 页并划出 3 处重点",
+      "围绕「{task}」专注读了 30 页，边读边标出 3 处重点，读完合上书回想了 2 分钟。",
+      "读完「{task}」的 30 页，标出 3 处重点；合上书复述时第 2 节的要点漏了 1 个，翻回去补读 2 页并补了 1 条批注。"
+    ),
+    packItem(
+      "复习数学考试 1 张试卷",
+      "拿出「{task}」，先限时做完 1 张数学试卷，再把做错的 5 道题重新算了一遍。",
+      "限时做了「{task}」：选择错 2 道、填空错 1 道；5 道错题里有 3 道这回独立做对，第 18 题和第 22 题还卡在同一个步骤。"
+    ),
+    packItem(
+      "背英语高频词 30 个",
+      "把「{task}」分成 3 组来记，遮住中文回想，最后合上资料默写了一遍。",
+      "背了「{task}」：第一遍想起 22 个、漏 8 个；把漏掉的抄成 4 张卡片再过一遍，默写时还错了 3 个拼写。"
+    ),
+    packItem(
+      "整理语文课文 2 篇的中心思想",
+      "围绕「{task}」，把每篇课文的段落大意和中心思想各写成 2 行，标注了 3 个答题关键词。",
+      "整理了「{task}」：第一篇写出 3 个要点，第二篇把中心思想写成了段意复述；对照参考后补上了 2 个关键词。"
+    ),
+    packItem(
+      "限时完成物理选择题 15 道",
+      "用 20 分钟做完「{task}」，对答案后把错题涉及的公式重新推导了一遍。",
+      "做了「{task}」：15 道题对 11 道、错 4 道，其中 2 道是公式记混、1 道审题漏条件、1 道计算失误；错题已逐道订正。"
+    ),
+    packItem(
+      "回顾错题本 15 道并写错因",
+      "翻开「{task}」，把每道题卡住的步骤和错因写成一句话，挑出 3 道明天再重做。",
+      "回看了「{task}」：15 道里能一次讲清思路的有 11 道，4 道还要看提示；把其中 3 道标成明天重做，并写清了各自的错因。"
+    ),
+  ],
+};
+
+const MATH_PACK = {
+  id: "math",
+  templateFocus: "exam",
+  items: [
+    packItem(
+      "复习数学考试 1 张试卷",
+      "拿出「{task}」，先限时做完 1 张数学试卷，再把做错的题重新算了一遍。",
+      "限时做了「{task}」：选择错 2 道、填空错 1 道；错题里有 3 道这回独立做对，第 18 题和第 22 题还卡在同一个公式步骤。"
+    ),
+    packItem(
+      "重做数学错题 5 道并写错因",
+      "翻开「{task}」，把每道题卡住的步骤和错因写成一句话，挑出 2 道明天再重做。",
+      "重做了「{task}」：5 道里独立做对 3 道，另外 2 道看了提示才顺下来；把公式记混和审题漏条件各 1 道标成明天重点。"
+    ),
+    packItem(
+      "做 15 道函数与导数选择题",
+      "用 20 分钟完成「{task}」，做完先检查定义域，再逐题订正。",
+      "做了「{task}」：15 道对 12 道、错 3 道，2 道是定义域漏了、1 道是求导符号写反；错题已重算并记下错因。"
+    ),
+    packItem(
+      "背 10 个数学公式并推导 1 遍",
+      "把「{task}」各自写在卡片正面，先合上书回想条件，再亲手推导一遍。",
+      "背了「{task}」：10 个公式里 8 个能直接写出，2 个混淆了适用条件；把这两个各推导 2 遍并标了例题。"
+    ),
+    packItem(
+      "限时完成 1 套数学真题 30 分钟",
+      "按考试节奏做「{task}」，先跳过超过 3 分钟没思路的题，最后回头补。",
+      "完成「{task}」：前 20 分钟做完选择填空、错 3 道，最后 10 分钟补了 2 道大题；有 1 道压轴题只写对第一问。"
+    ),
+    packItem(
+      "整理 1 页数学错题笔记",
+      "把「{task}」按错误类型分区，每类写清 1 个正确解法和 1 个易错点。",
+      "整理了「{task}」：分函数、几何、概率 3 区，记录 8 道错题；发现几何辅助线错得最多，标了 3 道明天重做。"
+    ),
+  ],
+};
+
+const FOOTBALL_PACK = {
+  id: "football",
+  templateFocus: "sports",
+  items: [
+    packItem(
+      "颠球 100 次",
+      "用「{task}」做脚下基本功，先单脚再交替，球掉了就捡回来继续。",
+      "做完「{task}」：前两组各连续 18 次、后两组各到 25 次，左脚比右脚少 6 次；最后加练了 5 分钟左脚颠球。"
+    ),
+    packItem(
+      "传接球练习 15 分钟",
+      "找墙面或同伴配合「{task}」，重点练第一脚停球和出球方向。",
+      "练了「{task}」：右脚停稳 26/30 次，左脚停稳 21/30 次；有 4 次第一脚停大了，单独放慢补练了 5 分钟。"
+    ),
+    packItem(
+      "绕桩带球 8 组 + 射门 20 脚",
+      "完成「{task}」：绕桩时控制触球力度，射门前先瞄准球门死角。",
+      "做完「{task}」：绕桩 8 组里有 5 组没碰桩，最慢一组用了 11 秒；射门 20 脚进了 13 脚，左脚 5 脚只进了 1 脚。"
+    ),
+    packItem(
+      "2 对 1 对抗 30 分钟",
+      "用「{task}」练无球跑位和快速出球，结束后记下 2 个失球回合。",
+      "完成「{task}」：丢了 3 个球，都是回防慢半拍；进攻时有 2 次没有及时分边，结束后专门练了 10 次二过一。"
+    ),
+    packItem(
+      "看 1 段比赛录像记 3 个跑位",
+      "围绕「{task}」，边看边暂停记录前锋和边路球员的跑位路线。",
+      "看了「{task}」：记下 3 个跑位要点——反越位前先回撤 2 步、边路套上时机、丢球后 3 秒内反抢，并画了 2 条路线。"
+    ),
+    packItem(
+      "折返跑 4 组 + 核心训练 2 组",
+      "完成「{task}」：折返跑组间休息 1 分钟，核心动作保持呼吸。",
+      "做完「{task}」：折返跑 4 组分别用时 18.2 秒、18.6 秒、19.1 秒、19.5 秒；平板支撑第 3 组开始发抖，最后拉伸了 8 分钟。"
+    ),
+  ],
+};
+
+const PHOTOGRAPHY_PACK = {
+  id: "photography",
+  templateFocus: "skill",
+  items: [
+    packItem(
+      "拍 15 张顺光/侧光/逆光照片",
+      "围绕「{task}」找光线，先观察影子方向再按快门，每组只改一个参数。",
+      "完成「{task}」：顺光 5 张曝光最稳，侧光有 2 张暗部太黑，逆光 5 张里 3 张过曝；回看后记下逆光要减 1 档曝光。"
+    ),
+    packItem(
+      "分析 3 张人像样片的构图与曝光",
+      "对照「{task}」，把光圈、快门、ISO 和人物位置写在笔记里，分析为什么这么拍。",
+      "分析了「{task}」：把 3 张样片的光圈、快门、ISO 抄成对照表，看出 2 张用了 f/2.8 虚化背景，人物都在画面右侧三分线。"
+    ),
+    packItem(
+      "同一场景拍 10 张不同构图并选片",
+      "完成「{task}」：低角度、俯拍、留白和前景遮挡各试一遍，不急着删片。",
+      "拍了「{task}」：前 4 张构图太满，第 7 张用窗框做前景、第 9 张留白最舒服；最后选出第 9 张，并写下 2 条构图改进点。"
+    ),
+    packItem(
+      "整理 10 张旧照片并基础调色",
+      "围绕「{task}」做筛选、裁切和基础调色，每张只动曝光、对比度和色温。",
+      "整理了「{task}」：删掉 2 张糊片，给 8 张调了曝光和色温；其中 3 张人脸偏黄，把色温降了 200K 后自然多了，导出 6 张成片。"
+    ),
+    packItem(
+      "读相机说明书 1 节：光圈与快门",
+      "读完「{task}」后，用自己的话写下每个参数控制什么、什么时候该调整。",
+      "读了「{task}」：记下光圈控制景深（f/2.8 虚化、f/8 清晰）、快门控制运动（1/250s 冻结动作）、ISO 控制亮度与噪点；标出 2 个之前用错的场景。"
+    ),
+    packItem(
+      "外拍 30 分钟：1 组街角光影",
+      "带着「{task}」出门，围绕同一处街角等光变化，拍到 8 张不同瞬间。",
+      "完成「{task}」：等了 12 分钟光线落到墙面，一共拍了 26 张挑了 8 张；回看发现 3 张地平线歪了，裁正后留下 5 张。"
+    ),
+  ],
+};
+
+const FITNESS_PACK = {
+  id: "fitness",
+  templateFocus: "fitness",
+  items: [
+    packItem(
+      "热身 8 分钟 + 深蹲 3 组",
+      "按「{task}」完成训练：先做关节活动，再分组练深蹲，组间休息 60 秒。",
+      "做完「{task}」：深蹲 3 组分别 12、12、10 次，第 3 组膝盖有点内扣；热身 8 分钟包括开合跳和高抬腿，最后拉伸了 5 分钟。"
+    ),
+    packItem(
+      "俯卧撑 3 组 + 平板支撑 3 组",
+      "完成「{task}」：俯卧撑注意身体成一条直线，平板支撑保持腹部收紧。",
+      "完成「{task}」：俯卧撑前两组各 10 次、第 3 组做到 7 次；平板支撑 3 组分别 38 秒、35 秒、30 秒，第 2 组开始腰有点塌。"
+    ),
+    packItem(
+      "慢跑 30 分钟（可说话配速）",
+      "用「{task}」做有氧：前 5 分钟慢走热身，跑完走路放松 5 分钟。",
+      "完成「{task}」：实际跑了 30 分 12 秒、约 4.2 公里，中途有 6 分钟配速偏快呼吸变急；跑完拉伸 8 分钟，小腿前侧有点紧。"
+    ),
+    packItem(
+      "哑铃肩推 3 组 + 划船 3 组",
+      "按「{task}」练上肢，先用轻重量找发力，再完成规定组数。",
+      "做完「{task}」：肩推 3 组各 12 次，第 3 组左肩有点代偿；划船 3 组各 12 次，背部发酸比手臂明显，记下下次先降一点重量。"
+    ),
+    packItem(
+      "全身拉伸 10 分钟",
+      "完成「{task}」：每个拉伸动作保持 30 秒，配合缓慢呼吸。",
+      "完成「{task}」：拉伸了大腿前侧、臀部、胸肩和颈部，各保持 30 秒；左右大腿前侧松紧差别明显，左侧更紧，明天准备多拉 1 组。"
+    ),
+    packItem(
+      "核心训练 4 个动作各 2 组",
+      "完成「{task}」：卷腹、死虫、侧支撑、臀桥各 2 组，组间休息 45 秒。",
+      "做完「{task}」：卷腹 2 组各 15 次，死虫 2 组各 10 次，侧支撑左右各 25 秒，臀桥 2 组各 15 次；死虫时腰离开地面，下次要放慢。"
+    ),
+  ],
+};
+
+const BUSINESS_ENGLISH_PACK = {
+  id: "business_english",
+  templateFocus: "language",
+  items: [
+    packItem(
+      "写 1 封 80 词英文会议确认邮件",
+      "用「{task}」练商务邮件结构：主题、确认时间、议程和落款。",
+      "写完「{task}」：正文 78 词，包含会议时间、议程和回复截止时间；自查时把口语化的 get back 改成 confirm，并补了正式落款。"
+    ),
+    packItem(
+      "背 15 个商务英语高频词",
+      "围绕「{task}」制成词卡，每个词放进一个职场例句，不只记中文意思。",
+      "背了「{task}」：15 个词里 11 个能立即说出，4 个需要看提示（deadline、agenda、follow up、reschedule）；给其中 8 个词各写了 1 句邮件常用句。"
+    ),
+    packItem(
+      "跟读 1 段 2 分钟英文会议对话",
+      "用「{task}」练语音和节奏：先听一遍再逐句跟读，最后录一段回听。",
+      "跟读了「{task}」：第一遍有 6 处跟不上，把其中 3 句长句拆开慢读 5 遍；录音回听时发现 2 个重音放错，已标在原文上。"
+    ),
+    packItem(
+      "练 3 个商务电话沟通句型",
+      "围绕「{task}」练确认时间、改期和跟进三个句型，每个说 2 遍，注意礼貌确认。",
+      "练了「{task}」：确认时间、改期、跟进各说 2 遍；改期那句第二遍才用上 reschedule，最后把 3 个句型记进常用表达表。"
+    ),
+    packItem(
+      "做 1 篇商务英语阅读整理 5 个表达",
+      "读完「{task}」后，把不认识的商务搭配抄下来，并用中文写清使用场景。",
+      "读完「{task}」：整理出 5 个表达（touch base、in the loop、at short notice、follow up、circle back），其中 2 个意思和字面不同，已标例句。"
+    ),
+    packItem(
+      "模拟 1 分钟英文工作自我介绍",
+      "按「{task}」准备 4 个关键词，脱稿录音 1 分钟，回听只改 1 个问题。",
+      "完成「{task}」：录音 1 分 05 秒，包含职位、2 年经验和 1 个项目成果；回听发现中间停顿 2 次、有一句时态说错，第二遍明显顺了。"
+    ),
+  ],
+};
+
+const LANGUAGE_PACK = {
+  id: "language",
+  templateFocus: "language",
+  items: [
+    packItem(
+      "背 20 个高频词并默写 1 遍",
+      "把「{task}」分成 4 组记忆，遮住中文回想，最后默写核对。",
+      "背了「{task}」：第一遍想起 14 个、漏 6 个；把漏掉的 6 个写成卡片再回想一遍，默写还对 17 个，错了 3 个拼写。"
+    ),
+    packItem(
+      "跟读 5 句常用口语并录音",
+      "围绕「{task}」先听示范再跟读，最后录一遍挑出 1 个最需要改的发音。",
+      "跟读了「{task}」：5 句里有 2 句连读跟不上，单独慢练 5 遍；录音回听标出 1 个总发错的音，再跟读后顺了不少。"
+    ),
+    packItem(
+      "练 1 分钟自我介绍说 2 遍",
+      "用「{task}」准备 4 个关键词，先说一遍再脱稿说，卡住的地方记下来。",
+      "练了「{task}」：第一遍卡了 2 次、用了 1 分 10 秒，第二遍补上漏掉的 1 个点并控制在 55 秒；把卡住的 3 个表达记成卡片。"
+    ),
+    packItem(
+      "精听 10 分钟材料并听写 5 句",
+      "围绕「{task}」先盲听抓大意，再逐句听写，最后对照原文订正。",
+      "精听了「{task}」：盲听时抓到大意，逐句听写 5 句错了 4 处（连读 2 处、生词 2 处）；把错的句子跟读 2 遍并标出生词。"
+    ),
+    packItem(
+      "写 3 句今天能用上的小对话",
+      "用「{task}」把刚学的词和句型写成 3 句对话，读出来确认顺口。",
+      "写了「{task}」：3 句对话共 42 词，其中 2 句是刚学的句型；读的时候发现 1 句太长，拆成两句后更自然。"
+    ),
+    packItem(
+      "整理 10 个易混表达各造 1 句",
+      "围绕「{task}」把意思相近但用法不同的表达写成对照表，每个造一个短句。",
+      "整理了「{task}」：10 组里 4 组总是混用，给每组写了 1 个例句；对照后能分清其中 3 组，剩下 1 组标了明天再复习。"
+    ),
+  ],
+};
+
+const READING_PACK = {
+  id: "reading",
+  templateFocus: "reading",
+  items: [
+    packItem(
+      "阅读 30 页并划出 3 句重点",
+      "围绕「{task}」专注阅读，遇到有触动的句子就划线，不急着做笔记。",
+      "读完「{task}」：30 页划了 3 句重点；合上书复述时记住了主线，但第 3 章的两个人物关系没讲顺，翻回去补读 4 页。"
+    ),
+    packItem(
+      "读完 1 章并复述 3 个要点",
+      "读完「{task}」先不翻书，用 3 句话把这一章的要点讲出来。",
+      "完成「{task}」：能说出 3 个要点，其中第 2 点说得磕绊，回看原文发现漏了一个例子，补记在笔记边上。"
+    ),
+    packItem(
+      "写 100 字读书笔记",
+      "围绕「{task}」写下今天读到的一个观点和自己的想法，不硬凑字数。",
+      "写了「{task}」：共 108 字，记下作者的一个观点和 1 个生活例子；检查时删掉 2 句重复的话，补了 1 个疑问句留给明天。"
+    ),
+    packItem(
+      "回看昨天 10 页并补 1 条批注",
+      "用「{task}」复习昨天内容，看到新想法就补在旁边，再接着往下读。",
+      "回看了「{task}」：把昨天划的 3 句重新读了一遍，其中 1 句今天有了新理解，补了 1 条批注；发现的 1 个人名记混了，已核对原文。"
+    ),
+    packItem(
+      "画 1 张人物/线索图标 5 个节点",
+      "读完「{task}」后，把人物关系或故事线索画成小图，标出关键节点。",
+      "画了「{task}」：标出 5 个节点，其中遗漏了 1 条人物关系线；翻书补上后整张图清楚了，还顺手写了 2 句总结。"
+    ),
+    packItem(
+      "读 1 小节并讲给不懂的人听",
+      "完成「{task}」：合上书，用最通俗的话讲给一个完全没读过的人听。",
+      "读了「{task}」：第一遍讲的时候卡在 2 个概念上，回去查完后再讲第二遍，能举出 1 个例子；把没讲顺的 1 个概念记了下来。"
+    ),
+  ],
+};
+
+const CODING_PACK = {
+  id: "coding",
+  templateFocus: "coding",
+  items: [
+    packItem(
+      "实现 1 个最小功能并跑 3 个用例",
+      "围绕「{task}」先写最小可运行版本，再补上正常和异常用例。",
+      "完成「{task}」：主流程跑通，3 个用例里 2 个一次通过；第 3 个空数组用例报错，排查后发现忘了判断长度为 0，补上后全部通过。"
+    ),
+    packItem(
+      "定位并修复 1 个报错",
+      "用「{task}」练习调试：先复现、再缩小范围、最后记录原因。",
+      "修复「{task}」：用了 25 分钟，先复现报错再二分注释，最后定位到一处空值判断；修完补了 3 行验证，并把排查步骤记成 4 条笔记。"
+    ),
+    packItem(
+      "整理 4 条踩坑笔记并复习语法点",
+      "做完「{task}」，把今天遇到的坑写成短句，顺便复习一个常用语法点。",
+      "整理了「{task}」：写了 4 条笔记（变量命名 1 条、边界条件 2 条、调试方法 1 条），复习了数组 map 用法并手写 1 个例子。"
+    ),
+    packItem(
+      "读 1 段示例代码并画数据流",
+      "阅读「{task}」，把数据流画成三步，标出不理解的地方。",
+      "读完「{task}」：画出输入→处理→输出 3 步，理解了 80%；有 1 个异步回调没想通，标了问题明天查。"
+    ),
+    packItem(
+      "给昨天代码补 2 个边界判断",
+      "回看「{task}」昨天的代码，找出 2 处可能出错的边界情况补充处理。",
+      "完成「{task}」：补了空输入和超长字符串 2 个边界判断，测试都通过；还发现 1 处能简化成更短的写法。"
+    ),
+    packItem(
+      "画 1 张流程图并写明天第一步",
+      "围绕「{task}」把接下来要实现的功能拆成三步，写下明天先写哪一部分。",
+      "画完「{task}」：拆出 3 步并标出每步输入输出；发现第 2 步依赖第 1 步的数据格式，写下了明天先定义数据结构的待办。"
+    ),
+  ],
+};
+
+function detectByPackText(text) {
+  const corpus = String(text || "");
+  if (/(商务英语|商务英文|职场英语|外贸英语|business\s*english)/i.test(corpus)) return BUSINESS_ENGLISH_PACK;
+  if (/(足球|颠球|传接球|射门|带球|盘带|停球|football|soccer)/i.test(corpus)) return FOOTBALL_PACK;
+  if (/(摄影|拍照|相机|构图|光影|人像|后期|调色|照片|photo|photography)/i.test(corpus)) return PHOTOGRAPHY_PACK;
+  if (/(健身|深蹲|俯卧撑|平板支撑|哑铃|增肌|减脂|核心训练|力量训练)/.test(corpus)) return FITNESS_PACK;
+  if (/(高数|数学|微积分|代数|几何|函数|导数|概率)/.test(corpus)) return MATH_PACK;
+  if (/(课业|学业|作业|语文|物理|化学|生物|历史|地理|政治|试卷|复习|错题|刷题|考试|考证|考公|考研|高考|中考|雅思|托福|四六级|教资|法考)/.test(corpus)) return ACADEMIC_PACK;
+  if (/(读书|阅读|看书|读完|书单)/.test(corpus)) return READING_PACK;
+  if (/(编程|代码|开发|算法|程序)/.test(corpus)) return CODING_PACK;
+  if (/(音乐|钢琴|吉他|小提琴|尤克里里|架子鼓|古筝|笛子|二胡|口琴|唱歌|声乐|乐器)/.test(corpus)) return null;
+  if (/(篮球|羽毛球|乒乓球|网球|排球|台球|棒球|高尔夫|飞盘|游泳|滑板|骑行|武术|拳击|跆拳道|攀岩|运动|球类)/.test(corpus)) return null;
+  if (/(英语|英文|日语|韩语|法语|西语|西班牙语|口语|语言|单词|听力|跟读|发音|english|japanese|korean|french|spanish)/i.test(corpus)) return LANGUAGE_PACK;
+  if (/(写作|作文|画画|绘画|手工|烹饪|厨艺|做菜|菜谱|烘焙|技能|设计)/.test(corpus)) return null;
+  return null;
+}
+
+function sportNameFrom(corpus) {
+  const match = String(corpus || "").match(/(足球|篮球|羽毛球|乒乓球|网球|排球|台球|棒球|高尔夫|飞盘|游泳|滑板|骑行|武术|拳击|跆拳道|攀岩)/);
+  return match ? match[1] : "专项运动";
+}
+
+function musicInstrumentFrom(corpus) {
+  const text = String(corpus || "");
+  if (/钢琴|电子琴|键盘/.test(text)) return "钢琴";
+  if (/吉他/.test(text)) return "吉他";
+  if (/小提琴/.test(text)) return "小提琴";
+  if (/尤克里里/.test(text)) return "尤克里里";
+  if (/架子鼓/.test(text)) return "架子鼓";
+  if (/古筝/.test(text)) return "古筝";
+  if (/笛子/.test(text)) return "笛子";
+  if (/二胡/.test(text)) return "二胡";
+  if (/口琴/.test(text)) return "口琴";
+  return "乐器";
+}
+
+function skillSubjectFrom(corpus) {
+  const text = String(corpus || "");
+  if (/写作|作文|写作/.test(text)) return "写作";
+  if (/画画|绘画/.test(text)) return "绘画";
+  if (/烹饪|厨艺|做菜|菜谱|烘焙/.test(text)) return "烹饪";
+  if (/手工/.test(text)) return "手工";
+  if (/设计/.test(text)) return "设计";
+  return "技能";
+}
+
+function dynamicPackForText(text, focus) {
+  const corpus = String(text || "");
+  if (focus === "sports" || /(羽毛球|篮球|乒乓球|网球|排球|足球)/.test(corpus)) {
+    const sport = sportNameFrom(corpus);
+    return {
+      id: "sports",
+      templateFocus: "sports",
+      items: [
+        { task: `${sport}基本功 3 组 × 15 次` },
+        { task: `${sport}动作慢练 10 遍` },
+        { task: `和同伴${sport}对练 30 分钟` },
+        { task: `看 1 段${sport}教学视频记 2 个要点` },
+        { task: `${sport}体能：折返跑 4 组` },
+        { task: `复盘 3 个${sport}动作并记要点` },
+      ],
+    };
+  }
+  if (focus === "music" || /(音乐|唱歌|声乐|乐器|钢琴|吉他)/.test(corpus)) {
+    const instrument = musicInstrumentFrom(corpus);
+    return {
+      id: "music",
+      templateFocus: "music",
+      items: [
+        { task: `${instrument}音阶练习 15 分钟` },
+        { task: `${instrument}分段慢练 1 首曲子` },
+        { task: `${instrument}最难 1 个小节慢练 5 遍` },
+        { task: `录 1 遍${instrument}完整练习并回听` },
+        { task: `看 1 段${instrument}示范记 2 个要点` },
+        { task: `写下明天要练的${instrument}小节` },
+      ],
+    };
+  }
+  if (focus === "skill" || /(写作|画画|手工|烹饪|技能)/.test(corpus)) {
+    const subject = skillSubjectFrom(corpus);
+    return {
+      id: "skill",
+      templateFocus: "skill",
+      items: [
+        { task: `${subject}示范跟练 15 分钟` },
+        { task: `${subject}独立完成 1 个小练习` },
+        { task: `${subject}细节修改 1 遍` },
+        { task: `看 1 段${subject}示范模仿 2 遍` },
+        { task: `整理 1 页${subject}步骤笔记` },
+        { task: `回看${subject}旧练习标 1 处进步` },
+      ],
+    };
+  }
+  return null;
+}
+
+function packForContent(text, focus) {
+  return detectByPackText(text) || dynamicPackForText(text, focus) || ACADEMIC_PACK;
+}
+
+/** 判断自定义的一条内容是不是「大类」描述（如「足球」「摄影」「商务英语」「课业学习」）。 */
+export function isBroadStudyContent(value) {
+  const text = String(value || "").trim();
+  if (!text || /\d/.test(text)) return false;
+  if (/(背|复习|做|写|练|拍|听|看|完成|整理|跑|颠球|传接球|深蹲|俯卧撑|邮件|试卷|单词|页|题|组|分钟|小时)/.test(text)) return false;
+  if (detectByPackText(text)) return true;
+  const focus = focusOf({ title: text, task: text });
+  return Boolean(dynamicPackForText(text, focus));
+}
+
+/** 把一条学习内容对应的具体任务池取出来（供测试与场景排期复用）。 */
+export function studyContentPackFor(value, focus = "general") {
+  const text = String(value || "");
+  const pack = detectByPackText(text) || dynamicPackForText(text, focus) || ACADEMIC_PACK;
+  return pack;
+}
 
 export function defaultStudyTaskFor(focus) {
   return DEFAULT_STUDY_TASKS[focus] || DEFAULT_STUDY_TASKS.general;
@@ -361,22 +817,36 @@ const STUDY_RECORD_POOLS = {
     "翻出前几天的练习和今天「{task}」放在一起看：步骤比一开始稳，下一步想把速度再提一点。",
   ],
   general: [
-    "按计划把「{task}」推进了一段：先列了 3 个小步骤，完成了前 2 步，第 3 步卡住后把原因记了下来。",
-    "专注 25 分钟做「{task}」，中途停了一次看时间；最后把完成的 4 个要点写成短笔记，还有 1 处没弄明白。",
-    "把「{task}」里最难的一处拆成 3 个小步，先做通了其中 2 步；发现真正难的是第一步，不是后面。",
-    "回看昨天「{task}」的记录，重新做了最卡的 2 处；这回有 1 处顺了，另 1 处还需要明天再练。",
-    "收尾时把今天「{task}」的内容整理成 5 条笔记，并写下明天最先做的 2 件事，没有把问题留到晚上。",
+    "按顺序完成「{task}」：先把内容分成 3 块，前两块各做了 20 分钟，第 3 块做到一半卡在 1 个步骤上，写明原因留到明天。",
+    "把「{task}」拆成 4 个小步骤，完成了前 3 步；其中第 2 步反复改了两遍才顺，第 4 步记下明天要先做的具体动作。",
+    "围绕「{task}」做了 1 次 25 分钟专注练习：中间停下 1 次，整理出 4 条要点，还有 1 个地方没弄明白并标了问号。",
+    "回看昨天「{task}」的记录，把第 2 步和第 4 步重新做了一遍；第 2 步这回一次顺了，第 4 步还差最后 1 小步，明天先补完。",
+    "收尾时把今天「{task}」整理成 5 条笔记，并写下明天最先做的 2 件事：先复习今天的 3 个要点，再做 10 分钟练习。",
   ],
 };
 
 function recordPoolFor(focus, task) {
   const text = String(task || "");
-  if (/单词|词汇|背词|词根|词组/.test(text)) return TASK_KIND_RECORD_POOLS.vocab;
-  if (/口语|跟读|朗读|发音|对话|说英语|说日语/.test(text)) return TASK_KIND_RECORD_POOLS.speaking;
+  if (/(商务英语|商务英文|职场英语|外贸英语|英文邮件|商务邮件|会议|电话沟通)/.test(text)) {
+    return BUSINESS_ENGLISH_PACK.items.map((item) => item.record);
+  }
+  if (/(足球|颠球|传接球|射门|带球|盘带|停球)/.test(text)) {
+    return FOOTBALL_PACK.items.map((item) => item.record);
+  }
+  if (/(摄影|拍照|照片|相机|构图|光影|人像|调色|外拍)/.test(text)) {
+    return PHOTOGRAPHY_PACK.items.map((item) => item.record);
+  }
+  if (/单词|词汇|背词|词根|词组|默写|背诵|背 \d/.test(text)) return TASK_KIND_RECORD_POOLS.vocab;
+  if (/口语|跟读|朗读|发音|对话|说英语|说日语|自我介绍/.test(text)) return TASK_KIND_RECORD_POOLS.speaking;
   if (/听力|精听|泛听|听写/.test(text)) return TASK_KIND_RECORD_POOLS.listening;
   if (/作文|写作|论文|翻译|改文章/.test(text)) return TASK_KIND_RECORD_POOLS.writing;
-  if (/刷题|错题|做题|练习题|模拟题|真题/.test(text)) return TASK_KIND_RECORD_POOLS.exercise;
+  if (/刷题|错题|做题|练习题|模拟题|真题|试卷|考试|复习|数学|语文|物理|化学|生物|历史|地理|政治/.test(text)) {
+    return TASK_KIND_RECORD_POOLS.exercise;
+  }
   if (/阅读|读完|读书|看书/.test(text)) return STUDY_RECORD_POOLS.reading;
+  if (/健身|深蹲|俯卧撑|平板支撑|哑铃|慢跑|拉伸|核心训练|跑步|瑜伽/.test(text)) return STUDY_RECORD_POOLS.fitness;
+  if (/钢琴|吉他|乐器|音阶|小节|曲子/.test(text)) return STUDY_RECORD_POOLS.music;
+  if (/羽毛球|篮球|乒乓球|网球|排球|基本功|对练|运动/.test(text)) return STUDY_RECORD_POOLS.sports;
   return STUDY_RECORD_POOLS[focus] || STUDY_RECORD_POOLS.general;
 }
 
@@ -514,12 +984,36 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, cus
   const safePersona = PERSONA_OPENINGS[persona] ? persona : "gentle";
   const ordinal = dayOrdinal(date);
   const customList = sanitizeCustomStudyItems(Array.isArray(customStudy) ? customStudy : customStudy?.items);
-  const focus = focusOf(customList.length > 0 ? { ...safeGoal, task: customList.join(" ") } : safeGoal);
+  const goalCorpus = [safeGoal.title, safeGoal.category, safeGoal.task].filter(Boolean).join(" ");
+  const baseFocus = focusOf(customList.length > 0 ? { ...safeGoal, task: customList.join(" ") } : safeGoal);
+  // 自定义内容里如果写的是「足球」「摄影」「商务英语」「课业学习」这类大类，
+  // 会自动展开成当天的具体事项；已经写得足够具体的条目（如「背 50 个单词」）则原样排进节奏。
+  const useConcreteCustom = customList.length > 0 && !customList.some(isBroadStudyContent);
+  const contentSources = [];
+  if (!useConcreteCustom) {
+    if (customList.length > 0) {
+      for (const item of customList) {
+        if (isBroadStudyContent(item)) {
+          contentSources.push(studyContentPackFor(item, focusOf({ ...safeGoal, task: item })));
+        } else {
+          contentSources.push({
+            id: `custom_${contentSources.length}`,
+            templateFocus: baseFocus,
+            items: [{ task: item, custom: true }],
+          });
+        }
+      }
+    } else {
+      contentSources.push(studyContentPackFor(goalCorpus, baseFocus));
+    }
+  }
+  const primarySource = contentSources[0] || null;
+  const focus = useConcreteCustom ? baseFocus : (primarySource?.templateFocus || baseFocus);
   const effectiveGoal = {
     ...safeGoal,
     task: isGenericStudyTask(safeGoal.task) ? defaultStudyTaskFor(focus) : safeGoal.task,
   };
-  const rng = mulberry32(hashText(`${date}|${effectiveGoal.title}|${effectiveGoal.task}|${safePersona}|${customList.join("|")}`));
+  const rng = mulberry32(hashText(`${date}|${effectiveGoal.title}|${effectiveGoal.task}|${safePersona}|${customList.join("|")}|${contentSources.map((source) => source.id).join(",")}`));
   const studyPool = STUDY_TEMPLATES[focus] || STUDY_TEMPLATES.general;
   const studyRotate = ((ordinal % studyPool.length) + studyPool.length) % studyPool.length;
   const customRotate = customList.length > 0 ? ((ordinal % customList.length) + customList.length) % customList.length : 0;
@@ -527,6 +1021,22 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, cus
   const breakRotate = ((ordinal % OUTDOOR_BREAKS.length) + OUTDOOR_BREAKS.length) % OUTDOOR_BREAKS.length;
   const pickStudy = (offset) => studyPool[(studyRotate + offset) % studyPool.length];
   const pickLeisure = (offset) => LEISURE_TEMPLATES[(leisureRotate + offset) % LEISURE_TEMPLATES.length];
+
+  const pickContentItem = (offset) => {
+    if (contentSources.length === 0) return null;
+    if (contentSources.length === 1) {
+      const source = contentSources[0];
+      const length = Math.max(1, source.items.length);
+      const index = (((ordinal % length) + offset) % length + length) % length;
+      return { source, item: source.items[index] };
+    }
+    const sourceIndex = ((offset % contentSources.length) + contentSources.length) % contentSources.length;
+    const source = contentSources[sourceIndex];
+    const length = Math.max(1, source.items.length);
+    const rawIndex = ordinal + Math.floor(offset / contentSources.length);
+    const index = ((rawIndex % length) + length) % length;
+    return { source, item: source.items[index] };
+  };
 
   const blocks = [];
   let cursor = 0;
@@ -607,23 +1117,39 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, cus
   const addStudy = (offset, baseMinutes) => {
     const template = pickStudy(offset);
     const safeAnim = template.anim || "desk_write";
-    const customItem = customList.length > 0
+    const picked = useConcreteCustom ? null : pickContentItem(offset);
+    const contentItem = picked?.item || null;
+    const sourceId = String(picked?.source?.id || "");
+    const customItem = useConcreteCustom
       ? customList[(customRotate + offset) % customList.length]
       : "";
-    const itemTask = customItem || effectiveGoal.task;
-    const label = customItem ? shortText(customItem, 20) : template.label;
-    const detail = customItem
-      ? fillTemplate(CUSTOM_STUDY_DETAILS[(studyRotate + offset) % CUSTOM_STUDY_DETAILS.length], { ...effectiveGoal, task: customItem })
-      : fillTemplate(template.detail, effectiveGoal);
+    const itemTask = customItem || contentItem?.task || effectiveGoal.task;
+    const isCustomItem = Boolean(customItem) || contentItem?.custom === true || sourceId.startsWith("custom_");
+    const label = shortText(itemTask, 20);
+    let detail = "";
+    if (customItem) {
+      detail = fillTemplate(CUSTOM_STUDY_DETAILS[(studyRotate + offset) % CUSTOM_STUDY_DETAILS.length], { ...effectiveGoal, task: customItem });
+    } else if (contentItem?.detail) {
+      detail = fillTemplate(contentItem.detail, { ...effectiveGoal, task: itemTask });
+    } else if (isCustomItem) {
+      detail = fillTemplate(CUSTOM_STUDY_DETAILS[(studyRotate + offset) % CUSTOM_STUDY_DETAILS.length], { ...effectiveGoal, task: itemTask });
+    } else {
+      detail = fillTemplate(template.detail, { ...effectiveGoal, task: itemTask });
+    }
     let prop = "";
-    const propSource = { title: effectiveGoal.title, task: `${effectiveGoal.task} ${itemTask}` };
+    const propSource = { title: effectiveGoal.title, task: `${goalCorpus} ${customList.join(" ")} ${itemTask} ${sourceId}` };
     if (safeAnim === "sports") prop = sportPropFor(propSource);
     else if (template.instrument || safeAnim === "music_practice") prop = musicInstrumentFor(propSource);
-    const recordPool = recordPoolFor(focus, itemTask);
-    const recordDetail = fillTemplate(
-      recordPool[((ordinal + offset) % recordPool.length + recordPool.length) % recordPool.length],
-      { ...effectiveGoal, task: itemTask }
-    );
+    let recordDetail = "";
+    if (contentItem?.record) {
+      recordDetail = fillTemplate(contentItem.record, { ...effectiveGoal, task: itemTask });
+    } else {
+      const recordPool = recordPoolFor(focus, itemTask);
+      recordDetail = fillTemplate(
+        recordPool[((ordinal + offset) % recordPool.length + recordPool.length) % recordPool.length],
+        { ...effectiveGoal, task: itemTask }
+      );
+    }
     return addBlock({
       minutes: jitter(baseMinutes, 10),
       kind: "study",
@@ -634,7 +1160,7 @@ export function buildStudySceneDay({ goal = {}, persona = "gentle", dateKey, cus
       place: template.place || placeForAnim(safeAnim),
       scene: template.scene || "room",
       prop,
-      custom: Boolean(customItem),
+      custom: Boolean(customList.length > 0),
       task: itemTask,
       recordDetail,
     });
@@ -917,7 +1443,7 @@ export function compareStudyDay({ day, buddyRecord, userDay, persona = "gentle" 
     : "";
   const latestUserItem = (Array.isArray(userDay?.items) ? userDay.items : []).find((item) => item?.text);
   const userSnippet = latestUserItem ? shortText(latestUserItem.text, 48) : "";
-  const task = shortText(day?.customItems?.[0] || day?.goalTask || "今天的小事", 24);
+  const task = shortText(day?.studyBlocks?.[0]?.task || day?.customItems?.[0] || day?.goalTask || "今天的学习内容", 24);
   const mood = studyCount > 0 && userCount > 0
     ? "together"
     : studyCount > 0
@@ -935,9 +1461,9 @@ export function compareStudyDay({ day, buddyRecord, userDay, persona = "gentle" 
     : "你今天还没记";
   const lines = {
     together: {
-      gentle: `今天我学了 ${studyMinutes} 分钟，${buddyEvidence || `完成了 ${studyCount} 段`}；${userEvidence}。我们都在按自己的节奏往前走，这样就很好；明天挑一个最卡的小处继续就好。`,
-      strict: `我完成了 ${studyCount} 段、共 ${studyMinutes} 分钟：${buddyEvidence}。${userEvidence}，节奏对上了；明天先把你记录里最卡的一处再确认一遍。`,
-      buddy: `我今天学了 ${studyMinutes} 分钟，${buddyEvidence}；${userEvidence}——咱俩今天都往前拱了一步，明天谁先开始？`,
+      gentle: `今天我学了 ${studyMinutes} 分钟，${buddyEvidence || `完成了 ${studyCount} 段`}；${userEvidence}。我们都在按自己的节奏往前走，这样就很好；明天先接着复习「${task}」。`,
+      strict: `我完成了 ${studyCount} 段、共 ${studyMinutes} 分钟：${buddyEvidence}。${userEvidence}，节奏对上了；明天先把「${task}」再练 1 遍。`,
+      buddy: `我今天学了 ${studyMinutes} 分钟，${buddyEvidence}；${userEvidence}——咱俩今天都往前拱了一步，明天比谁先把「${task}」做完？`,
     },
     waiting_user: {
       gentle: `${buddyEvidence || `我今天已经学完 ${studyCount} 段啦`}。你还没记也没关系，先喝口水歇一下；哪怕写一句今天学了什么或卡在哪里，我们就对上进度了。`,
@@ -1213,7 +1739,7 @@ export function localSceneReply({
       : "你今天还没记，写一句就能对上";
     const tail = safePersona === "buddy"
       ? "你写的这条挺实在，咱俩继续保持，明天谁先开始？"
-      : "我们都在往前走；把最卡的一处也记下来，明天可以先处理它。";
+      : `我们都在往前走；把「${task}」里还没顺的 1 个点记下来，明天可以先处理它。`;
     return `${buddyLine}；${userLine}。${tail}`;
   }
   if (/^(你好|在吗|嗨|hi|hello|嗨喽)/i.test(raw)) {

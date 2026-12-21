@@ -22,7 +22,7 @@ function normalizeGoal(raw, base) {
 
 export function focusOf(goal) {
   const text = `${goal.title} ${goal.category} ${goal.task}`;
-  if (/考研|高考|考公|雅思|托福|教资|考试|四六级|证书|法考|CPA/i.test(text)) return "exam";
+  if (/考研|高考|考公|考证|雅思|托福|教资|考试|四六级|证书|法考|CPA|课业|作业|数学|高数|微积分|语文|物理|化学|生物|历史|地理|政治|试卷|复习|错题|刷题/i.test(text)) return "exam";
   // 球类与专项运动放在「健身」之前，避免「羽毛球」被泛化成普通锻炼。
   if (/足球|篮球|羽毛球|乒乓球|网球|排球|台球|棒球|高尔夫|飞盘|游泳|滑板|骑行|武术|拳击|跆拳道|攀岩/.test(text)) return "sports";
   if (/音乐|唱歌|声乐|乐理|编曲|作曲|乐器|钢琴|键盘|吉他|小提琴|尤克里里|架子鼓|古筝|笛子|二胡|口琴/.test(text)) return "music";

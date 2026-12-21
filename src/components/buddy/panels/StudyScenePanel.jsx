@@ -673,7 +673,7 @@ export default function StudyScenePanel({ buddy, profile, tint, onOpenModule = n
                 addCustomStudyItem();
               }
             }}
-            placeholder="添加今天的学习内容，如背 50 个单词、做两篇阅读…"
+            placeholder="如阅读 30 页、复习数学考试 1 张试卷、足球、摄影、健身、商务英语…"
             className="min-w-0 flex-1 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-[10px] text-stone-700 outline-none placeholder:text-stone-400 focus:border-[#384877]"
           />
           <button

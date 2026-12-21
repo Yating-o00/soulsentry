@@ -1194,41 +1194,6 @@ export default function FamilyDoctorPanel({ buddy, mine, tint, section = null })
           </div>
           )}
 
-          <PanelCard>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <div className="text-[13px] font-semibold text-stone-900">
-                  {familyMemberLabel(activeMember)}
-                  {activeMember.relation ? <span className="ml-1 text-[10px] font-normal text-stone-400">{activeMember.relation}</span> : null}
-                </div>
-                <div className="mt-0.5 text-[9px] text-stone-400">
-                  {[
-                    memberAgeLabel(activeMember.birth_date),
-                    activeMember.gender === "male" ? "男" : activeMember.gender === "female" ? "女" : activeMember.gender === "other" ? "其他" : "",
-                    activeMember.blood_type ? `${activeMember.blood_type} 型` : "",
-                  ].filter(Boolean).join(" · ") || "未填写基础信息"}
-                </div>
-              </div>
-              <div className="flex items-center gap-1">
-                <button type="button" onClick={openEditMember} className="inline-flex items-center gap-0.5 rounded-full border border-stone-200 px-2 py-1 text-[9px] text-stone-500"><Pencil className="h-2.5 w-2.5" /> 编辑</button>
-                <button type="button" onClick={deleteMember} className="inline-flex items-center gap-0.5 rounded-full border border-stone-200 px-2 py-1 text-[9px] text-stone-400 hover:text-rose-600"><Trash2 className="h-2.5 w-2.5" /></button>
-              </div>
-            </div>
-            <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-              <div className="rounded-xl bg-[#FAF9F7] px-3 py-2">
-                <div className="text-[9px] text-stone-400">既往病史 / 慢病</div>
-                <p className="mt-0.5 text-[10px] leading-relaxed text-stone-600">{activeMember.conditions || "未填写"}</p>
-              </div>
-              <div className="rounded-xl bg-[#FAF9F7] px-3 py-2">
-                <div className="text-[9px] text-stone-400">过敏史</div>
-                <p className="mt-0.5 text-[10px] leading-relaxed text-stone-600">{activeMember.allergies || "未填写"}</p>
-              </div>
-            </div>
-            {activeMember.medical_history && (
-              <p className="mt-1.5 whitespace-pre-wrap rounded-xl border border-stone-100 px-3 py-2 text-[10px] leading-relaxed text-stone-500">{activeMember.medical_history}</p>
-            )}
-          </PanelCard>
-
           {tab === "records" && (
             <>
               <PanelCard>

@@ -1,3 +1,4 @@
+import { labRoadmapRouter } from "./routes/labRoadmap.js";
 import { assistantWorkflowsRouter } from "./routes/assistantWorkflows.js";
 import path from "node:path";
 import cors from "cors";
@@ -136,6 +137,7 @@ app.use("/api/psychology", psychologyRouter);
 app.use("/api/tarot", tarotRouter);
 app.use("/api", collabInviteRouter);
 app.use("/api/admin/stats", adminStatsRouter);
+app.use("/api/admin/lab-roadmap", labRoadmapRouter);
 app.use("/api/admin/deployments", adminDeploymentsRouter);
 app.use("/api/admin/members", adminMembersRouter);
 app.use("/api/admin/ops", adminOpsRouter);

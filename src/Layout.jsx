@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
-import { LayoutDashboard, ListTodo, Calendar, User, Bell, StickyNote, Users, Languages, Heart, ChevronLeft, BarChart3, Store, Rocket, Sparkles } from "lucide-react";
+import { LayoutDashboard, ListTodo, Calendar, User, Bell, StickyNote, Users, Languages, Heart, ChevronLeft, BarChart3, Store, Rocket, Route, Sparkles } from "lucide-react";
 // 旧版右下角助手已移除：统一由 App.jsx 的 AssistantWidget（机器人形象）提供入口
 import { TranslationProvider, useTranslation } from "@/components/TranslationContext";
 import MobileNavigation from "./components/mobile/MobileNavigation";
@@ -105,6 +105,12 @@ const getNavigationItems = (t) => [
     icon: Rocket,
     page: "AdminDeployments",
   },
+  {
+    title: "开发路线图",
+    url: createPageUrl("LabRoadmap"),
+    icon: Route,
+    page: "LabRoadmap",
+  },
 ];
 
 // 数据看板暂只对管理员开放；上线日志可以由管理员单独添加协作成员，不授予管理员身份。
@@ -112,6 +118,7 @@ const ADMIN_ONLY_PAGES = new Set(["AdminStats", "AdminOps"]);
 const DEPLOYMENT_LOG_PAGES = new Set(["AdminDeployments"]);
 
 function canSeeAdminPage(page, user) {
+  if (page === "LabRoadmap") return user?.lab_roadmap_access === true;
   if (ADMIN_ONLY_PAGES.has(page)) return user?.role === "admin";
   if (DEPLOYMENT_LOG_PAGES.has(page)) {
     return user?.role === "admin" || user?.deployment_log_access === true;
@@ -310,6 +317,7 @@ const MOBILE_PAGE_TITLES = {
   "/adminstats": "数据看板",
   "/adminops": "运营团队",
   "/admindeployments": "上线日志",
+  "/labroadmap": "开发路线图",
   "/invitecollabpreview": "协同邀请",
 };
 

@@ -52,7 +52,7 @@ export function buildApiUrl(path) {
   return `${standaloneApiBaseUrl}${path}`;
 }
 
-export async function httpRequest(path, { method = "GET", body, headers = {} } = {}) {
+export async function httpRequest(path, { method = "GET", body, headers = {}, signal, cache } = {}) {
   const token = getAccessToken();
   const chatProvider = method === "POST" && (["/api/companion/messages", "/api/chat"].includes(path) || /^\/api\/buddies\/[^/]+\/agent$/.test(path) || path === "/api/functions/analyzeHeartSign")
     ? getChatAiProvider() : "";
@@ -60,6 +60,8 @@ export async function httpRequest(path, { method = "GET", body, headers = {} } =
 
   const response = await fetch(buildApiUrl(path), {
     method,
+    signal,
+    cache,
     headers: {
       ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -92,7 +94,7 @@ export async function httpRequest(path, { method = "GET", body, headers = {} } =
   // The server rejects before processing the message, so retrying default is safe.
   if (response.status === 403 && data?.error === "AI_EXPERIMENT_DISABLED" && chatProvider && !headers["X-Chat-AI-Provider"]) {
     try { setChatAiProvider(""); } catch { /* Storage may be disabled. */ }
-    return httpRequest(path, { method, body, headers: { ...headers, "X-Chat-AI-Provider": "" } });
+    return httpRequest(path, { method, body, signal, cache, headers: { ...headers, "X-Chat-AI-Provider": "" } });
   }
 
   if (!response.ok) {

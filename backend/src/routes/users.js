@@ -1,3 +1,4 @@
+import { hasLabRoadmapAccess } from "../services/labRoadmap.js";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
@@ -88,6 +89,7 @@ usersRouter.get("/", async (_req, res) => {
 });
 
 usersRouter.get("/me", async (req, res) => {
+  res.set("Cache-Control","private, no-store").vary("Authorization");
   return res.json({
     id: req.user.id,
     email: req.user.email,
@@ -95,6 +97,7 @@ usersRouter.get("/me", async (req, res) => {
     display_name: req.user.displayName,
     avatar_url: getAvatarUrl(req.user.preferences),
     role: req.user.role.toLowerCase(),
+    lab_roadmap_access: await hasLabRoadmapAccess(req.user),
     deployment_log_access: hasDeploymentLogAccess(req.user),
     subscription_plan: req.user.subscriptionPlan,
     ai_credits: req.user.aiCredits,
@@ -201,6 +204,7 @@ usersRouter.patch("/me", async (req, res) => {
     display_name: nextUser.displayName,
     avatar_url: getAvatarUrl(nextUser.preferences),
     role: nextUser.role.toLowerCase(),
+    lab_roadmap_access: await hasLabRoadmapAccess(nextUser),
     subscription_plan: nextUser.subscriptionPlan,
     ai_credits: nextUser.aiCredits,
     theme_preferences: nextUser.themePreferences,

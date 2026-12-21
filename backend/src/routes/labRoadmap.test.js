@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const backend = fileURLToPath(new URL('../../', import.meta.url));
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 let base,db,sign,owner,other,server,access;
@@ -17,7 +19,7 @@ before(async()=>{
  process.env.DATABASE_URL='file:'+join(dir,'test.db');
  process.env.JWT_SECRET='synthetic-roadmap-jwt-only';
  process.env.LAB_ROADMAP_DIR=dir;
- const sql=execFileSync(process.execPath,['node_modules/prisma/build/index.js','migrate','diff','--from-empty','--to-schema-datamodel','prisma/schema.prisma','--script'],{encoding:'utf8'});
+ const sql=execFileSync(process.execPath,['node_modules/prisma/build/index.js','migrate','diff','--from-empty','--to-schema-datamodel','prisma/schema.prisma','--script'],{cwd:backend,encoding:'utf8'});
  const sqlite=new DatabaseSync(join(dir,'test.db'));sqlite.exec(sql);sqlite.close();
  ({prisma:db}=await import('../lib/prisma.js'));
  ({signAccessToken:sign}=await import('../lib/jwt.js'));
@@ -58,11 +60,12 @@ test('changes visible without restart, private fields and invalid snapshots reje
  }
 });
 test('operator CLI resolves an existing account and rejects invalid updates without replacing the last good snapshot',async()=>{
- const cli=(op,input)=>execFileSync(process.execPath,['scripts/lab-roadmap.js',op],{input,stdio:['pipe','pipe','pipe']});
+ const cli=(op,input)=>execFileSync(process.execPath,['scripts/lab-roadmap.js',op],{cwd:backend,input,stdio:['pipe','pipe','pipe']});
  cli('revoke',owner.email);
  assert.throws(()=>cli('grant','unknown@example.invalid'));
  assert.equal((await get(owner)).status,403);
- cli('grant',owner.email.toUpperCase()+'\n');
+ assert.throws(()=>cli('grant',owner.email.toUpperCase()));
+ cli('grant',owner.email+'\n');
  cli('import',JSON.stringify(data));
  for(const raw of [{...data,notes:[]},{...data,items:[data.items[0],data.items[0]]},{...data,items:[{...data.items[0],depends:['F-002']}]}]){
   assert.throws(()=>cli('import',JSON.stringify(raw)));
@@ -71,4 +74,35 @@ test('operator CLI resolves an existing account and rejects invalid updates with
  assert.equal((await get(other)).status,403);
  cli('revoke',owner.email);
  assert.equal((await get(owner)).status,403);
+});
+test('ambiguous emails never change either membership and verified IDs stay independent', async () => {
+  const cli = (op, value, ...args) => execFileSync(process.execPath,
+    ['scripts/lab-roadmap.js', op, ...args], {cwd:backend,input: value, stdio: 'pipe'});
+  const make = email => db.user.create({data: {email}});
+  const first = await make('Member@example.invalid');
+  const secondEmail = first.email.toLowerCase();
+  cli('import', JSON.stringify(data));
+  cli('grant', first.email);
+  assert.equal((await get(first)).status, 200);
+  cli('revoke', first.email);
+  const second = await make(secondEmail);
+  const read = async () => [(await get(first)).status, (await get(second)).status];
+  assert.deepEqual(await read(), [403, 403]);
+  for (const account of [first, second]) {
+    assert.throws(() => cli('grant', account.email));
+    assert.deepEqual(await read(), [403, 403]);
+  }
+  assert.throws(() => cli('grant', 'nonexistent-id', '--by-id'));
+  assert.throws(() => cli('grant', '../bad', '--by-id'));
+  cli('grant', first.id, '--by-id');
+  assert.deepEqual(await read(), [200, 403]);
+  cli('grant', second.id, '--by-id');
+  for (const account of [first, second]) {
+    assert.throws(() => cli('revoke', account.email));
+    assert.deepEqual(await read(), [200, 200]);
+  }
+  cli('revoke', first.id, '--by-id');
+  assert.deepEqual(await read(), [403, 200]);
+  cli('revoke', second.id, '--by-id');
+  assert.deepEqual(await read(), [403, 403]);
 });

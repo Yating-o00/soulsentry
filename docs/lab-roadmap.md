@@ -13,7 +13,7 @@ node scripts/lab-roadmap.js import < "$PRIVATE_DIR/roadmap.json"
 node scripts/lab-roadmap.js grant < "$PRIVATE_DIR/member.txt"
 ```
 
-授权会将现有用户的内部 ID 记录在私有目录中。上线日志协作者、管理员和其他用户默认都不能查看。授权后刷新页面重新获取账号信息。撤权时使用该账号当前邮箱运行 `node scripts/lab-roadmap.js revoke < "$PRIVATE_DIR/member.txt"`。服务端从下一次读取起拒绝访问，已经打开的页面在刷新或切回标签时重新验证。已看过的内容无法远程收回。
+邮箱须与已核实的账号完全匹配，区分大小写。若存在仅大小写不同的多个账号、邮箱含非 ASCII 字符或找不到精确匹配，命令会拒绝写入。此时核实账号归属及内部 ID 后，可用仅含该 ID 的私有文件运行 `node scripts/lab-roadmap.js grant --by-id < "$PRIVATE_DIR/member-id.txt"`，撤权时同样使用 `revoke --by-id`。授权会将现有用户的内部 ID 记录在私有目录中。上线日志协作者、管理员和其他用户默认都不能查看。授权后刷新页面重新获取账号信息。撤权时使用该账号当前邮箱运行 `node scripts/lab-roadmap.js revoke < "$PRIVATE_DIR/member.txt"`。服务端从下一次读取起拒绝访问，已经打开的页面在刷新或切回标签时重新验证。已看过的内容无法远程收回。
 
 ## 数据和验收
 

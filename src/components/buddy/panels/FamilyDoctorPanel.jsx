@@ -4,11 +4,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, AlertTriangle, Bluetooth, Camera, Check, ChevronDown, ClipboardList, FileText,
-  HeartPulse, History, Loader2, Mic, MicOff, Pencil, Pill, Plus, Send, ShieldCheck,
+  HeartPulse, History, Leaf, Loader2, Mic, MicOff, Pencil, Pill, Plus, Send, ShieldCheck,
   Sparkles, Stethoscope, Trash2, Upload, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { httpRequest } from "@/api/httpClient";
 import { formatShanghai } from "@/lib/timeCore";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
@@ -16,8 +15,9 @@ import { useSpeechRecorder } from "@/hooks/useSpeechRecorder";
 import {
   familyMemberLabel, latestRecordForMember, memberAgeLabel, medicationsForMember,
   metricSeries, normalizeFamilyMembers, normalizeHealthRecords, normalizeMedications, normalizeReports,
-  recordsForMember, reportsForMember, riskMeta, todayKey, urgencyMeta,
+  normalizeTcmResult, recordsForMember, reportsForMember, riskMeta, todayKey, urgencyMeta,
 } from "@/lib/familyDoctor";
+import { TUTOR_ATTACHMENT_ACCEPT, uploadTutorAttachment } from "./tutorAttachments";
 import { PanelCard, useBuddyAgent, useBuddyState } from "./shared";
 
 const TABS = [
@@ -26,6 +26,25 @@ const TABS = [
   { key: "consult", label: "轻问诊", icon: Stethoscope },
   { key: "medication", label: "用药管理", icon: Pill },
   { key: "reports", label: "报告评估", icon: FileText },
+  { key: "tcm", label: "中医问诊", icon: Leaf },
+];
+
+const SECTION_META = {
+  records: { label: "健康档案", desc: "家庭成员、病史、健康指标与设备同步，都在这一栏" },
+  care: { label: "轻护理", desc: "按成员实际情况给运动、饮食、心理、防护、应急与慢病护理" },
+  consult: { label: "轻问诊", desc: "描述症状，判断紧急程度并给出就医路径" },
+  medication: { label: "用药管理", desc: "在服药物、功效禁忌、相互作用与用药提醒" },
+  reports: { label: "报告评估", desc: "上传真实体检/化验报告，逐项标出异常并给出具体评估方案" },
+  tcm: { label: "中医问诊", desc: "从中医整体观念出发辨证调养，结合食疗、穴位与四时养生" },
+};
+
+const TCM_QUICK = ["最近总是乏力、没精神", "失眠多梦、睡不踏实", "手脚冰凉、怕冷", "脾胃虚弱、食欲差", "容易上火、口干", "换季养生怎么调"];
+const TCM_WELLNESS_BASICS = [
+  { title: "顺应四时", text: "春养肝、夏养心、长夏养脾、秋养肺、冬养肾，作息饮食随节气微调。" },
+  { title: "饮食有节", text: "定时定量、不过饥过饱，少生冷油腻；按体质选择温和、易消化的食材。" },
+  { title: "起居有常", text: "尽量子时前入睡，午间可小憩，避免长期熬夜耗伤气血。" },
+  { title: "情志调畅", text: "怒伤肝、思伤脾、忧伤肺、恐伤肾；散步、呼吸、八段锦都有助于疏解。" },
+  { title: "治未病", text: "未病先防、既病防变、瘥后防复；持续不适仍要结合现代医学检查。" },
 ];
 
 const METRIC_TYPES = [
@@ -147,6 +166,94 @@ function RedFlags({ items = [] }) {
           <li key={`${item}-${index}`} className="text-[10px] leading-relaxed text-rose-700">· {item}</li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+function ReportAssessmentDetails({ report }) {
+  if (!report) return null;
+  const findings = Array.isArray(report.abnormal_findings) ? report.abnormal_findings : [];
+  const actionPlan = Array.isArray(report.action_plan) ? report.action_plan : [];
+  const listBlock = (title, items) => {
+    if (!Array.isArray(items) || items.length === 0) return null;
+    return (
+      <div className="rounded-xl bg-[#FAF9F7] px-3 py-2">
+        <div className="text-[9px] font-medium text-stone-500">{title}</div>
+        <ul className="mt-1 space-y-0.5">
+          {items.map((item, index) => (
+            <li key={`${title}-${index}`} className="text-[9.5px] leading-relaxed text-stone-600">· {item}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  };
+  return (
+    <div className="space-y-2">
+      {findings.length > 0 && (
+        <div>
+          <div className="text-[9px] font-medium tracking-widest text-stone-400">异常项逐项解读</div>
+          <div className="mt-1 space-y-1.5">
+            {findings.map((item, index) => (
+              <div key={index} className="rounded-xl border border-stone-100 bg-white px-2.5 py-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <strong className="text-[10.5px] text-stone-800">{item.item}</strong>
+                  {item.value && <span className="rounded-full bg-[#FAF9F7] px-1.5 py-0.5 text-[9px] font-medium text-stone-700">{item.value}</span>}
+                  {item.reference_range && <span className="text-[8.5px] text-stone-400">参考：{item.reference_range}</span>}
+                  {item.direction && <ToneBadge tone={/高|低|阳性|异常/.test(item.direction) ? "amber" : "stone"}>{item.direction}</ToneBadge>}
+                  {item.urgency && <ToneBadge tone={/尽快|急诊|立即/.test(item.urgency) ? "rose" : item.urgency === "观察" ? "emerald" : "amber"}>{item.urgency}</ToneBadge>}
+                </div>
+                {item.meaning && <p className="mt-1 whitespace-pre-wrap text-[9.5px] leading-relaxed text-stone-600">{item.meaning}</p>}
+                {item.possible_causes?.length > 0 && (
+                  <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500">常见可能原因：{item.possible_causes.join("；")}</p>
+                )}
+                {item.suggested_action && (
+                  <p className="mt-0.5 text-[9px] leading-relaxed text-[#384877]">这一项建议：{item.suggested_action}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {report.normal_findings?.length > 0 && (
+        <div className="rounded-xl bg-[#FAF9F7] px-3 py-2">
+          <div className="text-[9px] font-medium text-stone-500">正常或无需处理的关键项</div>
+          <p className="mt-1 text-[9.5px] leading-relaxed text-stone-600">{report.normal_findings.join("；")}</p>
+        </div>
+      )}
+      {report.what_it_means && (
+        <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
+          <div className="text-[9px] font-medium text-stone-500">整体说明</div>
+          <p className="mt-1 whitespace-pre-wrap text-[9.5px] leading-relaxed text-stone-600">{report.what_it_means}</p>
+        </div>
+      )}
+      {actionPlan.length > 0 && (
+        <div>
+          <div className="text-[9px] font-medium tracking-widest text-stone-400">具体评估方案</div>
+          <div className="mt-1 space-y-1.5">
+            {actionPlan.map((step, index) => (
+              <div key={index} className="rounded-xl border border-[#dce5f3] bg-[#f7f9fd] px-2.5 py-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-stone-800">
+                  <span>{index + 1}. {step.step}</span>
+                  {step.timing && <ToneBadge tone="amber">{step.timing}</ToneBadge>}
+                  {step.department && <ToneBadge tone="stone">{step.department}</ToneBadge>}
+                </div>
+                {step.detail && <p className="mt-0.5 text-[9px] leading-relaxed text-stone-600">{step.detail}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {listBlock("生活方式调整", report.lifestyle_advice)}
+      {listBlock("下一步清单", report.next_steps)}
+      {listBlock("就诊时可以问医生", report.questions_for_doctor)}
+      {report.follow_up && (
+        <div className="rounded-xl bg-[#FAF9F7] px-3 py-2 text-[9.5px] leading-relaxed text-stone-600">
+          <span className="font-medium text-stone-500">建议复查：</span>{report.follow_up}
+        </div>
+      )}
+      <RedFlags items={report.red_flags || []} />
+      <ReferenceList references={report.references || []} />
+      <Disclaimer text={report.disclaimer} />
     </div>
   );
 }
@@ -325,7 +432,7 @@ function DeviceModal({ open, onClose, onReading, onConnected, devices, tint }) {
   );
 }
 
-export default function FamilyDoctorPanel({ buddy, mine, tint }) {
+export default function FamilyDoctorPanel({ buddy, mine, tint, section = null }) {
   const { state, patch } = useBuddyState(buddy.id);
   const { call } = useBuddyAgent(buddy.id);
   const accent = tint?.[2] || "#384877";
@@ -336,7 +443,13 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
   const reports = useMemo(() => normalizeReports(health.reports), [health.reports]);
   const devices = Array.isArray(health.devices) ? health.devices : [];
 
-  const [tab, setTab] = useState("records");
+  const [tab, setTab] = useState(section || "records");
+  useEffect(() => {
+    if (!section) return;
+    setTab(section);
+    setExtractDraft(null);
+    setReportDraft(null);
+  }, [section]);
   const [selectedId, setSelectedId] = useState(health.active_member_id || "");
   const [memberEditor, setMemberEditor] = useState(null);
   const [memberSaving, setMemberSaving] = useState(false);
@@ -366,6 +479,8 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
   const [reportLoading, setReportLoading] = useState(false);
   const [reportDraft, setReportDraft] = useState(null);
   const [reportSaving, setReportSaving] = useState(false);
+  const [tcmText, setTcmText] = useState("");
+  const [tcmLoading, setTcmLoading] = useState(false);
   const [expandedReportId, setExpandedReportId] = useState("");
   const [handoffOpen, setHandoffOpen] = useState(false);
   const handoffTargets = useMemo(() => listHandoffTargets(mine, buddy.id), [mine, buddy.id]);
@@ -394,6 +509,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
   const carePlan = selectedId ? health.care?.[selectedId] : null;
   const consult = selectedId ? health.consults?.[selectedId] : null;
   const medGuide = selectedId ? health.med_guides?.[selectedId] : null;
+  const tcmResult = useMemo(() => (selectedId ? normalizeTcmResult(health.tcm?.[selectedId]) : null), [health.tcm, selectedId]);
   const medLogsToday = health.med_logs?.[todayKey()] || {};
   const careHandoffText = useMemo(() => {
     if (!carePlan) return "";
@@ -439,7 +555,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
   const fitFamilyHealth = (partial) => {
     const next = { ...healthRef.current, ...partial };
     // 方案/日志是 map，局部更新时保留其他成员/其他日期的数据。
-    for (const key of ["care", "consults", "med_guides"]) {
+    for (const key of ["care", "consults", "med_guides", "tcm"]) {
       if (partial[key] && typeof partial[key] === "object") {
         next[key] = { ...(healthRef.current[key] || {}), ...partial[key] };
       }
@@ -457,7 +573,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
       next.med_logs = Object.fromEntries(logKeys.map((key) => [key, next.med_logs[key]]));
     }
     const memberIds = new Set(next.members.map((member) => member?.id).filter(Boolean));
-    for (const key of ["care", "consults", "med_guides"]) {
+    for (const key of ["care", "consults", "med_guides", "tcm"]) {
       const map = next[key] && typeof next[key] === "object" ? next[key] : {};
       next[key] = Object.fromEntries(Object.entries(map).filter(([id]) => memberIds.has(id)));
     }
@@ -470,6 +586,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
       delete next.care[id];
       delete next.consults?.[id];
       delete next.med_guides?.[id];
+      delete next.tcm?.[id];
     }
     healthRef.current = next;
     return next;
@@ -481,6 +598,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
     setExtractDraft(null);
     setReportDraft(null);
     setExpandedReportId("");
+    setTcmText("");
     if (id) updateHealth({ active_member_id: id });
   };
 
@@ -540,9 +658,11 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
     const nextCare = { ...(health.care || {}) };
     const nextConsults = { ...(health.consults || {}) };
     const nextGuides = { ...(health.med_guides || {}) };
+    const nextTcm = { ...(health.tcm || {}) };
     delete nextCare[activeMember.id];
     delete nextConsults[activeMember.id];
     delete nextGuides[activeMember.id];
+    delete nextTcm[activeMember.id];
     updateHealth({
       members: nextMembers,
       records: records.filter((record) => record.member_id !== activeMember.id),
@@ -551,6 +671,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
       care: nextCare,
       consults: nextConsults,
       med_guides: nextGuides,
+      tcm: nextTcm,
       active_member_id: nextMembers[0]?.id || "",
     });
     setSelectedId(nextMembers[0]?.id || "");
@@ -646,11 +767,9 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
     }
     setUploading(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const uploaded = await httpRequest("/api/uploads", { method: "POST", body: formData });
+      const uploaded = await uploadTutorAttachment(file);
       await runExtract({
-        attachments: [{ url: uploaded.file_url, name: uploaded.file_name, type: uploaded.file_type }],
+        attachments: [{ url: uploaded.url, name: uploaded.name, type: uploaded.type }],
         request: "从这张健康设备截图/化验单里提取健康指标",
         source: "screenshot",
       });
@@ -876,20 +995,48 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
     }
   };
 
+  const generateTcm = async (requestOverride = "") => {
+    if (!activeMember) {
+      toast.info("先添加家庭成员");
+      return;
+    }
+    const request = String(requestOverride || tcmText || "").trim() || "请从中医角度给出体质调理思路和日常养生建议";
+    if (tcmLoading) return;
+    setTcmLoading(true);
+    try {
+      const data = await call({
+        mode: "family_health",
+        payload: {
+          action: "tcm",
+          member: activeMember,
+          records: memberRecords.slice(-15),
+          medications: memberMeds,
+          reports: memberReports.slice(0, 5),
+          request,
+        },
+      });
+      updateHealth({ tcm: { ...(health.tcm || {}), [selectedId]: { ...data, request, generated_at: new Date().toISOString() } } });
+      setTcmText("");
+      toast.success("中医调理建议已生成");
+    } catch (error) {
+      toast.error(error?.data?.message || error?.message || "这次没生成成功，再试一次");
+    } finally {
+      setTcmLoading(false);
+    }
+  };
+
   const uploadReport = async (file) => {
     if (!file || uploading) return;
-    if (file.size > 20 * 1024 * 1024) {
-      toast.info("文件不要超过 20MB");
+    if (file.size > 50 * 1024 * 1024) {
+      toast.info("报告文件不要超过 50MB，大的扫描件可以先压缩或拆分");
       return;
     }
     setUploading(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const uploaded = await httpRequest("/api/uploads", { method: "POST", body: formData });
-      setReportFile({ url: uploaded.file_url, name: uploaded.file_name, type: uploaded.file_type });
-      if (!reportTitle) setReportTitle(String(uploaded.file_name || "").replace(/\.[a-z0-9]+$/i, "").slice(0, 60));
-      toast.success("报告已上传，可以开始解读");
+      const uploaded = await uploadTutorAttachment(file);
+      setReportFile({ url: uploaded.url, name: uploaded.name, type: uploaded.type });
+      if (!reportTitle) setReportTitle(String(uploaded.name || "").replace(/\.[a-z0-9]+$/i, "").slice(0, 60));
+      toast.success("报告已上传，可以开始评估");
     } catch (error) {
       toast.error(error?.message || "报告上传失败");
     } finally {
@@ -909,6 +1056,11 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
     if (reportLoading) return;
     setReportLoading(true);
     try {
+      const reportRequest = [
+        reportTitle.trim() ? `报告名称：${reportTitle.trim()}` : "",
+        reportDate ? `报告日期：${reportDate}` : "",
+        reportText.trim(),
+      ].filter(Boolean).join("\n") || "请基于上传的真实报告逐项评估";
       const data = await call({
         mode: "family_health",
         payload: {
@@ -916,12 +1068,13 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
           member: activeMember,
           records: memberRecords.slice(-10),
           medications: memberMeds,
-          request: reportText.trim() || "请解读这份医学报告",
+          reports: memberReports.slice(0, 5),
+          request: reportRequest,
           ...(reportFile ? { attachments: [{ url: reportFile.url, name: reportFile.name, type: reportFile.type }] } : {}),
         },
       });
       setReportDraft({ ...data, file_url: reportFile?.url || "" });
-      toast.success("报告解读已生成，确认后可归档");
+      toast.success("报告评估已生成，确认后可归档");
     } catch (error) {
       toast.error(error?.data?.message || error?.message || "这次没解读成功，再试一次");
     } finally {
@@ -940,11 +1093,17 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
       report_type: reportDraft.report_type || "",
       risk_level: reportDraft.risk_level || "medium",
       summary: reportDraft.summary || "",
-      abnormal_findings: (reportDraft.abnormal_findings || []).slice(0, 6),
-      next_steps: (reportDraft.next_steps || []).slice(0, 6),
-      what_it_means: String(reportDraft.what_it_means || "").slice(0, 600),
-      questions_for_doctor: (reportDraft.questions_for_doctor || []).slice(0, 5),
+      abnormal_findings: (reportDraft.abnormal_findings || []).slice(0, 12),
+      normal_findings: (reportDraft.normal_findings || []).slice(0, 10),
+      next_steps: (reportDraft.next_steps || []).slice(0, 8),
+      what_it_means: String(reportDraft.what_it_means || "").slice(0, 1200),
+      action_plan: (reportDraft.action_plan || []).slice(0, 8),
+      lifestyle_advice: (reportDraft.lifestyle_advice || []).slice(0, 8),
+      questions_for_doctor: (reportDraft.questions_for_doctor || []).slice(0, 8),
       follow_up: reportDraft.follow_up || "",
+      red_flags: (reportDraft.red_flags || []).slice(0, 8),
+      references: (reportDraft.references || []).slice(0, 4),
+      disclaimer: reportDraft.disclaimer || "",
       file_url: reportDraft.file_url || "",
       created_at: new Date().toISOString(),
     };
@@ -974,8 +1133,8 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
             <HeartPulse className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="text-[14px] font-semibold text-stone-900">家庭医生</h3>
-            <p className="truncate text-[10px] text-stone-400">档案、护理、问诊、用药与报告，全家人放在一处</p>
+            <h3 className="text-[14px] font-semibold text-stone-900">{SECTION_META[section || tab]?.label || "家庭健康"}</h3>
+            <p className="truncate text-[10px] text-stone-400">{SECTION_META[section || tab]?.desc || "档案、护理、问诊、用药、报告与中医调理，全家人放在一处"}</p>
           </div>
         </div>
 
@@ -1037,6 +1196,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
 
       {activeMember && (
         <>
+          {!section && (
           <div className="flex gap-1 overflow-x-auto rounded-2xl border border-stone-200 bg-white p-1">
             {TABS.map((item) => {
               const Icon = item.icon;
@@ -1054,6 +1214,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
               );
             })}
           </div>
+          )}
 
           <PanelCard>
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1393,7 +1554,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
             <>
               <PanelCard>
                 <div className="flex items-center gap-1.5 text-[12px] font-semibold text-stone-800"><FileText className="h-3.5 w-3.5" /> 报告评估</div>
-                <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">上传体检报告、化验单或药单，搭子会标出异常项、风险等级和复查建议，并归档到成员档案。</p>
+                <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">上传真实体检报告、化验单、检查单或药单（图片/PDF/Word/表格均可），搭子会逐项对照报告原值、参考范围与异常标记，给出异常项解读、风险等级、具体复查/就诊方案与生活方式建议，并归档到成员档案。</p>
                 <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr]">
                   <input value={reportTitle} onChange={(event) => setReportTitle(event.target.value.slice(0, 60))} placeholder="报告名称（如：年度体检）" className="rounded-xl border border-stone-200 px-2.5 py-2 text-[11px] outline-none focus:border-[#384877]" />
                   <input type="date" value={reportDate} onChange={(event) => setReportDate(event.target.value)} className="rounded-xl border border-stone-200 px-2.5 py-2 text-[11px] text-stone-600 outline-none focus:border-[#384877]" />
@@ -1401,15 +1562,15 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
                 <label className="mt-2 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-stone-300 px-3 py-3 hover:border-stone-400">
                   <span className="flex items-center gap-2 text-[10px] text-stone-500">
                     {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                    {reportFile ? reportFile.name : "上传报告图片 / PDF（最大 20MB）"}
+                    {reportFile ? reportFile.name : "上传报告图片 / PDF / Word / 表格（最大 50MB）"}
                   </span>
                   <span className="rounded-full border border-stone-200 px-2 py-0.5 text-[9px] text-stone-400">选择文件</span>
-                  <input type="file" accept="image/*,.pdf" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; uploadReport(file); }} />
+                  <input type="file" accept={TUTOR_ATTACHMENT_ACCEPT} className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; uploadReport(file); }} />
                 </label>
                 <textarea value={reportText} onChange={(event) => setReportText(event.target.value)} rows={2} maxLength={3000} placeholder="也可以粘贴报告里的文字或指标…" className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] outline-none focus:border-[#384877]" />
                 <div className="mt-1 flex justify-end">
                   <button type="button" onClick={evaluateReport} disabled={reportLoading || uploading} className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
-                    {reportLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} {reportLoading ? "解读中…" : "解读报告"}
+                    {reportLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} {reportLoading ? "评估中…" : "评估报告"}
                   </button>
                 </div>
                 {reportDraft && (
@@ -1417,21 +1578,12 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <ToneBadge tone={riskMeta(reportDraft.risk_level).tone}>{riskMeta(reportDraft.risk_level).label}</ToneBadge>
                       <span className="text-[12px] font-semibold text-stone-800">{reportDraft.title}</span>
+                      {reportDraft.report_type && <span className="text-[9px] text-stone-400">{reportDraft.report_type}</span>}
                     </div>
-                    {reportDraft.summary && <p className="text-[10px] leading-relaxed text-stone-600">{reportDraft.summary}</p>}
-                    {(reportDraft.abnormal_findings || []).length > 0 && (
-                      <div className="space-y-1">
-                        {reportDraft.abnormal_findings.map((item, index) => (
-                          <div key={index} className="rounded-lg bg-white px-2 py-1.5">
-                            <div className="flex flex-wrap items-center gap-1 text-[10px]"><strong className="text-stone-800">{item.item}</strong>{item.value && <span className="text-stone-500">{item.value}</span>}{item.urgency && <ToneBadge tone={item.urgency.includes("尽快") || item.urgency.includes("急诊") ? "rose" : "amber"}>{item.urgency}</ToneBadge>}</div>
-                            {item.meaning && <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500">{item.meaning}</p>}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {(reportDraft.next_steps || []).length > 0 && <ul className="space-y-0.5">{reportDraft.next_steps.map((item, index) => <li key={index} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}</ul>}
+                    {reportDraft.summary && <p className="rounded-xl bg-white px-3 py-2 text-[10px] leading-relaxed text-stone-700">{reportDraft.summary}</p>}
+                    <ReportAssessmentDetails report={reportDraft} />
                     <div className="flex justify-end gap-2">
-                      <button type="button" onClick={() => setReportDraft(null)} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500">放弃</button>
+                      <button type="button" onClick={() => setReportDraft(null)} className="rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[9px] text-stone-500">放弃</button>
                       <button type="button" onClick={saveReport} disabled={reportSaving} className="rounded-full px-2.5 py-1 text-[9px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
                         {reportSaving ? "归档中…" : "归档到健康档案"}
                       </button>
@@ -1463,18 +1615,13 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
                           </button>
                           {report.summary && <p className="mt-1 text-[10px] leading-relaxed text-stone-600">{report.summary}</p>}
                           {expanded && (
-                            <div className="mt-1.5 space-y-1.5">
-                              {report.abnormal_findings?.length > 0 && report.abnormal_findings.map((item, index) => (
-                                <div key={index} className="rounded-lg bg-[#FAF9F7] px-2 py-1">
-                                  <div className="text-[9px] font-medium text-stone-700">{item.item} {item.value}</div>
-                                  {item.meaning && <p className="text-[9px] leading-relaxed text-stone-500">{item.meaning}</p>}
-                                </div>
-                              ))}
-                              {report.next_steps?.length > 0 && <ul className="space-y-0.5">{report.next_steps.map((item, index) => <li key={index} className="text-[9px] leading-relaxed text-stone-600">· {item}</li>)}</ul>}
-                              {report.what_it_means && <p className="whitespace-pre-wrap text-[9px] leading-relaxed text-stone-500">{report.what_it_means}</p>}
-                              {report.questions_for_doctor?.length > 0 && <div className="text-[9px] leading-relaxed text-stone-500">就诊问题：{report.questions_for_doctor.join("；")}</div>}
-                              {report.follow_up && <div className="text-[9px] leading-relaxed text-stone-500">复查：{report.follow_up}</div>}
-                              {report.file_url && <a href={report.file_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[9px] text-[#384877] hover:underline"><FileText className="h-3 w-3" /> 查看原始报告</a>}
+                            <div className="mt-2">
+                              <ReportAssessmentDetails report={report} />
+                              {report.file_url && (
+                                <a href={report.file_url} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex items-center gap-1 text-[9px] text-[#384877] hover:underline">
+                                  <FileText className="h-3 w-3" /> 查看原始报告
+                                </a>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1482,6 +1629,133 @@ export default function FamilyDoctorPanel({ buddy, mine, tint }) {
                     })}
                   </div>
                 )}
+              </PanelCard>
+            </>
+          )}
+
+          {tab === "tcm" && (
+            <>
+              <PanelCard>
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-stone-800"><Leaf className="h-3.5 w-3.5" /> 中医问诊</div>
+                <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">从中医整体观念出发，结合{activeMember ? familyMemberLabel(activeMember) : "成员"}的体质、症状、慢病与在服药物，给出辨证思路、食疗、穴位、作息情志和四时养生参考。只做调养与养生指导，不替代中医师面诊和现代医学检查。</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {TCM_QUICK.map((item) => (
+                    <button key={item} type="button" onClick={() => setTcmText(item)} className={`rounded-full border px-2.5 py-1 text-[9px] ${tcmText === item ? "border-transparent text-white" : "border-stone-200 text-stone-500"}`} style={tcmText === item ? { backgroundColor: accent } : undefined}>{item}</button>
+                  ))}
+                </div>
+                <textarea value={tcmText} onChange={(event) => setTcmText(event.target.value.slice(0, 600))} rows={2} maxLength={600} placeholder="描述一下最近的不适、体质特点或想调理的方向，例如：最近总乏力、睡不好，手脚凉，想从中医角度调一调…" className="mt-2 w-full resize-none rounded-xl border border-stone-200 px-3 py-2 text-[11px] outline-none focus:border-[#384877]" />
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <p className="text-[8px] leading-relaxed text-stone-400">基于文字描述分析，不做确诊；孕妇、儿童、慢病和在服处方药者请先咨询医生。</p>
+                  <button type="button" onClick={() => generateTcm()} disabled={tcmLoading} className="inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
+                    {tcmLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} {tcmLoading ? "分析中…" : tcmResult ? "重新分析" : "生成中医调理建议"}
+                  </button>
+                </div>
+
+                {tcmResult ? (
+                  <div className="mt-2 space-y-2 rounded-xl border border-[#d8e8dd] bg-[#f7fbf8] p-2.5">
+                    <div>
+                      <div className="text-[12px] font-semibold text-stone-800">{tcmResult.title}</div>
+                      {tcmResult.summary && <p className="mt-1 text-[10px] leading-relaxed text-stone-600">{tcmResult.summary}</p>}
+                    </div>
+                    <div className="rounded-xl border border-[#cfe2d4] bg-white px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[9px] font-medium tracking-widest text-stone-400">体质倾向</span>
+                        <ToneBadge tone="emerald">{tcmResult.constitution?.type || "待进一步辨证"}</ToneBadge>
+                      </div>
+                      {tcmResult.constitution?.basis && <p className="mt-1 text-[9.5px] leading-relaxed text-stone-600">判断依据：{tcmResult.constitution.basis}</p>}
+                      {tcmResult.constitution?.direction && <p className="mt-0.5 text-[9.5px] leading-relaxed text-[#3f6a5d]">调养方向：{tcmResult.constitution.direction}</p>}
+                    </div>
+                    {tcmResult.differentiation && (
+                      <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
+                        <div className="text-[9px] font-medium text-stone-500">辨证思路</div>
+                        <p className="mt-1 whitespace-pre-wrap text-[9.5px] leading-relaxed text-stone-600">{tcmResult.differentiation}</p>
+                      </div>
+                    )}
+                    {tcmResult.principles?.length > 0 && (
+                      <div className="rounded-xl bg-white px-3 py-2">
+                        <div className="text-[9px] font-medium text-stone-500">调理原则</div>
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          {tcmResult.principles.map((item, index) => (
+                            <span key={index} className="rounded-full border border-[#cfe2d4] bg-[#f2f8f4] px-2 py-0.5 text-[9px] text-[#3f6a5d]">{item}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {tcmResult.diet?.length > 0 && (
+                      <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
+                        <div className="text-[9px] font-medium text-stone-500">食疗与饮食调养</div>
+                        <ul className="mt-1 space-y-0.5">
+                          {tcmResult.diet.map((item, index) => <li key={index} className="text-[9.5px] leading-relaxed text-stone-600">· {item}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {tcmResult.acupoints?.length > 0 && (
+                      <div>
+                        <div className="text-[9px] font-medium tracking-widest text-stone-400">穴位保健</div>
+                        <div className="mt-1 grid gap-1.5 sm:grid-cols-2">
+                          {tcmResult.acupoints.map((point, index) => (
+                            <div key={index} className="rounded-xl border border-stone-100 bg-white px-2.5 py-2">
+                              <div className="text-[10px] font-semibold text-stone-800">{point.name}</div>
+                              {point.location && <p className="mt-0.5 text-[9px] leading-relaxed text-stone-600">定位：{point.location}</p>}
+                              {point.method && <p className="mt-0.5 text-[9px] leading-relaxed text-stone-600">按揉：{point.method}</p>}
+                              {point.caution && <p className="mt-0.5 text-[8.5px] leading-relaxed text-amber-700">注意：{point.caution}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {tcmResult.lifestyle?.length > 0 && (
+                      <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
+                        <div className="text-[9px] font-medium text-stone-500">作息 · 运动 · 情志</div>
+                        <ul className="mt-1 space-y-0.5">
+                          {tcmResult.lifestyle.map((item, index) => <li key={index} className="text-[9.5px] leading-relaxed text-stone-600">· {item}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {tcmResult.seasonal_wellness?.length > 0 && (
+                      <div className="rounded-xl border border-[#d8e8dd] bg-white px-3 py-2">
+                        <div className="text-[9px] font-medium text-[#3f6a5d]">四时养生</div>
+                        <ul className="mt-1 space-y-0.5">
+                          {tcmResult.seasonal_wellness.map((item, index) => <li key={index} className="text-[9.5px] leading-relaxed text-stone-600">· {item}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {tcmResult.wellness_tips?.length > 0 && (
+                      <div className="rounded-xl border border-[#d8e8dd] bg-white px-3 py-2">
+                        <div className="text-[9px] font-medium text-[#3f6a5d]">中医养生常识</div>
+                        <ul className="mt-1 space-y-0.5">
+                          {tcmResult.wellness_tips.map((item, index) => <li key={index} className="text-[9.5px] leading-relaxed text-stone-600">· {item}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {tcmResult.cautions?.length > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+                        <div className="text-[9px] font-medium text-amber-700">需要谨慎的情况</div>
+                        <ul className="mt-1 space-y-0.5">
+                          {tcmResult.cautions.map((item, index) => <li key={index} className="text-[9.5px] leading-relaxed text-amber-800">· {item}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    <RedFlags items={tcmResult.red_flags || []} />
+                    <ReferenceList references={tcmResult.references || []} />
+                    <Disclaimer text={tcmResult.disclaimer} />
+                  </div>
+                ) : (
+                  <p className="mt-2 rounded-xl border border-dashed border-stone-200 px-3 py-3 text-center text-[10px] text-stone-400">说说想调理的方向，这里会给出体质倾向、食疗、穴位和日常养生建议</p>
+                )}
+              </PanelCard>
+
+              <PanelCard>
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-stone-800"><Leaf className="h-3.5 w-3.5" /> 中医养生常识</div>
+                <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">日常养生重在顺应四时、饮食有节、起居有常、情志调畅与治未病。</p>
+                <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                  {TCM_WELLNESS_BASICS.map((item) => (
+                    <div key={item.title} className="rounded-xl bg-[#FAF9F7] px-3 py-2">
+                      <div className="text-[10px] font-medium text-stone-700">{item.title}</div>
+                      <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500">{item.text}</p>
+                    </div>
+                  ))}
+                </div>
               </PanelCard>
             </>
           )}

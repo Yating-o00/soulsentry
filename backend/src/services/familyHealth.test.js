@@ -165,3 +165,97 @@ test("聊天上下文能接住家庭成员、最近指标、在服药物和报�
   assert.match(text, /氨氯地平/);
   assert.match(text, /年度体检/);
 });
+
+test("报告评估支持逐项原值、参考范围、具体行动方案与生活方式建议", () => {
+  const result = sanitizeFamilyHealth({
+    title: "年度体检报告",
+    report_type: "体检",
+    risk_level: "medium",
+    summary: "低密度脂蛋白偏高，需要结合饮食和运动管理",
+    abnormal_findings: [{
+      item: "低密度脂蛋白胆固醇",
+      value: "4.2 mmol/L",
+      reference_range: "< 3.4 mmol/L",
+      direction: "偏高",
+      meaning: "俗称坏胆固醇偏高，长期升高会增加动脉粥样硬化风险",
+      possible_causes: ["高脂饮食", "缺乏运动"],
+      suggested_action: "先调整饮食和运动，3 个月后复查血脂",
+      urgency: "复查",
+    }],
+    normal_findings: ["肝功能正常"],
+    what_it_means: "整体风险需要结合血压血糖一起看",
+    action_plan: [{ step: "复查血脂四项", timing: "3 个月内", department: "心血管内科/全科", detail: "空腹 8 小时抽血" }],
+    lifestyle_advice: ["减少油炸食品和动物内脏"],
+    next_steps: ["三个月后复查血脂"],
+    questions_for_doctor: ["是否需要用药"],
+    follow_up: "3 个月后复查",
+    red_flags: ["胸痛或胸闷持续不缓解"],
+    references: [{ url: "https://www.who.int/zh" }],
+  }, "report");
+  assert.equal(result.abnormal_findings[0].reference_range, "< 3.4 mmol/L");
+  assert.equal(result.abnormal_findings[0].direction, "偏高");
+  assert.equal(result.abnormal_findings[0].possible_causes.length, 2);
+  assert.equal(result.action_plan[0].timing, "3 个月内");
+  assert.equal(result.lifestyle_advice[0], "减少油炸食品和动物内脏");
+  assert.equal(result.red_flags[0], "胸痛或胸闷持续不缓解");
+});
+
+test("中医问诊固定输出体质、辨证、食疗、穴位与养生常识", () => {
+  const result = sanitizeFamilyHealth({
+    title: "乏力与手脚冰凉调理",
+    summary: "偏向气虚兼阳虚倾向，先从温养脾胃与规律作息开始",
+    constitution: {
+      type: "阳虚质",
+      basis: "怕冷、手脚凉、精神不足，基于文字描述判断",
+      direction: "温阳益气，避免生冷",
+    },
+    differentiation: "基于描述分析，未面诊与脉诊，不构成诊断",
+    principles: ["温养脾胃", "规律作息"],
+    diet: ["早餐可喝小米山药粥", "少喝冰饮"],
+    acupoints: [{ name: "足三里", location: "外膝眼下三寸", method: "按揉 2-3 分钟", caution: "皮肤破损处避开" }],
+    lifestyle: ["尽量 23 点前入睡"],
+    seasonal_wellness: ["冬季注意腰腹和脚部保暖"],
+    wellness_tips: ["饮食有节、起居有常、情志调畅"],
+    cautions: ["孕妇和慢病用药者先咨询医生"],
+    red_flags: ["胸痛、呼吸困难立即拨打 120"],
+    references: [{ url: "http://www.natcm.gov.cn/" }],
+  }, "tcm");
+  assert.equal(result.action, "tcm");
+  assert.equal(result.constitution.type, "阳虚质");
+  assert.ok(result.diet.length >= 2);
+  assert.equal(result.acupoints[0].name, "足三里");
+  assert.ok(result.wellness_tips.length >= 1);
+  assert.ok(result.seasonal_wellness.length >= 1);
+  assert.ok(result.disclaimer.includes("中医师"));
+  assert.equal(result.references[0].url, "http://www.natcm.gov.cn/");
+});
+
+test("中医问诊遇到危急症状时优先提醒 120 与急诊", () => {
+  const result = applyFamilyHealthSafety(
+    { summary: "可以先喝点姜茶", red_flags: [] },
+    { action: "tcm", request: "老人突然胸痛、呼吸困难" }
+  );
+  assert.match(result.summary, /120|急诊/);
+  assert.ok(result.red_flags.some((item) => item.includes("120")));
+});
+
+test("聊天上下文覆盖各栏：轻护理、轻问诊、用药指导与中医问诊", () => {
+  const text = summarizeFamilyHealthState({
+    state: {
+      family_doctor: {
+        active_member_id: "m1",
+        members: [{ id: "m1", name: "妈妈", conditions: "高血压" }],
+        records: [{ member_id: "m1", date: "2026-12-04", metrics: [{ label: "血压", value: "135/85", unit: "mmHg" }] }],
+        care: { m1: { title: "妈妈的一周饮食与运动护理", summary: "少盐、规律散步", sections: [{ title: "饮食护理" }, { title: "运动护理" }] } },
+        consults: { m1: { title: "头晕轻问诊", urgency: "yellow", summary: "建议近期门诊测量血压", assessment: "需要排除血压波动" } },
+        med_guides: { m1: { title: "降压药指导", medications: [{ name: "氨氯地平" }] } },
+        tcm: { m1: { title: "失眠调理", constitution: { type: "气郁质" }, summary: "疏肝解郁", principles: ["疏肝理气"] } },
+      },
+    },
+  });
+  assert.match(text, /轻护理方案：妈妈的一周饮食与运动护理/);
+  assert.match(text, /最近轻问诊：头晕轻问诊/);
+  assert.match(text, /最近用药指导：降压药指导/);
+  assert.match(text, /最近中医问诊：失眠调理/);
+  assert.match(text, /气郁质/);
+});

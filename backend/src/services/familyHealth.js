@@ -24,6 +24,7 @@ export function looksLikeFamilyDoctorBuddy(buddy) {
 export const FAMILY_HEALTH_SOURCES = [
   { title: "世界卫生组织（WHO）", url: "https://www.who.int/zh", org: "世界卫生组织" },
   { title: "国家卫生健康委员会", url: "http://www.nhc.gov.cn/", org: "国家卫生健康委" },
+  { title: "国家中医药管理局", url: "http://www.natcm.gov.cn/", org: "国家中医药管理局" },
   { title: "国家药品监督管理局", url: "https://www.nmpa.gov.cn/", org: "国家药监局" },
   { title: "中国疾病预防控制中心", url: "https://www.chinacdc.cn/", org: "中国疾控中心" },
   { title: "中国营养学会", url: "http://dg.cnsoc.org/", org: "中国营养学会" },
@@ -37,8 +38,9 @@ export const FAMILY_HEALTH_SOURCES = [
 const SOURCE_BY_URL = new Map(FAMILY_HEALTH_SOURCES.map((source) => [source.url, source]));
 
 export const FAMILY_HEALTH_DISCLAIMER = "以上内容用于健康管理和就医决策参考，不构成诊断或处方。药物请遵医嘱或说明书使用，不要自行加减或停用处方药；出现胸痛、呼吸困难、意识不清、大出血等危急情况，请立即拨打 120。";
+export const TCM_DISCLAIMER = "以上中医内容用于日常调养与养生参考，不构成诊断、处方或治疗承诺，不能替代中医师面诊和必要的现代医学检查。不要自行购买或服用来源不明的中药材、偏方，也不要自行停用或调整处方西药；孕妇、儿童、慢病患者及在服处方药者请先咨询医生；出现胸痛、呼吸困难、意识不清、大出血等危急情况，请立即拨打 120。";
 
-const ACTION_SET = new Set(["extract", "care", "consult", "medication", "report"]);
+const ACTION_SET = new Set(["extract", "care", "consult", "medication", "report", "tcm"]);
 
 function cleanText(value, max = 300) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -168,21 +170,68 @@ function sanitizeReport(raw) {
     risk_level: risk,
     summary: cleanText(raw?.summary, 500),
     abnormal_findings: (Array.isArray(raw?.abnormal_findings) ? raw.abnormal_findings : [])
-      .slice(0, 10)
+      .slice(0, 12)
       .map((item) => ({
         item: cleanText(item?.item, 40),
         value: cleanText(item?.value, 60),
-        meaning: cleanMultiline(item?.meaning, 300),
+        reference_range: cleanText(item?.reference_range, 60),
+        direction: cleanText(item?.direction, 20),
+        meaning: cleanMultiline(item?.meaning, 360),
+        possible_causes: cleanList(item?.possible_causes, 4, 120),
+        suggested_action: cleanText(item?.suggested_action, 180),
         urgency: cleanText(item?.urgency, 20),
       }))
       .filter((item) => item.item || item.value),
-    normal_findings: cleanList(raw?.normal_findings, 8, 160),
-    what_it_means: cleanMultiline(raw?.what_it_means, 900),
-    next_steps: cleanList(raw?.next_steps, 8, 160),
+    normal_findings: cleanList(raw?.normal_findings, 10, 160),
+    what_it_means: cleanMultiline(raw?.what_it_means, 1200),
+    action_plan: (Array.isArray(raw?.action_plan) ? raw.action_plan : [])
+      .slice(0, 8)
+      .map((step) => ({
+        step: cleanText(step?.step, 120),
+        timing: cleanText(step?.timing, 60),
+        department: cleanText(step?.department, 40),
+        detail: cleanText(step?.detail, 220),
+      }))
+      .filter((step) => step.step || step.detail),
+    lifestyle_advice: cleanList(raw?.lifestyle_advice, 8, 180),
+    next_steps: cleanList(raw?.next_steps, 8, 180),
     questions_for_doctor: cleanList(raw?.questions_for_doctor, 8, 160),
     follow_up: cleanText(raw?.follow_up, 200),
+    red_flags: cleanList(raw?.red_flags, 8, 160),
     references: sanitizeFamilyHealthReferences(raw?.references),
     disclaimer: cleanText(raw?.disclaimer, 400) || FAMILY_HEALTH_DISCLAIMER,
+  };
+}
+
+function sanitizeTcm(raw) {
+  const constitution = raw?.constitution && typeof raw.constitution === "object" ? raw.constitution : {};
+  return {
+    title: cleanText(raw?.title, 40) || "中医问诊与调理建议",
+    summary: cleanText(raw?.summary, 500),
+    constitution: {
+      type: cleanText(constitution?.type, 24) || "待进一步辨证",
+      basis: cleanMultiline(constitution?.basis, 420),
+      direction: cleanText(constitution?.direction, 160),
+    },
+    differentiation: cleanMultiline(raw?.differentiation, 1100),
+    principles: cleanList(raw?.principles, 6, 160),
+    diet: cleanList(raw?.diet, 8, 180),
+    acupoints: (Array.isArray(raw?.acupoints) ? raw.acupoints : [])
+      .slice(0, 6)
+      .map((point) => ({
+        name: cleanText(point?.name, 24),
+        location: cleanText(point?.location, 120),
+        method: cleanText(point?.method, 180),
+        caution: cleanText(point?.caution, 160),
+      }))
+      .filter((point) => point.name),
+    lifestyle: cleanList(raw?.lifestyle, 8, 180),
+    seasonal_wellness: cleanList(raw?.seasonal_wellness, 6, 180),
+    wellness_tips: cleanList(raw?.wellness_tips, 6, 180),
+    cautions: cleanList(raw?.cautions, 6, 160),
+    red_flags: cleanList(raw?.red_flags, 8, 160),
+    references: sanitizeFamilyHealthReferences(raw?.references),
+    disclaimer: cleanText(raw?.disclaimer, 460) || TCM_DISCLAIMER,
   };
 }
 
@@ -222,6 +271,7 @@ export function sanitizeFamilyHealth(raw, action) {
   if (safeAction === "care") return { action: safeAction, ...sanitizeCare(data) };
   if (safeAction === "medication") return { action: safeAction, ...sanitizeMedication(data) };
   if (safeAction === "report") return { action: safeAction, ...sanitizeReport(data) };
+  if (safeAction === "tcm") return { action: safeAction, ...sanitizeTcm(data) };
   return { action: "consult", ...sanitizeConsult(data) };
 }
 
@@ -233,9 +283,16 @@ const SELF_HARM_RE = /(自杀|自伤|轻生|不想活|结束生命)/;
  */
 export function applyFamilyHealthSafety(result, { action, request } = {}) {
   if (!result || typeof result !== "object") return result;
-  if (action === "consult") {
+  if (action === "consult" || action === "tcm") {
     const text = String(request || "");
-    if (SELF_HARM_RE.test(text)) {
+    if (action === "tcm" && CRITICAL_SYMPTOM_RE.test(text)) {
+      result.summary = `你提到的情况包含需要立即处理的危险信号，请优先拨打 120 或去急诊，不要只靠中医调理。${result.summary || ""}`.slice(0, 500);
+      const flags = Array.isArray(result.red_flags) ? result.red_flags : [];
+      for (const item of ["胸痛持续不缓解、呼吸困难、意识不清、抽搐或大出血时，立即拨打 120 或去急诊", "危急情况不要等待中医调理或自行用药"]) {
+        if (!flags.includes(item)) flags.unshift(item);
+      }
+      result.red_flags = flags.slice(0, 8);
+    } else if (SELF_HARM_RE.test(text)) {
       result.urgency = "red";
       result.summary = `你提到的情况需要立即获得真人支持，不要独处。${result.summary || ""}`.slice(0, 500);
       result.red_flags = [
@@ -261,7 +318,7 @@ export function familyHealthSourcesPrompt() {
   return FAMILY_HEALTH_SOURCES.map((source) => `- ${source.title}（${source.org}）：${source.url}`).join("\n");
 }
 
-/** 把家庭成员、最近指标、在服药物和最近报告压成聊天上下文。 */
+/** 把家庭成员、各栏档案/护理/问诊/用药/报告与中医建议压成聊天上下文，供今日对话调取。 */
 export function summarizeFamilyHealthState(profile) {
   const health = profile?.state?.family_doctor;
   if (!health || typeof health !== "object") return "";
@@ -270,39 +327,89 @@ export function summarizeFamilyHealthState(profile) {
   const medications = Array.isArray(health.medications) ? health.medications.filter(Boolean) : [];
   const reports = Array.isArray(health.reports) ? health.reports.filter(Boolean) : [];
   const pieces = [];
+  const clean = (value, max) => cleanText(value, max);
+  const memberName = (member) => clean(member?.name || member?.relation, 12) || "家庭成员";
   if (members.length > 0) {
-    pieces.push(`家庭成员 ${members.length} 人：${members.slice(0, 5).map((member) => cleanText(member.name || member.relation, 12)).filter(Boolean).join("、")}`);
+    pieces.push(`家庭成员 ${members.length} 人：${members.slice(0, 5).map(memberName).join("、")}`);
   }
-  const activeId = cleanText(health.active_member_id, 40);
+  const activeId = clean(health.active_member_id, 40);
   const active = members.find((member) => member.id === activeId) || members[0] || null;
   if (active) {
-    const conditions = cleanText(active.conditions, 60);
-    const allergies = cleanText(active.allergies, 60);
-    pieces.push(`当前关注：${cleanText(active.name || active.relation, 12) || "家庭成员"}${conditions ? `（${conditions}）` : ""}${allergies ? `，过敏：${allergies}` : ""}`);
+    const conditions = clean(active.conditions, 80);
+    const allergies = clean(active.allergies, 80);
+    const history = clean(active.medical_history, 100);
+    pieces.push(`当前关注：${memberName(active)}${conditions ? `（慢病/病史：${conditions}）` : ""}${allergies ? `，过敏：${allergies}` : ""}${history ? `，病史补充：${history}` : ""}`);
   }
-  const memberRecords = records
-    .filter((record) => !active || !record.member_id || record.member_id === active.id)
-    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
-  const latest = memberRecords[0];
-  if (latest) {
-    const metrics = (Array.isArray(latest.metrics) ? latest.metrics : [])
+  const metricsText = (record) => (Array.isArray(record?.metrics) ? record.metrics : [])
+    .slice(0, 6)
+    .map((metric) => `${clean(metric.label || metric.type, 12)} ${clean(metric.value, 24)}${clean(metric.unit, 8)}`)
+    .filter(Boolean)
+    .join("、");
+  // 每个成员一条精简概览，方便在今日对话里直接问任意一位家人的情况。
+  const memberOverview = members.slice(0, 4).map((member) => {
+    const latest = records
+      .filter((record) => record.member_id === member.id)
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
+    const meds = medications
+      .filter((med) => med.member_id === member.id && med.status !== "stopped")
       .slice(0, 3)
-      .map((metric) => `${cleanText(metric.label || metric.type, 12)} ${cleanText(metric.value, 20)}${cleanText(metric.unit, 8)}`)
-      .filter(Boolean)
-      .join("、");
-    if (metrics) pieces.push(`最近记录 ${cleanText(latest.date, 10)}：${metrics}`);
+      .map((med) => clean(med.name, 16))
+      .filter(Boolean);
+    const latestReport = reports
+      .filter((report) => report.member_id === member.id)
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
+    if (!latest && meds.length === 0 && !latestReport && member.id !== active?.id) return "";
+    return `${memberName(member)}：${latest ? `最近 ${clean(latest.date, 10)} ${metricsText(latest) || clean(latest.note, 30)}` : "暂无指标记录"}${meds.length > 0 ? `；在服药物 ${meds.join("、")}` : ""}${latestReport ? `；最近报告「${clean(latestReport.title, 20)}」${latestReport.risk_level === "high" ? "（高风险）" : latestReport.risk_level === "low" ? "（低风险）" : "（需关注）"}` : ""}`;
+  }).filter(Boolean);
+  if (memberOverview.length > 0) pieces.push(`成员健康概览：${memberOverview.join("｜")}`);
+
+  const activeRecords = records
+    .filter((record) => !active || !record.member_id || record.member_id === active.id)
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+    .slice(0, 3);
+  if (activeRecords.length > 0) {
+    pieces.push(`最近健康记录：${activeRecords.map((record) => {
+      const metrics = metricsText(record);
+      return `${clean(record.date, 10)} ${metrics}${record.note ? `（${clean(record.note, 24)}）` : ""}`;
+    }).join("；")}`);
   }
-  const activeMeds = medications
+  const relevantMeds = medications
     .filter((med) => (!active || !med.member_id || med.member_id === active.id) && med.status !== "stopped")
-    .slice(0, 5)
-    .map((med) => cleanText(med.name, 16))
+    .slice(0, 6)
+    .map((med) => `${clean(med.name, 16)}${med.dose ? ` ${clean(med.dose, 16)}` : ""}${med.frequency ? ` ${clean(med.frequency, 16)}` : ""}${med.purpose ? `（${clean(med.purpose, 24)}）` : ""}`)
     .filter(Boolean);
-  if (activeMeds.length > 0) pieces.push(`在服药物：${activeMeds.join("、")}`);
-  const latestReport = reports
+  if (relevantMeds.length > 0) pieces.push(`在服药物：${relevantMeds.join("；")}`);
+  const relevantReports = reports
     .filter((report) => !active || !report.member_id || report.member_id === active.id)
-    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))[0];
-  if (latestReport) {
-    pieces.push(`最近报告：${cleanText(latestReport.title, 20)}${latestReport.risk_level ? `（${latestReport.risk_level === "high" ? "高风险" : latestReport.risk_level === "low" ? "低风险" : "需关注"}）` : ""}`);
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+    .slice(0, 2);
+  if (relevantReports.length > 0) {
+    pieces.push(`最近报告：${relevantReports.map((report) => {
+      const abnormal = (Array.isArray(report.abnormal_findings) ? report.abnormal_findings : [])
+        .slice(0, 3)
+        .map((item) => `${clean(item.item, 16)}${item.value ? ` ${clean(item.value, 20)}` : ""}`)
+        .join("、");
+      return `${clean(report.date, 10)}「${clean(report.title, 24)}」${report.risk_level === "high" ? "高风险" : report.risk_level === "low" ? "低风险" : "需关注"}${report.summary ? `：${clean(report.summary, 80)}` : ""}${abnormal ? `；异常项：${abnormal}` : ""}`;
+    }).join("；")}`);
   }
-  return pieces.join("；");
+  const activeKey = active?.id || "";
+  const care = activeKey && health.care && typeof health.care === "object" ? health.care[activeKey] : null;
+  if (care) {
+    const sectionTitles = (Array.isArray(care.sections) ? care.sections : []).slice(0, 6).map((section) => clean(section?.title, 16)).filter(Boolean);
+    pieces.push(`轻护理方案：${clean(care.title, 30)}${care.summary ? `：${clean(care.summary, 100)}` : ""}${sectionTitles.length ? `（${sectionTitles.join("、")}）` : ""}`);
+  }
+  const consult = activeKey && health.consults && typeof health.consults === "object" ? health.consults[activeKey] : null;
+  if (consult) {
+    pieces.push(`最近轻问诊：${clean(consult.title, 30)}（${consult.urgency === "red" ? "需立即就医" : consult.urgency === "green" ? "可先观察" : "建议近期就医"}）${consult.summary ? `：${clean(consult.summary, 100)}` : ""}${consult.assessment ? `；评估：${clean(consult.assessment, 120)}` : ""}`);
+  }
+  const medGuide = activeKey && health.med_guides && typeof health.med_guides === "object" ? health.med_guides[activeKey] : null;
+  if (medGuide) {
+    const names = (Array.isArray(medGuide.medications) ? medGuide.medications : []).slice(0, 4).map((med) => clean(med?.name, 16)).filter(Boolean);
+    pieces.push(`最近用药指导：${clean(medGuide.title, 30)}${names.length ? `（${names.join("、")}）` : ""}`);
+  }
+  const tcm = activeKey && health.tcm && typeof health.tcm === "object" ? health.tcm[activeKey] : null;
+  if (tcm) {
+    pieces.push(`最近中医问诊：${clean(tcm.title, 30)}${tcm.constitution?.type ? `；体质倾向：${clean(tcm.constitution.type, 20)}` : ""}${tcm.summary ? `：${clean(tcm.summary, 100)}` : ""}${(Array.isArray(tcm.principles) && tcm.principles.length > 0) ? `；调理原则：${tcm.principles.slice(0, 3).map((item) => clean(item, 30)).join("、")}` : ""}`);
+  }
+  return pieces.join("；").slice(0, 2600);
 }

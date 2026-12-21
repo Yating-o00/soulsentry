@@ -356,7 +356,23 @@ test("家庭医生的录入、护理、问诊、用药与报告都生成安全�
   const report = buildAgentPrompt("custom_family", "family_health", { ...base, action: "report" }, "gentle", {}, buddyMeta);
   assert.match(report.prompt, /"risk_level"/);
   assert.match(report.prompt, /"abnormal_findings"/);
+  assert.match(report.prompt, /"reference_range"/);
+  assert.match(report.prompt, /"action_plan"/);
+  assert.match(report.prompt, /"lifestyle_advice"/);
   assert.match(report.systemPrompt, /不诊断/);
+  assert.match(report.prompt, /不能编造任何数值/);
+
+  const tcm = buildAgentPrompt("custom_family", "family_health", { ...base, action: "tcm" }, "gentle", {}, buddyMeta);
+  assert.match(tcm.prompt, /"constitution"/);
+  assert.match(tcm.prompt, /"acupoints"/);
+  assert.match(tcm.prompt, /"seasonal_wellness"/);
+  assert.match(tcm.prompt, /"wellness_tips"/);
+  assert.match(tcm.systemPrompt, /治未病/);
+  assert.match(tcm.systemPrompt, /不开具中药处方/);
+
+  const chat = buildAgentPrompt("custom_family", "chat", { messages: [{ role: "user", content: "帮我看看爸爸的报告" }] }, "gentle", {}, { ...buddyMeta, family_doctor: true });
+  assert.match(chat.prompt, /family_health_medication/);
+  assert.match(chat.systemPrompt, /中医问诊/);
 });
 
 test("厨房搭子接住家庭医生的菜单后，提示词要求产出七天可执行饮食规划", () => {

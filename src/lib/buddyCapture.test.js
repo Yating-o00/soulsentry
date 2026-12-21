@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFamilyHealthPatch, buildModuleEntryPatch, buildNoteRemovePatch, buildParentingGrowthPatch, buildReadingNoteAddPatch, buildReadingPatch, buildShelfRemovePatch, cleanReadingThoughtText, shouldCaptureReadingThought } from "./buddyCapturePatch.js";
+import { buildFamilyHealthMedicationPatch, buildFamilyHealthPatch, buildModuleEntryPatch, buildNoteRemovePatch, buildParentingGrowthPatch, buildReadingNoteAddPatch, buildReadingPatch, buildShelfRemovePatch, cleanReadingThoughtText, shouldCaptureReadingThought } from "./buddyCapturePatch.js";
 
 test("读书书单会去重后排进书架想读", () => {
   const result = buildReadingPatch(
@@ -327,4 +327,33 @@ test("家庭健康指标会记入对应成员的健康档案", () => {
   }, "2026-12-15");
   assert.equal(fresh.patch.family_doctor.members[0].name, "妈妈");
   assert.equal(buildFamilyHealthPatch({}, { metrics: [] }, "2026-12-15"), null);
+});
+
+test("家庭健康对话可以直接把口述药物记入用药管理", () => {
+  const state = {
+    family_doctor: {
+      members: [{ id: "m1", name: "爸爸", relation: "父亲" }],
+      medications: [{ id: "med0", member_id: "m1", name: "氨氯地平", status: "active" }],
+    },
+  };
+  const result = buildFamilyHealthMedicationPatch(state, {
+    member_name: "爸爸",
+    name: "阿托伐他汀",
+    dose: "20mg",
+    frequency: "每晚一次",
+    times: ["21:00"],
+    purpose: "降血脂",
+    status: "active",
+  }, "2026-12-21");
+  assert.ok(result);
+  assert.equal(result.patch.family_doctor.medications.length, 2);
+  assert.equal(result.patch.family_doctor.medications[1].name, "阿托伐他汀");
+  assert.equal(result.patch.family_doctor.medications[1].member_id, "m1");
+  assert.equal(result.patch.family_doctor.medications[1].start_date, "2026-12-21");
+  assert.match(result.detail, /阿托伐他汀/);
+  assert.equal(buildFamilyHealthMedicationPatch(state, { name: "" }, "2026-12-21"), null);
+
+  const fresh = buildFamilyHealthMedicationPatch({}, { member_name: "妈妈", name: "钙片" }, "2026-12-21");
+  assert.equal(fresh.patch.family_doctor.members[0].name, "妈妈");
+  assert.equal(fresh.patch.family_doctor.medications[0].member_id, fresh.patch.family_doctor.members[0].id);
 });

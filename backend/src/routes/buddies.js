@@ -1362,7 +1362,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "family_health_records", "family_health_care", "family_health_consult", "family_health_medication", "family_health_report", "family_health_tcm", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -4152,6 +4152,14 @@ export function parseRunningMeasurement(rawText) {
   };
 }
 
+const FAMILY_REPORT_IMAGE_SYSTEM_PROMPT = `你是「心栈 SoulSentry」的医学报告识别助手。用户上传了体检报告、化验单、检查单、影像报告或药单，请：
+1. 忠实、完整地转录图片里的全部文字和表格，尤其是每一项检验/检查的名称、结果数值、单位、参考范围、异常箭头/升降标记、报告日期、机构与结论；不要省略异常项和表格行。
+2. 看不清的字符用 [?] 标注，绝不猜测或用常见值补全；不要自行诊断或给治疗建议。
+3. 只输出 JSON：
+{"extracted_text":"完整转录内容（保留行列与数字）","content_type":"table|note","confidence":0到1,"suggestion":{"title":"报告名称","summary":"一句话说明这份报告是什么"}}
+数字符号务必准确：区分 0/O、1/7、小数点、正负号与上下箭头。`;
+const FAMILY_REPORT_IMAGE_PROMPT = "请逐项识别并完整转录这份医学报告/化验单/体检单，保留每个指标的原值、单位、参考范围和异常标记，不要遗漏表格行，也不要自行诊断。";
+
 function buildCaptureSpec(buddyId, custom = false, capabilities = [], parenting = false, modules = [], familyDoctor = false) {
   const head =
     `同时判断这条消息是否带来了用户亲历的真实数据，需要同步进这个搭子空间的日常记录。只提取用户明确自述或附件里可核对的事实，绝不把提问、假设、计划、建议当成数据；拿不准就 kind="none"。capture 通用格式：{"kind":"...","confidence":0到1,"checkin":true/false,"summary":"给用户看的回执（16字内）","data":{...}}；checkin 表示这件事今天已完成、应记为今日打卡；confidence 低于 0.6 时 kind 必须是 "none"。`;
@@ -4159,7 +4167,7 @@ function buildCaptureSpec(buddyId, custom = false, capabilities = [], parenting 
     return `${head}育儿成长：kind="parenting_growth"，data={"date":"YYYY-MM-DD"或null,"height_cm":孩子身高厘米数或null,"weight_kg":孩子体重公斤数或null,"note":"测量情境或孩子状态（30字内）"}。用户明确报告孩子本次的身高/体重测量值时记录；只是问标准、正常范围、怎么长高，或没有具体数值时 kind="none"；斤要换算成公斤。`;
   }
   if (familyDoctor) {
-    return `${head}家庭健康：kind="family_health_record"，data={"member_name":"成员称呼（如爸爸/妈妈/孩子）或null","date":"YYYY-MM-DD"或null,"metrics":[{"type":"blood_pressure|blood_glucose|weight|temperature|heart_rate|other","label":"指标名称","value":"数值","unit":"单位","note":""}],"note":"测量情境（30字内）"}。用户明确报告家人的健康指标并希望记录时提取，数值必须来自用户消息或附件；只是问诊、咨询或没有具体数值时 kind="none"，不要编造。`;
+    return `${head}家庭健康支持两种记录：① 用户明确报告家人的健康指标（血压/血糖/体重/体温/心率/血氧等）并希望记录时，kind="family_health_record"，data={"member_name":"成员称呼（如爸爸/妈妈/孩子）或null","date":"YYYY-MM-DD"或null,"metrics":[{"type":"blood_pressure|blood_glucose|weight|temperature|heart_rate|spo2|other","label":"指标名称","value":"数值","unit":"单位","note":""}],"note":"测量情境（30字内）"}；② 用户明确要添加/记录一条在服药物时，kind="family_health_medication"，data={"member_name":"成员称呼或null","name":"药名","dose":"每次剂量","frequency":"每日一次/每日两次/按需等","times":["08:00"],"purpose":"用途","status":"active|prn|paused|stopped","start_date":"YYYY-MM-DD或空","end_date":"YYYY-MM-DD或空","notes":"备注（30字内）"}。数值与药名必须来自用户消息或附件，绝不编造或推荐药物；只是问诊、咨询、提问或没有具体数值/药名时 kind="none"。`;
   }
   if (custom) {
     const keys = new Set((Array.isArray(capabilities) ? capabilities : []).map((item) => (typeof item === "string" ? item : item?.key)));
@@ -4650,7 +4658,7 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
       };
     }
     case "family_health": {
-      const action = ["extract", "care", "consult", "medication", "report"].includes(payload.action)
+      const action = ["extract", "care", "consult", "medication", "report", "tcm"].includes(payload.action)
         ? payload.action
         : "consult";
       const member = payload.member && typeof payload.member === "object" ? payload.member : {};
@@ -4687,7 +4695,7 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
         .slice(0, 5)
         .map((report) => `${String(report?.date || "").slice(0, 10)} ${String(report?.title || "报告").slice(0, 40)}${report?.summary ? `：${String(report.summary).slice(0, 120)}` : ""}`)
         .join("\n");
-      const attachmentText = String(payload.attachment_text || "").trim().slice(0, 9000);
+      const attachmentText = String(payload.attachment_text || "").trim().slice(0, 14000);
       const request = String(payload.request || payload.message || "").slice(0, 1200);
       const contextBlock = [
         `家庭成员：${memberLine || "（未选择/未填写）"}`,
@@ -4695,10 +4703,10 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
         records ? `最近健康记录（按时间正序）：\n${records}` : "最近健康记录：（暂无）",
         medications ? `正在服用的药物：\n${medications}` : "正在服用的药物：（暂无）",
         recentReports ? `既往报告摘要：\n${recentReports}` : "",
-        attachmentText ? `本次上传的截图/报告/化验单识别内容：\n${attachmentText}` : "",
+        attachmentText ? `本次上传的截图/报告/化验单识别内容（请逐项核对这份真实内容）：\n${attachmentText}` : "",
         `用户这次的需求：${request || "（未填写）"}`,
       ].filter(Boolean).join("\n");
-      const systemPrompt = `${base}${expertise}你是家庭医生搭子，负责家庭健康档案、轻护理、轻问诊、用药管理和医学报告解读。你不是执业医师，不做诊断、不开处方、不替代线下就医；你的价值是把复杂信息整理清楚，帮用户判断下一步该怎么做、什么时候必须就医。涉及危急症状（胸痛、呼吸困难、意识不清、抽搐、大出血、严重过敏、卒中表现等）时必须明确建议立即拨打 120。用药只讲说明书和权威机构已公开的功效、禁忌、相互作用和监测要点，绝不建议自行加减或停用处方药。报告解读只解释指标含义和就医建议，不把推测说成诊断。来源只能从下列权威机构中选择，url 必须与给定完全一致，不得编造：\n${familyHealthSourcesPrompt()}`;
+      const systemPrompt = `${base}${expertise}你是家庭医生搭子，负责家庭健康档案、轻护理、轻问诊、用药管理、医学报告评估和中医问诊与养生指导。你不是执业医师，不做诊断、不开处方、不替代线下就医；你的价值是把复杂信息整理清楚，帮用户判断下一步该怎么做、什么时候必须就医。涉及危急症状（胸痛、呼吸困难、意识不清、抽搐、大出血、严重过敏、卒中表现等）时必须明确建议立即拨打 120。用药只讲说明书和权威机构已公开的功效、禁忌、相互作用和监测要点，绝不建议自行加减或停用处方药。报告评估只解释报告里真实可读的指标含义并给出具体复查/就医方案，不把推测说成诊断；没有读到真实报告内容时必须明确说明，不能编造数值。中医内容只做辨证思路与日常调养、养生常识参考，不做确诊、不开具处方或药量、不推荐偏方或自行停用西药，危急情况优先现代医学急救。来源只能从下列权威机构中选择，url 必须与给定完全一致，不得编造：\n${familyHealthSourcesPrompt()}`;
       const disclaimer = `${FAMILY_HEALTH_DISCLAIMER} 来源仅作核对入口。`;
       if (action === "extract") {
         return {
@@ -4726,10 +4734,22 @@ ${history ? `此前对话：\n${history}\n` : ""}${numberedPaper ? `论文逐句
       }
       if (action === "report") {
         return {
-          systemPrompt: `${systemPrompt}\n现在做「医学报告评估」：解读体检报告、药单、化验单。只解释报告里能看到的指标和含义，不诊断疾病；先标出异常项和风险等级，再给复查/就医建议和该问医生的问题。看不清或信息不全就明确说明，不能猜。`,
-          prompt: `${contextBlock}\n\n请解读这次报告，只输出 JSON：
-{"title":"报告解读标题（40字内）","report_type":"体检/化验/药单/影像/其他","risk_level":"low|medium|high","summary":"一句话结论（120字内）","abnormal_findings":[{"item":"指标/项目","value":"报告里的值","meaning":"通俗解释","urgency":"观察/复查/尽快就医"}],"normal_findings":["正常或无需处理的关键项"],"what_it_means":"整体说明（400字内）","next_steps":["下一步做什么"],"questions_for_doctor":["就诊时可以问医生的问题"],"follow_up":"建议多久复查","references":[{"title":"来源名称","url":"白名单链接"}],"disclaimer":"不替代医生"}
-要求：不把指标异常直接等同于疾病；高风险或危急值必须明确建议尽快就医；药单只做用途和注意事项解释，不调整处方。`,
+          systemPrompt: `${systemPrompt}\n现在做「医学报告评估」：解读体检报告、化验单、检查单、影像报告和药单。必须逐项阅读本次上传的真实报告识别内容（在上下文中的「本次上传的报告识别内容」或用户粘贴的报告文字）再做评估，不能只给通用模板。只解释报告里能看到的指标和含义，不诊断疾病；先标出全部异常项（保留原值、单位、参考范围、偏高/偏低方向和具体含义），给整体风险等级、明确的复查/就诊时间与科室、生活方式调整和该问医生的问题。报告看不清、文字为空或信息不全时必须明确说明无法读取报告内容并列出需要补充的项目，绝不能猜测或虚构数值。`,
+          prompt: `${contextBlock}\n\n请基于上面这份真实报告完成评估，只输出 JSON：
+{"title":"报告评估标题（40字内）","report_type":"体检/化验/影像/药单/其他","risk_level":"low|medium|high","summary":"一句话结论（140字内，直接说明最关键的异常和风险）","abnormal_findings":[{"item":"指标/检查项目","value":"报告原值（保留单位）","reference_range":"报告参考范围","direction":"偏高|偏低|阳性|异常|未见异常","meaning":"通俗解释这项结果说明什么","possible_causes":["常见可能原因，不写成确诊"],"suggested_action":"这一项具体怎么处理","urgency":"观察|复查|尽快就医"}],"normal_findings":["正常或无需处理的关键项"],"what_it_means":"整体说明（500字内）","action_plan":[{"step":"具体要做的下一步","timing":"多久内/什么情况下","department":"建议科室或检查","detail":"去之前准备什么、和医生沟通什么"}],"lifestyle_advice":["针对这份报告的饮食/运动/作息调整"],"next_steps":["可执行的下一步"],"questions_for_doctor":["就诊时可以问医生的问题"],"follow_up":"建议多久复查","red_flags":["出现即需立即就医/拨打120的表现"],"references":[{"title":"来源名称","url":"白名单链接"}],"disclaimer":"不替代医生"}
+要求：
+- 必须逐项核对本次上传/粘贴的真实报告内容，abnormal_findings 要保留报告里的原值、单位、参考范围、偏高或偏低方向，不能只写「某项异常」；有几项异常就列出几项，不要漏掉明显箭头/异常标记。
+- action_plan 必须具体：明确多久内做什么、挂什么科/复查什么项目；lifestyle_advice 要对应报告结果（如血脂高、血糖高、尿酸高、脂肪肝、贫血等）给出可执行调整。
+- 不把指标异常直接等同于疾病；高风险或危急值必须明确建议尽快就医/急诊并写进 red_flags。
+- 如果识别内容为空或看不出具体指标，summary 必须写「未能从上传内容中读取到清晰的报告指标」，并说明需要重新上传清晰图片/PDF或粘贴报告文字，不能编造任何数值或结论；药单只做用途和注意事项解释，不调整处方。`,
+        };
+      }
+      if (action === "tcm") {
+        return {
+          systemPrompt: `${systemPrompt}\n现在做「中医问诊与养生指导」：运用中医整体观念、辨证论治与治未病思想，基于成员资料、症状描述、历史记录和用药情况给专业参考。可以做体质倾向和证候方向分析，但必须说明基于文字描述、未进行面诊/脉诊/舌诊，不构成确诊；不开具中药处方、具体药量或偏方，不建议自行停用或调整西药。给出食疗、穴位按揉（定位、方法、禁忌）、作息情志运动、四时养生与日常养生常识，并明确何时应先看现代医学或急诊。`,
+          prompt: `${contextBlock}\n\n请给出中医问诊与调养建议，只输出 JSON：
+{"title":"中医问诊标题（40字内）","summary":"一句话结论（140字内）","constitution":{"type":"平和质|气虚质|阳虚质|阴虚质|痰湿质|湿热质|血瘀质|气郁质|特禀质|待进一步辨证","basis":"判断依据（基于用户描述，不假装脉诊/舌诊）","direction":"体质调养方向"},"differentiation":"辨证思路（说明是基于描述的分析，不构成诊断）","principles":["调理原则"],"diet":["食疗/饮食建议（写具体食材、做法或搭配，并注明体质/慢病禁忌）"],"acupoints":[{"name":"穴位名","location":"定位","method":"按揉方式与时长","caution":"禁忌或注意"}],"lifestyle":["作息、运动、情志调理建议"],"seasonal_wellness":["顺应四时的养生常识（结合当前季节/体质）"],"wellness_tips":["中医养生常识与日常做法"],"cautions":["需要谨慎或先咨询医生的情况"],"red_flags":["出现即需立即就医/拨打120的表现"],"references":[{"title":"来源名称","url":"白名单链接"}],"disclaimer":"不替代中医师面诊与现代医学检查"}
+要求：内容专业具体、贴合成员的年龄/慢病/在服药物；食疗与穴位要安全并写清禁忌；强调饮食有节、起居有常、情志调畅、顺应四时、治未病等中医养生常识；不推荐来源不明、有毒或需要处方的药材，不给具体中药处方剂量；危急情况必须先建议拨打 120 或去急诊。`,
         };
       }
       return {
@@ -4789,9 +4809,9 @@ ${parentingSourcesPrompt()}
       };
     }
     case "chat": {
-      const context = String(payload.context || "").slice(0, 3600);
+      const context = String(payload.context || "").slice(0, 5200);
       const ledgerContext = String(payload.ledger_context || "").slice(0, 1200);
-      const attachmentText = String(payload.attachment_text || "").trim().slice(0, 6000);
+      const attachmentText = String(payload.attachment_text || "").trim().slice(0, buddyMeta.family_doctor ? 14000 : 6000);
       const history = Array.isArray(payload.messages)
         ? payload.messages
             .slice(-10)
@@ -4806,8 +4826,8 @@ ${parentingSourcesPrompt()}
       const languageRule = userLanguage
         ? `用户刚用语音输入，语言代码 ${userLanguage}；请用同一种语言自然回复，不要先翻译成中文。`
         : "如果用户使用外语，直接用同一种语言自然回复，不要先翻译成中文。";
-      const familyDoctorRule = looksLikeFamilyDoctorBuddy({ name: buddyName, ...buddyMeta })
-        ? "这是家庭医生场景：不做诊断、不开处方、不替代线下就医；遇到胸痛、呼吸困难、意识不清、抽搐、大出血等危险信号必须直接建议拨打 120/去急诊；用药只讲说明书和权威机构内容，绝不建议自行加减或停用处方药；需要完整健康档案、护理方案、用药指导或报告解读时，提醒用户打开「家庭医生」面板，那里会按成员档案结构化保存并持续监测。"
+      const familyDoctorRule = (buddyMeta.family_doctor || looksLikeFamilyDoctorBuddy({ name: buddyName, ...buddyMeta }))
+        ? "这是家庭健康 / 家庭医生场景：今日对话框可以自由对话，也可以直接输入或调取所有栏目的内容——健康档案、轻护理、轻问诊、用药管理、报告评估、中医问诊的资料都会出现在上下文里。用户问任何成员的健康指标、在服药物、最近报告、护理方案、问诊建议或中医调养时，直接结合上下文回答，并说明这来自哪一栏；用户口述健康指标或要添加药物时，按 capture 规范结构化记录到对应栏目。不做诊断、不开处方、不替代线下就医；遇到胸痛、呼吸困难、意识不清、抽搐、大出血等危险信号必须直接建议拨打 120/去急诊；用药只讲说明书和权威机构内容，绝不建议自行加减或停用处方药；中医内容只做辨证思路与养生调养参考，不做确诊、不开处方、不推荐偏方，危急情况优先现代医学急救。需要完整建档、护理方案、结构化报告评估或中医问诊时，提醒用户打开对应的「健康档案」「轻护理」「轻问诊」「用药管理」「报告评估」「中医问诊」栏目。"
         : "";
       const destinyRule = looksLikeDestinyBuddy({ name: buddyName, ...buddyMeta })
         ? "这是命理场景：把紫微、八字、奇门、六爻、梅花易数、大六壬、马前课与干支易象当作传统文化模型，不用来预测生死、疾病、法律或投资收益，不做确定性承诺，不用恐吓式语言；回答时区分盘面结构、传统解释和现实建议，尽量给出来源；需要正式排盘、流年/流日、奇门方位、梅花易数、大六壬、六爻金钱卦、马前课、干支象意或有出处的完整解读时，提醒用户打开「命盘」「问事」「今日」「知识库」面板的对应入口，那里会调用确定性引擎并按需生成解读。"
@@ -5157,7 +5177,7 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
   } catch (error) {
     console.warn("[buddies/agent] live context failed:", error?.message || error);
   }
-  return lines.join("；").slice(0, 2600);
+  return lines.join("；").slice(0, 4200);
 }
 
 // POST /api/buddies/:id/agent —— 领域技能调用（人格 + 领域档案注入，服务端定型提示词防跑偏）
@@ -5224,7 +5244,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   const isParentingArchive = parsed.data.mode === "parenting_archive";
   const isFamilyHealth = parsed.data.mode === "family_health";
   const isHandoff = parsed.data.mode === "handoff";
-  const familyHealthAction = ["extract", "care", "consult", "medication", "report"].includes(payload.action)
+  const familyHealthAction = ["extract", "care", "consult", "medication", "report", "tcm"].includes(payload.action)
     ? payload.action
     : "consult";
   // 用户要全文时，结果不再被「摘要式」长度限制卡住，并附上可读取的原文。
@@ -5391,6 +5411,11 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
   // 用户已认领的其他搭子：让当前搭子知道自己可以把哪些内容接力给谁。
   const handoffTargets = listHandoffTargets(extra, buddyId);
   buddyMeta.handoffTargets = handoffTargets;
+  // 自定义家庭健康搭子：让今日对话启用健康档案/用药 capture 与报告识别提示词。
+  buddyMeta.family_doctor = Boolean(
+    (customBuddy && looksLikeFamilyDoctorBuddy(customBuddy))
+    || (profile?.state && typeof profile.state === "object" && profile.state.family_doctor)
+  );
 
   // 搭子对话/解题支持图片与文件：先提取图片 OCR / 文件文本，再交给领域提示词
   const attachments = Array.isArray(payload.attachments) ? payload.attachments.slice(0, 3) : [];
@@ -5405,7 +5430,9 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
     // 成长档案的照片往往是纯画面：让视觉模型描述孩子的动作与环境，而不是只做 OCR。
     const imageOptions = isParentingArchive
       ? { imageSystemPrompt: PARENTING_PHOTO_SYSTEM_PROMPT, imagePrompt: "请描述这张育儿照片里可观察到的成长细节。" }
-      : {};
+      : (isFamilyHealth || (parsed.data.mode === "chat" && buddyMeta.family_doctor))
+        ? { imageSystemPrompt: FAMILY_REPORT_IMAGE_SYSTEM_PROMPT, imagePrompt: FAMILY_REPORT_IMAGE_PROMPT }
+        : {};
     for (const att of attachments) {
       // 记账单走专用视觉链路，避免再用通用 analyzeImage 重复识别一次图片
       if (wantsLedger && isImageAttachment(att)) continue;
@@ -5427,7 +5454,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       }
     }
     // 家庭医生要看体检/化验单，保留更多识别文字；其他模式仍按 6000 字控制上下文。
-    const attachmentText = parts.join("\n\n").slice(0, isFamilyHealth ? 12000 : 6000);
+    const attachmentText = parts.join("\n\n").slice(0, isFamilyHealth ? 16000 : 6000);
     if (attachmentText) payload = { ...payload, attachment_text: attachmentText };
   }
 
@@ -5631,7 +5658,7 @@ buddiesRouter.post("/:id/agent", aiRequestContext, async (req, res) => {
       new Promise((_, reject) =>
         setTimeout(
           () => reject(new Error("AGENT_TIMEOUT")),
-          isParentingGrowth ? 55000 : isFamilyHealth || isHandoff ? 50000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperGenerate ? paperGenerateOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
+          isParentingGrowth ? 55000 : isFamilyHealth ? 80000 : isHandoff ? 50000 : isParentingArchive ? 30000 : isStructured ? structuredOuterTimeout : isPaperGenerate ? paperGenerateOuterTimeout : isPaperMode ? paperOuterTimeout : isFeature ? featureOuterTimeout : isExpand ? 40000 : useFast ? 28000 : 60000
         )
       ),
     ]);
@@ -6383,7 +6410,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
         url: att.url || att.file_url,
         name: att.name || att.file_name,
         type: att.type || att.file_type,
-      });
+      }, familyDoctorBuddy ? { imageSystemPrompt: FAMILY_REPORT_IMAGE_SYSTEM_PROMPT, imagePrompt: FAMILY_REPORT_IMAGE_PROMPT } : {});
       if (content) {
         parts.push(content);
         if (isImageAttachment(att)) {
@@ -6398,7 +6425,7 @@ export async function runBuddyChatFromCompanion({ userId, buddyId, text, attachm
       console.warn("[buddies/companion] 附件识别失败:", error?.message || error);
     }
   }
-  const attachmentText = parts.join("\n\n").slice(0, 6000);
+  const attachmentText = parts.join("\n\n").slice(0, familyDoctorBuddy ? 16000 : 6000);
   const userText =
     String(text || "").trim().slice(0, 2000) ||
     (safeAttachments.length > 0 ? "（用户发来图片或文件）" : "");

@@ -113,7 +113,7 @@ function truncateText(text, maxChars, fileSize = 0) {
 }
 
 /** 把 PDF 页面渲染成临时 PNG，交给现有视觉识别管线逐页 OCR。 */
-async function ocrPdfPages(filePath, displayName, { maxChars = DEFAULT_MAX_ATTACHMENT_CHARS } = {}) {
+async function ocrPdfPages(filePath, displayName, { maxChars = DEFAULT_MAX_ATTACHMENT_CHARS, imageSystemPrompt = "", imagePrompt = "" } = {}) {
   let doc;
   try {
     const mupdf = await import("mupdf");
@@ -146,7 +146,11 @@ async function ocrPdfPages(filePath, displayName, { maxChars = DEFAULT_MAX_ATTAC
       fs.mkdirSync(uploadRoot, { recursive: true });
       fs.writeFileSync(tempPath, png);
       try {
-        const result = await analyzeImage({ fileUrl: `/uploads/${tempName}` });
+        const result = await analyzeImage({
+          fileUrl: `/uploads/${tempName}`,
+          ...(imageSystemPrompt ? { systemPrompt: imageSystemPrompt } : {}),
+          ...(imagePrompt ? { userPrompt: imagePrompt } : {}),
+        });
         return String(result?.extracted_text || "").trim();
       } finally {
         fs.rmSync(tempPath, { force: true });
@@ -348,7 +352,11 @@ export async function extractFileText(fileUrl, fileName, options = {}) {
     } else if ([".html", ".htm"].includes(ext)) {
       text = fs.readFileSync(filePath, "utf8").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     } else if (ext === ".pdf") {
-      text = await readPdfText(filePath, displayName, { maxChars });
+      text = await readPdfText(filePath, displayName, {
+        maxChars,
+        imageSystemPrompt: options.imageSystemPrompt || "",
+        imagePrompt: options.imagePrompt || "",
+      });
     } else if (ext === ".docx") {
       const buffer = fs.readFileSync(filePath);
       try {

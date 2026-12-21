@@ -497,3 +497,65 @@ export function buildFamilyHealthPatch(state, data, today) {
   if (nextMembers !== members) familyPatch.members = nextMembers;
   return { patch: { family_doctor: familyPatch }, detail, record };
 }
+
+/** 家庭健康：把主聊天里明确说出的在服药物写进用药管理。 */
+export function buildFamilyHealthMedicationPatch(state, data, today) {
+  const health = state?.family_doctor && typeof state.family_doctor === "object" ? state.family_doctor : {};
+  const members = Array.isArray(health.members) ? health.members.filter(Boolean) : [];
+  const medications = Array.isArray(health.medications) ? health.medications.filter(Boolean) : [];
+  const name = cleanText(data?.name, 40);
+  if (!name) return null;
+  const memberName = cleanText(data?.member_name, 20);
+  const match = memberName
+    ? members.find((member) => {
+        const memberLabel = cleanText(member?.name, 20);
+        const relation = cleanText(member?.relation, 20);
+        return (memberLabel && (memberLabel.includes(memberName) || memberName.includes(memberLabel)))
+          || (relation && (relation.includes(memberName) || memberName.includes(relation)));
+      })
+    : null;
+  let nextMembers = members;
+  let memberId = match?.id || members[0]?.id || "";
+  if (!memberId) {
+    memberId = `family_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    nextMembers = [
+      ...members,
+      {
+        id: memberId,
+        name: memberName || "家人",
+        relation: memberName || "",
+        birth_date: "",
+        gender: "",
+        blood_type: "",
+        allergies: "",
+        conditions: "",
+        medical_history: "",
+        created_at: new Date().toISOString(),
+      },
+    ].slice(-30);
+  }
+  const times = (Array.isArray(data?.times) ? data.times : String(data?.times || "").split(/[、,，\s]+/))
+    .map((time) => cleanText(time, 5))
+    .filter(Boolean)
+    .slice(0, 6);
+  const status = ["active", "prn", "paused", "stopped"].includes(data?.status) ? data.status : "active";
+  const dateOk = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) ? String(value) : "");
+  const med = {
+    id: `med_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    member_id: memberId,
+    name,
+    dose: cleanText(data?.dose, 40),
+    frequency: cleanText(data?.frequency, 40),
+    times,
+    purpose: cleanText(data?.purpose, 120),
+    status,
+    start_date: dateOk(data?.start_date) || today,
+    end_date: dateOk(data?.end_date),
+    notes: cleanText(data?.notes, 200),
+    created_at: new Date().toISOString(),
+  };
+  const familyPatch = { medications: [...medications, med].slice(-80) };
+  if (nextMembers !== members) familyPatch.members = nextMembers;
+  const detail = [med.name, med.dose, med.frequency].filter(Boolean).join(" · ");
+  return { patch: { family_doctor: familyPatch }, detail, med };
+}

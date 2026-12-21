@@ -48,23 +48,29 @@ const familyDoctorBuddy = {
   modules: [],
 };
 
-test("家庭医生搭子固定带一个家庭医生入口", () => {
+test("家庭健康搭子把功能固定放到目录栏", () => {
   const modules = resolveBuddyModules(familyDoctorBuddy, null);
-  const family = modules.filter((module) => module.type === "family_doctor");
-  assert.equal(family.length, 1);
-  assert.equal(family[0].locked, true);
-  assert.equal(family[0].label, "家庭医生");
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "健康档案", "轻护理", "轻问诊", "用药管理", "报告评估", "中医问诊"]);
+  assert.deepEqual(modules.map((module) => module.type), [
+    "chat", "family_health_records", "family_health_care", "family_health_consult",
+    "family_health_medication", "family_health_report", "family_health_tcm",
+  ]);
+  assert.ok(modules.every((module) => module.locked));
+  assert.equal(modules.some((module) => module.type === "family_doctor"), false);
 });
 
-test("已有的健康档案清单会升级成家庭医生入口", () => {
+test("旧的健康档案或家庭医生模块会升级成完整家庭健康目录", () => {
   const buddy = {
     ...familyDoctorBuddy,
     modules: [{ id: "cap_health_archive", label: "健康档案", type: "checklist", icon: "list-checks" }],
   };
   const modules = resolveBuddyModules(buddy, null);
-  const archive = modules.find((module) => module.id === "cap_health_archive");
-  assert.equal(archive.type, "family_doctor");
-  assert.equal(modules.filter((module) => module.type === "family_doctor").length, 1);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "健康档案", "轻护理", "轻问诊", "用药管理", "报告评估", "中医问诊"]);
+  const saved = resolveBuddyModules(familyDoctorBuddy, {
+    layout: { modules: [{ id: "family_doctor", label: "家庭医生", type: "family_doctor" }, { id: "协同" }] },
+  });
+  assert.equal(saved.length, 7);
+  assert.equal(saved[6].label, "中医问诊");
 });
 
 const destinyBuddy = {
@@ -130,14 +136,14 @@ test("普通搭子不会被塞入家庭医生或命理入口", () => {
   assert.equal(modules.some((module) => module.type === "destiny"), false);
 });
 
-test("已有家庭医生/体检报告板块时也会升级成统一入口", () => {
+test("已有家庭医生/体检报告板块时也会升级成固定家庭健康目录", () => {
   const modules = resolveBuddyModules({
     custom: true,
     name: "健康搭子",
     slogan: "帮家人看体检",
     sections: ["今天", "协同", "体检报告"],
   }, null);
-  assert.equal(modules.filter((module) => module.type === "family_doctor").length, 1);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "健康档案", "轻护理", "轻问诊", "用药管理", "报告评估", "中医问诊"]);
 });
 
 

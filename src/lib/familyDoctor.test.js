@@ -8,6 +8,7 @@ import {
   normalizeHealthRecords,
   normalizeMedications,
   normalizeReports,
+  normalizeTcmResult,
   recordsForMember,
 } from "./familyDoctor.js";
 
@@ -61,4 +62,43 @@ test("用药与报告数据会清洗并保留关键字段", () => {
   assert.equal(reports.length, 1);
   assert.equal(reports[0].title, "年度体检");
   assert.equal(reports[0].abnormal_findings[0].item, "血脂");
+});
+
+test("报告归档会保留参考范围、行动方案和中医调理结果", () => {
+  const reports = normalizeReports([{
+    id: "rp2",
+    member_id: "m1",
+    date: "2026-12-02",
+    title: "血脂报告",
+    risk_level: "medium",
+    abnormal_findings: [{
+      item: "低密度脂蛋白",
+      value: "4.2 mmol/L",
+      reference_range: "< 3.4 mmol/L",
+      direction: "偏高",
+      meaning: "偏高",
+      possible_causes: ["高脂饮食"],
+      suggested_action: "调整饮食后复查",
+      urgency: "复查",
+    }],
+    action_plan: [{ step: "复查血脂", timing: "3 个月内", department: "全科", detail: "空腹抽血" }],
+    lifestyle_advice: ["少吃油炸"],
+    normal_findings: ["肝功能正常"],
+    red_flags: ["胸痛"],
+  }]);
+  assert.equal(reports[0].abnormal_findings[0].reference_range, "< 3.4 mmol/L");
+  assert.equal(reports[0].abnormal_findings[0].possible_causes[0], "高脂饮食");
+  assert.equal(reports[0].action_plan[0].timing, "3 个月内");
+  assert.equal(reports[0].lifestyle_advice[0], "少吃油炸");
+
+  const tcm = normalizeTcmResult({
+    title: "乏力调理",
+    constitution: { type: "气虚质", basis: "容易疲劳", direction: "益气健脾" },
+    principles: ["规律作息"],
+    acupoints: [{ name: "足三里", location: "外膝眼下三寸", method: "按揉", caution: "避开破损皮肤" }],
+    wellness_tips: ["饮食有节"],
+  });
+  assert.equal(tcm.constitution.type, "气虚质");
+  assert.equal(tcm.acupoints[0].name, "足三里");
+  assert.equal(tcm.wellness_tips[0], "饮食有节");
 });

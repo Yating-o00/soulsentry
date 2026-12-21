@@ -74,7 +74,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "family_health_records", "family_health_care", "family_health_consult", "family_health_medication", "family_health_report", "family_health_tcm", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -311,6 +311,12 @@ const TYPE_LABELS = {
   parenting_growth: "成长曲线",
   parenting_archive: "成长档案",
   family_doctor: "家庭医生",
+  family_health_records: "健康档案",
+  family_health_care: "轻护理",
+  family_health_consult: "轻问诊",
+  family_health_medication: "用药管理",
+  family_health_report: "报告评估",
+  family_health_tcm: "中医问诊",
   destiny: "命理排盘",
   tutor_today: "今日陪学",
   tutor_goal: "目标",
@@ -614,6 +620,7 @@ export function getDefaultModules(buddy) {
   if (isTarotBuddy(buddy)) return tarotModules();
   if (isPaperBuddy(buddy)) return paperModules(buddy, null);
   if (buddy?.id === "study") return studyModules();
+  if (isFamilyDoctorBuddy(buddy)) return familyDoctorModules();
   if (isDestinyBuddy(buddy)) return destinyModules();
   if (isTutorBuddy(buddy)) {
     return TUTOR_MODULES.map((module, index) => ({
@@ -830,9 +837,103 @@ const FAMILY_DOCTOR_MODULE_DEF = {
   icon: "heart-pulse",
   hint: "家庭健康档案、轻护理、轻问诊、用药管理与报告解读",
 };
-const FAMILY_DOCTOR_RE = /家庭医生|健康管家|健康档案|家庭健康|用药管理|报告评估|体检报告/;
+const FAMILY_DOCTOR_RE = /家庭医生|健康管家|健康档案|家庭健康|用药管理|报告评估|体检报告|中医问诊/;
+const FAMILY_HEALTH_MODULE_TYPES = new Set([
+  "family_doctor",
+  "family_health_records",
+  "family_health_care",
+  "family_health_consult",
+  "family_health_medication",
+  "family_health_report",
+  "family_health_tcm",
+]);
 
-/** 家庭医生搭子固定带一个健康管理入口：档案 / 护理 / 问诊 / 用药 / 报告。 */
+const FAMILY_HEALTH_MODULES = [
+  {
+    id: "今日",
+    label: "今日",
+    type: "chat",
+    icon: "sun",
+    hint: "自由对话，也可以直接输入或调取各栏里的健康内容",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "健康档案",
+    label: "健康档案",
+    type: "family_health_records",
+    icon: "clipboard-list",
+    hint: "家庭成员、病史、指标记录与设备同步",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "轻护理",
+    label: "轻护理",
+    type: "family_health_care",
+    icon: "heart-pulse",
+    hint: "运动、饮食、心理、卫生防护、应急预案与慢病护理",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "轻问诊",
+    label: "轻问诊",
+    type: "family_health_consult",
+    icon: "stethoscope",
+    hint: "描述症状，判断紧急程度并给出就医路径",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "用药管理",
+    label: "用药管理",
+    type: "family_health_medication",
+    icon: "pill",
+    hint: "在服药物、功效禁忌、相互作用与用药提醒",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "报告评估",
+    label: "报告评估",
+    type: "family_health_report",
+    icon: "file-text",
+    hint: "上传真实体检/化验报告，逐项评估并给出具体方案",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "中医问诊",
+    label: "中医问诊",
+    type: "family_health_tcm",
+    icon: "leaf",
+    hint: "从中医视角辨证调养，结合食疗、穴位与四时养生",
+    builtin: true,
+    locked: true,
+  },
+];
+
+/** 家庭健康搭子固定目录：今日、健康档案、轻护理、轻问诊、用药管理、报告评估、中医问诊。 */
+export function familyDoctorModules() {
+  return FAMILY_HEALTH_MODULES.map((module) => ({ ...module }));
+}
+
+/** 识别需要家庭健康固定目录的搭子（含旧家庭医生模块与已保存状态）。 */
+export function isFamilyDoctorHealthBuddy(buddy, profile = null) {
+  if (!buddy) return false;
+  if (isFamilyDoctorBuddy(buddy)) return true;
+  if (profile?.state?.family_doctor && typeof profile.state.family_doctor === "object") return true;
+  const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : [];
+  const own = Array.isArray(buddy?.modules) ? buddy.modules : [];
+  const sections = Array.isArray(buddy?.sections) ? buddy.sections : [];
+  return [...saved, ...own].some((module) => (
+    module
+    && (FAMILY_HEALTH_MODULE_TYPES.has(module.type) || FAMILY_DOCTOR_RE.test(String(module.label || "")))
+  )) || sections.some((label) => FAMILY_DOCTOR_RE.test(String(label || "")));
+}
+
+/** 旧版家庭医生入口的兼容标记（保留给历史数据升级与测试）。 */
 function padFamilyDoctorModule(buddy, modules, profile) {
   const archivedEntries = Array.isArray(profile?.layout?.archived) ? profile.layout.archived : [];
   const archived = archivedEntries.some((item) => {
@@ -1038,6 +1139,7 @@ export function resolveBuddyModules(buddy, profile) {
   if (isTarotBuddy(buddy)) return tarotModules();
   if (isPaperBuddy(buddy)) return paperModules(buddy, profile);
   if (buddy?.id === "study") return studyModules();
+  if (isFamilyDoctorHealthBuddy(buddy, profile)) return familyDoctorModules();
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;

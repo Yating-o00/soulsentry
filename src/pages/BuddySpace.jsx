@@ -30,6 +30,16 @@ import StudyScenePanel from "@/components/buddy/panels/StudyScenePanel";
 import { ReadingChatPanel, ShelfPanel, ReadingNotesPanel } from "@/components/buddy/panels/ReadingPanels";
 import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/panels/ParentingPanels";
 import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
+import FamilyHealthChatPanel from "@/components/buddy/FamilyHealthChatPanel";
+
+const FAMILY_HEALTH_SECTION_BY_TYPE = {
+  family_health_records: "records",
+  family_health_care: "care",
+  family_health_consult: "consult",
+  family_health_medication: "medication",
+  family_health_report: "reports",
+  family_health_tcm: "tcm",
+};
 import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import TarotPanel from "@/components/buddy/panels/TarotPanel";
 import TarotAnswerPanel from "@/components/buddy/panels/TarotAnswerPanel";
@@ -69,7 +79,7 @@ import { isTutorBuddy } from "@/lib/tutorBuddy";
 import { useBuddyState } from "@/components/buddy/panels/shared";
 import { useListSubtasks } from "@/components/buddy/useListSubtasks";
 import { isTaskEffectivelyCompleted } from "@/lib/taskStatus";
-import { resolveBuddyModules } from "@/lib/buddyModules";
+import { isFamilyDoctorHealthBuddy, resolveBuddyModules } from "@/lib/buddyModules";
 
 /**
  * 搭子空间（二期）：配置驱动的空间脚手架——每颗搭子一套板块（buddy.sections），
@@ -101,6 +111,7 @@ export default function BuddySpace() {
   const persona = profile?.persona || buddy?.defaultPersona || mine?.persona || DEFAULT_PERSONA;
   // 页面模块由用户在该搭子下保存的布局决定；首页聊天和协同始终固定在前面。
   const modules = useMemo(() => resolveBuddyModules(buddy, profile), [buddy, profile]);
+  const familyHealthHome = useMemo(() => isFamilyDoctorHealthBuddy(buddy, profile), [buddy, profile]);
   // 认领后先进空间，再用首聊补画像；已有回答的老搭子不会被打扰。
   // 只决定一次：方案生成后档案会标记完成，但卡片要继续留着让用户看到方案。
   useEffect(() => {
@@ -508,14 +519,24 @@ export default function BuddySpace() {
         )}
         {activeModule?.type === "chat" && buddy?.custom && (
           <div className="space-y-3">
-            {/* 自定义搭子第一栏只留聊天：关键信息由对话生成，整理进聊天里的手记卡 */}
-            <CustomChatPanel
-              buddy={buddy}
-              profile={profile}
-              tint={tint}
-              projectTask={projectTask}
-              onOpenModule={modules.some((module) => module.type === "language_theater") ? setTab : null}
-            />
+            {/* 家庭健康搭子的今日：自由对话，并可输入/调取各健康栏目的内容 */}
+            {familyHealthHome ? (
+              <FamilyHealthChatPanel
+                buddy={buddy}
+                profile={profile}
+                tint={tint}
+                projectTask={projectTask}
+                onOpenModule={setTab}
+              />
+            ) : (
+              <CustomChatPanel
+                buddy={buddy}
+                profile={profile}
+                tint={tint}
+                projectTask={projectTask}
+                onOpenModule={modules.some((module) => module.type === "language_theater") ? setTab : null}
+              />
+            )}
           </div>
         )}
         {activeModule?.type === "chat" && buddyId === "study" && (
@@ -598,6 +619,17 @@ export default function BuddySpace() {
         )}
         {activeModule?.type === "family_doctor" && (
           <FamilyDoctorPanel buddy={buddy} mine={mine} tint={tint} />
+        )}
+        {FAMILY_HEALTH_SECTION_BY_TYPE[activeModule?.type] && (
+          <PanelErrorBoundary key={activeModule.id} title={activeModule.label || "家庭健康"}>
+            <FamilyDoctorPanel
+              key={activeModule.id}
+              buddy={buddy}
+              mine={mine}
+              tint={tint}
+              section={FAMILY_HEALTH_SECTION_BY_TYPE[activeModule.type]}
+            />
+          </PanelErrorBoundary>
         )}
         {activeModule?.type === "destiny" && (
           <DestinyPanel key={activeModule.id} buddy={buddy} tint={tint} view={activeModule.view} />

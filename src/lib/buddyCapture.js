@@ -1,6 +1,6 @@
 import { httpRequest } from "@/api/httpClient";
 import { buildRunningLogPatch, buildRunnerProfile, formatPace, todayKeyBJ } from "@/lib/running";
-import { buildFamilyHealthPatch, buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch, cleanText, toNumber } from "./buddyCapturePatch.js";
+import { buildFamilyHealthMedicationPatch, buildFamilyHealthPatch, buildModuleEntryPatch, buildParentingGrowthPatch, buildReadingPatch, cleanText, toNumber } from "./buddyCapturePatch.js";
 
 /**
  * 搭子对话里的「随口记录」落到真实数据：
@@ -138,6 +138,12 @@ export async function applyBuddyCapture({
     if (!applied) return null;
     patch = applied.patch;
     title = "已记入健康档案";
+    detail = applied.detail;
+  } else if (parsed.kind === "family_health_medication") {
+    const applied = buildFamilyHealthMedicationPatch(state, data, today);
+    if (!applied) return null;
+    patch = applied.patch;
+    title = "已加入用药管理";
     detail = applied.detail;
   } else if (moduleEntry) {
     patch = moduleEntry.patch;

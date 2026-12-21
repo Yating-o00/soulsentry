@@ -189,8 +189,8 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   }, [open, buddy?.id]);
 
   const catalog = useMemo(() => moduleCatalogFor(buddy), [buddy]);
-  // 论文搭子目录固定为生成论文、论文修改、文献检索、资料、协同，不再增删或收起其它栏目。
-  const fixedDirectory = isPaperBuddy(buddy);
+  // 论文搭子与学习搭子的目录固定，不再增删或收起其它栏目。
+  const fixedDirectory = isPaperBuddy(buddy) || buddy?.id === "study";
   const buddyStyle = BUDDY_STYLES[buddy?.id] || BUDDY_STYLES.study;
   const customTypes = buddy?.custom
     ? [...CUSTOM_TYPES, { value: "assistant", label: "智能功能", hint: "AI 回答" }]
@@ -544,7 +544,9 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
 
           {fixedDirectory && (
             <p className="rounded-xl bg-[#FAF9F7] px-3 py-2 text-[10px] leading-relaxed text-stone-400">
-              论文搭子的目录固定为生成论文、论文修改、文献检索、资料、协同。
+              {buddy?.id === "study"
+                ? "学习搭子的目录固定为学习场景、番茄钟、解题、协同、今日。"
+                : "论文搭子的目录固定为生成论文、论文修改、文献检索、资料、协同。"}
             </p>
           )}
 

@@ -60,7 +60,7 @@ const BUILTIN_ICONS = {
 };
 
 const BUILTIN_RENDER = {
-  study: { 解题: "solve", 周报: "weekly", 学习计划: "study_plan", 番茄钟: "study_timer", 学习场景: "study_scene" },
+  study: { 今日: "chat", 解题: "solve", 周报: "weekly", 学习计划: "study_plan", 番茄钟: "study_timer", 学习场景: "study_scene" },
   travel: { 清单: "checklist", 灵感: "inspiration" },
   reading: { 书架: "shelf", 笔记: "reading_notes" },
   morning: { 习惯: "habit_chain" },
@@ -405,6 +405,59 @@ const LANGUAGE_TRANSLATE_MODULE = {
 
 const LANGUAGE_DEFAULT_MODULES = [LANGUAGE_THEATER_MODULE, LANGUAGE_TRANSLATE_MODULE];
 
+const STUDY_MODULES = [
+  {
+    id: "学习场景",
+    label: "学习场景",
+    type: "study_scene",
+    icon: "armchair",
+    hint: "搭子自习小屋：今日节奏、记录对照与自动复盘",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "番茄钟",
+    label: "番茄钟",
+    type: "study_timer",
+    icon: "timer",
+    hint: "专注计时，和搭子一起推进今天这一小步",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "解题",
+    label: "解题",
+    type: "solve",
+    icon: "lightbulb",
+    hint: "拍照或输入题目，先思路再答案",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "协同",
+    label: "协同",
+    type: "collab",
+    icon: "users",
+    hint: "和搭子、朋友一起推进约定，资料与进展同步",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "今日",
+    label: "今日",
+    type: "chat",
+    icon: "sun",
+    hint: "和搭子对话，记录今天的想法与进展",
+    builtin: true,
+    locked: true,
+  },
+];
+
+/** 学习搭子的固定目录：学习场景、番茄钟、解题、协同、今日。 */
+export function studyModules() {
+  return STUDY_MODULES.map((module) => ({ ...module }));
+}
+
 const PAPER_GENERATE_MODULE = {
   id: "paper_generate",
   label: "生成论文",
@@ -560,6 +613,7 @@ function padLanguageTheaterModule(buddy, modules, profile = null) {
 export function getDefaultModules(buddy) {
   if (isTarotBuddy(buddy)) return tarotModules();
   if (isPaperBuddy(buddy)) return paperModules(buddy, null);
+  if (buddy?.id === "study") return studyModules();
   if (isDestinyBuddy(buddy)) return destinyModules();
   if (isTutorBuddy(buddy)) {
     return TUTOR_MODULES.map((module, index) => ({
@@ -983,6 +1037,7 @@ export function resolveBuddyModules(buddy, profile) {
   if (!buddy) return [];
   if (isTarotBuddy(buddy)) return tarotModules();
   if (isPaperBuddy(buddy)) return paperModules(buddy, profile);
+  if (buddy?.id === "study") return studyModules();
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;

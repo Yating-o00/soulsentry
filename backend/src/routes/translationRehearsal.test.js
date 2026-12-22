@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { practiceContentVersion, capturePracticeSelection } from "../../../src/components/buddy/panels/translationPracticeSelection.js";
+import { entriesForSession } from "../../../shared/languageTranslate.js";
 import express from "express";
 import "express-async-errors";
 
@@ -16,6 +18,8 @@ test("rehearsal rejects incomplete, stale and unauthorized selections before pro
   const database = join(dir, "test.db");
   process.env.DATABASE_URL = "file:" + database;
   process.env.JWT_SECRET = "isolated-rehearsal-scope";
+  process.env.DEEPSEEK_API_KEY = "synthetic-local-fixture";
+  process.env.DEEPSEEK_BASE_URL = "https://provider.invalid/v1";
   const ddl = execFileSync("node_modules/.bin/prisma", ["migrate", "diff", "--from-empty", "--to-schema-datamodel", "prisma/schema.prisma", "--script"], { cwd: backend });
   execFileSync("sqlite3", [database], { input: ddl });
   const { prisma } = await import("../lib/prisma.js");
@@ -26,6 +30,7 @@ test("rehearsal rejects incomplete, stale and unauthorized selections before pro
   const buddyId = "practice";
   const history = [
     { id: "chosen", session_id: "current", source_text: "请给我一杯茶", translation: "Tea, please." },
+    { id: "unselected", session_id: "current", source_text: "周二开门", translation: "Open Tuesday." },
     { id: "other-session", session_id: "another", source_text: "保密地点", translation: "Private location." },
   ];
   const metadata = { _extraFields: {
@@ -41,10 +46,13 @@ test("rehearsal rejects incomplete, stale and unauthorized selections before pro
   const origin = "http://127.0.0.1:" + server.address().port;
   const originalFetch = globalThis.fetch;
   let providerCalls = 0;
-  t.mock.method(globalThis, "fetch", (url, ...options) => {
+  let duringProvider;
+  t.mock.method(globalThis, "fetch", async (url, ...options) => {
     if (String(url).startsWith(origin + "/")) return originalFetch(url, ...options);
+    assert.equal(String(url), "https://provider.invalid/v1/chat/completions");
     providerCalls++;
-    throw new Error("External request forbidden by the fixture");
+    if (duringProvider) await duringProvider();
+    return Response.json({ choices: [{ message: { content: '{"scenes":[]}' } }] });
   });
   t.after(async () => {
     server.closeAllConnections();
@@ -75,4 +83,52 @@ test("rehearsal rejects incomplete, stale and unauthorized selections before pro
   assert.equal(providerCalls, 0);
   const result = await prisma.userPreference.findUnique({ where: { userId: owner.id } });
   assert.deepEqual(result.metadata, metadata);
+
+  const snapshot = { key: "current", sessionId: "current", entries: entriesForSession(history, "current") };
+  const versioned = async (scope, ids) => {
+    const selection = capturePracticeSelection(snapshot, scope, ids);
+    return { ...selection.source, content_version: await practiceContentVersion(selection) };
+  };
+  const selected = await versioned("selection", ["chosen"]);
+  const whole = await versioned("whole_session");
+  const store = async entries => {
+    const next = structuredClone(metadata);
+    next._extraFields.buddy_profiles[buddyId].state.language_translate.history = entries;
+    await prisma.userPreference.update({ where: { userId: owner.id }, data: { metadata: next } });
+  };
+  const dispatch = (translation_source, actor) => call({ translation_source }, actor);
+  const expectStale = async source => {
+    const response = await dispatch(source);
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error, "TRANSLATION_SELECTION_CHANGED");
+  };
+
+  // Browser still holds the original snapshot when the server reads the edit.
+  const revised = { ...history[0], translation: "Black tea, please." };
+  await store([revised, ...history.slice(1)]);
+  await expectStale(selected);
+  await expectStale(whole);
+  const added = { ...history[0], id: "appended", translation: "A cup, please." };
+  await store([added, ...history]);
+  await expectStale(whole);
+  await store([history[1], history[0], history[2]]);
+  await expectStale(whole);
+  assert.equal((await dispatch({ ...selected, content_version: null })).status, 400);
+  assert.equal((await dispatch(selected, other)).status, 404);
+  assert.equal(providerCalls, 0);
+
+  await store([history[0], { ...history[1], translation: "Open Wednesday." }, history[2]]);
+  assert.equal((await dispatch(selected)).status, 200);
+  assert.equal(providerCalls, 1);
+  await store(history);
+  assert.equal((await dispatch(whole)).status, 200);
+  assert.equal(providerCalls, 2);
+  const { content_version, ...legacy } = selected;
+  assert.equal((await dispatch(legacy)).status, 200);
+  assert.equal(providerCalls, 3);
+
+  // The existing post-generation recheck also covers versioned requests.
+  duringProvider = () => store([revised, ...history.slice(1)]);
+  await expectStale(selected);
+  assert.equal(providerCalls, 4);
 });

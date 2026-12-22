@@ -233,3 +233,17 @@ export function buildTranslationTheaterBrief({
     created_at: now,
   });
 }
+
+export function selectTranslationRehearsal(history, { session_id, scope, entry_ids }) {
+  const entries = entriesForSession(history, session_id);
+  if (!entries.length) return null;
+  if (scope === "whole_session") return entry_ids === undefined ? entries : null;
+  if (scope !== "selection" || !Array.isArray(entry_ids)) return null;
+  const wanted = new Set(entry_ids);
+  if (!wanted.size || wanted.size !== entry_ids.length) return null;
+  const selection = entries.filter(entry => wanted.has(entry.id));
+  return selection.length === wanted.size ? selection.map(entry => ({
+    id: entry.id, session_id: entry.session_id, source_text: entry.source_text,
+    translation: entry.translation, direction: entry.direction, language: entry.language,
+  })) : null;
+}

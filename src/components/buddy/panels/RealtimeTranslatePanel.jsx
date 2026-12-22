@@ -34,7 +34,6 @@ import {
 import {
   MAX_TRANSLATE_HISTORY,
   MAX_TRANSLATE_SESSION_TURNS,
-  buildTranslationTheaterBrief,
   entriesForSession,
   inferTranslateSessionTitle,
   sanitizeTranslateEntry,
@@ -303,6 +302,8 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
     : null;
   const showCompletion = Boolean(effectiveCompletedSession);
   const activeChronological = useMemo(() => [...activeEntries].reverse(), [activeEntries]);
+  const [practiceSelection, setPracticeSelection] = useState([]);
+  useEffect(() => { setPracticeSelection([]); }, [effectiveCompletedSession?.id]);
   const completedChronological = useMemo(() => [...completedEntries].reverse(), [completedEntries]);
   const latestActiveEntry = activeEntries[0] || null;
   const activeTitle = useMemo(
@@ -320,7 +321,6 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
   const [speechSide, setSpeechSide] = useState("zh-CN");
   const [listening, setListening] = useState(false);
   const [converting, setConverting] = useState(false);
-  const [completionNotes, setCompletionNotes] = useState("");
 
   const sendingRef = useRef(false);
   const autoReadRef = useRef(true);
@@ -333,7 +333,6 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
   useEffect(() => { autoReadRef.current = autoRead; }, [autoRead]);
   useEffect(() => { historyRef.current = history; }, [history]);
   useEffect(() => {
-    if (!showCompletion) setCompletionNotes("");
   }, [showCompletion]);
 
   useEffect(() => {
@@ -599,7 +598,6 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
       });
       setInput("");
       setError("");
-      setCompletionNotes("");
       return true;
     } catch (newError) {
       toast.error(newError?.data?.message || newError?.message || "开始新的对话失败，请再试一次");
@@ -632,53 +630,21 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
     }
     setConverting(true);
     try {
-      const brief = buildTranslationTheaterBrief({
-        sessionTitle: effectiveCompletedSession.title || completedTitle,
-        notes: completionNotes.trim(),
-        entries,
-        language,
-        level,
-      });
-      const rehearsalEntries = entries.slice(0, 10).map((entry) => ({
-        source_text: entry.source_text,
-        translation: entry.translation,
-        direction: entry.direction,
-        language: entry.language,
-        native_expressions: (entry.native_expressions || []).map((item) => ({
-          text: item.text,
-          translation: item.translation,
-          style: item.style,
-          note: item.note,
-        })),
-        reply_suggestions: (entry.reply_suggestions || []).map((item) => ({
-          text: item.text,
-          translation: item.translation,
-          note: item.note,
-        })),
-      }));
-      const response = await httpRequest(`/api/buddies/${buddy.id}/theater/custom`, {
+      const response = await httpRequest('/api/buddies/' + buddy.id + '/theater/custom', {
         method: "POST",
         body: {
-          level: brief.level,
-          language: brief.language,
-          title: brief.title,
-          description: brief.description,
-          user_role: brief.user_role,
-          goal: brief.goal,
-          custom_content: brief.custom_content,
-          must_use: brief.must_use,
-          rehearsal: { entries: rehearsalEntries },
+          level, language,
+          translation_source: {
+            session_id: effectiveCompletedSession.id,
+            ...(practiceSelection === null ? { scope: "whole_session" } : { scope: "selection", entry_ids: practiceSelection }),
+          },
         },
       });
       const scene = response?.scene;
       if (!scene || !Array.isArray(scene.beats)) {
         throw new Error("场景没有编排成功，请再试一次");
       }
-      const savedBrief = sanitizeCustomSceneBrief(brief);
-      writeTheaterCache(
-        theaterCustomCacheKey(buddy.id, savedBrief.language, savedBrief.level, savedBrief.id),
-        scene
-      );
+      const savedBrief = sanitizeCustomSceneBrief(response.brief);
       const latestBriefs = Array.isArray(theaterState.custom_scenes)
         ? theaterState.custom_scenes.filter((item) => item && typeof item === "object")
         : [];
@@ -688,10 +654,8 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
           custom_scenes: [savedBrief, ...latestBriefs.filter((item) => item.id !== savedBrief.id)].slice(0, 8),
           pending_brief_id: savedBrief.id,
         },
-        language_translate: {
-          completed_session: null,
-        },
       });
+      writeTheaterCache(theaterCustomCacheKey(buddy.id, savedBrief.language, savedBrief.level, savedBrief.id), scene);
       toast.success("已转为口语剧场场景，正在进入演练");
       onOpenModule("language_theater");
     } catch (convertError) {
@@ -769,6 +733,10 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
               <div className="max-h-[min(280px,34dvh)] space-y-1.5 overflow-y-auto pr-0.5">
                 {completedChronological.map((entry) => (
                   <div key={entry.id} className="flex items-start gap-2 rounded-xl bg-[#FAF9F7] px-2.5 py-2">
+                    {practiceSelection !== null && <input type="checkbox" aria-label={"选择译文 " + entry.translation}
+                      checked={practiceSelection.includes(entry.id)} onChange={event => setPracticeSelection(previous =>
+                        event.target.checked ? [...previous, entry.id] : previous.filter(id => id !== entry.id)
+                      )} />}
                     <span className="mt-0.5 shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[8px] text-stone-400">
                       {entry.direction === "to_native" ? `${languageMeta.label} → 中` : `中 → ${languageMeta.label}`}
                     </span>
@@ -789,18 +757,10 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
               </div>
             </div>
 
-            <div>
-              <label className="text-[10px] font-medium text-stone-500">
-                补充这场沟通的场景信息（可选）
-              </label>
-              <textarea
-                value={completionNotes}
-                onChange={(event) => setCompletionNotes(event.target.value.slice(0, 120))}
-                rows={2}
-                placeholder="可以补充地点、对方是谁或你想达到的沟通目标，剧场会编排得更贴近真实情况。"
-                className="mt-1 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[11px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none"
-              />
-            </div>
+            <label className="flex items-center gap-2 text-[11px]">
+              <input type="checkbox" checked={practiceSelection === null} onChange={event => setPracticeSelection(event.target.checked ? null : [])} />
+              使用整段沟通
+            </label>
 
             <div className="rounded-2xl border border-[#dce5f3] bg-[#f7f9fd] px-3 py-3">
               <div className="text-[10px] font-semibold text-[#38457a]">把这段真实沟通变成一次演练</div>
@@ -812,7 +772,7 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
                 <button
                   type="button"
                   onClick={convertToTheater}
-                  disabled={converting}
+                  disabled={converting || practiceSelection?.length === 0}
                   className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#384877] px-4 text-[12px] font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-50"
                 >
                   {converting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Clapperboard className="h-3.5 w-3.5" />}

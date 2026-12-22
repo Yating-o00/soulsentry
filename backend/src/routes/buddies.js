@@ -1,3 +1,4 @@
+import { buildTranslationTheaterBrief, selectTranslationRehearsal } from "../../../shared/languageTranslate.js";
 import { Router } from "express";
 import { aiRequestContext } from "../lib/aiContext.js";
 import { z } from "zod";
@@ -1527,13 +1528,19 @@ const theaterCustomSchema = z.object({
   level: z.string().trim().max(24).optional().default("beginner"),
   language: z.string().trim().max(16).optional(),
   title: z.string().trim().max(30).optional().default(""),
-  description: z.string().trim().min(4).max(400),
+  description: z.string().trim().max(400).default(""),
   user_role: z.string().trim().max(120).optional().default(""),
   goal: z.string().trim().max(200).optional().default(""),
   custom_content: z.string().trim().max(300).optional().default(""),
   must_use: z.string().trim().max(200).optional().default(""),
   rehearsal: theaterRehearsalSchema,
-});
+  translation_source: z.discriminatedUnion("scope", [
+    z.object({ scope: z.literal("whole_session"), session_id: z.string().min(1).max(40) }).strict(),
+    z.object({ scope: z.literal("selection"), session_id: z.string().min(1).max(40),
+      entry_ids: z.array(z.string().min(1).max(40)).min(1).max(80),
+    }).strict(),
+  ]).optional(),
+}).refine(value => value.translation_source || value.description.length >= 4);
 
 const theaterEvaluateSchema = z.object({
   level: z.string().trim().max(24).optional().default("beginner"),
@@ -1606,27 +1613,49 @@ buddiesRouter.post("/:id/theater/scenes", aiRequestContext, async (req, res) => 
 
 // POST /api/buddies/:id/theater/custom —— 用户自定义场景，生成对应的对话练习
 buddiesRouter.post("/:id/theater/custom", aiRequestContext, async (req, res) => {
-  const parsed = theaterCustomSchema.safeParse(req.body || {});
+  const input = req.body || {};
+  const parsed = theaterCustomSchema.safeParse(input);
+  if ((Object.hasOwn(input, "translation_source") && !parsed.success) ||
+      (!input.translation_source && Object.hasOwn(input, "rehearsal"))) {
+    return res.status(400).json({
+      error: "TRANSLATION_SELECTION_REQUIRED",
+      message: "请重新选择译文片段或明确选择整段。若没有选择入口，请升级客户端。",
+    });
+  }
   if (!parsed.success) {
-    return res.status(400).json({ error: "INVALID_INPUT", message: "先写清自定义场景，至少 4 个字", details: parsed.error.flatten() });
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先写清自定义场景，至少 4 个字" });
   }
   const active = await requireTheaterBuddy(req, res);
   if (!active) return;
   const language = parsed.data.language || detectTheaterLanguage(active.customBuddy || {}, active.profile);
   try {
+    const source = parsed.data.translation_source;
+    const translate = active.profile.state?.language_translate;
+    const entries = source && translate?.completed_session?.id === source.session_id
+      ? selectTranslationRehearsal(translate.history, source) : null;
+    if (source && !entries) {
+      return res.status(409).json({ error: "TRANSLATION_SELECTION_CHANGED", message: "选中的译文已变化，请重新选择。" });
+    }
+    const brief = source ? buildTranslationTheaterBrief({
+      entries, sessionTitle: "真实场景演练", language, level: parsed.data.level,
+    }) : parsed.data;
     const result = await generateCustomTheaterScene({
       language,
       level: parsed.data.level,
-      brief: {
-        title: parsed.data.title,
-        description: parsed.data.description,
-        user_role: parsed.data.user_role,
-        goal: parsed.data.goal,
-        custom_content: parsed.data.custom_content,
-        must_use: parsed.data.must_use,
-      },
-      rehearsal: parsed.data.rehearsal,
+      brief,
+      rehearsal: source ? { entries: entries.slice(0, 10) } : parsed.data.rehearsal,
     });
+    if (source) {
+      const current = await requireTheaterBuddy(req, res);
+      if (!current) return;
+      const state = current.profile.state?.language_translate;
+      const latest = state?.completed_session?.id === source.session_id
+        ? selectTranslationRehearsal(state.history, source) : null;
+      if (JSON.stringify(entries) !== JSON.stringify(latest)) {
+        return res.status(409).json({ error: "TRANSLATION_SELECTION_CHANGED", message: "选中的译文已变化，请重新选择。" });
+      }
+      return res.json({ ...result, brief });
+    }
     return res.json(result);
   } catch (error) {
     console.warn("[buddies/theater] 生成自定义场景失败:", error?.message || error);

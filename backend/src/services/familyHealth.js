@@ -122,13 +122,29 @@ function sanitizeConsult(raw) {
       notes: cleanText(item?.notes, 160),
     }))
     .filter((item) => item.department || item.when);
+  const medicationPlan = (Array.isArray(raw?.medication_plan) ? raw.medication_plan : [])
+    .slice(0, 5)
+    .map((item) => ({
+      name: cleanText(item?.name, 40),
+      category: cleanText(item?.category, 24) || "非处方药",
+      purpose: cleanText(item?.purpose, 140),
+      usage: cleanText(item?.usage, 260),
+      contraindications: cleanList(item?.contraindications, 6, 140),
+      interactions: cleanList(item?.interactions, 6, 140),
+      monitoring: cleanList(item?.monitoring, 5, 140),
+      duration_limit: cleanText(item?.duration_limit, 160),
+      note: cleanText(item?.note, 200),
+    }))
+    .filter((item) => item.name);
   return {
     title: cleanText(raw?.title, 40) || "轻问诊建议",
     urgency,
     summary: cleanText(raw?.summary, 400),
     assessment: cleanMultiline(raw?.assessment, 900),
     possible_directions: cleanList(raw?.possible_directions, 6, 160),
-    home_care: cleanList(raw?.home_care, 8, 160),
+    history_considerations: cleanList(raw?.history_considerations, 6, 180),
+    home_care: cleanList(raw?.home_care, 8, 180),
+    medication_plan: medicationPlan,
     red_flags: cleanList(raw?.red_flags, 8, 160),
     care_pathway: carePathway,
     questions_for_doctor: cleanList(raw?.questions_for_doctor, 6, 160),
@@ -299,6 +315,7 @@ export function applyFamilyHealthSafety(result, { action, request } = {}) {
         "有明确的自伤/自杀计划或行为时，立即联系当地急救（120）和心理危机干预热线，并确保身边有人陪伴",
         ...(Array.isArray(result.red_flags) ? result.red_flags : []),
       ].slice(0, 8);
+      result.medication_plan = [];
     } else if (CRITICAL_SYMPTOM_RE.test(text)) {
       result.urgency = "red";
       result.summary = `你描述的情况包含需要立即处理的危险信号，请立即拨打 120 或去急诊。${result.summary || ""}`.slice(0, 500);
@@ -307,6 +324,7 @@ export function applyFamilyHealthSafety(result, { action, request } = {}) {
         if (!flags.includes(item)) flags.unshift(item);
       }
       result.red_flags = flags.slice(0, 8);
+      result.medication_plan = [];
     }
   }
   if (!result.disclaimer) result.disclaimer = FAMILY_HEALTH_DISCLAIMER;

@@ -1360,7 +1360,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint, section = null })
           {tab === "consult" && (
             <PanelCard>
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-stone-800"><Stethoscope className="h-3.5 w-3.5" /> 轻问诊</div>
-              <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">描述症状、持续时间和已采取措施，搭子会先判断紧急程度，再给家庭处理和就医路径。它不做诊断，也不能替代医生。</p>
+              <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">描述症状、持续时间和已采取措施，搭子会结合成员病史判断紧急程度，给出家庭处理、用药参考与就医路径；不做诊断，不能替代医生。</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {CONSULT_QUICK.map((item) => (
                   <button key={item} type="button" onClick={() => setConsultText((current) => `${current}${current ? "，" : ""}${item}`.slice(0, 800))} className="rounded-full border border-stone-200 px-2.5 py-1 text-[9px] text-stone-500 hover:border-stone-300">{item}</button>
@@ -1383,8 +1383,38 @@ export default function FamilyDoctorPanel({ buddy, mine, tint, section = null })
                     {consult.urgency === "red" && <p className="mt-1 text-[10px] font-medium text-rose-700">请立即拨打 120 或前往急诊，不要自行开车。</p>}
                   </div>
                   {consult.assessment && <div className="rounded-xl border border-stone-100 px-3 py-2"><div className="text-[9px] text-stone-400">目前能判断到什么程度</div><p className="mt-0.5 whitespace-pre-wrap text-[10px] leading-relaxed text-stone-600">{consult.assessment}</p></div>}
+                  {(consult.history_considerations || []).length > 0 && (
+                    <div className="rounded-xl border border-[#dce5f3] bg-[#f7f9fd] px-3 py-2">
+                      <div className="text-[9px] font-medium text-[#4d6180]">结合个人史的提醒</div>
+                      <ul className="mt-0.5 space-y-0.5">{consult.history_considerations.map((item, index) => <li key={index} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}</ul>
+                    </div>
+                  )}
                   {(consult.possible_directions || []).length > 0 && <div className="rounded-xl border border-stone-100 px-3 py-2"><div className="text-[9px] text-stone-400">可能的方向（需要医生确认）</div><ul className="mt-0.5 space-y-0.5">{consult.possible_directions.map((item, index) => <li key={index} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}</ul></div>}
                   {(consult.home_care || []).length > 0 && <div className="rounded-xl border border-stone-100 px-3 py-2"><div className="text-[9px] text-stone-400">现在可以在家做什么</div><ul className="mt-0.5 space-y-0.5">{consult.home_care.map((item, index) => <li key={index} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}</ul></div>}
+                  {(consult.medication_plan || []).length > 0 && (
+                    <div className="rounded-xl border border-stone-100 bg-white px-3 py-2">
+                      <div className="flex items-center gap-1.5 text-[10px] font-semibold text-stone-800"><Pill className="h-3 w-3" /> 用药方案</div>
+                      <div className="mt-1.5 space-y-2">
+                        {consult.medication_plan.map((med, index) => (
+                          <div key={`${med.name}-${index}`} className="rounded-xl border border-stone-100 bg-[#FAF9F7] px-2.5 py-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] font-medium text-stone-800">{med.name}</span>
+                              {med.category && (
+                                <ToneBadge tone={/需医生|处方/.test(med.category) ? "amber" : /非药物/.test(med.category) ? "indigo" : "emerald"}>{med.category}</ToneBadge>
+                              )}
+                            </div>
+                            {med.purpose && <p className="mt-0.5 text-[9.5px] leading-relaxed text-stone-600"><span className="text-stone-400">适用：</span>{med.purpose}</p>}
+                            {med.usage && <p className="mt-0.5 text-[9.5px] leading-relaxed text-stone-600"><span className="text-stone-400">用法：</span>{med.usage}</p>}
+                            {med.contraindications?.length > 0 && <p className="mt-0.5 text-[9px] leading-relaxed text-rose-700"><span className="text-rose-400">禁忌/慎用：</span>{med.contraindications.join("；")}</p>}
+                            {med.interactions?.length > 0 && <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500"><span className="text-stone-400">相互作用：</span>{med.interactions.join("；")}</p>}
+                            {med.monitoring?.length > 0 && <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500"><span className="text-stone-400">观察：</span>{med.monitoring.join("；")}</p>}
+                            {med.duration_limit && <p className="mt-0.5 text-[9px] leading-relaxed text-stone-500"><span className="text-stone-400">使用时限：</span>{med.duration_limit}</p>}
+                            {med.note && <p className="mt-0.5 text-[8.5px] leading-relaxed text-amber-700">{med.note}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <RedFlags items={consult.red_flags || []} />
                   {(consult.care_pathway || []).length > 0 && (
                     <div className="rounded-xl border border-stone-100 px-3 py-2">

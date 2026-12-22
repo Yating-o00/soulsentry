@@ -81,13 +81,25 @@ test("健康数据录入会清洗成员病史、指标和时间", () => {
   assert.equal(result.records[0].metrics[1].value, "78");
 });
 
-test("轻问诊固定输出紧急程度、危险信号和就医路径", () => {
+test("轻问诊固定输出紧急程度、个体史提醒、用药方案、危险信号和就医路径", () => {
   const result = sanitizeFamilyHealth({
     title: "胸痛问诊",
     urgency: "red",
     summary: "胸痛伴呼吸困难需要立即就医",
     assessment: "不能排除心血管急症",
+    history_considerations: ["爸爸有高血压病史，本次胸痛需优先排除心血管急症", "对青霉素过敏，就诊时主动告知医生"],
     red_flags: ["胸痛持续超过 15 分钟", "呼吸困难"],
+    medication_plan: [{
+      name: "硝酸甘油",
+      category: "需医生评估",
+      purpose: "胸痛",
+      usage: "不要自行含服，等待急救人员评估",
+      contraindications: ["低血压"],
+      interactions: ["与降压药可能叠加低血压"],
+      monitoring: ["血压、意识状态"],
+      duration_limit: "急救人员到达前不要自行反复用药",
+      note: "需医生评估",
+    }],
     care_pathway: [{ level: "急诊", department: "心血管内科/急诊科", when: "立即", notes: "拨打 120" }],
     references: [{ url: "https://www.nhs.uk/conditions/" }],
   }, "consult");
@@ -95,7 +107,53 @@ test("轻问诊固定输出紧急程度、危险信号和就医路径", () => {
   assert.equal(result.urgency, "red");
   assert.equal(result.red_flags.length, 2);
   assert.equal(result.care_pathway[0].department, "心血管内科/急诊科");
+  assert.equal(result.history_considerations.length, 2);
+  assert.equal(result.medication_plan.length, 1);
+  assert.equal(result.medication_plan[0].name, "硝酸甘油");
+  assert.equal(result.medication_plan[0].category, "需医生评估");
+  assert.equal(result.medication_plan[0].contraindications[0], "低血压");
   assert.ok(result.disclaimer.includes("120"));
+});
+
+test("轻问诊用药方案会清洗为安全的非处方/需医生评估结构", () => {
+  const result = sanitizeFamilyHealth({
+    title: "发热咳嗽问诊",
+    urgency: "yellow",
+    summary: "先物理降温并观察，若持续高热或气促尽早就医",
+    assessment: "可能与上呼吸道感染有关，需要观察",
+    history_considerations: ["孩子 6 岁，用药剂量需按体重/年龄并咨询医生或药师", "在服阿莫西林需与医生核对，不自行停用"],
+    medication_plan: [
+      {
+        name: "对乙酰氨基酚",
+        category: "非处方药",
+        purpose: "退热、缓解咽痛",
+        usage: "按说明书或医生/药师按体重指导使用",
+        contraindications: ["对本品过敏", "严重肝功能异常"],
+        interactions: ["避免与其他含对乙酰氨基酚的复方感冒药重复使用"],
+        monitoring: ["体温、精神状态", "出汗与补水"],
+        duration_limit: "退热不超过 3 天仍不缓解需就医",
+        note: "以说明书为准",
+      },
+      {
+        name: "抗生素",
+        category: "需医生评估",
+        purpose: "是否合并细菌感染需医生检查判断",
+        usage: "不自行购买或使用",
+        contraindications: ["青霉素过敏需提前告知"],
+        interactions: [],
+        monitoring: [],
+        duration_limit: "",
+        note: "需医生评估后决定",
+      },
+      { name: "", purpose: "空条目会被丢弃" },
+    ],
+  }, "consult");
+  assert.equal(result.medication_plan.length, 2);
+  assert.equal(result.medication_plan[0].name, "对乙酰氨基酚");
+  assert.equal(result.medication_plan[0].monitoring.length, 2);
+  assert.equal(result.medication_plan[0].duration_limit.includes("3 天"), true);
+  assert.equal(result.medication_plan[1].category, "需医生评估");
+  assert.equal(result.history_considerations[0].includes("6 岁"), true);
 });
 
 test("用药指导必须保留功效、禁忌和相互作用", () => {

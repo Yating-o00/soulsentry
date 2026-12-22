@@ -345,8 +345,17 @@ test("家庭医生的录入、护理、问诊、用药与报告都生成安全�
   const consult = buildAgentPrompt("custom_family", "family_health", { ...base, action: "consult" }, "gentle", {}, buddyMeta);
   assert.match(consult.systemPrompt, /不做诊断/);
   assert.match(consult.systemPrompt, /120/);
+  assert.match(consult.systemPrompt, /用药必须安全/);
   assert.match(consult.prompt, /"urgency"/);
   assert.match(consult.prompt, /"care_pathway"/);
+  assert.match(consult.prompt, /"history_considerations"/);
+  assert.match(consult.prompt, /"medication_plan"/);
+  assert.match(consult.prompt, /过敏史/);
+  assert.match(consult.prompt, /在服药物/);
+  assert.match(consult.prompt, /处方药/);
+  assert.match(consult.prompt, /red 时不要给家庭自行用药方案/);
+  assert.match(consult.prompt, /过敏史：青霉素/);
+  assert.match(consult.prompt, /氨氯地平/);
 
   const medication = buildAgentPrompt("custom_family", "family_health", { ...base, action: "medication" }, "gentle", {}, buddyMeta);
   assert.match(medication.prompt, /"contraindications"/);

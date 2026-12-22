@@ -499,6 +499,10 @@ export function buildFamilyHealthPatch(state, data, today) {
 }
 
 /** 家庭健康：把主聊天里明确说出的在服药物写进用药管理。 */
+export function isSelfHealthMember(member) {
+  return /^(?:本人|自己)$/.test(cleanText(member?.relation, 20));
+}
+
 export function buildFamilyHealthMedicationPatch(state, data, today) {
   const health = state?.family_doctor && typeof state.family_doctor === "object" ? state.family_doctor : {};
   const members = Array.isArray(health.members) ? health.members.filter(Boolean) : [];
@@ -506,34 +510,20 @@ export function buildFamilyHealthMedicationPatch(state, data, today) {
   const name = cleanText(data?.name, 40);
   if (!name) return null;
   const memberName = cleanText(data?.member_name, 20);
-  const match = memberName
-    ? members.find((member) => {
-        const memberLabel = cleanText(member?.name, 20);
-        const relation = cleanText(member?.relation, 20);
-        return (memberLabel && (memberLabel.includes(memberName) || memberName.includes(memberLabel)))
-          || (relation && (relation.includes(memberName) || memberName.includes(relation)));
-      })
-    : null;
-  let nextMembers = members;
-  let memberId = match?.id || members[0]?.id || "";
-  if (!memberId) {
-    memberId = `family_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
-    nextMembers = [
-      ...members,
-      {
-        id: memberId,
-        name: memberName || "家人",
-        relation: memberName || "",
-        birth_date: "",
-        gender: "",
-        blood_type: "",
-        allergies: "",
-        conditions: "",
-        medical_history: "",
-        created_at: new Date().toISOString(),
-      },
-    ].slice(-30);
-  }
+  const self = !memberName || /^(?:我|我的|本人|自己|我自己)$/.test(memberName);
+  const candidates = members.filter((member) => self
+    ? isSelfHealthMember(member)
+    : [member.name, member.relation].some(value => cleanText(value, 20) === memberName));
+  if (candidates.length !== 1 || !candidates[0].id) return null;
+  const member = candidates[0];
+  const memberId = member.id;
+  if (typeof memberId !== "string" || !memberId.trim() || members.filter(item => item.id === memberId).length !== 1) return null;
+  const memberLabel = cleanText(member.name, 20);
+  const relation = cleanText(member.relation, 20);
+  const target = memberLabel && relation && memberLabel !== relation
+    ? memberLabel + "（" + relation + "）"
+    : memberLabel || relation;
+  if (!target) return null;
   const times = (Array.isArray(data?.times) ? data.times : String(data?.times || "").split(/[、,，\s]+/))
     .map((time) => cleanText(time, 5))
     .filter(Boolean)
@@ -555,7 +545,6 @@ export function buildFamilyHealthMedicationPatch(state, data, today) {
     created_at: new Date().toISOString(),
   };
   const familyPatch = { medications: [...medications, med].slice(-80) };
-  if (nextMembers !== members) familyPatch.members = nextMembers;
   const detail = [med.name, med.dose, med.frequency].filter(Boolean).join(" · ");
-  return { patch: { family_doctor: familyPatch }, detail, med };
+  return { patch: { family_doctor: familyPatch }, detail, med, memberLabel: target };
 }

@@ -4,9 +4,10 @@ import { Link } from "react-router-dom";
 import { AlertCircle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, FileText, Loader2, Mic, MicOff, Paperclip, Sparkles, Users2, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
-import { httpRequest } from "@/api/httpClient";
+import { getAccessToken, httpRequest } from "@/api/httpClient";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { isFamilyDoctorHealthBuddy } from "@/lib/buddyModules";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { readingInProgressBooks } from "@/lib/buddyCapturePatch";
 import { studyPlanContextSummary } from "@/lib/studyPlan";
@@ -78,6 +79,44 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
   const { call } = useBuddyAgent(buddy.id);
   const { state, patch, patchAsync } = useBuddyState(buddy.id);
   const queryClient = useQueryClient();
+  const healthChat = isFamilyDoctorHealthBuddy(buddy, profile) || Boolean(state?.family_doctor);
+  const [healthSessionEnded, setHealthSessionEnded] = useState(false);
+  const healthSession = useMemo(() => {
+    if (!healthChat) return null;
+    const openingToken = getAccessToken();
+    let ended = false;
+    function end() {
+      ended = true;
+      setHealthSessionEnded(true);
+    }
+    function check(token = getAccessToken()) {
+      if (token !== openingToken) end();
+      return !ended;
+    }
+    return {
+      end, check,
+      assert(token) {
+        if (!check(token)) throw new DOMException("Session changed", "AbortError");
+      },
+    };
+  }, [buddy.id, healthChat]);
+  useEffect(() => {
+    if (!healthSession) return;
+    const onStorage = event => {
+      if (event.key === "soulsentry_access_token" && event.oldValue !== event.newValue) healthSession.end();
+      else healthSession.check();
+    };
+    const check = () => healthSession.check();
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    check();
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [healthSession]);
   // 接力目标：其他已经认领的搭子。缓存与 useBuddyState 共用，不会额外请求。
   const { data: mine } = useQuery({
     queryKey: ["buddies", "mine"],
@@ -540,7 +579,22 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       voiceRecorder.stop();
       return;
     }
-    if (voiceWorking) return;
+    if (voiceWorking || (healthSession && !healthSession.check())) return;
+    const assertSession = healthSession?.assert;
+    const ownSession = () => !healthSession || healthSession.check();
+    const persistForSend = async payload => {
+      if (!assertSession || privateChat) return persistChat(payload);
+      const saved = await httpRequest(`/api/buddies/${buddy.id}/state`, {
+        method: "POST", body: { patch: payload }, assertSession,
+      });
+      assertSession();
+      queryClient.setQueryData(["buddies", "mine"], old => {
+        if (!old?.buddies?.[buddy.id]) return old;
+        const previous = old.buddies[buddy.id];
+        return { ...old, buddies: { ...old.buddies, [buddy.id]: { ...previous, state: saved.state } } };
+      });
+      return saved;
+    };
     const usedVoice = voiceUsedRef.current;
     const speakLanguage = voiceLanguage;
     voiceUsedRef.current = false;
@@ -548,6 +602,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     setVoiceNote(null);
     stopVoice();
     const sentAttachments = attachments;
+    let medicationRequestId;
     setInput("");
     setAttachments([]);
     setSending(true);
@@ -558,13 +613,21 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
     };
     const base = [...chat, userMsg].slice(-40);
-    await persistChat({ chat: base }).catch(() => {});
+    await persistForSend({ chat: base }).catch(() => {});
+    if (!ownSession()) {
+      setSending(false);
+      return;
+    }
     onChatStored?.({ messages: [userMsg] });
     // 本地能力优先：例如音乐搭子的「给我《欢乐颂》的弹奏动画」直接返回可播放动画，
     // 不再绕一圈让模型解释自己不会弹琴。
     if (onBeforeSend) {
       try {
         const intercepted = await onBeforeSend({ text, attachments: sentAttachments, chat: base });
+        if (!ownSession()) {
+          setSending(false);
+          return;
+        }
         if (intercepted?.handled) {
           const replyText = String(intercepted.reply || "").trim();
           const replyMsg = {
@@ -573,8 +636,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
             at: new Date().toISOString(),
             ...(intercepted.media ? { media: intercepted.media } : {}),
           };
-          await persistChat({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
-          if (usedVoice && replyText) speak(replyText, speakLanguage, { silent: true });
+          await persistForSend({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
+          if (ownSession() && usedVoice && replyText) speak(replyText, speakLanguage, { silent: true });
           setSending(false);
           return;
         }
@@ -586,7 +649,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     let lastData = null;
     try {
       const history = base.slice(-10).map((m) => ({ role: m.role === "user" ? "user" : "buddy", content: m.content }));
-      const data = await call({
+      const request = {
         mode: "chat",
         payload: {
           messages: history,
@@ -594,7 +657,11 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ...(usedVoice ? { language: speakLanguage } : {}),
           ...(sentAttachments.length > 0 ? { attachments: sentAttachments } : {}),
         },
-      });
+      };
+      const data = assertSession
+        ? (await httpRequest(`/api/buddies/${buddy.id}/agent`, { method: "POST", body: request, assertSession })).data
+        : await call(request);
+      if (!ownSession()) return;
       lastData = data;
       const reply = String(data?.reply || "").trim();
       const ledger = data?.ledger && typeof data.ledger === "object" ? data.ledger : null;
@@ -628,7 +695,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
           ...(data?.buddy_receipt ? { capture: data.buddy_receipt } : {}),
           ...(data?.full_text_ref ? { full_text_ref: data.full_text_ref } : {}),
         };
-        await persistChat({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
+        await persistForSend({ chat: [...base, replyMsg].slice(-40) }).catch(() => {});
+        if (!ownSession()) return;
         onChatStored?.({ messages: [replyMsg] });
         if (data?.buddy_updated || data?.buddy_receipt) {
           queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
@@ -638,6 +706,8 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         // 对话里随手报的数据（跑量 / 读书 / 学习 / 早起…）直接落进搭子的日常记录
         let captureReceipt = null;
         const tryApply = async (capture) => {
+          if (capture?.kind === "family_health_medication" && (privateChat || !assertSession || !ownSession())) return null;
+          if (capture?.kind === "family_health_medication") medicationRequestId ??= crypto.randomUUID();
           try {
             return await applyBuddyCapture({
               buddyId: buddy.id,
@@ -648,8 +718,11 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
               projectTask,
               attachments: sentAttachments,
               queryClient,
+              medicationRequestId,
+              assertSession,
             });
           } catch (error) {
+            if (!ownSession()) return null;
             captureReceipt = {
               kind: capture?.kind,
               title: "识别到数据，但同步没成功",
@@ -662,6 +735,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         let applied = null;
         if (data?.capture?.kind && data.capture.kind !== "none") {
           applied = await tryApply(data.capture);
+          if (!ownSession()) return;
         }
         // 跑步截图走更专注的 run_parse 兜底：即使对话模型漏了 capture，也不丢这次跑步数据
         if (
@@ -744,11 +818,12 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
         // 回执和真实数据一起落库：跑步进 logs、读书进 mins/notes、其他搭子进 captures
         if (captureReceipt) {
           const withReceipt = [...base, { ...replyMsg, capture: captureReceipt }].slice(-40);
-          await persistChat({ ...(applied?.patch || {}), chat: withReceipt }).catch(() => {});
+          await persistForSend({ ...(applied?.patch || {}), chat: withReceipt }).catch(() => {});
         }
       }
     } catch (_e) {
-      await persistChat({
+      if (!ownSession()) return;
+      await persistForSend({
         chat: [...base, { role: "buddy", content: "我走神了一下…再说一次好吗？", at: new Date().toISOString() }].slice(-40),
       }).catch(() => {});
     } finally {
@@ -756,7 +831,7 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
     }
     // 对话结束后，让搭子把这次沟通整理成聊天内产物（如旅游行程图）；
     // 不 await，避免把对话输入卡在第二次生成上。
-    if (onAfterSend) {
+    if (onAfterSend && ownSession()) {
       try {
         onAfterSend({ text, attachments: sentAttachments, reply: lastReply, data: lastData });
       } catch (_error) {
@@ -977,6 +1052,10 @@ export default function BuddyChatPanel({ buddy, profile, tint, projectTask, arti
       setCreatingTaskIndex(null);
     }
   };
+
+  if (healthSession && healthSessionEnded) {
+    return <p role="status" className="p-3">登录状态已变化，请刷新后继续。</p>;
+  }
 
   return (
     <section className="rounded-2xl border border-stone-200 bg-white p-3.5 md:p-4">

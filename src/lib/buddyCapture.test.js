@@ -353,7 +353,7 @@ test("家庭健康对话可以直接把口述药物记入用药管理", () => {
   assert.match(result.detail, /阿托伐他汀/);
   assert.equal(buildFamilyHealthMedicationPatch(state, { name: "" }, "2026-12-21"), null);
 
-  const fresh = buildFamilyHealthMedicationPatch({}, { member_name: "妈妈", name: "钙片" }, "2026-12-21");
-  assert.equal(fresh.patch.family_doctor.members[0].name, "妈妈");
-  assert.equal(fresh.patch.family_doctor.medications[0].member_id, fresh.patch.family_doctor.members[0].id);
+  assert.equal(buildFamilyHealthMedicationPatch({}, { member_name: "妈妈", name: "合成记录" }, "2026-12-21"), null);
+  assert.equal(buildFamilyHealthMedicationPatch(state, { member_name: "本人", name: "合成记录" }, "2026-12-21"), null);
+  assert.equal(result.memberLabel, "爸爸（父亲）");
 });

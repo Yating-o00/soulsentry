@@ -109,6 +109,8 @@ export async function applyBuddyCapture({
   projectTask,
   attachments = [],
   queryClient,
+  medicationRequestId,
+  assertSession,
 }) {
   const parsed = normalizeCapture(capture);
   if (!parsed) return null;
@@ -141,10 +143,26 @@ export async function applyBuddyCapture({
     detail = applied.detail;
   } else if (parsed.kind === "family_health_medication") {
     const applied = buildFamilyHealthMedicationPatch(state, data, today);
-    if (!applied) return null;
-    patch = applied.patch;
-    title = "已加入用药管理";
-    detail = applied.detail;
+    if (!applied) return { patch: {}, receipt: { kind: parsed.kind, failed: true, title: "用药记录待确认",
+      detail: "请先在健康档案确认唯一的记录对象。记在自己名下时，请选中对应成员并确认该档案为本人。" } };
+    const requestId = medicationRequestId ?? crypto.randomUUID();
+    const saveMedication = () => httpRequest("/api/buddies/" + buddyId + "/medication-capture", {
+      method: "POST", body: { member_id: applied.med.member_id, data, request_id: requestId }, assertSession,
+    });
+    let record;
+    try {
+      record = await saveMedication();
+    } catch (error) {
+      if (error.name === "AbortError" || (error.status && error.status < 500 && error.data?.error !== "REQUEST_IN_PROGRESS")) throw error;
+      record = await saveMedication();
+    }
+    await queryClient?.invalidateQueries({ queryKey: ["buddies", "mine"] });
+    assertSession?.();
+    return { patch: {}, receipt: {
+      kind: parsed.kind, title: "已加入用药管理",
+      detail: [record.member_label ?? applied.memberLabel, record.detail ?? applied.detail].filter(Boolean).join(" · "),
+      member_id: record.member_id, record_id: record.record_id,
+    } };
   } else if (moduleEntry) {
     patch = moduleEntry.patch;
     title = `已记入${trackerModule.label || "数值记录"}`;

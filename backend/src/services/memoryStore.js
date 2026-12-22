@@ -219,33 +219,70 @@ export async function forgetMemory(tx, { userId, id }) {
   const sourceIds = new Set([...knownSources(item), ...versions.flatMap((entry) => entry.sourceMessageIds)]);
   const quotes = [...new Set([snapshot(item), ...versions.map((entry) => entry.snapshot)]
     .flatMap(({ content, title }) => [content, title]).filter((part) => typeof part === "string" && part.trim().length >= 4))];
-  // Source IDs cover new writes. Literal echoes also cover legacy chat written before trace metadata existed.
+  // Collect dependencies before walking them so suppression does not depend on
+  // message ID ordering. Previously hidden messages still carry provenance.
+  const dependents = new Map();
+  const ownerIds = new Set();
   let afterId;
   while (true) {
     const messages = await tx.companionMessage.findMany({
-      where: { ...recallableMessageScope(userId), ...(afterId ? { id: { gt: afterId } } : {}) },
+      where: { userId, ...(afterId ? { id: { gt: afterId } } : {}) },
       orderBy: { id: "asc" }, take: 200, select: { id: true, meta: true, content: true },
     });
-    const suppressed = messages.filter((message) => sourceIds.has(message.id)
-      || (Array.isArray(message.meta?.memoryIds) && message.meta.memoryIds.includes(id))
-      || (Array.isArray(message.meta?.memorySourceIds) && message.meta.memorySourceIds.some((source) => sourceIds.has(source)))
-      || (Array.isArray(message.meta?.recentUserIds) && message.meta.recentUserIds.some((source) => sourceIds.has(source)))
-      || quotes.some((quote) => message.content.includes(quote)));
-    if (suppressed.length) {
-      await tx.memorySuppression.createMany({ data: suppressed.map((message) => ({ userId, messageId: message.id })) });
-      const ids = suppressed.map(({ id }) => id);
-      await tx.memoryTaskSignal.deleteMany({
-        where: { userId, OR: [{ evidenceId: { in: ids } }, { proposalMessageId: { in: ids } }] },
-      });
-      for (const { id: messageId } of suppressed) sourceIds.add(messageId);
+    for (const message of messages) {
+      ownerIds.add(message.id);
+      if ((Array.isArray(message.meta?.memoryIds) && message.meta.memoryIds.includes(id))
+        || quotes.some(quote => message.content.includes(quote))) sourceIds.add(message.id);
+      for (const field of ["memorySourceIds", "recentUserIds"]) {
+        const ids = message.meta?.[field];
+        if (!Array.isArray(ids)) continue;
+        for (const source of ids) {
+          const children = dependents.get(source) ?? new Set();
+          children.add(message.id);
+          dependents.set(source, children);
+        }
+      }
     }
     if (messages.length < 200) break;
     afterId = messages.at(-1).id;
   }
+
+  const hidden = new Set([...sourceIds].filter(id => ownerIds.has(id)));
+  for (const parent of hidden) {
+    for (const child of dependents.get(parent) ?? []) hidden.add(child);
+  }
+  const ids = [...hidden];
+  for (let index = 0; index < ids.length; index += 200) {
+    const group = ids.slice(index, index + 200);
+    for (const messageId of group) {
+      const key = { userId, messageId };
+      await tx.memorySuppression.upsert({ where: { userId_messageId: key }, create: key, update: {} });
+    }
+    await tx.memoryTaskSignal.deleteMany({
+      where: { userId, OR: [{ evidenceId: { in: group } }, { proposalMessageId: { in: group } }] },
+    });
+  }
   const recap = await tx.memoryRecap.findUnique({ where: { userId } });
   if (Array.isArray(recap?.points)) {
-    const points = recap.points.filter(({ sourceId }) => !sourceIds.has(sourceId));
-    if (points.length !== recap.points.length) await tx.memoryRecap.update({ where: { userId }, data: { points } });
+    const points = [];
+    for (const point of recap.points) {
+      if (typeof point?.quote !== "string" || quotes.some((quote) => point.quote.includes(quote))) continue;
+      if (!hidden.has(point.sourceId)) {
+        points.push(point);
+        continue;
+      }
+      // A mixed assistant recap cannot serve as evidence after one of its
+      // sources was forgotten. Keep a fragment only with a surviving user quote.
+      const independent = await tx.companionMessage.findFirst({
+        where: { ...recallableMessageScope(userId), role: "user", content: point.quote },
+        select: { id: true },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      });
+      if (independent) points.push({ ...point, sourceId: independent.id });
+    }
+    if (JSON.stringify(points) !== JSON.stringify(recap.points)) {
+      await tx.memoryRecap.update({ where: { userId }, data: { points } });
+    }
   }
   await tx.memoryRecord.delete({ where: { id: item.id, userId } });
 }

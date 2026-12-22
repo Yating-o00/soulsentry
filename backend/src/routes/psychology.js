@@ -24,6 +24,7 @@ import {
   scoreOfficialPsychologyTest,
 } from "../services/psychologyOfficialTests.js";
 import { runPsychologyReflectionFeedback } from "../services/psychologyReflectionFeedback.js";
+import { runPsychologySceneDialogue } from "../services/psychologySceneDialogue.js";
 import {
   crisisResponse,
   detectPsychologyRisk,
@@ -65,6 +66,20 @@ const officialTestSchema = z.object({
 });
 const reflectionSchema = z.object({
   session: z.record(z.any()),
+});
+const sceneHistorySchema = z.object({
+  role: z.enum(["user", "companion"]),
+  text: z.string().trim().min(1).max(1200),
+});
+const sceneDialogueSchema = z.object({
+  sceneId: z.string().trim().max(40).optional().default("night_window"),
+  mode: z.enum(["reflect", "listen"]).optional().default("reflect"),
+  text: z.string().trim().min(1).max(1500),
+  emotion: z.string().trim().max(20).optional().default(""),
+  intensity: z.number().int().min(1).max(5).optional().default(3),
+  history: z.array(sceneHistorySchema).max(16).optional().default([]),
+  reflection: z.record(z.any()).optional().default({}),
+  turn: z.number().int().min(0).max(100).optional().default(0),
 });
 const practiceSchema = z.object({
   case_text: z.string().trim().min(1).max(1200),
@@ -234,6 +249,20 @@ psychologyRouter.post("/listen", aiRequestContext, async (req, res) => {
   } catch (error) {
     console.error("[psychology/listen] 失败:", error?.message || error);
     return res.status(500).json({ error: "LISTEN_FAILED", message: "回应暂时没有准备好，请稍后再试" });
+  }
+});
+
+psychologyRouter.post("/scene/dialogue", aiRequestContext, async (req, res) => {
+  const parsed = sceneDialogueSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: "INVALID_INPUT", message: "先写下你想说的话", details: parsed.error.flatten() });
+  }
+  try {
+    const response = await runPsychologySceneDialogue(parsed.data);
+    return res.json({ response });
+  } catch (error) {
+    console.error("[psychology/scene/dialogue] 失败:", error?.message || error);
+    return res.status(500).json({ error: "SCENE_DIALOGUE_FAILED", message: "虚拟人暂时没有回应上来，请稍后再试" });
   }
 });
 

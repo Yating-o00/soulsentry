@@ -6,7 +6,7 @@ const EXCLUDE_RE = /(家庭医生|健康管家|命理|八字|紫微|奇门)/;
 export const PSYCHOLOGY_MODULE_DEFS = [
   { id: "psych_today", label: "今日", type: "psych_today", icon: "sun", hint: "记录今天的状态、情绪与晚间复盘" },
   { id: "psych_test", label: "心理测试", type: "psych_test", icon: "clipboard-list", hint: "性格、情绪、工作、关系与自我觉察的自评问卷" },
-  { id: "psych_reflect", label: "自我照见", type: "psych_reflect", icon: "sparkles", hint: "五步认知更新：还原、区分、多视角、微实验、复盘" },
+  { id: "psych_reflect", label: "自我照见", type: "psych_reflect", icon: "sparkles", hint: "场景化虚拟人对话：在沉浸场景里完成自我照见与倾诉回应" },
   { id: "psych_listen", label: "倾诉与回应", type: "psych_listen", icon: "messages-square", hint: "私密倾诉、匿名心事墙和回应练习" },
 ];
 

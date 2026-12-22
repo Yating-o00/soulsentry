@@ -1757,7 +1757,7 @@ export function buildRehearsalFallbackScene({ language = "en-US", level = "begin
   return validateTheaterScene(scene) ? scene : null;
 }
 
-export async function generateCustomTheaterScene({ language = "en-US", level = "beginner", brief, rehearsal = null } = {}) {
+export async function generateCustomTheaterScene({ language = "en-US", level = "beginner", brief, rehearsal = null, invoke = invokeKimiText } = {}) {
   const lang = normalizeTheaterLanguage(language);
   const safeLevel = normalizeTheaterLevel(level);
   const safeBrief = sanitizeCustomSceneBrief({ ...brief, language: lang, level: safeLevel });
@@ -1776,7 +1776,7 @@ export async function generateCustomTheaterScene({ language = "en-US", level = "
           ? `\n上次输出不符合结构要求：${lastError.issues.join("；")}。请务必输出完整 scenes 数组与 5 个 beats（b1 exchange、b2 user、b3 exchange、b4 user、b5 exchange），每条台词和参考表达都要带目标语言与中文翻译。`
           : `\n上次结果缺少用户指定内容：${findMissingCustomElements(lastError?.scene, safeBrief).join("、") || "部分细节"}，这次务必自然写入对话与参考答案。`)
         : "";
-      const result = await invokeKimiText({
+      const result = await invoke({
         systemPrompt: "你是「口语剧场」的编剧与场景导演。根据用户的自定义设定创作准确、自然、可直接演出的双语场景，必须忠实保留用户指定的地点、人物、物品和表达。场景必须恰好包含 5 个 beats（exchange、user、exchange、user、exchange），每个 user 回合至少 2 条带中文翻译的参考表达。只输出严格 JSON。",
         prompt: buildCustomPrompt({ language: lang, level: safeLevel, brief: safeBrief }) + retryHint,
         responseJsonSchema: true,

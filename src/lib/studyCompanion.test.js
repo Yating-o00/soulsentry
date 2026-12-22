@@ -84,3 +84,16 @@ test("足球、羽毛球、音乐等兴趣目标会被识别成对应领域", ()
   assert.equal(focusOf({ title: "雅思 7 分", task: "每天练口语" }), "exam");
   assert.equal(focusOf({ title: "学做菜", task: "每周学一道菜" }), "skill");
 });
+
+test("Personal progress excludes buddy examples and counts each verified event once", () => {
+  const goal = { title: "习题", task: "第三题" };
+  const study = buddyStudyFor(goal, "gentle", "2026-12-21");
+  const example = { id: "demo", source: "buddy", text: "完成第三题", completion: "done" };
+  const note = { id: "note", text: "第三题还没做完", buddy: "示范已完成", mode: "一句话" };
+  const done = { id: "done", text: "第三题", completion: "done", mode: "计划任务" };
+  const review = entries => buildAutoReview({ study, goal, entries });
+  assert.equal(review([example]).user.completed, 0);
+  assert.match(review([note,example]).user.direction, /重做/);
+  assert.equal(review([done,done,example]).user.completed, 1);
+  assert.equal(review([done,example]).buddy.action, study.activity);
+});

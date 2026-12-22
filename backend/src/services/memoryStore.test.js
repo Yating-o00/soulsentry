@@ -213,3 +213,43 @@ test("embedding retrieval uses the current revision and falls back after provide
   assert.deepEqual([...await memoryVectorScores(records, "词汇", async () => ({ model: "fixture", values: [1, 0] }))], [["current", 1]]);
   assert.equal((await memoryVectorScores(records, "词汇", async () => { throw new Error("offline"); })).size, 0);
 });
+
+test("selection forget suppresses multi-generation paraphrases and preserves independent evidence", async t => {
+  const db = await testDatabase(t);
+  const { id: userId } = await db.user.create({ data: { id: "forget-owner" } });
+  const other = await db.user.create({ data: { id: "forget-other" } });
+  const add = (id, content, role = "user", meta, account = userId) => db.companionMessage.create({
+    data: { id, userId: account, content, role, meta },
+  });
+  const original = await add("z-origin", "旧公寓在松林巷八号");
+  const independent = await add("z-independent", "周末在白鹭馆取画");
+  const middle = await add("m-echo", "原来的住所门牌是八", "assistant", { recentUserIds: [original.id] });
+  const last = await add("a-echo", "从前那个松林巷的家", "assistant", { memorySourceIds: [middle.id] });
+  const unrelated = await add("z-unrelated", "周日带一把雨伞");
+  await add("other-message", original.content, "user", undefined, other.id);
+  const target = await db.$transaction(tx => createMemory(tx, {
+    userId, sourceIds: [original.id], data: { title: original.content, isPinned: true },
+  }));
+  await db.$transaction(tx => createMemory(tx, {
+    userId, sourceIds: [independent.id], data: { title: independent.content, isPinned: true },
+  }));
+  const recap = { cursorAt: last.createdAt, cursorId: last.id, points: [
+    { sourceId: last.id, quote: last.content, kind: "decision" },
+    { sourceId: middle.id, quote: independent.content, kind: "goal" },
+  ] };
+  await db.$transaction(tx => saveMemoryRecap(tx, userId, recap));
+  const forget = () => db.$transaction(tx => forgetMemory(tx, { userId, id: target.id }));
+  await forget();
+  await assert.rejects(forget, { code: "MEMORY_NOT_FOUND" });
+  await db.$disconnect();
+  const timeline = await db.companionMessage.findMany({ where: recallableMessageScope(userId) });
+  assert.deepEqual(timeline.map(row => row.id).sort(), [independent.id, unrelated.id].sort());
+  const context = await loadMemoryContext(db, userId);
+  assert.deepEqual(context.recap.map(point => [point.sourceId, point.quote]), [[independent.id, independent.content]]);
+  const modelContext = renderMemoryContext(context);
+  assert.ok(modelContext.includes(independent.content));
+  assert.ok(!modelContext.includes(last.content));
+  assert.ok(!modelContext.includes(original.content));
+  assert.equal(await db.companionMessage.count({ where: { userId } }), 5);
+  assert.equal(await db.companionMessage.count({ where: recallableMessageScope(other.id) }), 1);
+});

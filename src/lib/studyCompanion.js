@@ -148,12 +148,18 @@ export function buddyReplyFor({ mode, goal, makeup = false, text = "" }) {
 
 /** Agent 自动复盘：只根据当天真实记录和用户写下的对照，不虚构收获。 */
 export function buildAutoReview({ entries = [], feedback = null, study, goal }) {
-  const list = Array.isArray(entries) ? entries : [];
+  const known = new Set();
+  const list = (Array.isArray(entries) ? entries : []).filter(entry => {
+    if (!entry || ["buddy", "assistant", "example"].includes(entry.source)) return false;
+    if (entry.id && known.has(entry.id)) return false;
+    if (entry.id) known.add(entry.id);
+    return true;
+  });
   const latest = list[0];
   const modes = [...new Set(list.map((entry) => entry?.mode).filter(Boolean))];
-  const combined = list.map((entry) => `${entry?.text || ""} ${entry?.buddy || ""}`).join(" ");
-  const stuck = /错|难|卡|不会|焦虑|没懂|没弄明白/.test(combined);
-  const completed = /完成|学完|做完|学会|解决|弄懂/.test(combined);
+  const combined = list.map((entry) => `${entry?.text || ""}`).join(" ");
+  const stuck = /错|难|卡|不会|焦虑|没懂|没弄明白|没(?:有)?(?:做完|完成|学完)|尚未|还差/.test(combined);
+  const completed = list.some(entry => entry.completion === "done");
   const action = feedback?.activity
     ? `你写下：“${shortText(feedback.activity, 80)}”`
     : list.length > 0
@@ -172,7 +178,7 @@ export function buildAutoReview({ entries = [], feedback = null, study, goal }) 
       ? "下一步只重做最卡的一处，把动作缩小到能开始。"
       : "下一步不用更大，从今天最真实的一条记录继续。";
   return {
-    user: { action, insight, direction },
+    user: { action, insight, direction, completed: list.filter(entry => entry.completion === "done").length },
     buddy: {
       action: study.activity,
       insight: latest?.text ? `我听见你写下“${shortText(latest.text, 36)}”。${study.learned}` : study.learned,

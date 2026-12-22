@@ -225,3 +225,38 @@ test("场景结构问题会被明确指出，便于重试与兜底", () => {
   assert.ok(issues.some((item) => /beats/.test(item) || /user 回合只有/.test(item)));
   assert.ok(issues.some((item) => /reference_answers/.test(item)));
 });
+
+test("selected translation reaches the model prompt and both scene paths without unselected turns", async () => {
+  const { buildTranslationTheaterBrief, selectTranslationRehearsal } = await import("../../../shared/languageTranslate.js");
+  const { generateCustomTheaterScene } = await import("./languageTheater.js");
+  const history = [
+    { id: "order", session_id: "session", source_text: "请给我一碗面", translation: "A bowl of noodles, please.", direction: "to_target" },
+    { id: "address", session_id: "session", source_text: "黄鹂街十号", translation: "10 Oriole Street", direction: "to_target" },
+    { id: "other", session_id: "other", source_text: "请稍等", translation: "Just a moment", direction: "to_target" },
+  ];
+  const selection = entry_ids => selectTranslationRehearsal(history, { session_id: "session", scope: "selection", entry_ids });
+  assert.equal(selection([]), null);
+  assert.equal(selection(["order", "other"]), null);
+  assert.equal(selection(["deleted"]), null);
+  assert.equal(selection(), null);
+  assert.equal(selectTranslationRehearsal(history, { session_id: "session" }), null);
+  assert.equal(selectTranslationRehearsal(history, { session_id: "session", scope: "whole_session" }).length, 2);
+  const entries = selection(["order"]);
+  const brief = buildTranslationTheaterBrief({ entries, sessionTitle: "真实场景演练" });
+  const rehearsal = { entries };
+  const fixture = buildRehearsalFallbackScene({ brief, rehearsal });
+  for (const fail of [false, true]) {
+    let prompt;
+    const result = await generateCustomTheaterScene({
+      brief, rehearsal, invoke: async args => {
+        prompt = args.prompt;
+        if (fail) throw new Error("synthetic timeout");
+        return { scenes: [fixture] };
+      },
+    });
+    assert.match(prompt, /一碗面/);
+    assert.doesNotMatch(prompt, /黄鹂街|Oriole Street/);
+    assert.equal(result.source, fail ? "fallback" : "ai");
+    assert.doesNotMatch(JSON.stringify(result.scene), /黄鹂街|Oriole Street/);
+  }
+});

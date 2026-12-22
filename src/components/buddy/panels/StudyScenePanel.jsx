@@ -411,6 +411,8 @@ export default function StudyScenePanel({ buddy, profile, tint, projectTask = nu
     (date) => feedbackList.find((item) => item?.date === date && (!item.goal || item.goal === goal.title)) || null,
     [feedbackList, goal.title]
   );
+  const previousFeedback = feedbackForDate(dates[1]);
+  const carryover = String(previousFeedback?.tomorrow || "").trim();
   const recordFeedback = useMemo(() => feedbackForDate(recordDate), [feedbackForDate, recordDate]);
 
   // 对照里写下的内容也算用户这一天的记录，用于对照文案与当天汇总。
@@ -865,6 +867,11 @@ export default function StudyScenePanel({ buddy, profile, tint, projectTask = nu
           })}
         </div>
 
+        {recordDate === today && carryover && (
+          <p className="mt-2 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-700">
+            昨天定下的下一步：{carryover}
+          </p>
+        )}
         <div className="mt-2.5">
           <StudyGrowthComparison
             key={recordDate}

@@ -535,3 +535,20 @@ test("今日 · 一起成长按三项逐行对应搭子与用户的内容", () =
   assert.ok(emptyRows[1].buddy.includes("还没有"));
   assert.ok(emptyRows[2].buddy.length > 4);
 });
+
+test("Reloaded study state separates personal check-ins, pending work and buddy examples", () => {
+  const dateKey = "2026-12-19";
+  const goal = { title: "复习", task: "第三题" };
+  const unfinished = { id:"remaining", title:"第三题", date:dateKey, status:"partial" };
+  const completed = { id:"check-in", title:"第二题", date:dateKey, status:"done" };
+  const state = {
+    study_journal:[{id:"demo",date:dateKey,source:"buddy",text:"完成第三题"}],
+    study_plan:{tasks:[unfinished,completed,completed,{id:"tomorrow",title:"继续第三题",date:"2026-12-20",status:"pending"}]},
+  };
+  const restored = JSON.parse(JSON.stringify(state));
+  const day = collectUserStudyDay({state:restored,goal,dateKey});
+  assert.equal(day.doneTasks,1);
+  assert.equal(day.partialTasks,1);
+  assert.equal(day.items.some(item=>item.id==="demo"),false);
+  assert.equal(collectUserStudyDay({state:restored,goal,dateKey:"2026-12-20"}).doneTasks,0);
+});

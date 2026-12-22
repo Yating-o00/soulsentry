@@ -1374,7 +1374,7 @@ export function collectUserStudyDay({ state = {}, goal = {}, dateKey, today = da
   const date = validDateKey(dateKey) || validDateKey(today) || "";
   const goalTitle = String(goal?.title || "").trim();
   const journal = (Array.isArray(state?.study_journal) ? state.study_journal : [])
-    .filter((entry) => entry?.date === date && (!entry.goal || !goalTitle || entry.goal === goalTitle))
+    .filter((entry) => entry?.date === date && !["buddy", "assistant", "example"].includes(entry.source) && (!entry.goal || !goalTitle || entry.goal === goalTitle))
     .map((entry) => ({
       id: String(entry.id || `${entry.at || "entry"}_${entry.mode || "note"}`),
       mode: entry.mode || "记录",
@@ -1383,7 +1383,7 @@ export function collectUserStudyDay({ state = {}, goal = {}, dateKey, today = da
       minutes: 0,
     }));
   const captures = (Array.isArray(state?.captures) ? state.captures : [])
-    .filter((capture) => capture?.kind === "study_log" && capture?.day === date)
+    .filter((capture) => capture?.kind === "study_log" && capture?.day === date && !["buddy", "assistant", "example"].includes(capture.source))
     .map((capture) => ({
       id: `chat_${capture.id || capture.at || "capture"}`,
       mode: "对话",
@@ -1397,6 +1397,7 @@ export function collectUserStudyDay({ state = {}, goal = {}, dateKey, today = da
     .map((task) => ({
       id: `plan_${task.id}`,
       mode: "计划任务",
+      completion: task.status,
       text: `${task.title}（${STUDY_PLAN_STATUS_LABELS[task.status] || "已完成"}）`.slice(0, 200),
       at: task.checkinAt || "",
       minutes: 0,
@@ -1410,10 +1411,10 @@ export function collectUserStudyDay({ state = {}, goal = {}, dateKey, today = da
       at: session.endedAt || "",
       minutes: Number(session.minutes) || 0,
     }));
-  const items = [...journal, ...captures, ...planEntries, ...focusEntries]
+  const items = [...new Map([...journal, ...captures, ...planEntries, ...focusEntries].map(item => [item.id, item])).values()]
     .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   const focusMinutes = focusEntries.reduce((total, entry) => total + entry.minutes, 0);
-  const doneTasks = plan.tasks.filter((task) => task.date === date && task.status === "done").length;
+  const doneTasks = items.filter(item => item.completion === "done").length;
   const partialTasks = plan.tasks.filter((task) => task.date === date && task.status === "partial").length;
   const summary = items.length > 0
     ? `留下 ${items.length} 条记录${focusMinutes > 0 ? ` · 专注 ${focusMinutes} 分钟` : ""}`

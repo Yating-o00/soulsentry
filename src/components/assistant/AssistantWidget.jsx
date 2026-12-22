@@ -1316,7 +1316,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   };
 
   // ── 渲染 ──
-  const MessageItem = React.memo(function MessageItem({ m }) {
+  function renderMessage(m) {
     const mine = m.role === "user";
     const buddy = m.meta?.buddy;
     const buddyTint = buddy?.tint || BUDDY_TINTS[buddy?.id] || BUDDY_TINTS.study;
@@ -1324,7 +1324,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     const receipt = m.meta?.capture_receipt || m.meta?.buddy_receipt || captureDisplay(m.meta?.capture);
     const hasCapability = !mine && Boolean(m.meta?.buddy_capability);
     return (
-      <div className={`flex items-start gap-2 px-4 mb-4 ${mine ? "flex-row-reverse" : ""}`}>
+      <div key={m.id} className={`flex items-start gap-2 px-4 mb-4 ${mine ? "flex-row-reverse" : ""}`}>
         {!mine && (
           buddy ? (
             <div className="shrink-0 mt-0.5"><Orb size={32} tint={buddyTint} /></div>
@@ -1426,7 +1426,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
         </div>
       </div>
     );
-  });
+  }
 
   // 内嵌形态的快捷问句：只保留一行，放进消息流里，不再固定占住输入框上方一大块
   const inlineQuickItems = React.useMemo(
@@ -1562,7 +1562,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             </div>
           </div>
         )}
-        {(!inline || historyOpen) && messages.map((m) => <MessageItem key={m.id} m={m} />)}
+        {(!inline || historyOpen) && messages.map(renderMessage)}
         {busy && (!inline || historyOpen) && (
           <div className="flex items-center gap-2 px-4 mb-4">
             <img src={assistantPlanet} alt="" className="assistant-avatar assistant-avatar--active w-8 h-8 rounded-full shrink-0 object-cover" />

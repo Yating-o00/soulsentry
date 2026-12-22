@@ -1524,6 +1524,8 @@ const theaterRehearsalSchema = z.object({
   })).max(12).optional().default([]),
 }).optional().default({ entries: [] });
 
+const translationSourceVersion = z.string().regex(/^sha256:[a-f0-9]{64}$/).optional();
+
 const theaterCustomSchema = z.object({
   level: z.string().trim().max(24).optional().default("beginner"),
   language: z.string().trim().max(16).optional(),
@@ -1535,9 +1537,12 @@ const theaterCustomSchema = z.object({
   must_use: z.string().trim().max(200).optional().default(""),
   rehearsal: theaterRehearsalSchema,
   translation_source: z.discriminatedUnion("scope", [
-    z.object({ scope: z.literal("whole_session"), session_id: z.string().min(1).max(40) }).strict(),
+    z.object({ scope: z.literal("whole_session"), session_id: z.string().min(1).max(40),
+      content_version: translationSourceVersion,
+    }).strict(),
     z.object({ scope: z.literal("selection"), session_id: z.string().min(1).max(40),
       entry_ids: z.array(z.string().min(1).max(40)).min(1).max(80),
+      content_version: translationSourceVersion,
     }).strict(),
   ]).optional(),
 }).refine(value => value.translation_source || value.description.length >= 4);
@@ -1633,7 +1638,10 @@ buddiesRouter.post("/:id/theater/custom", aiRequestContext, async (req, res) => 
     const translate = active.profile.state?.language_translate;
     const entries = source && translate?.completed_session?.id === source.session_id
       ? selectTranslationRehearsal(translate.history, source) : null;
-    if (source && !entries) {
+    const selectedContent = entries ? JSON.stringify(entries) : null;
+    const versionMatches = !source?.content_version || (selectedContent !== null
+      && source.content_version === "sha256:" + crypto.createHash("sha256").update(selectedContent).digest("hex"));
+    if (source && (!entries || !versionMatches)) {
       return res.status(409).json({ error: "TRANSLATION_SELECTION_CHANGED", message: "选中的译文已变化，请重新选择。" });
     }
     const brief = source ? buildTranslationTheaterBrief({
@@ -1651,7 +1659,7 @@ buddiesRouter.post("/:id/theater/custom", aiRequestContext, async (req, res) => 
       const state = current.profile.state?.language_translate;
       const latest = state?.completed_session?.id === source.session_id
         ? selectTranslationRehearsal(state.history, source) : null;
-      if (JSON.stringify(entries) !== JSON.stringify(latest)) {
+      if (selectedContent !== JSON.stringify(latest)) {
         return res.status(409).json({ error: "TRANSLATION_SELECTION_CHANGED", message: "选中的译文已变化，请重新选择。" });
       }
       return res.json({ ...result, brief });

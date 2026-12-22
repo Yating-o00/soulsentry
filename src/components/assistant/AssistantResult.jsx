@@ -1,39 +1,99 @@
-import React, {useState,useRef} from 'react';
+import React, {useState,useRef,useEffect} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {httpRequest} from '@/api/httpClient';
+import {httpRequest, getAccessToken} from '@/api/httpClient';
 
 export function AssistantMarkdown({text}) {
  return <div className="min-w-0 break-words whitespace-normal [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h2]:font-semibold [&_h2]:mt-3">
   <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{table:({children})=><div className="max-w-full overflow-x-auto"><table className="border-collapse text-left [&_td]:border [&_td]:p-2 [&_th]:border [&_th]:p-2">{children}</table></div>,a:({href,children})=><a href={href} target="_blank" rel="noreferrer" className="underline">{children}</a>}}>{String(text??'')}</ReactMarkdown>
  </div>;
 }
-export default function AssistantResult({workflow,content,onUpdate,onContinue,onConfirm}) {
+export default function AssistantResult(props) {
+ return <AssistantResultBody key={JSON.stringify([props.workflow.taskId, props.workflow.artifactId])} {...props}/>;
+}
+
+function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
  const [notice,setNotice]=useState('');
  const [editing,setEditing]=useState(false),[changes,setChanges]=useState({}),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [editBase,setEditBase]=useState(null);
+ const [conflict,setConflict]=useState(false),[confirmDiscard,setConfirmDiscard]=useState(false);
+ const pending=useRef(false), editToken=useRef(null), inputs=useRef(new Map()), focusedCell=useRef(null);
+ const mounted=useRef(true);
+ useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
  const artifact=editing&&editBase?editBase.artifact:workflow.artifact;
  const retry=useRef(null),mutationRetries=useRef(new Map());
  async function stablePost(url,body){const key=JSON.stringify([url,body]);if(!mutationRetries.current.has(key))mutationRetries.current.set(key,crypto.randomUUID());const result=await httpRequest(url,{method:"POST",body:{...body,request_id:mutationRetries.current.get(key)}});mutationRetries.current.delete(key);return result;}
+ function closeEdit(){
+  setChanges({});setEditing(false);setEditBase(null);setConflict(false);setConfirmDiscard(false);
+  retry.current=null;focusedCell.current=null;
+ }
+ const edits=editing ? artifact.rows.flatMap((row,r)=>row.flatMap((value,c)=>{
+  const key=`${r}:${c}`;
+  return artifact.provenance?.columns?.[c]?.role!=='source' && Object.prototype.hasOwnProperty.call(changes,key) && changes[key]!==String(value??'')
+   ? [{row:r,column:c,value:changes[key]}] : [];
+ })) : [];
+ const blanks=editing ? artifact.rows.flatMap((row,r)=>row.flatMap((value,c)=>{
+  const key=`${r}:${c}`;
+  return artifact.provenance?.columns?.[c]?.role!=='source' && (changes[key]??String(value??''))==='' ? [key] : [];
+ })) : [];
+ function changeCell(r,c,value){
+  const key=`${r}:${c}`;
+  setChanges(previous=>{
+   const next={...previous};
+   if(value===String(artifact.rows[r][c]??''))delete next[key];
+   else next[key]=value;
+   return next;
+  });
+ }
+ function nextBlank(){
+  const current=focusedCell.current;
+  const index=current?Number(current.split(':')[0])*artifact.columns.length+Number(current.split(':')[1]):-1;
+  const key=blanks.find(key=>{
+   const [r,c]=key.split(':').map(Number);
+   return r*artifact.columns.length+c>index;
+  })??blanks[0];
+  inputs.current.get(key)?.focus();
+ }
  async function beginEdit(){
-  setBusy(true);setError('');
+  if(pending.current)return;
+  pending.current=true;setBusy(true);setError('');
+  const token=getAccessToken();
   try{
    const current=await httpRequest(`/api/assistant-workflows/${workflow.taskId}${workflow.artifactId?`?artifact_id=${encodeURIComponent(workflow.artifactId)}`:''}`);
    if(['applying','unverified'].includes(current.status)||current.artifact?.kind!=='table')throw new Error('这份表格暂不可编辑，请稍后重新打开。');
-   setEditBase(current);setChanges({});setEditing(true);
-  }catch(e){setError(e.message??'载入失败');}finally{setBusy(false);}
+   if(token!==getAccessToken() || current.taskId!==workflow.taskId || (workflow.artifactId && current.artifactId!==workflow.artifactId))throw new Error('表格或登录状态已变化，请重新打开。');
+   editToken.current=token;
+   setEditBase(current);setChanges({});setEditing(true);setConflict(false);setConfirmDiscard(false);
+  }catch(e){setError(e.message??'载入失败');}finally{pending.current=false;setBusy(false);}
  }
  async function save(){
-  setBusy(true);setError('');
+  if(pending.current||conflict||confirmDiscard)return;
+  if(editToken.current!==getAccessToken()){
+   closeEdit();setError('登录状态已变化，请重新打开表格。');return;
+  }
+  if(!edits.length){closeEdit();return;}
+  pending.current=true;setBusy(true);setError('');
   try{
-   const edits=Object.entries(changes).map(([key,value])=>{const [row,column]=key.split(':').map(Number);return {row,column,value};});
-   if(!edits.length){setEditing(false);return;}
    const signature=JSON.stringify([workflow.taskId,editBase.revision,edits]);
    if(retry.current?.signature!==signature)retry.current={signature,id:crypto.randomUUID()};
    const result=await httpRequest(`/api/assistant-workflows/${workflow.taskId}/artifact`,{method:'PATCH',body:{expected_revision:editBase.revision,artifact_id:editBase.artifactId,edits,request_id:retry.current.id}});
-   retry.current=null;
-   onUpdate(result.reply);setChanges({});setEditing(false);
-  }catch(e){setError(e.status===409?'这份表格已有新版本，请取消后重新打开编辑。':e.message??'保存失败');}finally{setBusy(false);}
+   if(!mounted.current)return;
+   if(editToken.current!==getAccessToken()){closeEdit();return;}
+   onUpdate(result.reply);closeEdit();
+  }catch(e){
+   if(editToken.current!==getAccessToken()){closeEdit();setError('登录状态已变化，请重新打开表格。');return;}
+   if(e.status===409){
+    setConflict(true);
+    setError('这份表格已有新版本。本次修改保留在下方，请手动复制需要的内容，取消后重新打开编辑。');
+   }else setError(e.message??'保存失败');
+  }finally{pending.current=false;setBusy(false);}
+ }
+ async function copyChange(value){
+  try{
+   await navigator.clipboard.writeText(value);
+  }catch{
+   setError('复制失败，请手动选择修改值。');
+  }
  }
  async function pauseRule(){
   setBusy(true);setError('');
@@ -48,18 +108,57 @@ export default function AssistantResult({workflow,content,onUpdate,onContinue,on
 
  return <div className="min-w-0 max-w-full">
   {workflow.kind==='content'&&<p className="mb-2 text-xs text-slate-500">内容草案</p>}
-  {editing && artifact?.kind==='table' ? <div className="max-w-full overflow-x-auto"><table className="border-collapse"><thead><tr>{artifact.columns.map((c,i)=><th className="border p-2" key={i}>{c}</th>)}</tr></thead><tbody>{artifact.rows.map((row,r)=><tr key={r}>{row.map((value,c)=><td className="border p-1" key={c}><input title={artifact.provenance?.columns[c]?.role==='source'?'来源字段请先更新原记录':undefined} readOnly={artifact.provenance?.columns[c]?.role==='source'} aria-label={`${r+1}行 ${artifact.columns[c]}`} className="w-36 rounded p-1" value={changes[`${r}:${c}`]??value} onChange={e=>setChanges({...changes,[`${r}:${c}`]:e.target.value})}/></td>)}</tr>)}</tbody></table></div> : <AssistantMarkdown text={content}/>}
+  {editing && artifact?.kind==='table' ? <>
+   <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+    <span role="status">待填写 {blanks.length} 格</span>
+    <button type="button" className="rounded border px-2 py-1" disabled={busy||conflict||!blanks.length} onClick={nextBlank}>下一处空格</button>
+   </div>
+   <div className="max-w-full overflow-x-auto">
+    <table className="border-collapse">
+     <thead><tr>{artifact.columns.map((c,i)=><th className="border p-2" key={i}>{c}</th>)}</tr></thead>
+     <tbody>{artifact.rows.map((row,r)=><tr key={r}>{row.map((value,c)=>{
+      const key=`${r}:${c}`, source=artifact.provenance?.columns?.[c]?.role==='source';
+      return <td className="border p-1" key={c}>
+       <input ref={element=>{if(element)inputs.current.set(key,element);else inputs.current.delete(key);}}
+        title={source?'来源字段请先更新原记录':undefined} readOnly={source||conflict}
+        disabled={busy} onFocus={()=>{focusedCell.current=key;}} aria-label={`${r+1}行 ${artifact.columns[c]}`} className="w-36 rounded p-1"
+        value={changes[key]??String(value??'')} onChange={e=>{if(!source&&!conflict&&!pending.current)changeCell(r,c,e.target.value);}}/>
+      </td>;
+     })}</tr>)}</tbody>
+    </table>
+   </div>
+   <section className="mt-2 rounded border p-2 text-xs" aria-label="修改复核">
+    <p className="font-medium">待保存修改 {edits.length} 格</p>
+    {edits.length>0&&<ul className="max-h-64 space-y-2 overflow-y-auto">
+     {edits.map(({row,column,value})=><li key={`${row}:${column}`} className="rounded border p-2">
+      <p className="font-medium">{row+1}行 · {artifact.columns[column]}（第{column+1}列）</p>
+      <p className="whitespace-pre-wrap break-words">原值：{String(artifact.rows[row][column]??'')||'（空）'}</p>
+      <p className="select-text whitespace-pre-wrap break-words">修改为：{value||'（空）'}</p>
+      {conflict ? <button type="button" className="rounded border px-2 py-1" onClick={()=>copyChange(value)}>复制修改值</button>
+       : <button type="button" className="rounded border px-2 py-1" disabled={busy} onClick={()=>changeCell(row,column,String(artifact.rows[row][column]??''))}>撤销此格</button>}
+     </li>)}
+    </ul>}
+   </section>
+  </> : <AssistantMarkdown text={content}/>}
+
   <div className="mt-2 flex flex-wrap gap-2 text-xs">
    <button type="button" className="rounded border px-2 py-1" onClick={()=>navigator.clipboard.writeText(content).catch(()=>setError('复制失败，请手动选择正文复制。'))}>复制全文</button>
    {workflow.diagnostics?.requestId&&<button type="button" onClick={()=>navigator.clipboard.writeText(workflow.diagnostics.requestId).catch(()=>setError('复制失败'))}>复制诊断 ID</button>}
    {artifact?.kind==='table'&&!editing&&<button type="button" className="rounded border px-2 py-1" disabled={busy} onClick={beginEdit}>编辑表格</button>}
 
    {workflow.receipt?.rule?.enabled&&!notice&&<button type="button" disabled={busy} onClick={pauseRule}>暂停规则</button>}
-   {editing&&<><button type="button" disabled={busy} className="rounded border px-2 py-1" onClick={save}>{busy?'保存中':'保存修改'}</button><button type="button" disabled={busy} onClick={()=>{setChanges({});setEditing(false);}}>取消</button></>}
+   {editing&&<><button type="button" disabled={busy||conflict||confirmDiscard} className="rounded border px-2 py-1" onClick={save}>{busy?'保存中':'保存修改'}</button><button type="button" disabled={busy} onClick={()=>{if(pending.current)return;if(edits.length)setConfirmDiscard(true);else closeEdit();}}>取消</button></>}
    {['completed','awaiting_input','awaiting_confirmation'].includes(workflow.status)&&<button type="button" className="rounded border px-2 py-1" onClick={()=>onContinue(workflow)}>继续此项</button>}
    {workflow.status==='awaiting_confirmation'&&<button type="button" className="rounded bg-indigo-700 px-2 py-1 text-white" onClick={()=>onConfirm(workflow)}>确认这项操作</button>}
   </div>
 
+  {editing&&confirmDiscard&&<div role="group" aria-label="放弃修改确认" className="mt-2 rounded border p-2 text-xs">
+   <p>放弃本次 {edits.length} 格未保存修改？</p>
+   <div className="mt-1 flex flex-wrap gap-2">
+    <button type="button" className="rounded border px-2 py-1" onClick={()=>setConfirmDiscard(false)}>保留修改</button>
+    <button type="button" className="rounded border px-2 py-1" onClick={()=>{closeEdit();setError('');}}>放弃修改</button>
+   </div>
+  </div>}
   {notice&&<p role="status" className="mt-2 text-xs text-green-800">{notice}</p>}
   {error&&<p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
  </div>;

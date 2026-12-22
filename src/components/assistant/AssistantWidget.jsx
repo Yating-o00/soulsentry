@@ -1,3 +1,5 @@
+import AssistantMemoryPanel from "./AssistantMemoryPanel";
+import { useAuth } from "@/lib/AuthContext";
 import AssistantResult,{InventoryEntry} from "./AssistantResult";
 // 心栈小助手（Web 端）：右下角机器人入口 + 持续对话面板
 // - 对话历史走 /api/companion（老后端自动降级 /api/chat，仅当次有效）
@@ -10,7 +12,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, AtSign, Check, FileText, Loader2, Mic, Monitor, Paperclip, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
-import { httpRequest } from "@/api/httpClient";
+import { httpRequest as request, getAccessToken } from "@/api/httpClient";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { getAllBuddies } from "@/lib/customBuddies";
 import { BUDDY_TINTS } from "@/lib/buddies";
@@ -87,7 +89,7 @@ function captureDisplay(capture) {
 }
 
 /** 主聊天里的搭子接力卡：确认后才把内容交给另一颗搭子 */
-function HandoffCard({ handoff, fromBuddyId }) {
+function HandoffCard({ handoff, fromBuddyId, httpRequest }) {
   const [sent, setSent] = useState(Boolean(handoff?.sent));
   const [sending, setSending] = useState(false);
   const [applied, setApplied] = useState(handoff?.applied || null);
@@ -425,8 +427,32 @@ function detectLedgerLike(t) {
   return false;
 }
 
-function AssistantWidget({ inline = false, newUser = false, summary = "", quickAsks = null }) {
+function AssistantWidget({ inline = false, newUser = false, summary = "", quickAsks = null, session: transportSession }) {
+  const httpRequest = useCallback(async (path, options = {}) => {
+    const check = () => {
+      if (!transportSession.active || getAccessToken() !== transportSession.token)
+        throw new DOMException("Session changed", "AbortError");
+    };
+    check();
+    const { assertSession, ...rest } = options;
+    const result = await request(path, {
+      ...rest,
+      expectedToken: transportSession.token,
+      assertSession: token => {
+        check();
+        assertSession?.(token);
+      },
+      headers: {
+        ...options.headers,
+        Authorization: transportSession.token ? `Bearer ${transportSession.token}` : "",
+      },
+      signal: transportSession.controller.signal,
+    });
+    check();
+    return result;
+  }, [transportSession]);
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   // inline 模式：内嵌在首页（通用 Agent 对话层），无浮动按钮、面板常开；
   // 历史对话默认折叠，只保留一条按真实数据生成的今日问候
   const [open, setOpen] = useState(inline);
@@ -441,14 +467,19 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   const [acting, setActing] = useState(false);
   const [unread, setUnread] = useState(0);
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [memories, setMemories] = useState([]);
-  const [memoryError, setMemoryError] = useState("");
-  const [editingMemory, setEditingMemory] = useState(null);
-  const [memoryText, setMemoryText] = useState("");
-  const [memoryHistory, setMemoryHistory] = useState(null);
-  const [revisionSource, setRevisionSource] = useState(null);
-  const [memoryLearning, setMemoryLearning] = useState(null);
-  const [showArchivedMemories, setShowArchivedMemories] = useState(false);
+  const [memoryDrafts, setMemoryDrafts] = useState(null);
+  const updateMemoryDraft = (id, update) => {
+    setMemoryDrafts((previous) => {
+      const drafts = previous?.userId === user?.id ? previous?.drafts : undefined;
+      const current = drafts?.get(id);
+      const updated = update(current);
+      if (updated === current || (!current && !updated)) return previous;
+      const next = new Map(drafts);
+      if (updated) next.set(id, updated);
+      else next.delete(id);
+      return { userId: user?.id, drafts: next };
+    });
+  };
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [mentionBuddies, setMentionBuddies] = useState([]);
@@ -471,92 +502,6 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   const voiceTranscriptRef = useRef("");
   const voiceErrorRef = useRef(false);
 
-  const loadMemories = async (showArchived = showArchivedMemories) => {
-    try {
-      const [records, learning] = await Promise.all([
-        httpRequest("/api/memory-records?limit=300" + (showArchived ? "" : "&active=true")),
-        httpRequest("/api/memory-records/learning").catch(() => null),
-      ]);
-      setMemories(records);
-      setMemoryLearning(learning);
-      setMemoryError("");
-    } catch {
-      setMemoryError("记忆加载失败，请重试。");
-    }
-  };
-
-  const changeMemoryLearning = async (enabled) => {
-    try {
-      setMemoryLearning(await httpRequest("/api/memory-records/learning", { method: "PUT", body: { enabled } }));
-      setMemoryError("");
-    } catch {
-      setMemoryError("自动学习设置未能保存。");
-    }
-  };
-
-  const saveMemoryEdit = async () => {
-    const content = memoryText.trim();
-    if (!content) return;
-    try {
-      await httpRequest(`/api/memory-records/${editingMemory.id}`, {
-        method: "PATCH",
-        body: { title: content.slice(0, 200), content, expected_version: editingMemory.version },
-      });
-      setEditingMemory(null);
-      setMemoryHistory(null);
-      await loadMemories();
-    } catch {
-      setMemoryError("记忆未能更新，请重新打开记忆面板查看当前版本。");
-    }
-  };
-
-  const deleteMemory = async (id) => {
-    if (!window.confirm("忘记后将清除这条记忆的历史版本。原对话仍可在聊天记录查看。是否继续？")) return;
-    try {
-      await httpRequest(`/api/memory-records/${id}`, { method: "DELETE" });
-      setMemoryHistory(null);
-      setRevisionSource(null);
-      await loadMemories();
-    } catch {
-      setMemoryError("记忆删除失败，请重试。");
-    }
-  };
-
-  const loadMemoryHistory = async (id, before) => {
-    setRevisionSource(null);
-    try {
-      const history = await httpRequest(`/api/memory-records/${id}/revisions${before ? `?before=${before}` : ""}`);
-      setMemoryHistory((previous) => ({
-        id, version: history.version,
-        revisions: before && previous?.id === id ? [...previous.revisions, ...history.revisions] : history.revisions,
-        hasMore: history.revisions.length === 30,
-      }));
-      setMemoryError("");
-    } catch {
-      setMemoryError("记忆历史加载失败，请重试。");
-    }
-  };
-
-  const viewRevisionSource = async (id, version, messageId) => {
-    try {
-      const source = await httpRequest(`/api/memory-records/${id}/revisions/${version}/source/${messageId}`);
-      setRevisionSource({ ...source, memoryId: id, version });
-    } catch {
-      setMemoryError("这条来源已不可用。");
-    }
-  };
-
-  const restoreRevision = async (id, version, expectedVersion) => {
-    try {
-      await httpRequest(`/api/memory-records/${id}/restore`, {
-        method: "POST", body: { version, expected_version: expectedVersion },
-      });
-      await loadMemories();
-      await loadMemoryHistory(id);
-    } catch {
-      setMemoryError("记忆未能恢复，请刷新历史后重试。");
-    }
-  };
   const supportedRef = useRef(true);
   const messagesRef = useRef([]);
   const scrollRef = useRef(null);
@@ -1024,6 +969,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   };
 
   const sendText = useCallback(async (text, lastExtracted = null, options = {}) => {
+    if (!transportSession.active || getAccessToken() !== transportSession.token) return false;
     const t = String(text || "").trim();
     const sentAttachments = Array.isArray(options.attachments) ? options.attachments : [];
     const sentBuddy = options.buddy || null;
@@ -1370,7 +1316,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   };
 
   // ── 渲染 ──
-  const MessageItem = React.memo(function MessageItem({ m }) {
+  function renderMessage(m) {
     const mine = m.role === "user";
     const buddy = m.meta?.buddy;
     const buddyTint = buddy?.tint || BUDDY_TINTS[buddy?.id] || BUDDY_TINTS.study;
@@ -1378,7 +1324,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     const receipt = m.meta?.capture_receipt || m.meta?.buddy_receipt || captureDisplay(m.meta?.capture);
     const hasCapability = !mine && Boolean(m.meta?.buddy_capability);
     return (
-      <div className={`flex items-start gap-2 px-4 mb-4 ${mine ? "flex-row-reverse" : ""}`}>
+      <div key={m.id} className={`flex items-start gap-2 px-4 mb-4 ${mine ? "flex-row-reverse" : ""}`}>
         {!mine && (
           buddy ? (
             <div className="shrink-0 mt-0.5"><Orb size={32} tint={buddyTint} /></div>
@@ -1469,7 +1415,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             />
           )}
           {!mine && m.meta?.handoff && (
-            <HandoffCard handoff={m.meta.handoff} fromBuddyId={buddy?.id} />
+            <HandoffCard handoff={m.meta.handoff} fromBuddyId={buddy?.id} httpRequest={httpRequest} />
           )}
           {!mine && m.meta?.ai && <span className="text-[10px] mt-1" style={{ color: "#9ca0a8" }}>
             {m.meta.ai.source === "ai"
@@ -1480,7 +1426,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
         </div>
       </div>
     );
-  });
+  }
 
   // 内嵌形态的快捷问句：只保留一行，放进消息流里，不再固定占住输入框上方一大块
   const inlineQuickItems = React.useMemo(
@@ -1534,7 +1480,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
         </div>
         <button
           type="button"
-          onClick={() => setOpen(false)}
+          onClick={() => { setMemoryOpen(false); setOpen(false); }}
           className="text-lg px-2"
           style={{ color: "#9ca0a8", background: "none", border: "none", cursor: "pointer" }}
           aria-label="收起"
@@ -1557,64 +1503,11 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             {historyOpen ? "收起历史" : `历史对话 ${messages.length}`}
           </button>
         )}
-        <button type="button" onClick={() => { const next = !memoryOpen; setMemoryOpen(next); if (next) loadMemories(); }} className="text-xs text-slate-500">我的记忆</button>
+        <button type="button" aria-expanded={memoryOpen} onClick={() => setMemoryOpen((value) => !value)} className="text-xs text-slate-500">我的记忆</button>
       </div>
-      {memoryOpen && <div className="max-h-52 overflow-auto bg-white px-4 py-3 text-sm border-b border-slate-200">
-        <p className="text-xs text-slate-500 mb-2">对小助手说“记住我……”可以添加记忆。</p>
-        {memoryLearning?.available && <label className="mb-2 flex items-center gap-2">
-          <input type="checkbox" checked={memoryLearning.enabled} onChange={(event) => changeMemoryLearning(event.target.checked)} />
-          从对话中自动学习
-        </label>}
-        <label className="mb-2 flex items-center gap-2">
-          <input type="checkbox" checked={showArchivedMemories} onChange={(event) => {
-            setShowArchivedMemories(event.target.checked);
-            loadMemories(event.target.checked);
-          }} />
-          显示已停用的记忆
-        </label>
-        {memoryError && <p role="alert" className="text-red-600">{memoryError}</p>}
-        {memories.length === 0 && !memoryError && <p className="text-slate-500">暂无记忆</p>}
-        {memories.map((memory) => <div key={memory.id} className="py-2 border-b border-slate-100">
-          {editingMemory?.id === memory.id ? (
-            <>
-              <textarea aria-label="编辑记忆" value={memoryText} onChange={(event) => setMemoryText(event.target.value)} className="w-full border rounded p-1" />
-              <button type="button" onClick={saveMemoryEdit}>保存</button>{" "}
-              <button type="button" onClick={() => setEditingMemory(null)}>取消</button>
-            </>
-          ) : (
-            <>
-              <p>{memory.content || memory.title}</p>
-              {memory.memory_status === "superseded" && <p className="text-xs text-slate-500">已被新记忆替代</p>}
-              {memory.memory_status === "expired" && <p className="text-xs text-slate-500">已过期</p>}
-              {memory.ai_insight?.sourceMessageId && <p className="text-xs text-slate-500">
-                来自对话{memory.ai_insight.editedAt ? "，已编辑" : ""} · {fmtTime(memory.created_date)}
-                {messages.find((message) => message.id === memory.ai_insight.sourceMessageId)?.content && (
-                  <span className="block">原话：{messages.find((message) => message.id === memory.ai_insight.sourceMessageId).content}</span>
-                )}
-              </p>}
-              <button type="button" onClick={() => { setEditingMemory(memory); setMemoryText(memory.content || memory.title); }} className="mr-3 text-blue-700">编辑</button>
-              <button type="button" onClick={() => memoryHistory?.id === memory.id ? setMemoryHistory(null) : loadMemoryHistory(memory.id)} className="mr-3 text-blue-700">版本历史</button>
-              <button type="button" onClick={() => deleteMemory(memory.id)} className="text-red-700">忘记</button>
-              {memoryHistory?.id === memory.id && <div className="mt-2 border-l border-slate-200 pl-3">
-                {memoryHistory.revisions.map((revision) => (
-                  <div className="mb-2" key={revision.version}>
-                    <p className="text-xs text-slate-500">版本 {revision.version} · {fmtTime(revision.createdAt)} · {{ legacy: "旧记录", user: "你", worker: "自动更新" }[revision.actor] || revision.actor}</p>
-                    <p>{revision.content || revision.title}</p>
-                    {revision.sourceMessageIds.map((source, index) => (
-                      <button type="button" key={source} onClick={() => viewRevisionSource(memory.id, revision.version, source)} className="mr-3 text-xs text-blue-700">查看来源 {index + 1}</button>
-                    ))}
-                    {revision.version !== memoryHistory.version && <button type="button" onClick={() => restoreRevision(memory.id, revision.version, memoryHistory.version)} className="text-xs text-blue-700">恢复此版本</button>}
-                    {revisionSource?.memoryId === memory.id && revisionSource.version === revision.version && (
-                      <p className="mt-1 text-xs text-slate-500">原话：{revisionSource.content}</p>
-                    )}
-                  </div>
-                ))}
-                {memoryHistory.hasMore && <button type="button" onClick={() => loadMemoryHistory(memory.id, memoryHistory.revisions.at(-1).version)} className="text-xs text-blue-700">更早版本</button>}
-              </div>}
-            </>
-          )}
-        </div>)}
-      </div>}
+      {memoryOpen && <AssistantMemoryPanel key={user?.id} fmtTime={fmtTime}
+        drafts={(memoryDrafts?.userId === user?.id && memoryDrafts?.drafts) || new Map()}
+        updateDraft={updateMemoryDraft} />}
 
       {/* 消息流 */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto py-4" style={{ minHeight: 0 }}>
@@ -1669,7 +1562,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             </div>
           </div>
         )}
-        {(!inline || historyOpen) && messages.map((m) => <MessageItem key={m.id} m={m} />)}
+        {(!inline || historyOpen) && messages.map(renderMessage)}
         {busy && (!inline || historyOpen) && (
           <div className="flex items-center gap-2 px-4 mb-4">
             <img src={assistantPlanet} alt="" className="assistant-avatar assistant-avatar--active w-8 h-8 rounded-full shrink-0 object-cover" />
@@ -2200,7 +2093,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
       <button
         type="button"
         aria-label="心栈小助手"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => { setMemoryOpen(false); setOpen((v) => !v); }}
         className="fixed right-4 bottom-[calc(72px_+_env(safe-area-inset-bottom))] z-[90] rounded-full focus:outline-none md:right-5 md:bottom-5"
         style={{ background: "transparent", border: "none", padding: 0, cursor: "pointer" }}
       >
@@ -2237,4 +2130,37 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   );
 }
 
-export default React.memo(AssistantWidget);
+function SessionBoundAssistant(props) {
+  const [session, setSession] = useState(() => ({
+    token: getAccessToken(), generation: 0, active: true, controller: new AbortController(),
+  }));
+  const sessionRef = useRef(session);
+
+  useEffect(() => {
+    const sync = event => {
+      const current = sessionRef.current;
+      const token = getAccessToken();
+      const departed = event?.type === "storage" &&
+        (event.key === null || (event.key === "soulsentry_access_token" &&
+          event.oldValue === current.token && event.newValue !== current.token));
+      if (current.token === token && !departed) return;
+      current.active = false;
+      current.controller.abort();
+      const next = { token, generation: current.generation + 1, active: true, controller: new AbortController() };
+      sessionRef.current = next;
+      setSession(next);
+    };
+    const events = ["storage", "soulsentry-session-change", "focus", "pageshow"];
+    for (const event of events) window.addEventListener(event, sync);
+    const timer = window.setInterval(sync, 250);
+    sync();
+    return () => {
+      for (const event of events) window.removeEventListener(event, sync);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return <AssistantWidget key={session.generation} {...props} session={session} />;
+}
+
+export default React.memo(SessionBoundAssistant);

@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   Check,
@@ -40,6 +41,12 @@ import {
   sanitizeTranslateHistory,
 } from "@/lib/languageTranslate";
 import { useBuddyState } from "./shared";
+import {
+  MAX_PRACTICE_ENTRIES,
+  capturePracticeSelection,
+  practiceSelectionMatches,
+  practiceContentVersion,
+} from "./translationPracticeSelection";
 
 function normalizeSessionMeta(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -262,6 +269,7 @@ function TurnCard({ entry, rich = false, languageMeta, language, onSpeak, onCopy
 export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenModule = null }) {
   const accent = tint?.[2] || "#384877";
   const { state, patchAsync } = useBuddyState(buddy.id);
+  const queryClient = useQueryClient();
   const translateState = state?.language_translate && typeof state.language_translate === "object"
     ? state.language_translate
     : {};
@@ -302,9 +310,40 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
     : null;
   const showCompletion = Boolean(effectiveCompletedSession);
   const activeChronological = useMemo(() => [...activeEntries].reverse(), [activeEntries]);
-  const [practiceSelection, setPracticeSelection] = useState([]);
-  useEffect(() => { setPracticeSelection([]); }, [effectiveCompletedSession?.id]);
   const completedChronological = useMemo(() => [...completedEntries].reverse(), [completedEntries]);
+  const practiceContext = effectiveCompletedSession && {
+    key: JSON.stringify([buddy.id, language, effectiveCompletedSession.id, effectiveCompletedSession.completed_at]),
+    sessionId: effectiveCompletedSession.id,
+    entries: completedEntries,
+  };
+  const [practiceSelection, setPracticeSelection] = useState(null);
+  const [practiceChanged, setPracticeChanged] = useState(false);
+  const latestPractice = useRef(null);
+  const practiceRequest = useRef(null);
+  const currentSelection = practiceSelectionMatches(practiceContext, practiceSelection) ? practiceSelection : null;
+  const wholeSession = currentSelection?.source.scope === "whole_session";
+  const selectedIds = new Set(currentSelection?.source.entry_ids);
+  const practicePreview = wholeSession
+    ? completedChronological
+    : completedChronological.filter(entry => selectedIds.has(entry.id));
+  const practiceOverLimit = practicePreview.length > MAX_PRACTICE_ENTRIES;
+
+  useLayoutEffect(() => {
+    latestPractice.current = { context: practiceContext, theaterState, translateState };
+    if (practiceSelection && !currentSelection) {
+      setPracticeSelection(null);
+      setPracticeChanged(true);
+    }
+    const request = practiceRequest.current;
+    if (request && !practiceSelectionMatches(practiceContext, request.selection)) {
+      request.controller.abort();
+    }
+  });
+
+  useLayoutEffect(() => () => {
+    latestPractice.current = null;
+    practiceRequest.current?.controller.abort();
+  }, []);
   const latestActiveEntry = activeEntries[0] || null;
   const activeTitle = useMemo(
     () => inferTranslateSessionTitle(activeEntries, "真实场景沟通"),
@@ -613,55 +652,94 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
 
   /* ---------- 转为口语剧场 ---------- */
 
+  const choosePractice = (scope, ids) => {
+    setPracticeSelection(capturePracticeSelection(latestPractice.current.context, scope, ids));
+    setPracticeChanged(false);
+  };
+
+  const togglePracticeEntry = (id, checked) => {
+    const ids = practicePreview.map(entry => entry.id);
+    choosePractice("selection", checked ? [...ids, id] : ids.filter(entryId => entryId !== id));
+  };
+
   const convertToTheater = async () => {
-    if (converting) return;
-    const entries = effectiveCompletedSession ? completedEntries : activeEntries;
-    if (!entries.length) {
-      toast.info("先完成一段真实沟通，再转为口语剧场");
-      return;
-    }
-    if (!effectiveCompletedSession) {
-      toast.info("先点「完成本次场景」，再把这段沟通转为口语剧场");
+    if (practiceRequest.current || !currentSelection || practiceOverLimit) return;
+    if (!practiceSelectionMatches(latestPractice.current.context, currentSelection)) {
+      setPracticeSelection(null);
+      setPracticeChanged(true);
       return;
     }
     if (!onOpenModule) {
       toast.info("先在页面模块里启用「口语剧场」，再把实操转为剧场场景");
       return;
     }
+    const controller = new AbortController();
+    practiceRequest.current = { selection: currentSelection, controller };
+    const stillCurrent = () => !controller.signal.aborted
+      && practiceSelectionMatches(latestPractice.current.context, currentSelection);
     setConverting(true);
     try {
+      const contentVersion = await practiceContentVersion(currentSelection);
+      if (!stillCurrent()) return;
       const response = await httpRequest('/api/buddies/' + buddy.id + '/theater/custom', {
         method: "POST",
+        signal: controller.signal,
         body: {
           level, language,
-          translation_source: {
-            session_id: effectiveCompletedSession.id,
-            ...(practiceSelection === null ? { scope: "whole_session" } : { scope: "selection", entry_ids: practiceSelection }),
-          },
+          translation_source: { ...currentSelection.source, content_version: contentVersion },
         },
       });
+      if (!stillCurrent()) return;
       const scene = response?.scene;
       if (!scene || !Array.isArray(scene.beats)) {
         throw new Error("场景没有编排成功，请再试一次");
       }
       const savedBrief = sanitizeCustomSceneBrief(response.brief);
-      const latestBriefs = Array.isArray(theaterState.custom_scenes)
-        ? theaterState.custom_scenes.filter((item) => item && typeof item === "object")
+      const currentTheaterState = latestPractice.current.theaterState;
+      const latestBriefs = Array.isArray(currentTheaterState.custom_scenes)
+        ? currentTheaterState.custom_scenes.filter((item) => item && typeof item === "object")
         : [];
-      await patchAsync({
-        language_theater: {
-          level: savedBrief.level,
-          custom_scenes: [savedBrief, ...latestBriefs.filter((item) => item.id !== savedBrief.id)].slice(0, 8),
-          pending_brief_id: savedBrief.id,
+      const theaterPatch = {
+        level: savedBrief.level,
+        custom_scenes: [savedBrief, ...latestBriefs.filter((item) => item.id !== savedBrief.id)].slice(0, 8),
+        pending_brief_id: savedBrief.id,
+      };
+      // Wait for the save before publishing it to the shared cache.
+      await httpRequest("/api/buddies/" + buddy.id + "/state", {
+        method: "POST",
+        body: { patch: { language_theater: theaterPatch } },
+      });
+      if (!stillCurrent()) return;
+      const queryKey = ["buddies", "mine"];
+      const mine = queryClient.getQueryData(queryKey);
+      const cachedBuddy = mine?.buddies?.[buddy.id];
+      if (cachedBuddy?.state?.language_translate !== latestPractice.current.translateState) return;
+      queryClient.setQueryData(queryKey, {
+        ...mine,
+        buddies: {
+          ...mine.buddies,
+          [buddy.id]: {
+            ...cachedBuddy,
+            state: {
+              ...cachedBuddy.state,
+              language_theater: { ...cachedBuddy.state.language_theater, ...theaterPatch },
+            },
+          },
         },
       });
       writeTheaterCache(theaterCustomCacheKey(buddy.id, savedBrief.language, savedBrief.level, savedBrief.id), scene);
       toast.success("已转为口语剧场场景，正在进入演练");
       onOpenModule("language_theater");
     } catch (convertError) {
+      if (!stillCurrent()) return;
+      if (convertError?.data?.error === "TRANSLATION_SELECTION_CHANGED") {
+        setPracticeSelection(null);
+        setPracticeChanged(true);
+      }
       toast.error(convertError?.data?.message || convertError?.message || "转为口语剧场失败，请再试一次");
     } finally {
-      if (aliveRef.current) setConverting(false);
+      practiceRequest.current = null;
+      if (latestPractice.current) setConverting(false);
     }
   };
 
@@ -729,10 +807,13 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
               <div className="max-h-[min(280px,34dvh)] space-y-1.5 overflow-y-auto pr-0.5">
                 {completedChronological.map((entry) => (
                   <div key={entry.id} className="flex items-start gap-2 rounded-xl bg-[#FAF9F7] px-2.5 py-2">
-                    {practiceSelection !== null && <input type="checkbox" aria-label={"选择译文 " + entry.translation}
-                      checked={practiceSelection.includes(entry.id)} onChange={event => setPracticeSelection(previous =>
-                        event.target.checked ? [...previous, entry.id] : previous.filter(id => id !== entry.id)
-                      )} />}
+                    <input
+                      type="checkbox"
+                      aria-label={"选择译文 " + entry.translation}
+                      checked={wholeSession || selectedIds.has(entry.id)}
+                      disabled={converting}
+                      onChange={event => togglePracticeEntry(entry.id, event.target.checked)}
+                    />
                     <span className="mt-0.5 shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[8px] text-stone-400">
                       {entry.direction === "to_native" ? `${languageMeta.label} → 中` : `中 → ${languageMeta.label}`}
                     </span>
@@ -753,18 +834,40 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-[11px]">
-              <input type="checkbox" checked={practiceSelection === null} onChange={event => setPracticeSelection(event.target.checked ? null : [])} />
-              使用整段沟通
-            </label>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+              <label className="flex min-h-8 items-center gap-2">
+                <input type="checkbox" checked={wholeSession} disabled={converting}
+                  onChange={event => choosePractice(event.target.checked ? "whole_session" : "selection", [])} />
+                使用整段沟通
+              </label>
+              <button type="button" disabled={converting || !currentSelection}
+                onClick={() => choosePractice("selection", [])}
+                className="min-h-8 rounded-lg px-2 text-[#384877] enabled:hover:bg-[#eef2fb] disabled:text-stone-400">
+                清空选段
+              </button>
+            </div>
 
             <div className="rounded-2xl border border-[#dce5f3] bg-[#f7f9fd] px-3 py-3">
               <div className="text-[10px] font-semibold text-[#38457a]">把这段真实沟通变成一次演练</div>
+              <div className="text-[12px] font-semibold text-[#38457a]" aria-live="polite">
+                演练预览 · {wholeSession ? "整段沟通" : "所选译文"} · {practicePreview.length} 句
+              </div>
+              {practiceChanged && <p role="status" className="mt-1 text-[11px] text-amber-900">
+                翻译记录已变化，请重新选择要演练的译文。
+              </p>}
+              {practiceOverLimit && <p role="status" className="mt-1 text-[11px] text-amber-900">
+                每次最多演练 {MAX_PRACTICE_ENTRIES} 句，请缩小范围。
+              </p>}
+              {practicePreview.length > 0 && (
+                <ol aria-label="演练预览" className="mt-2 max-h-[min(180px,30dvh)] list-decimal space-y-1 overflow-y-auto pl-5 pr-1 text-[12px] leading-relaxed text-stone-800">
+                  {practicePreview.map(entry => <li key={entry.id} className="break-words">{entry.translation}</li>)}
+                </ol>
+              )}
               <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                 <button
                   type="button"
                   onClick={convertToTheater}
-                  disabled={converting || practiceSelection?.length === 0}
+                  disabled={converting || !currentSelection || practiceOverLimit}
                   className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#384877] px-4 text-[12px] font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-50"
                 >
                   {converting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Clapperboard className="h-3.5 w-3.5" />}

@@ -135,7 +135,25 @@ const sendSchema = z.object({
   assistant_echo: z.string().min(1).max(1000).optional()
 }).refine((d) => d.content || d.assistant_echo, { message: "content 或 assistant_echo 至少提供一个" });
 
-companionRouter.post("/messages", aiRequestContext, withConversationLatency(withAssistantReplay(prisma, async (req, res) => {
+const confirmationStore = createTaskWorkflowStore(prisma);
+
+async function verifyConfirmationOwner(req, res, next) {
+  if (!req.body?.confirmation) return next();
+  const payload = sendSchema.safeParse(req.body);
+  if (!payload.success) return next();
+
+  const { task_id: id, artifact_id: artifactId } = payload.data;
+  const task = await confirmationStore.get(id, req.user.id, artifactId);
+  if (!task) {
+    return res.status(404).json({
+      workflow: { status: "blocked", code: "forbidden" },
+      businessSuccess: false,
+    });
+  }
+  return next();
+}
+
+companionRouter.post("/messages", verifyConfirmationOwner, aiRequestContext, withConversationLatency(withAssistantReplay(prisma, async (req, res) => {
   const payload = sendSchema.safeParse(req.body);
   if (!payload.success) {
     return res.status(400).json({ error: "INVALID_INPUT", details: payload.error.flatten() });

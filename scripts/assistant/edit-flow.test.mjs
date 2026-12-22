@@ -53,7 +53,17 @@ test('both real components load current versions for historical edits and rule p
      await act(async()=>{Simulate.change(input,{target:{value:'用户新品牌'}});});
      if(conflict)actualRevision=9;
      await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='保存修改').click();});
-     if(conflict)assert.ok(document.body.textContent.includes('取消后重新打开编辑'));
+     if(conflict){
+      assert.ok(document.body.textContent.includes('取消后重新打开编辑'));
+      assert.ok(document.body.textContent.includes('用户新品牌'));
+      assert.equal([...document.querySelectorAll('button')].find(b=>b.textContent==='保存修改').disabled,true);
+      await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='取消').click();});
+      await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='保留修改').click();});
+      assert.ok(document.body.textContent.includes('用户新品牌'));
+      await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='取消').click();});
+      await act(async()=>{[...document.querySelectorAll('button')].find(b=>b.textContent==='放弃修改').click();});
+      assert.equal(document.querySelectorAll('input').length,0);
+     }
     }else await act(async()=>{[...document.querySelectorAll('span')].find(s=>s.textContent==='旧品牌').click();});
     assert.ok(requests[0].url.endsWith('?artifact_id=artifact-a'));assert.equal(requests.length,2);
     assert.equal(!!updated,!conflict);if(client==='mini'&&conflict)assert.equal(toast,'版本冲突');
@@ -90,7 +100,7 @@ test('both real components load current versions for historical edits and rule p
   `,resolveDir:resolve('.'),loader:'jsx'},outfile:join(dir,'edit.cjs'),bundle:true,platform:'node',format:'cjs',jsx:'automatic',alias:{react:resolve('node_modules/react')},define:{'import.meta.env':'{}'},logLevel:'silent',plugins:[{
    name:'mock-transport-native-host',setup(b){
     b.onResolve({filter:/^@tarojs\/(taro|components)$|^@\/utils\/api$|^@\/api\/httpClient$/},args=>({path:args.path,namespace:'test-host'}));
-    b.onLoad({filter:/.*/,namespace:'test-host'},args=>({contents:args.path==='@tarojs/components'?`import React,{act} from 'react';export const View=({children,onClick,style})=>React.createElement('div',{onClick,style},children),Text=({children,onClick,style})=>React.createElement('span',{onClick,style},children),ScrollView=View;`:args.path==='@tarojs/taro'?`export default {showModal:o=>globalThis.assistantModal(o),showToast:o=>globalThis.assistantToast(o)};`:args.path==='@/api/httpClient'?`export const httpRequest=(url,options)=>globalThis.assistantTransport(url,options);`:`export const get=url=>globalThis.assistantTransport(url),patch=(url,body)=>globalThis.assistantTransport(url,{method:'PATCH',body}),post=(url,body)=>globalThis.assistantTransport(url,{method:'POST',body});`,resolveDir:resolve('.'),loader:'js'}));
+    b.onLoad({filter:/.*/,namespace:'test-host'},args=>({contents:args.path==='@tarojs/components'?`import React,{act} from 'react';export const View=({children,onClick,style})=>React.createElement('div',{onClick,style},children),Text=({children,onClick,style})=>React.createElement('span',{onClick,style},children),ScrollView=View;`:args.path==='@tarojs/taro'?`export default {showModal:o=>globalThis.assistantModal(o),showToast:o=>globalThis.assistantToast(o)};`:args.path==='@/api/httpClient'?`export const getAccessToken=()=>null; export const httpRequest=(url,options)=>globalThis.assistantTransport(url,options);`:`export const get=url=>globalThis.assistantTransport(url),patch=(url,body)=>globalThis.assistantTransport(url,{method:'PATCH',body}),post=(url,body)=>globalThis.assistantTransport(url,{method:'POST',body});`,resolveDir:resolve('.'),loader:'js'}));
    }
   }]});
   const output=execFileSync(process.execPath,[join(dir,'edit.cjs')],{encoding:'utf8',timeout:30000});assert.ok(output.includes('four edit scenarios passed'));

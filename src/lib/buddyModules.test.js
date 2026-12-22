@@ -84,7 +84,7 @@ const destinyBuddy = {
 
 test("万象与解梦不再作为命理顶层模块，而是并入问事", () => {
   const modules = resolveBuddyModules(destinyBuddy, null);
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "知识库", "记录"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "问答中心", "记录"]);
   assert.deepEqual(modules.filter((module) => module.type === "destiny").map((module) => module.view), ["auspicious", "chart", "ask", "knowledge", "history"]);
   assert.ok(modules.every((module) => !["destiny_change", "destiny_dream", "change", "dream"].includes(module.id)));
 });
@@ -97,7 +97,7 @@ test("旧版命理布局无法识别时回到六项默认", () => {
   const modules = resolveBuddyModules(buddy, {
     layout: { modules: [{ id: "今天" }, { id: "资料" }, { id: "画像" }] },
   });
-  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "知识库", "记录"]);
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "命盘", "问事", "协同", "问答中心", "记录"]);
 });
 
 test("旧布局里残留的万象/解梦顶层模块会被丢弃", () => {

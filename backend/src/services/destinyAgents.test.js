@@ -4,6 +4,7 @@ import {
   sanitizeDestinyContext,
   sanitizeDestinyKnowledgeAnswer,
   sanitizeDestinyReading,
+  sanitizeDestinyVisual,
 } from "./destinyAgents.js";
 import { searchDestinyKnowledge } from "./destinyKnowledge.js";
 
@@ -68,4 +69,52 @@ test("问事解读会被收成有条理、不赘述的结构", () => {
   assert.ok(reading.sections.every((section) => section.items.every((item) => item.length <= 100)));
   assert.ok(reading.actions.length <= 5);
   assert.ok(reading.actions.every((item) => item.length <= 100));
+});
+
+test("问答中心会把答案收成动态图解、关联追问与关联条目", () => {
+  const entries = searchDestinyKnowledge("京房八宫纳甲", { limit: 4 });
+  const answer = sanitizeDestinyKnowledgeAnswer({
+    answer: "京房以八宫统六十四卦，再用纳甲把干支五行配入六爻。",
+    key_points: ["八宫定结构", "纳甲配干支", "世应飞伏看主客与隐显"],
+    visual: {
+      type: "cycle",
+      title: "八宫纳甲关系环",
+      caption: "从八宫到纳甲的推演路径",
+      nodes: [
+        { id: "a", label: "八宫", detail: "八个宫系统摄六十四卦", tone: "indigo" },
+        { id: "b", label: "纳甲", detail: "天干地支配入六爻", tone: "amber" },
+        { id: "c", label: "世应飞伏", detail: "看主客与隐显", tone: "emerald" },
+      ],
+      links: [{ from: "a", to: "b", label: "配爻" }, { from: "b", to: "c", label: "生克" }, { from: "c", to: "a", label: "归宫" }],
+    },
+    related_questions: ["世应怎么定？", "飞伏和六亲有什么关系？"],
+    sources: [{ source: "《京氏易传》", chapter: "八宫卦次" }, { source: "《不存在的书》", chapter: "编造" }],
+  }, entries, "京房八宫纳甲");
+  assert.equal(answer.visual.type, "cycle");
+  assert.equal(answer.visual.nodes.length, 3);
+  assert.equal(answer.visual.links.length, 3);
+  assert.equal(answer.related_questions.length, 2);
+  assert.ok(answer.related_entries.length > 0);
+  assert.ok(answer.sources.every((source) => source.source !== "《不存在的书》"));
+  assert.match(answer.disclaimer, /传统文化/);
+});
+
+test("模型没有给图解时自动根据检索条目生成关联图或步骤图", () => {
+  const entries = searchDestinyKnowledge("京房和管辂的区别", { limit: 4 });
+  const cycle = sanitizeDestinyVisual(null, entries, "京房和管辂的区别");
+  assert.ok(cycle);
+  assert.ok(["cycle", "compare"].includes(cycle.type));
+  assert.ok((cycle.nodes?.length || 0) + (cycle.sides?.length || 0) > 0);
+
+  const one = sanitizeDestinyVisual(null, [entries[0]], "京氏易");
+  assert.equal(one.type, "flow");
+  assert.ok(one.steps.length >= 2);
+
+  const normalized = sanitizeDestinyVisual({
+    type: "flow",
+    title: "占验流程",
+    steps: ["先明所问", { label: "起卦立象", detail: "结合卦爻与当下问题" }],
+  }, entries);
+  assert.equal(normalized.type, "flow");
+  assert.equal(normalized.steps[1].label, "起卦立象");
 });

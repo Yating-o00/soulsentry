@@ -206,10 +206,11 @@ export default function BuddySpace() {
   // 用户收起当前板块或保存布局后，回到首页，避免停在一个已经不存在的标签上。
   // tab 既可能是模块 id，也可能是旧链接里的中文标签（协同/命盘…）。
   const moduleSignature = modules.map((module) => module.id).join("|");
+  const normalizedTab = tab === "知识库" ? "问答中心" : tab;
   useEffect(() => {
     if (!tab || !moduleSignature) return;
-    if (!modules.some((module) => module.id === tab || module.label === tab)) setTab(null);
-  }, [moduleSignature, tab, modules]);
+    if (!modules.some((module) => module.id === normalizedTab || module.label === normalizedTab)) setTab(null);
+  }, [moduleSignature, tab, normalizedTab, modules]);
 
   if (!buddy && isLoading) {
     return (
@@ -311,7 +312,7 @@ export default function BuddySpace() {
   }
 
   // 兼容旧链接里的 tab=协同/命盘 等中文标签，也接受模块 id。
-  const activeModule = (tab && modules.find((module) => module.id === tab || module.label === tab)) || modules[0];
+  const activeModule = (normalizedTab && modules.find((module) => module.id === normalizedTab || module.label === normalizedTab)) || modules[0];
   const activeTab = activeModule?.id;
 
   const graduate = async () => {

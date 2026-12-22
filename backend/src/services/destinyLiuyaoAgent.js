@@ -2,6 +2,7 @@
 // 翻译成用户能理解的语言；出处与原文始终由服务端拼装，避免模型编造经文。
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
 import { summarizeLiuyaoForPrompt } from "./destinyLiuyao.js";
+import { destinyKnowledgePrompt, searchDestinyKnowledge } from "./destinyKnowledge.js";
 
 const DISCLAIMER = "六爻解读属于传统文化与自我反思工具，不构成对具体事件、医疗、法律、投资、婚姻或人身安全的确定性判断。";
 
@@ -138,10 +139,14 @@ function sanitizeReading(raw, cast) {
 
 export async function runLiuyaoInterpret({ cast, question } = {}) {
   if (!cast?.original) throw new Error("缺少六爻卦象");
+  const knowledgeEntries = searchDestinyKnowledge(`${question || cast.question || ""} 六爻 世应 六亲 纳甲`, { limit: 4 });
   const prompt = `用户问事：${String(question || cast.question || "没有填写具体问题").slice(0, 800)}
 
 六爻盘面（经文由服务端提供，引用时必须原样使用）：
 ${summarizeLiuyaoForPrompt(cast)}
+
+知识库参考（只用于解释世应、六亲、纳甲、京房八宫与管辂取象等体系关联，不要改变盘面数据，不要编造经文或书目）：
+${destinyKnowledgePrompt(knowledgeEntries)}
 
 请输出严格 JSON 的详细问事解读。用户最关心的是“针对这件事，卦到底在说什么、我接下来怎么做”，不要只做术语科普：
 {"title":"解读标题（40字内）","summary":"250-400 字总体回答：先复述你理解的问题，再给卦象的主要倾向、最关键的风险/机会；用倾向性语言，不下绝对结论","confidence":"low|medium|high","sections":[
@@ -163,7 +168,7 @@ ${summarizeLiuyaoForPrompt(cast)}
 6. 详细但不重复：优先写用户问的这件事的场景、变量、时间窗口和可验证动作，语言温和、可执行，避免恐吓和宿命论。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是六爻解卦师，熟悉《周易》卦爻辞、世应、六亲与六神。你的职责是把卦象针对用户问的具体事情做详细、通俗、可行动的解读：先说人话，再引经文，再拆变量、时机、风险和行动。你不编造经文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
+      systemPrompt: "你是六爻解卦师，熟悉《周易》卦爻辞、世应、六亲与六神，也了解京房八宫纳甲、世应飞伏与管辂象数占验的关联，但以盘面数据为准。你的职责是把卦象针对用户问的具体事情做详细、通俗、可行动的解读：先说人话，再引经文，再拆变量、时机、风险和行动。你不编造经文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,

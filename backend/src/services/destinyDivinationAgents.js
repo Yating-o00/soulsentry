@@ -3,6 +3,7 @@
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
 import { MEIHUA_DISCLAIMER, summarizeMeihuaForPrompt } from "./destinyMeihua.js";
 import { DALIUREN_DISCLAIMER, summarizeDaliurenForPrompt } from "./destinyDaliuren.js";
+import { destinyKnowledgePrompt, searchDestinyKnowledge } from "./destinyKnowledge.js";
 
 function cleanText(value, max = 300) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -65,12 +66,22 @@ function meihuaFallback(question, cast) {
 
 export async function runMeihuaInterpret({ question = "", cast } = {}) {
   if (!cast) throw new Error("先起一卦");
-  const allowedSources = cast.sources || [];
+  const knowledgeEntries = searchDestinyKnowledge(`${question || ""} 梅花易数 体用 卦象`, { limit: 4 });
+  const knowledgeSources = knowledgeEntries.map((entry) => ({
+    source: entry.source,
+    chapter: entry.chapter,
+    quote: entry.quote || "",
+    meaning: entry.meaning,
+  }));
+  const allowedSources = [...(cast.sources || []), ...knowledgeSources];
   const fallback = meihuaFallback(question, cast);
   const prompt = `用户的问题：${String(question || "").slice(0, 800)}
 
 梅花易数盘面：
 ${summarizeMeihuaForPrompt(cast)}
+
+知识库参考（只用于解释体用、卦象与京房/管辂象数传统关联，不改变盘面数据，不编造卦辞或书目）：
+${destinyKnowledgePrompt(knowledgeEntries)}
 
 请只输出 JSON：
 {"title":"解读标题（40字内）","summary":"先给 200-350 字的总体回答：直接回应用户的问题，并说明本卦/动爻/变卦/体用给出的主要倾向；用倾向性表述，不做绝对断言","confidence":"low|medium|high","sections":[
@@ -90,7 +101,7 @@ ${summarizeMeihuaForPrompt(cast)}
 4. 详细但不重复；优先写这件事的变量、时机、风险和可验证动作。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是命理搭子的梅花易数解读 Agent。你熟悉本卦、互卦、变卦、动爻与体用关系，但清楚它只是传统文化与自我反思工具。你擅长针对用户问的具体事情做详细、通俗、有依据的推演，不编造卦辞，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
+      systemPrompt: "你是命理搭子的梅花易数解读 Agent。你熟悉本卦、互卦、变卦、动爻与体用关系，也了解京房八宫纳甲与管辂象数占验的关联，但清楚它只是传统文化与自我反思工具。你擅长针对用户问的具体事情做详细、通俗、有依据的推演，不编造卦辞，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,
@@ -125,12 +136,22 @@ function daliurenFallback(question, chart) {
 
 export async function runDaliurenInterpret({ question = "", chart } = {}) {
   if (!chart) throw new Error("先起一课");
-  const allowedSources = chart.sources || [];
+  const knowledgeEntries = searchDestinyKnowledge(`${question || ""} 大六壬 三传 课体`, { limit: 4 });
+  const knowledgeSources = knowledgeEntries.map((entry) => ({
+    source: entry.source,
+    chapter: entry.chapter,
+    quote: entry.quote || "",
+    meaning: entry.meaning,
+  }));
+  const allowedSources = [...(chart.sources || []), ...knowledgeSources];
   const fallback = daliurenFallback(question, chart);
   const prompt = `用户的问题：${String(question || "").slice(0, 800)}
 
 大六壬课盘（简化专业盘）：
 ${summarizeDaliurenForPrompt(chart)}
+
+知识库参考（只用于解释三传、课体与象数传统关联，不改变课盘数据，不编造原文或书目）：
+${destinyKnowledgePrompt(knowledgeEntries)}
 
 请只输出 JSON：
 {"title":"解读标题（40字内）","summary":"先给 250-400 字的总体回答：直接回应用户问题，并说明课体、四课、三传给出的主要倾向；用倾向性表述，不做绝对断言","confidence":"low|medium|high","sections":[
@@ -151,7 +172,7 @@ ${summarizeDaliurenForPrompt(chart)}
 4. 区分“课盘结构”“传统解释”“现实建议”三层；详细但不重复，优先写变量、时机、风险与可验证动作。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是命理搭子的大六壬解读 Agent。你熟悉月将加时、天地盘、四课、三传、贵人天将与课体，但清楚这只是传统文化与自我反思工具。你擅长针对复杂问题做结构化推演，会明确说明简化盘的限制，不编造原文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
+      systemPrompt: "你是命理搭子的大六壬解读 Agent。你熟悉月将加时、天地盘、四课、三传、贵人天将与课体，也了解京房纳甲世应与管辂占候传统，但清楚这只是传统文化与自我反思工具。你擅长针对复杂问题做结构化推演，会明确说明简化盘的限制，不编造原文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,

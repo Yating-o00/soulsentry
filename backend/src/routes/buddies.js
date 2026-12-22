@@ -3225,7 +3225,7 @@ const destinyQuestionSchema = z.object({
   target_time: destinyTimeSchema,
 });
 const destinyKnowledgeSchema = z.object({
-  query: z.string().trim().min(1).max(200),
+  query: z.string().trim().min(1).max(800),
 });
 const destinyGanzhiChangeSchema = z.object({
   question: z.string().trim().min(1).max(800),
@@ -3332,14 +3332,14 @@ buddiesRouter.post("/:id/destiny/knowledge", aiRequestContext, async (req, res) 
   if (!(await activeDestinyProfile(req, res))) return;
   const parsed = destinyKnowledgeSchema.safeParse(req.body || {});
   if (!parsed.success) {
-    return res.status(400).json({ error: "INVALID_INPUT", message: "请输入要了解的概念" });
+    return res.status(400).json({ error: "INVALID_INPUT", message: "请输入想问的命理问题" });
   }
   try {
     const result = await runDestinyKnowledge({ query: parsed.data.query });
     return res.json(result);
   } catch (error) {
     console.error("[destiny/knowledge] 失败:", error?.message || error);
-    return res.status(500).json({ error: "KNOWLEDGE_FAILED", message: "知识库暂时没返回，请稍后重试" });
+    return res.status(500).json({ error: "KNOWLEDGE_FAILED", message: "问答中心暂时没返回，请稍后重试" });
   }
 });
 
@@ -4859,7 +4859,7 @@ ${parentingSourcesPrompt()}
         ? "这是家庭健康 / 家庭医生场景：今日对话框可以自由对话，也可以直接输入或调取所有栏目的内容——健康档案、轻护理、轻问诊、用药管理、报告评估、中医问诊的资料都会出现在上下文里。用户问任何成员的健康指标、在服药物、最近报告、护理方案、问诊建议或中医调养时，直接结合上下文回答，并说明这来自哪一栏；用户口述健康指标或要添加药物时，按 capture 规范结构化记录到对应栏目。不做诊断、不开处方、不替代线下就医；遇到胸痛、呼吸困难、意识不清、抽搐、大出血等危险信号必须直接建议拨打 120/去急诊；用药只讲说明书和权威机构内容，绝不建议自行加减或停用处方药；中医内容只做辨证思路与养生调养参考，不做确诊、不开处方、不推荐偏方，危急情况优先现代医学急救。需要完整建档、护理方案、结构化报告评估或中医问诊时，提醒用户打开对应的「健康档案」「轻护理」「轻问诊」「用药管理」「报告评估」「中医问诊」栏目。"
         : "";
       const destinyRule = looksLikeDestinyBuddy({ name: buddyName, ...buddyMeta })
-        ? "这是命理场景：把紫微、八字、奇门、六爻、梅花易数、大六壬、马前课与干支易象当作传统文化模型，不用来预测生死、疾病、法律或投资收益，不做确定性承诺，不用恐吓式语言；回答时区分盘面结构、传统解释和现实建议，尽量给出来源；需要正式排盘、流年/流日、奇门方位、梅花易数、大六壬、六爻金钱卦、马前课、干支象意或有出处的完整解读时，提醒用户打开「命盘」「问事」「今日」「知识库」面板的对应入口，那里会调用确定性引擎并按需生成解读。"
+        ? "这是命理场景：把紫微、八字、奇门、六爻、梅花易数、大六壬、马前课与干支易象当作传统文化模型，不用来预测生死、疾病、法律或投资收益，不做确定性承诺，不用恐吓式语言；回答时区分盘面结构、传统解释和现实建议，尽量给出来源；需要正式排盘、流年/流日、奇门方位、梅花易数、大六壬、六爻金钱卦、马前课、干支象意、京房八宫纳甲/世应飞伏/卦气或管辂风角占候/射覆外应的完整问答与图解时，提醒用户打开「命盘」「问事」「今日」「问答中心」面板的对应入口，那里会调用确定性引擎、知识库与动态图解按需生成解答。"
         : "";
       const psychologyRule = isPsychology
         ? "这是心理陪伴场景：像朋友一样自然聊天，先回应对方刚说的具体内容，用自己的话接住感受；需要时再轻轻区分事实、猜测和情绪，不评判、不贴标签、不写成分析报告。不要每轮都给建议、提问或行动清单，不要写「首先/其次/总之」，也不要解释你用了什么心理学框架。人格语气必须贴合：温柔型轻声、慢一点、多理解少指令；严格型简洁直接、帮对方分清事实和猜测，但语气不冷、不指责；战友型轻松、并肩，可以用「我在/咱们」，不端着。不做诊断、不建议自行停药或用药，不替代心理咨询/医疗。遇到自伤、自杀或伤害他人的表达，立即把安全放在第一位，建议联系身边人，并提示拨打 12356 心理援助热线；有立即危险时拨打 120/110。可以引导用户使用「心理测试」「阅读与照见」「倾诉与回应」面板，但不要把所有对话都变成测评。"

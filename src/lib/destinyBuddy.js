@@ -1,4 +1,4 @@
-// 命理搭子识别：只在明确的命理 / 术数语境下启用排盘、流年、奇门与知识库，
+// 命理搭子识别：只在明确的命理 / 术数语境下启用排盘、流年、奇门与问答中心，
 // 避免把普通「心理测试」「星座运势」搭子都误判成命理搭子。
 import { shanghaiTodayKey, toShanghaiTimeStr } from "./timeCore.js";
 import { isTarotBuddy } from "./tarotBuddy.js";

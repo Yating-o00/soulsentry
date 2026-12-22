@@ -1017,11 +1017,11 @@ const DESTINY_MODULES = [
   },
   {
     id: "destiny_knowledge",
-    label: "知识库",
+    label: "问答中心",
     type: "destiny",
     view: "knowledge",
     icon: "book-open",
-    hint: "干支易象词典、关系图谱与命理概念出处",
+    hint: "任意命理问题、京房与管辂象数体系、动态图解与出处",
   },
   {
     id: "destiny_history",
@@ -1033,7 +1033,7 @@ const DESTINY_MODULES = [
   },
 ];
 
-/** 命理搭子的默认目录顺序：今日、命盘、问事、协同、知识库、记录。 */
+/** 命理搭子的默认目录顺序：今日、命盘、问事、协同、问答中心、记录。 */
 export function destinyModules() {
   // 今日、命盘固定在前两项；其余入口允许用户在「调整页面模块」里增删、排序。
   return DESTINY_MODULES.map((module) => ({

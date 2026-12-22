@@ -5,6 +5,7 @@
 import { Solar } from "lunar-javascript";
 import { chinaDate, chinaTime } from "../lib/chinaTime.js";
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
+import { destinyKnowledgePrompt, searchDestinyKnowledge } from "./destinyKnowledge.js";
 import {
   GANZHI_BRANCHES,
   GANZHI_IMAGERY_DISCLAIMER,
@@ -304,10 +305,14 @@ function sanitizeReading(raw, cast) {
 
 export async function runGanzhiChangeInterpret({ question = "", cast } = {}) {
   if (!cast) throw new Error("先完成干支推演");
+  const knowledgeEntries = searchDestinyKnowledge(`${question || ""} 干支易象 象意 京房 管辂`, { limit: 4 });
   const prompt = `用户的问题：${String(question || "").slice(0, 800)}
 
 干支易象盘面：
 ${summarizeGanzhiChangeForPrompt(cast)}
+
+知识库参考（只用于解释干支象意、关系与京房/管辂象数传统关联，不改变盘面数据，不编造原文或书目）：
+${destinyKnowledgePrompt(knowledgeEntries)}
 
 请只输出 JSON：
 {"title":"解读标题（40字内）","summary":"先给 200-350 字的总体回答：直接回应用户问题，并说明主象、客象、变象与变化阶段给出的主要倾向；用倾向性表述，不做绝对断言","confidence":"low|medium|high","sections":[
@@ -327,7 +332,7 @@ ${summarizeGanzhiChangeForPrompt(cast)}
 4. 详细但不重复；优先写这件事的变量、时机、风险和可验证动作。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是命理搭子的干支易象解读 Agent。你熟悉十天干、十二地支的象意、五行生克与合冲关系，但清楚它只是传统文化与自我反思工具。你擅长围绕用户的具体问题，把主象、客象、变象翻译成通俗、有层次、可行动的推演；不编造原文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
+      systemPrompt: "你是命理搭子的干支易象解读 Agent。你熟悉十天干、十二地支的象意、五行生克与合冲关系，也了解京房纳甲与管辂取象传统，但清楚它只是传统文化与自我反思工具。你擅长围绕用户的具体问题，把主象、客象、变象翻译成通俗、有层次、可行动的推演；不编造原文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,

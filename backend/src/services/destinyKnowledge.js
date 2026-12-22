@@ -33,6 +33,10 @@ export const DESTINY_SOURCES = [
   { name: "《梅花易数》", note: "传为邵雍所传的梅花易数文献" },
   { name: "《六壬大全》", note: "明代六壬术数汇编" },
   { name: "《大六壬指南》", note: "六壬课体与断法参考" },
+  { name: "《京氏易传》", note: "旧题西汉京房撰，后世传本，是了解京氏八宫纳甲的重要文献" },
+  { name: "《汉书·艺文志》", note: "东汉班固撰，著录京房易学著作篇目" },
+  { name: "《三国志·魏书·方技传》", note: "西晋陈寿撰，载管辂生平与占验事迹" },
+  { name: "《辂别传》", note: "裴松之注《三国志》所引管辂别传" },
 ];
 
 export const DESTINY_KNOWLEDGE = [
@@ -387,6 +391,136 @@ export const DESTINY_KNOWLEDGE = [
     keywords: ["干支", "六合", "六冲", "六害", "三合", "三会", "关系", "知识图谱"],
   },
   {
+    id: "jingfang-books",
+    category: "京氏易学",
+    title: "京房著作与传承：汉志著录与《京氏易传》",
+    source: "《汉书·艺文志》",
+    chapter: "六艺略·易",
+    quote: "",
+    meaning: "京房（前 77—前 37，字君明）是西汉今文易学“京氏易”的代表，受易于焦延寿。据《汉书·艺文志》著录，有《孟氏京房》十一篇、《灾异孟氏京房》六十六篇、《京氏段嘉》十二篇等；今传旧题京房撰《京氏易传》三卷，是后世了解八宫、纳甲、世应、飞伏的主要传本，但其成书与辑传过程有后世整理成分，研读时应区分史志著录、传本与后世转述。",
+    keywords: ["京房", "京氏", "京氏易", "京氏易传", "汉书艺文志", "孟氏京房", "灾异孟氏京房", "易学", "著作", "传承", "西汉"],
+  },
+  {
+    id: "jingfang-bagong",
+    category: "京氏易学",
+    title: "京房八宫卦：六十四卦的八个宫系",
+    source: "《京氏易传》",
+    chapter: "八宫卦次",
+    quote: "",
+    meaning: "八宫以乾、震、坎、艮、坤、巽、离、兑为八宫，每宫从本宫卦起，依一世、二世、三世、四世、五世、游魂、归魂排成八卦，八宫合为六十四卦。宫有五行属性，世爻位置标示一卦的主次与变化阶段；看卦时先定宫、再定世应，才能把卦爻关系放回完整结构中。",
+    keywords: ["八宫", "八宫卦", "京房", "京氏易", "本宫卦", "一世", "游魂", "归魂", "六十四卦", "宫位", "世爻", "象数"],
+  },
+  {
+    id: "jingfang-najia",
+    category: "京氏易学",
+    title: "京房纳甲：把天干地支配入六爻",
+    source: "《京氏易传》",
+    chapter: "纳甲法",
+    quote: "",
+    meaning: "纳甲把十天干与十二地支配入八卦六爻，使每一爻都有干支五行：传统口诀如乾纳甲壬、坤纳乙癸、震纳庚、巽纳辛、坎纳戊、离纳己、艮纳丙、兑纳丁，地支再按内外卦配置。纳甲是京氏易连接卦象与五行、六亲、世应、飞伏的桥梁，也是后世纳甲筮法与六爻体系的根基。",
+    keywords: ["纳甲", "京房", "京氏易", "纳甲筮法", "六爻", "天干", "地支", "乾纳甲", "坤纳乙", "五行", "六亲"],
+  },
+  {
+    id: "jingfang-shisheng-fufu",
+    category: "京氏易学",
+    title: "世应、飞伏与六亲：京氏易的占断骨架",
+    source: "《京氏易传》",
+    chapter: "世应飞伏",
+    quote: "",
+    meaning: "世爻代表卦的主体或求测者，应爻代表对方、外部环境或所问之事；世应关系看主客呼应。飞伏指本卦飞爻与伏藏之爻的隐显关系，用来观察未显现的力量与潜在变量。六亲以宫五行为“我”，按五行生克分为父母、兄弟、子孙、妻财、官鬼，把卦爻关系翻译成资源、同伴、输出、所控与压力等人事角色；三者合看，才不至于见爻论爻。",
+    keywords: ["世应", "世爻", "应爻", "飞伏", "伏神", "六亲", "父母", "兄弟", "子孙", "妻财", "官鬼", "六爻", "京房", "五行生克"],
+  },
+  {
+    id: "jingfang-guaqi",
+    category: "京氏易学",
+    title: "卦气与六日七分：京房易的时间节律",
+    source: "《京氏易传》",
+    chapter: "卦气",
+    quote: "",
+    meaning: "卦气说把六十四卦与四时、二十四节气、七十二候相配，以卦爻值日观察阴阳消长；六日七分说把一年约三百六十五又四分之一日分配给诸卦值日。它强调时间、卦象与气候人事之间的同步节律，适合理解阶段起伏与时机，但不能当作精确天气预报表，也不能把象征直接说成必然事件。",
+    keywords: ["卦气", "六日七分", "候气", "节气", "四时", "京房", "京氏易", "时间", "节律", "值日", "阴阳消长"],
+  },
+  {
+    id: "jingfang-method",
+    category: "京氏易学",
+    title: "京氏象数方法：由象推类，以类及事",
+    source: "《京氏易传》",
+    chapter: "占验",
+    quote: "",
+    meaning: "京氏易以卦爻、干支、五行、四时、方位与具体人事相连，以“象”为中介，由象推类、由类及事；占验时会说明取象依据、所对应的人事层次与现实条件。它的价值在于提供一套有条理的关系分析框架，而不是替代事实调查；引用时要把“卦象结构”“传统解释”“现实建议”分开。",
+    keywords: ["京房", "京氏易", "象数", "取象", "占验", "灾异", "易学方法", "五行", "方位", "关系分析"],
+  },
+  {
+    id: "guanlu-books",
+    category: "管辂易学",
+    title: "管辂的文献与传承：史传记载与后世依托",
+    source: "《三国志·魏书·方技传》",
+    chapter: "管辂传",
+    quote: "",
+    meaning: "管辂（209—256，字公明，三国魏平原人）没有完整易学专著传世，其术数与占验事迹主要见于陈寿《三国志·魏书·方技传》本传，以及裴松之注所引《辂别传》。后世书目与民间术数中常见托名或转述管辂的内容，研读时应以史传为基本依据，区分“管辂本人事迹”与“后世依托的方法”。",
+    keywords: ["管辂", "管公明", "三国志", "方技传", "辂别传", "著作", "文献", "传承", "三国", "易学"],
+  },
+  {
+    id: "guanlu-system",
+    category: "管辂易学",
+    title: "管辂易学体系：以易理贯通象数与人事",
+    source: "《三国志·魏书·方技传》",
+    chapter: "管辂传",
+    quote: "",
+    meaning: "管辂治《易》不专守章句，而把《周易》卦爻、阴阳五行、干支方位与当下所问之事相参，因事起占、随机取象；兼通风角、占候、射覆、相人、梦占与灾异占验。其方法特点是“占随事起、象由机发、以理推验”，强调占验要落到具体人事与可验证的结果，不故弄玄虚，也不把术数当作宿命判决。",
+    keywords: ["管辂", "管公明", "易学体系", "易理", "象数", "占验", "随机取象", "因事起占", "三国易学", "人事"],
+  },
+  {
+    id: "guanlu-fengjiao",
+    category: "管辂易学",
+    title: "风角与占候：管辂从自然征兆取象",
+    source: "《三国志·魏书·方技传》",
+    chapter: "管辂传",
+    quote: "",
+    meaning: "风角、占候是古代观察风向、风声、云气、天时等自然变化以推人事的传统。管辂的占验故事常把天时、方位与所问事件互相参验，形成“卦象—环境—人事”的联动观察。现代可把它理解为提醒同时留意环境信号、时机与多方条件，但自然现象不等于必然预兆，仍要回到事实与验证。",
+    keywords: ["风角", "占候", "管辂", "天时", "风向", "云气", "自然征兆", "外应", "时机", "环境信号", "象数"],
+  },
+  {
+    id: "guanlu-shefu",
+    category: "管辂易学",
+    title: "射覆与取象：从卦象猜物与分类联想",
+    source: "《三国志·魏书·方技传》",
+    chapter: "管辂传",
+    quote: "",
+    meaning: "射覆是古人把物件覆盖让人依据卦象推测的游戏。管辂射覆故事重在本卦、变卦、爻位与物象属性的对应：形状、材质、用途、颜色、动静都是取象线索。它训练的是“由象到类”的联想与分类能力，不是神秘读心术；解读时要说明取象依据，并保留不确定性。",
+    keywords: ["射覆", "管辂", "取象", "卦象", "物象", "分类", "联想", "变卦", "爻位", "象数"],
+  },
+  {
+    id: "guanlu-xiangren",
+    category: "管辂易学",
+    title: "相人与外应：把人和场景一起读",
+    source: "《辂别传》",
+    chapter: "管辂占验",
+    quote: "",
+    meaning: "管辂相人重神气、言行与当下卦象互参，也常借来人神色、鸟鸣、风声等“外应”辅助判断。传统上外应不是独立证据，而是提醒把注意力放到现场细节；现代使用时应把观察落到真实言行与事实核对，不能凭一次印象或一个征兆给他人定性。",
+    keywords: ["管辂", "相人", "外应", "神气", "言行", "辂别传", "观察", "细节", "占验"],
+  },
+  {
+    id: "guanlu-reading",
+    category: "管辂易学",
+    title: "管辂占验方法与边界：易理、象数、人事三合",
+    source: "《三国志·魏书·方技传》",
+    chapter: "管辂传",
+    quote: "",
+    meaning: "管辂占验通常先明所问，再由卦象、卦爻关系与干支方位立象，结合时势、人物处境与外应作推演，最后用实际结果验证并修正。其精神是“决疑”而不是制造确定论：同一卦象在不同问题与现实条件下可以有不同落点，必须把传统解释和现实事实分开，重要事项仍以现实证据和专业意见为准。",
+    keywords: ["管辂", "占验方法", "易理", "象数", "人事", "决疑", "验证", "边界", "外应", "随机取象", "三国"],
+  },
+  {
+    id: "xiangshu-compare",
+    category: "象数易学",
+    title: "京房与管辂：两种象数传统的侧重与互补",
+    source: "《京氏易传》",
+    chapter: "学术源流",
+    quote: "",
+    meaning: "京房重“体系化”：八宫、纳甲、世应、飞伏、六亲与卦气构成可重复的占筮框架，后世纳甲筮法与六爻多奉其为宗；管辂重“因事取象”：以易理为体，灵活结合风角、占候、射覆、相人与外应，强调临事机变与事后验证。两者同属象数传统而侧重不同，可以互补：用京氏框架定结构，用管辂思路看现场时机与外应，但不要把两套方法硬拼成同一体系。",
+    keywords: ["京房", "管辂", "象数", "比较", "区别", "京氏易", "六爻", "外应", "占验", "体系", "纳甲", "风角"],
+  },
+  {
     id: "destiny-boundary",
     category: "命理边界",
     title: "命理是文化模型，不是确定性预言",
@@ -410,6 +544,41 @@ export const DESTINY_KNOWLEDGE = [
 
 const STOPWORDS = new Set(["的", "了", "和", "与", "及", "或", "是", "在", "有", "我", "你", "他", "她", "它", "我们", "这个", "那个", "什么", "怎么", "怎样", "如何", "可以", "需要", "应该", "以及", "还是", "已经", "因为", "所以", "但是", "如果", "然后", "现在", "请", "帮", "一下", "一些", "看看", "想问", "问题"]);
 
+const QUESTION_STOPWORDS = new Set([
+  "是谁", "什么", "什么意思", "怎么", "怎样", "如何", "为什么", "介绍", "解释", "区别", "主要",
+  "著作", "体系", "内容", "哪些", "哪个", "关系", "理解", "知道", "一下", "请问", "告诉",
+]);
+
+const ALIAS_GROUPS = [
+  ["京房", "京氏", "君明"],
+  ["管辂", "管公明", "公明"],
+  ["纳甲", "纳甲筮法"],
+  ["八宫", "八宫卦"],
+  ["世应", "世爻", "应爻"],
+  ["飞伏", "伏神", "飞神"],
+  ["风角", "占候", "外应"],
+  ["射覆", "射覆取象"],
+  ["卦气", "六日七分", "候气"],
+  ["六亲", "父母", "兄弟", "子孙", "妻财", "官鬼"],
+  ["梅花", "梅花易数"],
+  ["六壬", "大六壬"],
+  ["奇门", "奇门遁甲"],
+  ["紫微", "紫微斗数"],
+  ["八字", "四柱", "子平"],
+];
+
+function expandTokens(text) {
+  const tokens = tokenize(text);
+  const value = String(text || "").toLowerCase();
+  for (const group of ALIAS_GROUPS) {
+    if (!group.some((term) => value.includes(term.toLowerCase()))) continue;
+    for (const term of group) {
+      if (term.length >= 2) tokens.push(term.toLowerCase());
+    }
+  }
+  return [...new Set(tokens)].slice(0, 80);
+}
+
 function tokenize(text) {
   const value = String(text || "").toLowerCase();
   const tokens = new Set();
@@ -419,13 +588,13 @@ function tokenize(text) {
       continue;
     }
     if (segment.length <= 4) {
-      if (!STOPWORDS.has(segment)) tokens.add(segment);
+      if (!STOPWORDS.has(segment) && !QUESTION_STOPWORDS.has(segment)) tokens.add(segment);
       continue;
     }
     for (let size = 2; size <= 4; size += 1) {
       for (let index = 0; index + size <= segment.length; index += 1) {
         const token = segment.slice(index, index + size);
-        if (!STOPWORDS.has(token)) tokens.add(token);
+        if (!STOPWORDS.has(token) && !QUESTION_STOPWORDS.has(token)) tokens.add(token);
       }
     }
   }
@@ -443,28 +612,70 @@ function count(value, token) {
   return total;
 }
 
-/** 轻量词法检索；没有命中时返回基础条目，保证知识库始终可用。 */
+/** 词法 + 别名/出处加权检索；没有命中时返回基础条目，保证问答中心始终可用。 */
 export function searchDestinyKnowledge(query, { limit = 5 } = {}) {
-  const tokens = tokenize(query);
+  const queryText = String(query || "").toLowerCase().trim();
+  const tokens = expandTokens(queryText);
   const scored = DESTINY_KNOWLEDGE.map((entry) => {
     const title = entry.title.toLowerCase();
     const keywords = entry.keywords.join(" ").toLowerCase();
-    const text = `${entry.title} ${entry.meaning} ${entry.keywords.join(" ")}`.toLowerCase();
+    const source = `${entry.source} ${entry.chapter} ${entry.category}`.toLowerCase();
+    const text = `${title} ${keywords} ${entry.meaning}`.toLowerCase();
     let score = 0;
+    let matched = 0;
     for (const token of tokens) {
-      score += count(title, token) * 5;
-      score += count(keywords, token) * 3;
-      score += count(text, token);
+      const weight = /^[a-z0-9]/.test(token) ? 1 : Math.max(1, Math.min(1.8, token.length / 2.2));
+      const titleHits = count(title, token);
+      const keywordHits = count(keywords, token);
+      const sourceHits = count(source, token);
+      const textHits = count(text, token);
+      const hit = titleHits * 6 + keywordHits * 4 + sourceHits * 2.5 + textHits;
+      if (hit > 0) matched += 1;
+      score += hit * weight;
     }
+    const matchedKeywords = entry.keywords.filter((keyword) => (
+      keyword.length >= 2 && queryText.includes(keyword.toLowerCase())
+    )).length;
+    score += matchedKeywords * 6;
+    if (matchedKeywords >= 2) score += matchedKeywords * 4;
+    if (queryText.includes(title)) score += 12;
+    if (queryText.includes(entry.category.toLowerCase())) score += 5;
+    if (matched >= 2) score += matched * 2.2;
+    if (queryText.length >= 3 && entry.title.toLowerCase().includes(queryText)) score += 20;
     return { entry, score };
   }).sort((a, b) => b.score - a.score);
   const picked = scored.filter((item) => item.score > 0).slice(0, limit).map((item) => item.entry);
   if (picked.length > 0) return picked;
-  return DESTINY_KNOWLEDGE.filter((entry) => ["紫微斗数", "八字", "奇门遁甲", "命理边界"].includes(entry.category)).slice(0, limit);
+  return DESTINY_KNOWLEDGE
+    .filter((entry) => ["京氏易学", "管辂易学", "紫微斗数", "八字", "奇门遁甲", "命理边界"].includes(entry.category))
+    .slice(0, limit);
+}
+
+/** 基于关键词与分类为命理问答提供相关条目，供界面继续追问。 */
+export function relatedDestinyEntries(entries, { limit = 4 } = {}) {
+  const picked = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  if (picked.length === 0) return [];
+  const ids = new Set(picked.map((entry) => entry.id));
+  const keywordSet = new Set(picked.flatMap((entry) => entry.keywords || []));
+  const categories = new Set(picked.map((entry) => entry.category));
+  return DESTINY_KNOWLEDGE
+    .filter((entry) => !ids.has(entry.id))
+    .map((entry) => {
+      let score = 0;
+      for (const keyword of entry.keywords || []) {
+        if (keywordSet.has(keyword)) score += 2;
+      }
+      if (categories.has(entry.category)) score += 1;
+      return { entry, score };
+    })
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((item) => item.entry);
 }
 
 export function destinyKnowledgePrompt(entries) {
   return (Array.isArray(entries) ? entries : [])
-    .map((entry, index) => `[${index + 1}] ${entry.title}\n出处：${entry.source} · ${entry.chapter}\n${entry.quote ? `原文：${entry.quote}\n` : ""}释义：${entry.meaning}`)
+    .map((entry, index) => `[${index + 1}] ${entry.title}\n分类：${entry.category || "命理"}\n关键词：${(entry.keywords || []).join("、")}\n出处：${entry.source} · ${entry.chapter}\n${entry.quote ? `原文：${entry.quote}\n` : ""}释义：${entry.meaning}`)
     .join("\n\n");
 }

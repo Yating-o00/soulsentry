@@ -3,7 +3,7 @@
 // 知识库 Agent 只回答命理概念与学习方法，不替用户做现实决策。
 import { FAST_TEXT_MODELS, invokeKimiText } from "../lib/kimi.js";
 import { summarizeChartForPrompt } from "./destinyChart.js";
-import { destinyKnowledgePrompt, searchDestinyKnowledge } from "./destinyKnowledge.js";
+import { destinyKnowledgePrompt, relatedDestinyEntries, searchDestinyKnowledge } from "./destinyKnowledge.js";
 
 const DIMENSION_OPTIONS = [
   "紫微命宫", "十二宫", "大限", "流年", "流月", "流日",
@@ -176,7 +176,7 @@ export async function runDestinyInterpret({ question, chart, context } = {}) {
 命盘摘要：
 ${summarizeChartForPrompt(chart)}
 
-知识库（只能引用这里的内容，引用时写出来源与篇目；不要编造原文）：
+知识库（已纳入京房八宫纳甲/世应飞伏/卦气、管辂风角占候/射覆/外应等象数传统；只能引用这里的内容，引用时写出来源与篇目；不要编造原文）：
 ${destinyKnowledgePrompt(entries)}
 
 请用通俗中文输出只含 JSON 的解读。要求：条理清楚、短而具体，总字数控制在 600-900 字；不铺陈背景、不重复、不把术语讲成教科书；先说结论，再给依据和行动。
@@ -195,7 +195,7 @@ ${destinyKnowledgePrompt(entries)}
 6. 如果盘中信息不足，用一句话说明“这张盘只能看到……，不能据此判断……”，并告诉用户还需要补充什么，不要展开成长段。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: `你是命理搭子的解读 Agent。你熟悉紫微斗数、八字、奇门遁甲与六爻的传统术语，也清楚它们的适用边界。你的任务是把结构化盘面翻译成普通人能理解、能验证、能行动的语言；尤其擅长针对用户问的具体事情做简洁推演：先说结论，再给盘面依据，再拆关键变量和行动。必须区分盘面事实、传统解释和现实建议，不能编造经典原文，不能做确定性预言，不能替代医疗、法律、投资或安全决策。回答用简体中文，语气温和、克制、有出处，简洁、有条理、不赘述。`,
+      systemPrompt: `你是命理搭子的解读 Agent。你熟悉紫微斗数、八字、奇门遁甲、六爻，以及京房八宫纳甲、世应飞伏、卦气与管辂风角占候、射覆外应等象数传统，也清楚它们的适用边界。你的任务是把结构化盘面翻译成普通人能理解、能验证、能行动的语言；尤其擅长针对用户问的具体事情做简洁推演：先说结论，再给盘面依据，再拆关键变量和行动。必须区分盘面事实、传统解释和现实建议，不能编造经典原文，不能做确定性预言，不能替代医疗、法律、投资或安全决策。回答用简体中文，语气温和、克制、有出处，简洁、有条理、不赘述。`,
       prompt,
       responseJsonSchema: true,
       withUsage: true,
@@ -254,48 +254,206 @@ ${destinyKnowledgePrompt(entries)}
   }
 }
 
-export function sanitizeDestinyKnowledgeAnswer(raw, entries) {
+const VISUAL_TYPES = new Set(["cycle", "flow", "timeline", "compare", "radial", "diagram"]);
+const VISUAL_TONES = ["indigo", "amber", "emerald", "rose", "stone"];
+
+function shortLabel(value, max = 14) {
+  const text = cleanText(value, max + 8);
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** 把模型返回的图解结构收成前端能稳定播放的图形/动画数据；缺失时用检索条目生成关联图。 */
+export function sanitizeDestinyVisual(raw, entries = [], query = "") {
   const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const nodes = [];
+  const seenNodeIds = new Set();
+  for (const [index, node] of (Array.isArray(data.nodes) ? data.nodes : []).slice(0, 8).entries()) {
+    if (!node || typeof node !== "object") continue;
+    const label = cleanText(node.label, 18);
+    if (!label) continue;
+    let id = cleanText(node.id, 24) || `n${index + 1}`;
+    if (seenNodeIds.has(id)) id = `${id}_${index + 1}`;
+    seenNodeIds.add(id);
+    nodes.push({
+      id,
+      label,
+      detail: cleanText(node.detail, 110),
+      tone: VISUAL_TONES.includes(node.tone) ? node.tone : VISUAL_TONES[index % VISUAL_TONES.length],
+    });
+  }
+  const links = (Array.isArray(data.links) ? data.links : [])
+    .slice(0, 12)
+    .map((link) => ({
+      from: cleanText(link?.from, 24),
+      to: cleanText(link?.to, 24),
+      label: cleanText(link?.label, 16),
+    }))
+    .filter((link) => seenNodeIds.has(link.from) && seenNodeIds.has(link.to) && link.from !== link.to);
+  const steps = (Array.isArray(data.steps) ? data.steps : [])
+    .slice(0, 8)
+    .map((step) => (typeof step === "string"
+      ? { label: cleanText(step, 18), detail: "" }
+      : { label: cleanText(step?.label, 18), detail: cleanText(step?.detail, 110) }))
+    .filter((step) => step.label);
+  const sides = (Array.isArray(data.sides) ? data.sides : [])
+    .slice(0, 2)
+    .map((side) => ({
+      title: cleanText(side?.title, 16),
+      items: cleanList(side?.items, 5, 64),
+    }))
+    .filter((side) => side.title || side.items.length > 0);
+  const title = cleanText(data.title, 36);
+  const caption = cleanText(data.caption, 120);
+  let type = VISUAL_TYPES.has(data.type) ? data.type : "";
+  if (!type) {
+    type = sides.length === 2 ? "compare" : steps.length > 0 ? "flow" : nodes.length >= 2 ? "cycle" : nodes.length === 1 ? "radial" : "";
+  }
+  if (type && (nodes.length > 0 || steps.length > 0 || sides.length > 0)) {
+    return { type, title: title || "问题图解", caption, nodes, links, steps, sides };
+  }
+  const list = (Array.isArray(entries) ? entries : []).filter(Boolean).slice(0, 6);
+  if (list.length === 0) return null;
+  const topic = shortLabel(query || list[0].title, 16);
+  if (list.length === 1) {
+    const pieces = String(list[0].meaning || "").split(/[。；;]/).map((item) => item.trim()).filter(Boolean).slice(0, 3);
+    return {
+      type: "flow",
+      title: `${shortLabel(list[0].title, 18)} · 理解路径`,
+      caption: "把核心概念拆成几步来理解",
+      nodes: [],
+      links: [],
+      steps: [
+        { label: "核心概念", detail: cleanText(list[0].title, 90) },
+        ...pieces.map((piece, index) => ({
+          label: ["怎么理解", "关键提醒", "使用边界"][index] || `要点 ${index + 1}`,
+          detail: cleanText(piece, 90),
+        })),
+      ],
+      sides: [],
+    };
+  }
+  if (list.length === 2) {
+    return {
+      type: "compare",
+      title: `${topic} · 对照理解`,
+      caption: "把两个相关概念放在一起比较",
+      nodes: [],
+      links: [],
+      steps: [],
+      sides: list.map((entry) => ({
+        title: shortLabel(entry.title, 15),
+        items: [
+          `分类：${entry.category}`,
+          cleanText(entry.meaning, 64),
+        ],
+      })),
+    };
+  }
+  const fallbackNodes = list.slice(0, 5).map((entry, index) => ({
+    id: `n${index + 1}`,
+    label: shortLabel(String(entry.title || "").split(/[：:]/)[0], 12) || `概念${index + 1}`,
+    detail: cleanText(entry.meaning, 100),
+    tone: VISUAL_TONES[index % VISUAL_TONES.length],
+  }));
   return {
-    answer: cleanMultiline(data.answer, 1400) || (entries[0]?.meaning || "暂时没有检索到对应的知识条目，可以换一个更具体的术语。"),
-    key_points: cleanList(data.key_points, 6, 160),
-    sources: (Array.isArray(entries) ? entries : []).slice(0, 5).map(sourceFromEntry),
+    type: "cycle",
+    title: `${topic} · 关联图解`,
+    caption: "把检索到的核心概念连成关系图；点击节点可看具体解释",
+    nodes: fallbackNodes,
+    links: fallbackNodes.map((node, index) => ({
+      from: node.id,
+      to: fallbackNodes[(index + 1) % fallbackNodes.length].id,
+      label: "",
+    })),
+    steps: [],
+    sides: [],
+  };
+}
+
+export function sanitizeDestinyKnowledgeAnswer(raw, entries = [], query = "") {
+  const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const list = (Array.isArray(entries) ? entries : []).filter(Boolean);
+  const allowedSources = new Map(list.map((entry) => [`${entry.source}::${entry.chapter}`, entry]));
+  const sources = [];
+  for (const source of Array.isArray(data.sources) ? data.sources : []) {
+    const key = `${cleanText(source?.source, 40)}::${cleanText(source?.chapter, 40)}`;
+    const entry = allowedSources.get(key);
+    if (entry && !sources.some((item) => `${item.source}::${item.chapter}` === key)) {
+      sources.push(sourceFromEntry(entry));
+    }
+  }
+  if (sources.length === 0) sources.push(...list.slice(0, 6).map(sourceFromEntry));
+  const fallbackAnswer = list.length > 0
+    ? list.map((entry) => `${entry.title}：${entry.meaning}`).join("\n").slice(0, 1600)
+    : "暂时没有检索到对应的知识条目，可以换一个更具体的术语或问法。";
+  const answer = cleanMultiline(data.answer, 2200) || fallbackAnswer;
+  const keyPoints = cleanList(data.key_points, 6, 180);
+  const fallbackQuestions = [
+    ...list.slice(0, 3).map((entry) => `${shortLabel(entry.title, 18)}怎么理解？`),
+  ].filter(Boolean);
+  const relatedQuestions = cleanList(data.related_questions, 5, 64);
+  const relatedEntries = [...list, ...relatedDestinyEntries(list, { limit: 4 })].slice(0, 6).map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    category: entry.category,
+    source: entry.source,
+    chapter: entry.chapter,
+    keywords: (Array.isArray(entry.keywords) ? entry.keywords : []).slice(0, 6),
+    meaning: cleanText(entry.meaning, 120),
+  }));
+  return {
+    answer,
+    key_points: keyPoints,
+    visual: sanitizeDestinyVisual(data.visual, list, query),
+    related_questions: relatedQuestions.length > 0 ? relatedQuestions : fallbackQuestions,
+    sources,
+    related_entries: relatedEntries,
     disclaimer: DISCLAIMER,
   };
 }
 
-/** 知识库 Agent：只做概念解释与学习路径，不替用户做现实决策。 */
+/** 问答中心 Agent：回答任意命理相关问题，给出专业解释、动态图解、关联追问与可追溯出处。 */
 export async function runDestinyKnowledge({ query } = {}) {
-  const entries = searchDestinyKnowledge(query, { limit: 5 });
+  const question = String(query || "").trim().slice(0, 800);
+  const entries = searchDestinyKnowledge(question, { limit: 6 });
   if (entries.length === 0) {
-    return { answer: "知识库里暂时没有匹配条目，可以换一个更具体的术语。", key_points: [], sources: [], disclaimer: DISCLAIMER };
+    return sanitizeDestinyKnowledgeAnswer({}, [], question);
   }
-  const prompt = `用户想了解：${String(query || "").slice(0, 400)}
+  const extra = relatedDestinyEntries(entries, { limit: 3 });
+  const prompt = `用户的问题：${question}
 
-知识库条目：
+检索到的知识库条目（已按关联度排序，包含来源与篇目）：
 ${destinyKnowledgePrompt(entries)}
+${extra.length > 0 ? `\n可关联的其他条目：\n${destinyKnowledgePrompt(extra)}` : ""}
 
-请只输出 JSON：
-{"answer":"用 250-500 字解释这个概念，先给一句话定义，再说明它在盘面里怎么看，最后提醒常见误解","key_points":["3-5 个要点"]}
-要求：只基于给定条目；引用来源时写出书名与篇目；不编造原文；不做吉凶断言；语言通俗。`;
+请以命理搭子「问答中心」的身份，给出专业、准确、通俗且有出处的回答。只输出 JSON：
+{"answer":"350-650 字解答：先用一句话直接回答，再解释核心概念/体系关系，最后说明怎么在盘面或学习中使用、常见误解与边界。问题涉及京房、管辂、八宫、纳甲、世应飞伏、六爻、卦气、风角占候、射覆等时，要讲清各自体系与关系，不要把不同体系混为一谈。","key_points":["3-6 个关键要点，每条 40 字内，具体不要空话"],"visual":{"type":"cycle|flow|timeline|compare|radial|diagram","title":"图解标题（20字内）","caption":"一句话说明这张图怎么看（40字内）","nodes":[{"id":"n1","label":"节点名（4-10字）","detail":"这个节点的具体解释（40字内）","tone":"indigo|amber|emerald|rose|stone"}],"links":[{"from":"n1","to":"n2","label":"关系（可选，6字内）"}],"steps":[{"label":"阶段名（6字内）","detail":"一句解释"}],"sides":[{"title":"左栏标题","items":["要点"]},{"title":"右栏标题","items":["要点"]}]},"related_questions":["3-4 个与当前问题高度相关的追问，能继续深入同一主题"],"sources":[{"source":"书名","chapter":"篇目"}]}
+
+要求：
+1. 优先依据给定条目，引用时使用条目里的真实书名与篇目；若问题超出条目，可用公开传统文化通识补充，但写明「通识补充」，绝不编造书名、篇目或经典原文。
+2. 关联度要高：围绕用户问题本身作答，先用检索条目里最相关的 2-4 条组织答案；不要堆砌无关术语。
+3. 图解必须根据本次问题选择最合适的类型：体系/五行循环用 cycle，步骤/推演流程用 flow 或 timeline，两套体系比较用 compare，核心概念向四周展开用 radial，其他用 diagram；节点 3-6 个，图要有信息量，不要只放装饰性占位词。优先填 nodes+links，步骤型填 steps，对比型填 sides 两项。
+4. 对命理术语做通俗解释；区分「传统体系说法」与「现实建议」，不做确定性预言，不替代医疗、法律、投资或安全决策。
+5. 全中文输出，answer 不要用 markdown 代码块；只输出 JSON。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是命理搭子的知识库 Agent，负责解释紫微斗数、八字、奇门遁甲的概念、术语和学习方法。你只做文化知识说明，不替用户预测或做现实决策。输出严格 JSON。",
+      systemPrompt: "你是命理搭子的问答中心 Agent，熟悉紫微斗数、八字、奇门遁甲、梅花易数、大六壬、六爻，以及西汉京房八宫纳甲、世应飞伏、卦气与三国管辂风角占候、射覆、外应等象数传统。你负责把任意命理相关问题讲得专业、准确、通俗、有出处，并擅长用结构清晰的图形/动画式图解帮助理解。你只做传统文化知识解释与学习指导，不替用户做确定性预言或现实决策，不编造书目、篇目与原文。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,
       models: FAST_TEXT_MODELS,
-      maxTokens: 2200,
-      fetchTimeout: 25000,
+      maxTokens: 3200,
+      fetchTimeout: 35000,
       preferDeepSeek: true,
     });
-    return sanitizeDestinyKnowledgeAnswer(result.data, entries);
+    return sanitizeDestinyKnowledgeAnswer(result.data, entries, question);
   } catch (error) {
     console.warn("[destiny/knowledge] 知识回答降级:", error?.message || error);
-    return sanitizeDestinyKnowledgeAnswer({
-      answer: entries.map((entry) => `${entry.title}：${entry.meaning}`).join("\n").slice(0, 1400),
-      key_points: entries.map((entry) => `${entry.source} · ${entry.chapter}`).slice(0, 5),
-    }, entries);
+    const fallback = sanitizeDestinyKnowledgeAnswer({
+      answer: entries.slice(0, 4).map((entry) => `${entry.title}：${entry.meaning}`).join("\n").slice(0, 1800),
+      key_points: entries.slice(0, 5).map((entry) => `${entry.source} · ${entry.chapter}：${shortLabel(entry.title, 18)}`),
+    }, entries, question);
+    return { ...fallback, failed: true };
   }
 }
 

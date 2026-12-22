@@ -3,6 +3,7 @@ import RulePause from './RulePause';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {httpRequest, getAccessToken} from '@/api/httpClient';
+import RuleDelivery from './RuleDelivery';
 
 export function AssistantMarkdown({text}) {
  return <div className="min-w-0 break-words whitespace-normal [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h2]:font-semibold [&_h2]:mt-3">
@@ -148,6 +149,7 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
   </> : <AssistantMarkdown text={content}/>}
 
   <div className="mt-2 flex flex-wrap gap-2 text-xs">
+   {workflow.receipt?.rule?.id&&<RuleDelivery key={JSON.stringify([workflow.taskId,workflow.receipt.rule.id,workflow.receipt.rule.version])} rule={workflow.receipt.rule}/>}
    <button type="button" className="rounded border px-2 py-1" onClick={()=>navigator.clipboard.writeText(content).catch(()=>setError('复制失败，请手动选择正文复制。'))}>复制全文</button>
    {workflow.diagnostics?.requestId&&<button type="button" onClick={()=>navigator.clipboard.writeText(workflow.diagnostics.requestId).catch(()=>setError('复制失败'))}>复制诊断 ID</button>}
    {artifact?.kind==='table'&&!editing&&<button type="button" className="rounded border px-2 py-1" disabled={busy} onClick={beginEdit}>编辑表格</button>}

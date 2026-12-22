@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { deliveryStatus } from '../services/assistantAutomation/deliveryStatus.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
@@ -42,6 +43,18 @@ assistantWorkflowsRouter.patch('/:id/artifact',withAssistantReplay(prisma,async(
  });
  return res.status(result.status).json(result.body);
 },()=>true));
+
+assistantWorkflowsRouter.get('/rules/:id/delivery', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const version = req.query.version;
+  if (typeof version !== 'string' || !/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(Number(version))) {
+    return res.status(400).json({ error: 'INVALID_VERSION' });
+  }
+  const result = await prisma.$transaction(tx =>
+    deliveryStatus(tx, req.user.id, req.params.id, Number(version)));
+  if (!result) return res.status(404).json({ error: 'NOT_FOUND' });
+  return res.json(result);
+});
 
 const inventorySchema=z.object({request_id:z.string().uuid(),items:z.array(z.object({name:z.string().trim().min(1).max(200),remaining:z.number().nonnegative(),threshold:z.number().nonnegative()}).strict()).min(1).max(100)}).strict().refine(value=>new Set(value.items.map(item=>item.name.toLowerCase())).size===value.items.length,'Duplicate item names');
 assistantWorkflowsRouter.post('/inventory/entries',withAssistantReplay(prisma,async(req,res)=>{

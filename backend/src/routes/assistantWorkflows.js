@@ -71,7 +71,7 @@ assistantWorkflowsRouter.post('/rules/:id/pause',withAssistantReplay(prisma,asyn
  const parsed=pauseSchema.safeParse(req.body);if(!parsed.success)return res.status(400).json({error:'INVALID_INPUT'});
  const result=await prisma.$transaction(async tx=>{
   await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
-  const changed=await tx.assistantRule.updateMany({where:{id:req.params.id,userId:req.user.id,version:parsed.data.version},data:{enabled:false,nextAt:null,version:{increment:1}}});
+  const changed=await tx.assistantRule.updateMany({where:{id:req.params.id,userId:req.user.id,version:parsed.data.version,enabled:true},data:{enabled:false,nextAt:null,version:{increment:1}}});
   if(!changed.count)return {status:409,body:{error:'RULE_CHANGED'}};
   const rule=await tx.assistantRule.findUnique({where:{id:req.params.id}});
   const body={rule};await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{response:JSON.parse(JSON.stringify(body)),statusCode:200}});

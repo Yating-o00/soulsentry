@@ -79,7 +79,7 @@ test('both real components load current versions for historical edits and rule p
    await act(async()=>{[...document.querySelectorAll('span')].find(s=>s.textContent==='抽纸').click();});assert.equal(requests.length,0);await act(async()=>{root.unmount();});
    for(const client of ['web','mini']){
     const original={status:'completed',receipt:{rule:{id:'rule-1',version:1,enabled:true}}};
-    let currentRule={id:'rule-1',version:2,enabled:true},posts=0;requests=[];
+    let currentRule={id:'rule-1',version:2,enabled:true,title:'晨读',config:{schedule:{cadence:'daily',time:'07:45',timezone:'Asia/Shanghai'}}},posts=0;requests=[];
     transport=async(url,options={})=>{
      requests.push({url,options});
      if(!options.method)return [structuredClone(currentRule)];
@@ -89,7 +89,13 @@ test('both real components load current versions for historical edits and rule p
     for(let reload=0;reload<2;reload++){
      await act(async()=>{root=createRoot(document.getElementById('root'));root.render(client==='web'?React.createElement(Web,{workflow:original,content:'历史规则回执',onContinue(){},onConfirm(){}}):React.createElement(Mini,{message:{content:'历史规则回执',meta:{workflow:original}},onContinue(){},onConfirm(){}}));});
      await act(async()=>{[...document.querySelectorAll(client==='web'?'button':'span')].find(el=>el.textContent==='暂停规则').click();});
-     assert.ok(requests[0].url.endsWith('/rules/list'));assert.equal(posts,1);
+     assert.ok(requests[0].url.endsWith('/rules/list'));
+     if(client==='web' && reload===0){
+      assert.equal(posts,0);
+      for(const label of ['晨读','已启用','每天','07:45','Asia/Shanghai'])assert.ok(document.body.textContent.includes(label));
+      await act(async()=>{[...document.querySelectorAll('button')].find(el=>el.textContent==='确认暂停').click();});
+     }
+     assert.equal(posts,1);
      if(client==='web')assert.ok(document.body.textContent.includes('规则已暂停'));
      else assert.equal(toast,'规则已暂停');
      await act(async()=>{root.unmount();});requests=[];
@@ -100,7 +106,7 @@ test('both real components load current versions for historical edits and rule p
   `,resolveDir:resolve('.'),loader:'jsx'},outfile:join(dir,'edit.cjs'),bundle:true,platform:'node',format:'cjs',jsx:'automatic',alias:{react:resolve('node_modules/react')},define:{'import.meta.env':'{}'},logLevel:'silent',plugins:[{
    name:'mock-transport-native-host',setup(b){
     b.onResolve({filter:/^@tarojs\/(taro|components)$|^@\/utils\/api$|^@\/api\/httpClient$/},args=>({path:args.path,namespace:'test-host'}));
-    b.onLoad({filter:/.*/,namespace:'test-host'},args=>({contents:args.path==='@tarojs/components'?`import React,{act} from 'react';export const View=({children,onClick,style})=>React.createElement('div',{onClick,style},children),Text=({children,onClick,style})=>React.createElement('span',{onClick,style},children),ScrollView=View;`:args.path==='@tarojs/taro'?`export default {showModal:o=>globalThis.assistantModal(o),showToast:o=>globalThis.assistantToast(o)};`:args.path==='@/api/httpClient'?`export const getAccessToken=()=>null; export const httpRequest=(url,options)=>globalThis.assistantTransport(url,options);`:`export const get=url=>globalThis.assistantTransport(url),patch=(url,body)=>globalThis.assistantTransport(url,{method:'PATCH',body}),post=(url,body)=>globalThis.assistantTransport(url,{method:'POST',body});`,resolveDir:resolve('.'),loader:'js'}));
+    b.onLoad({filter:/.*/,namespace:'test-host'},args=>({contents:args.path==='@tarojs/components'?`import React,{act} from 'react';export const View=({children,onClick,style})=>React.createElement('div',{onClick,style},children),Text=({children,onClick,style})=>React.createElement('span',{onClick,style},children),ScrollView=View;`:args.path==='@tarojs/taro'?`export default {showModal:o=>globalThis.assistantModal(o),showToast:o=>globalThis.assistantToast(o)};`:args.path==='@/api/httpClient'?`export const getAccessToken=()=> 'synthetic-session'; export const httpRequest=(url,options)=>globalThis.assistantTransport(url,options);`:`export const get=url=>globalThis.assistantTransport(url),patch=(url,body)=>globalThis.assistantTransport(url,{method:'PATCH',body}),post=(url,body)=>globalThis.assistantTransport(url,{method:'POST',body});`,resolveDir:resolve('.'),loader:'js'}));
    }
   }]});
   const output=execFileSync(process.execPath,[join(dir,'edit.cjs')],{encoding:'utf8',timeout:30000});assert.ok(output.includes('four edit scenarios passed'));

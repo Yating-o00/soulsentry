@@ -8,6 +8,22 @@ export function AssistantMarkdown({text}) {
   <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{table:({children})=><div className="max-w-full overflow-x-auto"><table className="border-collapse text-left [&_td]:border [&_td]:p-2 [&_th]:border [&_th]:p-2">{children}</table></div>,a:({href,children})=><a href={href} target="_blank" rel="noreferrer" className="underline">{children}</a>}}>{String(text??'')}</ReactMarkdown>
  </div>;
 }
+function TableColumnHeading({label, role}) {
+ return <th scope="col" className="border p-2 text-left align-top">
+  <div>{label}</div>
+  {role === 'source' ? (
+   <details className="mt-1 text-xs font-normal">
+    <summary className="min-h-8 cursor-pointer py-2 text-indigo-800 underline">只读 · 来源说明</summary>
+    <p className="whitespace-normal">此列来自原始记录，只能在原记录中更新。</p>
+   </details>
+  ) : (
+   <div className="mt-1 text-xs font-normal text-slate-600">
+    {role === 'input' ? '可填写' : role === 'suggestion' ? '建议列' : '来源未知'}
+   </div>
+  )}
+ </th>;
+}
+
 export default function AssistantResult(props) {
  return <AssistantResultBody key={JSON.stringify([props.workflow.taskId, props.workflow.artifactId])} {...props}/>;
 }
@@ -115,12 +131,14 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
    </div>
    <div className="max-w-full overflow-x-auto">
     <table className="border-collapse">
-     <thead><tr>{artifact.columns.map((c,i)=><th className="border p-2" key={i}>{c}</th>)}</tr></thead>
+     <thead><tr>{artifact.columns.map((label,index)=>(
+      <TableColumnHeading key={index} label={label} role={artifact.provenance?.columns?.[index]?.role}/>
+     ))}</tr></thead>
      <tbody>{artifact.rows.map((row,r)=><tr key={r}>{row.map((value,c)=>{
       const key=`${r}:${c}`, source=artifact.provenance?.columns?.[c]?.role==='source';
       return <td className="border p-1" key={c}>
        <input ref={element=>{if(element)inputs.current.set(key,element);else inputs.current.delete(key);}}
-        title={source?'来源字段请先更新原记录':undefined} readOnly={source||conflict}
+        readOnly={source||conflict}
         disabled={busy} onFocus={()=>{focusedCell.current=key;}} aria-label={`${r+1}行 ${artifact.columns[c]}`} className="w-36 rounded p-1"
         value={changes[key]??String(value??'')} onChange={e=>{if(!source&&!conflict&&!pending.current)changeCell(r,c,e.target.value);}}/>
       </td>;

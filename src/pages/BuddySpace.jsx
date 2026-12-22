@@ -31,6 +31,9 @@ import { ReadingChatPanel, ShelfPanel, ReadingNotesPanel } from "@/components/bu
 import { ParentingGrowthPanel, ParentingArchivePanel } from "@/components/buddy/panels/ParentingPanels";
 import FamilyDoctorPanel from "@/components/buddy/panels/FamilyDoctorPanel";
 import FamilyHealthChatPanel from "@/components/buddy/FamilyHealthChatPanel";
+import KitchenPanel from "@/components/buddy/panels/KitchenPanel";
+import KitchenChatPanel from "@/components/buddy/KitchenChatPanel";
+import { isKitchenBuddy } from "@/lib/kitchen";
 
 const FAMILY_HEALTH_SECTION_BY_TYPE = {
   family_health_records: "records",
@@ -39,6 +42,15 @@ const FAMILY_HEALTH_SECTION_BY_TYPE = {
   family_health_medication: "medication",
   family_health_report: "reports",
   family_health_tcm: "tcm",
+};
+
+const KITCHEN_SECTION_BY_TYPE = {
+  kitchen_recipes: "recipes",
+  kitchen_cook: "cook",
+  kitchen_ratio: "ratio",
+  kitchen_insights: "insights",
+  kitchen_inventions: "inventions",
+  kitchen_merchants: "merchants",
 };
 import DestinyPanel from "@/components/buddy/panels/DestinyPanel";
 import TarotPanel from "@/components/buddy/panels/TarotPanel";
@@ -112,6 +124,7 @@ export default function BuddySpace() {
   // 页面模块由用户在该搭子下保存的布局决定；首页聊天和协同始终固定在前面。
   const modules = useMemo(() => resolveBuddyModules(buddy, profile), [buddy, profile]);
   const familyHealthHome = useMemo(() => isFamilyDoctorHealthBuddy(buddy, profile), [buddy, profile]);
+  const kitchenHome = useMemo(() => isKitchenBuddy(buddy, profile), [buddy, profile]);
   // 认领后先进空间，再用首聊补画像；已有回答的老搭子不会被打扰。
   // 只决定一次：方案生成后档案会标记完成，但卡片要继续留着让用户看到方案。
   useEffect(() => {
@@ -521,7 +534,15 @@ export default function BuddySpace() {
         {activeModule?.type === "chat" && buddy?.custom && (
           <div className="space-y-3">
             {/* 家庭健康搭子的今日：自由对话，并可输入/调取各健康栏目的内容 */}
-            {familyHealthHome ? (
+            {kitchenHome ? (
+              <KitchenChatPanel
+                buddy={buddy}
+                profile={profile}
+                tint={tint}
+                projectTask={projectTask}
+                onOpenModule={setTab}
+              />
+            ) : familyHealthHome ? (
               <FamilyHealthChatPanel
                 buddy={buddy}
                 profile={profile}
@@ -629,6 +650,18 @@ export default function BuddySpace() {
               mine={mine}
               tint={tint}
               section={FAMILY_HEALTH_SECTION_BY_TYPE[activeModule.type]}
+            />
+          </PanelErrorBoundary>
+        )}
+        {KITCHEN_SECTION_BY_TYPE[activeModule?.type] && (
+          <PanelErrorBoundary key={activeModule.id} title={activeModule.label || "厨房搭子"}>
+            <KitchenPanel
+              key={activeModule.id}
+              buddy={buddy}
+              profile={profile}
+              tint={tint}
+              section={KITCHEN_SECTION_BY_TYPE[activeModule.type]}
+              onOpenModule={setTab}
             />
           </PanelErrorBoundary>
         )}

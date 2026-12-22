@@ -70,6 +70,7 @@ notesRouter.get("/", async (req, res) => {
   if (req.query.id) where.id = String(req.query.id);
   if (req.query.status) where.status = toPrismaNoteStatus(req.query.status);
   if (req.query.source_type) where.sourceType = String(req.query.source_type);
+  else where.NOT = { sourceType: { startsWith: "kitchen_" } };
   if (req.query.ai_status) where.aiStatus = String(req.query.ai_status);
 
   if (req.query.deleted_at !== undefined) {

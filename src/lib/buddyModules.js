@@ -5,6 +5,7 @@
 
 import { isParentingBuddy } from "./parentingBuddy.js";
 import { isFamilyDoctorBuddy } from "./familyDoctor.js";
+import { isKitchenBuddy } from "./kitchen.js";
 import { isDestinyBuddy } from "./destinyBuddy.js";
 import { isTarotBuddy, tarotModules, tarotModuleTemplates } from "./tarotBuddy.js";
 import { isPsychologyBuddy, psychologyModuleTemplates } from "./psychologyBuddy.js";
@@ -74,7 +75,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "family_health_records", "family_health_care", "family_health_consult", "family_health_medication", "family_health_report", "family_health_tcm", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "family_health_records", "family_health_care", "family_health_consult", "family_health_medication", "family_health_report", "family_health_tcm", "kitchen_recipes", "kitchen_cook", "kitchen_ratio", "kitchen_insights", "kitchen_inventions", "kitchen_merchants", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -317,6 +318,12 @@ const TYPE_LABELS = {
   family_health_medication: "用药管理",
   family_health_report: "报告评估",
   family_health_tcm: "中医问诊",
+  kitchen_recipes: "菜谱",
+  kitchen_cook: "实时跟做",
+  kitchen_ratio: "食材配比",
+  kitchen_insights: "心得广场",
+  kitchen_inventions: "创意发明",
+  kitchen_merchants: "商家后厨",
   destiny: "命理排盘",
   tutor_today: "今日陪学",
   tutor_goal: "目标",
@@ -621,6 +628,7 @@ export function getDefaultModules(buddy) {
   if (isPaperBuddy(buddy)) return paperModules(buddy, null);
   if (buddy?.id === "study") return studyModules();
   if (isFamilyDoctorBuddy(buddy)) return familyDoctorModules();
+  if (isKitchenBuddy(buddy)) return kitchenModules();
   if (isDestinyBuddy(buddy)) return destinyModules();
   if (isTutorBuddy(buddy)) {
     return TUTOR_MODULES.map((module, index) => ({
@@ -982,6 +990,77 @@ function padFamilyDoctorModule(buddy, modules, profile) {
   }).slice(0, MAX_BUDDY_MODULES);
 }
 
+const KITCHEN_MODULES = [
+  {
+    id: "今日",
+    label: "今日",
+    type: "chat",
+    icon: "sun",
+    hint: "和厨房搭子聊菜谱、食材与做法",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "菜谱",
+    label: "菜谱",
+    type: "kitchen_recipes",
+    icon: "chef-hat",
+    hint: "常见菜系做法、步骤与图文视频",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "实时跟做",
+    label: "实时跟做",
+    type: "kitchen_cook",
+    icon: "timer",
+    hint: "一步一步跟做，实时调整顺序与做法",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "食材配比",
+    label: "食材配比",
+    type: "kitchen_ratio",
+    icon: "utensils",
+    hint: "按现有食材调整配比、提醒缺失与替代",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "心得广场",
+    label: "心得广场",
+    type: "kitchen_insights",
+    icon: "messages-square",
+    hint: "分享实操心得，互相学习与点赞",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "创意发明",
+    label: "创意发明",
+    type: "kitchen_inventions",
+    icon: "lightbulb",
+    hint: "上传自己的创意菜与做法，供大家学习",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "商家后厨",
+    label: "商家后厨",
+    type: "kitchen_merchants",
+    icon: "briefcase",
+    hint: "商家展示后厨环境与招牌菜",
+    builtin: true,
+    locked: true,
+  },
+];
+
+/** 厨房搭子的固定目录：今日、菜谱、实时跟做、食材配比、心得广场、创意发明、商家后厨。 */
+export function kitchenModules() {
+  return KITCHEN_MODULES.map((module) => ({ ...module }));
+}
+
 const DESTINY_MODULES = [
   {
     id: "destiny_auspicious",
@@ -1140,6 +1219,7 @@ export function resolveBuddyModules(buddy, profile) {
   if (isPaperBuddy(buddy)) return paperModules(buddy, profile);
   if (buddy?.id === "study") return studyModules();
   if (isFamilyDoctorHealthBuddy(buddy, profile)) return familyDoctorModules();
+  if (isKitchenBuddy(buddy, profile)) return kitchenModules();
   const defaults = getDefaultModules(buddy);
   if (defaults.length === 0) return [];
   const saved = Array.isArray(profile?.layout?.modules) ? profile.layout.modules : null;

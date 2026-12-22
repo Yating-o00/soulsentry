@@ -1363,7 +1363,7 @@ async function getActiveProfile(userId, buddyId) {
 const layoutModuleShape = z.object({
   id: z.string().trim().min(1).max(48),
   label: z.string().trim().min(1).max(12).optional(),
-  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "family_health_records", "family_health_care", "family_health_consult", "family_health_medication", "family_health_report", "family_health_tcm", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]).optional(),
+  type: z.enum(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "family_health_records", "family_health_care", "family_health_consult", "family_health_medication", "family_health_report", "family_health_tcm", "kitchen_recipes", "kitchen_cook", "kitchen_ratio", "kitchen_insights", "kitchen_inventions", "kitchen_merchants", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]).optional(),
   unit: z.string().trim().max(6).optional(),
   metric: z.string().trim().max(8).optional(),
   aggregate: z.enum(["sum", "avg", "latest"]).optional(),
@@ -5158,6 +5158,19 @@ export async function loadBuddyLiveContext(userId, buddyId, profile, customBuddy
     // 家庭医生搭子：家庭成员、最近指标、在服药物与报告，让聊天接得住健康档案
     const familyHealthBits = summarizeFamilyHealthState(profile);
     if (familyHealthBits) lines.push(`家庭健康数据：${familyHealthBits}`);
+
+    // 厨房搭子：现有食材、采购清单和用户自创菜谱，方便今日对话随时按已有数据回答
+    const kitchenState = profile?.state?.kitchen && typeof profile.state.kitchen === "object" ? profile.state.kitchen : null;
+    if (kitchenState) {
+      const kitchenBits = [];
+      const pantry = (Array.isArray(kitchenState.pantry) ? kitchenState.pantry : []).map((item) => String(item || "").trim().slice(0, 20)).filter(Boolean).slice(0, 20);
+      if (pantry.length > 0) kitchenBits.push(`现有食材：${pantry.join("、")}`);
+      const shopping = (Array.isArray(kitchenState.shopping_list) ? kitchenState.shopping_list : []).map((item) => String(item || "").trim().slice(0, 20)).filter(Boolean).slice(0, 20);
+      if (shopping.length > 0) kitchenBits.push(`采购清单：${shopping.join("、")}`);
+      const customRecipes = (Array.isArray(kitchenState.custom_recipes) ? kitchenState.custom_recipes : []).filter((item) => item?.name).slice(0, 5);
+      if (customRecipes.length > 0) kitchenBits.push(`自创/生成菜谱：${customRecipes.map((item) => String(item.name || "").slice(0, 20)).join("、")}`);
+      if (kitchenBits.length > 0) lines.push(`厨房数据：${kitchenBits.join("；")}`);
+    }
 
     // 对话里随口记下的日常记录（学习 / 早起 / 旅行 / 自定义搭子…），下次对话要接得住
     const recentCaptures = Array.isArray(profile?.state?.captures) ? profile.state.captures.slice(-5) : [];

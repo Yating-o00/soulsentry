@@ -16,6 +16,7 @@ import {
   isFamilyDoctorHealthBuddy, isPaperBuddy, isRetiredStudyModule, moduleCatalogFor, moduleTypeLabel, resolveBuddyModules, serializeArchivedModules,
   serializeBuddyModules,
 } from "@/lib/buddyModules";
+import { isKitchenBuddy } from "@/lib/kitchen";
 
 const CUSTOM_TYPES = [
   { value: "checklist", label: "清单", hint: "逐项勾选" },
@@ -191,7 +192,8 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
   const catalog = useMemo(() => moduleCatalogFor(buddy), [buddy]);
   // 论文、学习与家庭健康搭子的目录固定，不再增删或收起其它栏目。
   const familyHealthDirectory = isFamilyDoctorHealthBuddy(buddy, profile);
-  const fixedDirectory = isPaperBuddy(buddy) || buddy?.id === "study" || familyHealthDirectory;
+  const kitchenDirectory = isKitchenBuddy(buddy, profile);
+  const fixedDirectory = isPaperBuddy(buddy) || buddy?.id === "study" || familyHealthDirectory || kitchenDirectory;
   const buddyStyle = BUDDY_STYLES[buddy?.id] || BUDDY_STYLES.study;
   const customTypes = buddy?.custom
     ? [...CUSTOM_TYPES, { value: "assistant", label: "智能功能", hint: "AI 回答" }]
@@ -545,7 +547,9 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
 
           {fixedDirectory && (
             <p className="rounded-xl bg-[#FAF9F7] px-3 py-2 text-[10px] leading-relaxed text-stone-400">
-              {familyHealthDirectory
+              {kitchenDirectory
+                ? "厨房搭子的目录固定为今日、菜谱、实时跟做、食材配比、心得广场、创意发明、商家后厨。"
+                : familyHealthDirectory
                 ? "家庭健康搭子的目录固定为今日、健康档案、轻护理、轻问诊、用药管理、报告评估、中医问诊。"
                 : buddy?.id === "study"
                   ? "学习搭子的目录固定为学习场景、番茄钟、解题、协同、今日。"

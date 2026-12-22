@@ -238,3 +238,18 @@ test("已保存的教陪布局会补上缺失的新模块，并保留原有顺�
   assert.ok(!labels.includes("今日"));
   assert.ok(labels.indexOf("作业") < labels.indexOf("答疑"));
 });
+
+test("厨房搭子使用固定目录：今日、菜谱、实时跟做、食材配比、心得广场、创意发明、商家后厨", () => {
+  const buddy = {
+    custom: true,
+    name: "厨房搭子",
+    slogan: "教你做菜，按现有食材给菜谱",
+    abilities: ["一周菜谱", "分步骤教做菜"],
+  };
+  const modules = resolveBuddyModules(buddy, { layout: { modules: [{ id: "今天" }, { id: "协同" }] } });
+  assert.deepEqual(modules.map((module) => module.label), ["今日", "菜谱", "实时跟做", "食材配比", "心得广场", "创意发明", "商家后厨"]);
+  assert.deepEqual(modules.map((module) => module.type), [
+    "chat", "kitchen_recipes", "kitchen_cook", "kitchen_ratio", "kitchen_insights", "kitchen_inventions", "kitchen_merchants",
+  ]);
+  assert.ok(modules.every((module) => module.locked));
+});

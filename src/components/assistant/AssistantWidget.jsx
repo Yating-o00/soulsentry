@@ -10,7 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, AtSign, Check, FileText, Loader2, Mic, Monitor, Paperclip, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { createPageUrl } from "@/utils";
-import { httpRequest } from "@/api/httpClient";
+import { httpRequest as request, getAccessToken } from "@/api/httpClient";
 import { applyBuddyCapture } from "@/lib/buddyCapture";
 import { getAllBuddies } from "@/lib/customBuddies";
 import { BUDDY_TINTS } from "@/lib/buddies";
@@ -87,7 +87,7 @@ function captureDisplay(capture) {
 }
 
 /** 主聊天里的搭子接力卡：确认后才把内容交给另一颗搭子 */
-function HandoffCard({ handoff, fromBuddyId }) {
+function HandoffCard({ handoff, fromBuddyId, httpRequest }) {
   const [sent, setSent] = useState(Boolean(handoff?.sent));
   const [sending, setSending] = useState(false);
   const [applied, setApplied] = useState(handoff?.applied || null);
@@ -425,7 +425,30 @@ function detectLedgerLike(t) {
   return false;
 }
 
-function AssistantWidget({ inline = false, newUser = false, summary = "", quickAsks = null }) {
+function AssistantWidget({ inline = false, newUser = false, summary = "", quickAsks = null, session: transportSession }) {
+  const httpRequest = useCallback(async (path, options = {}) => {
+    const check = () => {
+      if (!transportSession.active || getAccessToken() !== transportSession.token)
+        throw new DOMException("Session changed", "AbortError");
+    };
+    check();
+    const { assertSession, ...rest } = options;
+    const result = await request(path, {
+      ...rest,
+      expectedToken: transportSession.token,
+      assertSession: token => {
+        check();
+        assertSession?.(token);
+      },
+      headers: {
+        ...options.headers,
+        Authorization: transportSession.token ? `Bearer ${transportSession.token}` : "",
+      },
+      signal: transportSession.controller.signal,
+    });
+    check();
+    return result;
+  }, [transportSession]);
   const queryClient = useQueryClient();
   // inline 模式：内嵌在首页（通用 Agent 对话层），无浮动按钮、面板常开；
   // 历史对话默认折叠，只保留一条按真实数据生成的今日问候
@@ -1024,6 +1047,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   };
 
   const sendText = useCallback(async (text, lastExtracted = null, options = {}) => {
+    if (!transportSession.active || getAccessToken() !== transportSession.token) return false;
     const t = String(text || "").trim();
     const sentAttachments = Array.isArray(options.attachments) ? options.attachments : [];
     const sentBuddy = options.buddy || null;
@@ -1469,7 +1493,7 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
             />
           )}
           {!mine && m.meta?.handoff && (
-            <HandoffCard handoff={m.meta.handoff} fromBuddyId={buddy?.id} />
+            <HandoffCard handoff={m.meta.handoff} fromBuddyId={buddy?.id} httpRequest={httpRequest} />
           )}
           {!mine && m.meta?.ai && <span className="text-[10px] mt-1" style={{ color: "#9ca0a8" }}>
             {m.meta.ai.source === "ai"
@@ -2237,4 +2261,37 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
   );
 }
 
-export default React.memo(AssistantWidget);
+function SessionBoundAssistant(props) {
+  const [session, setSession] = useState(() => ({
+    token: getAccessToken(), generation: 0, active: true, controller: new AbortController(),
+  }));
+  const sessionRef = useRef(session);
+
+  useEffect(() => {
+    const sync = event => {
+      const current = sessionRef.current;
+      const token = getAccessToken();
+      const departed = event?.type === "storage" &&
+        (event.key === null || (event.key === "soulsentry_access_token" &&
+          event.oldValue === current.token && event.newValue !== current.token));
+      if (current.token === token && !departed) return;
+      current.active = false;
+      current.controller.abort();
+      const next = { token, generation: current.generation + 1, active: true, controller: new AbortController() };
+      sessionRef.current = next;
+      setSession(next);
+    };
+    const events = ["storage", "soulsentry-session-change", "focus", "pageshow"];
+    for (const event of events) window.addEventListener(event, sync);
+    const timer = window.setInterval(sync, 250);
+    sync();
+    return () => {
+      for (const event of events) window.removeEventListener(event, sync);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  return <AssistantWidget key={session.generation} {...props} session={session} />;
+}
+
+export default React.memo(SessionBoundAssistant);

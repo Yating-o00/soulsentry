@@ -4,6 +4,7 @@ export * from "../../shared/kitchenRecipes.js";
 const KITCHEN_TERMS = /(厨房|厨师|菜谱|做菜|做饭|烹饪|下厨|家常菜|厨艺|烘焙|炒菜|炖菜|chef|kitchen|cooking|recipe)/i;
 const KITCHEN_MODULE_TYPES = new Set([
   "kitchen_recipes",
+  "kitchen_weekly",
   "kitchen_cook",
   "kitchen_ratio",
   "kitchen_insights",

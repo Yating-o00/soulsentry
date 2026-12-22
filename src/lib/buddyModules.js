@@ -75,7 +75,7 @@ const BUILTIN_RENDER = {
   },
 };
 
-const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "family_health_records", "family_health_care", "family_health_consult", "family_health_medication", "family_health_report", "family_health_tcm", "kitchen_recipes", "kitchen_cook", "kitchen_ratio", "kitchen_insights", "kitchen_inventions", "kitchen_merchants", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]);
+const MODULE_TYPES = new Set(["checklist", "notes", "tracker", "assistant", "parenting_growth", "parenting_archive", "family_doctor", "family_health_records", "family_health_care", "family_health_consult", "family_health_medication", "family_health_report", "family_health_tcm", "kitchen_recipes", "kitchen_weekly", "kitchen_cook", "kitchen_ratio", "kitchen_insights", "kitchen_inventions", "kitchen_merchants", "destiny", "psych_test", "psych_reading", "psych_listen", "psych_today", "psych_reflect", "tutor_today", "tutor_goal", "tutor_mind", "tutor_clubs", "tutor_homework", "tutor_qa", "tutor_growth", "tutor_points", "tarot", "tarot_spreads", "tarot_answer", "study_plan", "study_timer", "study_scene", "paper_generate", "language_theater", "language_translate"]);
 
 const TUTOR_MODULES = [
   { id: "目标", label: "目标", type: "tutor_goal", icon: "target", hint: "全球胜任力图谱与今日学习地图" },
@@ -319,6 +319,7 @@ const TYPE_LABELS = {
   family_health_report: "报告评估",
   family_health_tcm: "中医问诊",
   kitchen_recipes: "菜谱",
+  kitchen_weekly: "每周菜单",
   kitchen_cook: "实时跟做",
   kitchen_ratio: "食材配比",
   kitchen_insights: "心得广场",
@@ -1005,7 +1006,16 @@ const KITCHEN_MODULES = [
     label: "菜谱",
     type: "kitchen_recipes",
     icon: "chef-hat",
-    hint: "常见菜系做法、步骤与图文视频",
+    hint: "搜索各种菜系菜谱，按条件推荐，步骤清晰可跟做",
+    builtin: true,
+    locked: true,
+  },
+  {
+    id: "每周菜单",
+    label: "每周菜单",
+    type: "kitchen_weekly",
+    icon: "calendar-days",
+    hint: "常见菜单按周更新，周一到周日每天主菜搭配汤羹主食",
     builtin: true,
     locked: true,
   },
@@ -1056,7 +1066,7 @@ const KITCHEN_MODULES = [
   },
 ];
 
-/** 厨房搭子的固定目录：今日、菜谱、实时跟做、食材配比、心得广场、创意发明、商家后厨。 */
+/** 厨房搭子的固定目录：今日、菜谱、每周菜单、实时跟做、食材配比、心得广场、创意发明、商家后厨。 */
 export function kitchenModules() {
   return KITCHEN_MODULES.map((module) => ({ ...module }));
 }

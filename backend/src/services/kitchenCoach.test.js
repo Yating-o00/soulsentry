@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildKitchenCoachPrompt,
+  buildKitchenConditionPrompt,
   sanitizeCoachResult,
+  sanitizeConditionResult,
   sanitizeKitchenRecipe,
 } from "./kitchenCoach.js";
-import { findKitchenRecipe } from "../../../shared/kitchenRecipes.js";
+import { findKitchenRecipe, recommendRecipesByCondition } from "../../../shared/kitchenRecipes.js";
 
 test("AI 生成的临时菜谱会被清洗成可执行结构", () => {
   const recipe = sanitizeKitchenRecipe({
@@ -86,4 +88,73 @@ test("跟做提示词带当前步骤、现有食材与缺失替代提醒", () =>
 
   const ratio = buildKitchenCoachPrompt({ mode: "ratio", recipe, availableIngredients: ["西红柿", "鸡蛋"], servings: 4, userMessage: "没有葱怎么办" });
   assert.match(ratio, /当前份量：4 人份/);
+});
+
+test("AI 生成的菜谱 id 不会覆盖内置菜谱", () => {
+  const recipe = sanitizeKitchenRecipe({
+    id: "tomato-egg",
+    name: "升级版番茄炒蛋",
+    cuisine: "家常",
+    ingredients: [{ name: "西红柿", amount: 2, unit: "个" }, { name: "鸡蛋", amount: 3, unit: "个" }],
+    steps: [{ title: "炒蛋", action: "炒熟", visual: "sizzle" }],
+  });
+  assert.notEqual(recipe.id, "tomato-egg");
+  assert.ok(recipe.id.startsWith("ai_"));
+  assert.equal(recipe.custom, true);
+});
+
+test("菜谱搜索提示词带上菜系/菜名诉求与更多参考菜谱", () => {
+  const prompt = buildKitchenCoachPrompt({
+    mode: "recipe",
+    availableIngredients: ["鸡蛋"],
+    userMessage: "请搜索并给出「泰国菜」的完整菜谱做法，包含食材用量和步骤。",
+  });
+  assert.match(prompt, /泰国菜/);
+  assert.match(prompt, /泰式冬阴功汤（东南亚）/);
+});
+
+test("按条件推荐会复用内置菜谱、清洗新菜谱并保持可跟做结构", () => {
+  const local = recommendRecipesByCondition("家人感冒了", { limit: 4 });
+  const prompt = buildKitchenConditionPrompt({
+    condition: "家人感冒了",
+    availableIngredients: ["鸡蛋", "葱"],
+    servings: 2,
+    localSuggestions: local,
+  });
+  assert.match(prompt, /家人感冒了/);
+  assert.match(prompt, /现有食材：鸡蛋、葱/);
+  assert.match(prompt, /生姜葱白红糖汤/);
+
+  const result = sanitizeConditionResult({
+    reply: "感冒时吃点清淡温热的。",
+    recommendations: [
+      { recipe_id: "ginger-scallion-soup", reason: "暖身发汗" },
+      { recipe_id: "ginger-scallion-soup", reason: "重复的会被去掉" },
+      {
+        reason: "补充蛋白又不油腻",
+        recipe: {
+          name: "清汤鸡蛋面",
+          cuisine: "家常",
+          emoji: "🍜",
+          time_min: 15,
+          ingredients: [{ name: "面条", amount: 150, unit: "g" }, { name: "鸡蛋", amount: 1, unit: "个" }],
+          steps: [
+            { title: "煮面", action: "面条煮到断生", visual: "boil" },
+            { title: "卧蛋", action: "打入鸡蛋煮熟，加少许盐", visual: "boil" },
+          ],
+        },
+      },
+    ],
+  }, { condition: "家人感冒了" });
+  assert.equal(result.reply, "感冒时吃点清淡温热的。");
+  assert.equal(result.recommendations.length, 2);
+  assert.equal(result.recommendations[0].recipe_id, "ginger-scallion-soup");
+  assert.equal(result.recommendations[0].custom, false);
+  assert.equal(result.recommendations[1].custom, true);
+  assert.equal(result.recommendations[1].recipe.name, "清汤鸡蛋面");
+  assert.equal(result.recommendations[1].recipe.steps.length, 2);
+  assert.match(result.recommendations[1].reason, /补充蛋白/);
+
+  const empty = sanitizeConditionResult({ recommendations: [] }, { condition: "测试", fallback: { reply: "兜底", recommendations: [] } });
+  assert.equal(empty.reply, "兜底");
 });

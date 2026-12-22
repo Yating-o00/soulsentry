@@ -82,6 +82,7 @@ const TYPE_ICONS = {
   family_health_report: FileText,
   family_health_tcm: Leaf,
   kitchen_recipes: ChefHat,
+  kitchen_weekly: CalendarDays,
   kitchen_cook: Timer,
   kitchen_ratio: Utensils,
   kitchen_insights: MessagesSquare,

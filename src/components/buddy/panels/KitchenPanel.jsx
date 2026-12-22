@@ -2,7 +2,7 @@
 // 以及心得广场 / 创意发明 / 商家后厨。交互尽量简单：短文字 + 动画 + 一两个按钮。
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle, ArrowLeft, ArrowRight, Check, ChefHat, Clock3, Loader2, Minus, Play, Plus, RotateCcw,
+  AlertCircle, ArrowLeft, ArrowRight, CalendarDays, Check, ChefHat, Clock3, Loader2, Minus, Play, Plus, RotateCcw,
   Search, Send, ShoppingCart, Sparkles, Trash2, Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -11,12 +11,17 @@ import { PanelCard, useBuddyState } from "./shared";
 import { VoiceTextarea } from "./VoiceInput";
 import KitchenCookAnimation from "./KitchenCookAnimation";
 import KitchenCommunityPanel from "./KitchenCommunityPanel";
+import KitchenRecipeDetail from "./KitchenRecipeDetail";
+import KitchenWeeklyPanel from "./KitchenWeeklyPanel";
+import KitchenRecommendPanel from "./KitchenRecommendPanel";
 import {
   KITCHEN_CUISINES,
   KITCHEN_RECIPES,
   adjustRecipeIngredients,
   findKitchenRecipe,
+  findRecipeForQuery,
   localCookCoachReply,
+  mergeKitchenCustomRecipes,
   parsePantryInput,
   searchKitchenRecipes,
   suggestRecipesByPantry,
@@ -63,27 +68,39 @@ function RecipeLibrary({ tint, pantry, kitchen, saveKitchen, onOpenModule }) {
   const accent = tint?.[2] || "#384877";
   const [query, setQuery] = useState("");
   const [cuisine, setCuisine] = useState("all");
-  const [detailId, setDetailId] = useState("");
-  const customRecipes = Array.isArray(kitchen.custom_recipes) ? kitchen.custom_recipes : [];
-  const allRecipes = useMemo(() => [...customRecipes, ...KITCHEN_RECIPES], [customRecipes]);
-  const recipes = useMemo(() => {
-    const text = query.trim().toLowerCase();
-    return allRecipes.filter((recipe) => {
-      if (cuisine !== "all" && recipe.cuisine !== cuisine) return false;
-      if (!text) return true;
-      return [
-        recipe.name, recipe.cuisine, recipe.intro,
-        ...(recipe.tags || []),
-        ...(recipe.ingredients || []).flatMap((item) => [item.name, ...(item.aliases || [])]),
-      ].join(" ").toLowerCase().includes(text);
-    });
-  }, [allRecipes, query, cuisine]);
-  const detail = detailId ? allRecipes.find((item) => item.id === detailId) || findKitchenRecipe(detailId) : null;
-  const detailAdjusted = useMemo(
-    () => (detail ? adjustRecipeIngredients(detail, { available: pantry, servings: detail.servings }) : null),
-    [detail, pantry]
+  const [view, setView] = useState(() => (kitchen.recipe_view === "recommend" ? "recommend" : "search"));
+  const [detailId, setDetailId] = useState(() => String(kitchen.recipe_detail_id || ""));
+  const [aiSearching, setAiSearching] = useState(false);
+  const customRecipes = useMemo(
+    () => (Array.isArray(kitchen.custom_recipes) ? kitchen.custom_recipes : []),
+    [kitchen.custom_recipes]
   );
+  const allRecipes = useMemo(() => [...customRecipes, ...KITCHEN_RECIPES], [customRecipes]);
+  const recipes = useMemo(
+    () => searchKitchenRecipes(query, cuisine, allRecipes),
+    [allRecipes, query, cuisine]
+  );
+  const detail = detailId ? allRecipes.find((item) => item.id === detailId) || findKitchenRecipe(detailId) : null;
 
+  useEffect(() => {
+    if (kitchen.recipe_detail_id) setDetailId(String(kitchen.recipe_detail_id));
+  }, [kitchen.recipe_detail_id]);
+  useEffect(() => {
+    if (kitchen.recipe_view === "search" || kitchen.recipe_view === "recommend") setView(kitchen.recipe_view);
+  }, [kitchen.recipe_view]);
+
+  const openDetail = (id) => {
+    setDetailId(id);
+    saveKitchen({ recipe_detail_id: id, ...(id ? { recipe_id: id } : {}) });
+  };
+  const closeDetail = () => {
+    setDetailId("");
+    saveKitchen({ recipe_detail_id: "" });
+  };
+  const switchView = (next) => {
+    setView(next);
+    saveKitchen({ recipe_view: next });
+  };
   const startCook = (recipe) => {
     saveKitchen({ cook_recipe_id: recipe.id, recipe_id: recipe.id, cook_step_index: 0 });
     onOpenModule?.("实时跟做");
@@ -93,144 +110,176 @@ function RecipeLibrary({ tint, pantry, kitchen, saveKitchen, onOpenModule }) {
     onOpenModule?.("食材配比");
   };
 
+  const searchWithAI = async () => {
+    if (aiSearching) return;
+    const keyword = query.trim();
+    const cuisineLabel = cuisine !== "all" ? cuisine : "";
+    const target = keyword || cuisineLabel;
+    if (!target) {
+      toast.info("先输入想找的菜系或菜名，例如：泰国菜、水煮肉片");
+      return;
+    }
+    setAiSearching(true);
+    const ask = `请搜索并给出「${keyword || cuisineLabel}」${keyword && cuisineLabel && !keyword.includes(cuisineLabel) ? `（${cuisineLabel}）` : ""}的完整菜谱做法，包含食材用量和步骤。`;
+    try {
+      const result = await httpRequest("/api/kitchen/coach", {
+        method: "POST",
+        body: { mode: "recipe", available_ingredients: pantry, user_message: ask },
+      });
+      const generated = result?.recipe;
+      if (!generated?.id) throw new Error("没有返回菜谱");
+      if (findKitchenRecipe(generated.id)) {
+        setDetailId(generated.id);
+        setView("search");
+        saveKitchen({ recipe_detail_id: generated.id, recipe_id: generated.id, recipe_view: "search" });
+        toast.success(`找到「${generated.name}」的做法`);
+        return;
+      }
+      const normalized = {
+        ...generated,
+        custom: true,
+        cuisine: generated.cuisine || cuisineLabel || "家常",
+      };
+      const nextCustom = mergeKitchenCustomRecipes(customRecipes, [normalized]);
+      saveKitchen({ custom_recipes: nextCustom, recipe_detail_id: normalized.id, recipe_id: normalized.id, recipe_view: "search" });
+      setView("search");
+      setDetailId(normalized.id);
+      toast.success(`已为你找到「${normalized.name}」的做法`);
+    } catch (error) {
+      const fallback = findRecipeForQuery(keyword || cuisineLabel);
+      if (fallback) {
+        setDetailId(fallback.id);
+        setView("search");
+        saveKitchen({ recipe_detail_id: fallback.id, recipe_id: fallback.id, recipe_view: "search" });
+        toast.info(`AI 暂时没返回，先为你打开「${fallback.name}」`);
+      } else {
+        toast.error(error?.data?.message || error?.message || "暂时没找到这道菜，换个说法再试试");
+      }
+    } finally {
+      setAiSearching(false);
+    }
+  };
+
   if (detail) {
     return (
-      <div className="space-y-3">
-        <PanelCard>
-          <button type="button" onClick={() => setDetailId("")} className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-stone-200 px-2.5 text-[9.5px] text-stone-500 hover:border-stone-300">
-            <ArrowLeft className="h-3 w-3" /> 返回菜谱
-          </button>
-          <div className="mt-2 grid gap-3 sm:grid-cols-[1.05fr_1fr]">
-            <KitchenCookAnimation animation={detail.animation} emoji={detail.emoji} label={detail.name} />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h3 className="text-[16px] font-semibold text-stone-900">{detail.name}</h3>
-                <span className="rounded-full bg-[#eef2fb] px-2 py-0.5 text-[8.5px] text-[#384877]">{detail.cuisine}</span>
-                {detail.custom && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[8.5px] text-amber-700">AI 菜谱</span>}
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-2.5 text-[9px] text-stone-400">
-                <span className="inline-flex items-center gap-1"><Clock3 className="h-3 w-3" /> {detail.time_min} 分钟</span>
-                <span>{detail.difficulty}</span>
-                <span className="inline-flex items-center gap-1"><Users className="h-3 w-3" /> {detail.servings} 人份</span>
-              </div>
-              {detail.intro && <p className="mt-1.5 text-[10px] leading-relaxed text-stone-600">{detail.intro}</p>}
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {pantry.length > 0 && (
-                  <span className={`rounded-full px-2 py-0.5 text-[8.5px] ${detailAdjusted?.canCook ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
-                    {detailAdjusted?.canCook ? "现有食材可完成" : `还缺 ${detailAdjusted?.missing?.map((item) => item.name).join("、")}`}
-                  </span>
-                )}
-                {(detail.tags || []).map((tag) => <span key={tag} className="rounded-full border border-stone-200 px-2 py-0.5 text-[8.5px] text-stone-500">{tag}</span>)}
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={() => startCook(detail)} className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-4 text-[10.5px] font-semibold text-white active:opacity-80" style={{ backgroundColor: accent }}>
-                  <Play className="h-3.5 w-3.5" /> 开始跟做
-                </button>
-                <button type="button" onClick={() => openRatio(detail)} className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3.5 text-[10.5px] text-stone-600 hover:border-stone-300">
-                  <ShoppingCart className="h-3.5 w-3.5" /> 按食材调配比
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-3 grid gap-3 sm:grid-cols-[0.95fr_1.05fr]">
-            <div>
-              <div className="text-[10px] font-semibold text-stone-700">食材配比（{detail.servings} 人份）</div>
-              <div className="mt-1.5 space-y-1.5">
-                {(detail.ingredients || []).map((item) => (
-                  <div key={item.name} className="flex flex-wrap items-start justify-between gap-1.5 rounded-xl bg-[#FAF9F7] px-2.5 py-1.5">
-                    <div className="min-w-0">
-                      <span className="text-[10.5px] font-medium text-stone-800">{item.name}</span>
-                      {item.optional && <span className="ml-1 rounded-full bg-white px-1.5 py-0.5 text-[8px] text-stone-400">可选</span>}
-                      {(item.substitute || item.note) && (
-                        <p className="mt-0.5 text-[8.5px] leading-relaxed text-stone-500">{item.substitute || item.note}</p>
-                      )}
-                    </div>
-                    <span className="shrink-0 text-[10px] font-medium text-stone-600">{item.amount}{item.unit || ""}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] font-semibold text-stone-700">步骤</div>
-              <div className="mt-1.5 space-y-1.5">
-                {(detail.steps || []).map((step, index) => (
-                  <div key={`${step.title}-${index}`} className="rounded-xl border border-stone-100 px-2.5 py-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[8px] font-semibold text-white" style={{ backgroundColor: accent }}>{index + 1}</span>
-                      <span className="text-[10px] font-semibold text-stone-800">{step.title}</span>
-                      {step.time && <span className="text-[8px] text-stone-400">{step.time}</span>}
-                    </div>
-                    <p className="mt-1 text-[9.5px] leading-relaxed text-stone-600">{step.action}</p>
-                    {step.tip && <p className="mt-0.5 text-[8.5px] leading-relaxed text-[#384877]">小提示：{step.tip}</p>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-          {(detail.tips || []).length > 0 && (
-            <div className="mt-3 rounded-xl border border-[#dce5f3] bg-[#f7f9fd] px-3 py-2">
-              <div className="text-[9px] font-medium text-[#4d6180]">替换与提醒</div>
-              <ul className="mt-1 space-y-0.5">
-                {(detail.tips || []).map((tip, index) => <li key={index} className="text-[9.5px] leading-relaxed text-stone-600">· {tip}</li>)}
-              </ul>
-            </div>
-          )}
-        </PanelCard>
-      </div>
+      <KitchenRecipeDetail
+        recipe={detail}
+        pantry={pantry}
+        tint={tint}
+        onBack={closeDetail}
+        onStartCook={() => startCook(detail)}
+        onOpenRatio={() => openRatio(detail)}
+      />
     );
   }
 
+  const aiTargetLabel = query.trim() || (cuisine !== "all" ? cuisine : "");
+
   return (
     <div className="space-y-3">
-      <PanelCard>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-stone-900">
-            <ChefHat className="h-4 w-4" style={{ color: accent }} /> 菜谱库
-          </div>
-          <span className="text-[9px] text-stone-400">{recipes.length} 道 · {KITCHEN_CUISINES.length - 1} 类菜系</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[13px] font-semibold text-stone-900">
+          <ChefHat className="h-4 w-4" style={{ color: accent }} /> 菜谱
         </div>
-        <div className="mt-2 flex items-center rounded-full border border-stone-200 bg-white px-3">
-          <Search className="h-3.5 w-3.5 text-stone-300" />
-          <input value={query} onChange={(event) => setQuery(event.target.value.slice(0, 60))} placeholder="搜菜名或食材，例如：西红柿、豆腐、牛肉…" className="min-w-0 flex-1 bg-transparent px-2 py-2 text-[11px] outline-none" />
-          {query && <button type="button" onClick={() => setQuery("")} className="text-[9px] text-stone-400">清空</button>}
+        <div className="flex rounded-full border border-stone-200 bg-white p-0.5">
+          <button
+            type="button"
+            onClick={() => switchView("search")}
+            className={`rounded-full px-3 py-1 text-[9.5px] transition-colors ${view === "search" ? "font-semibold text-white" : "text-stone-500"}`}
+            style={view === "search" ? { backgroundColor: accent } : undefined}
+          >
+            搜菜谱
+          </button>
+          <button
+            type="button"
+            onClick={() => switchView("recommend")}
+            className={`rounded-full px-3 py-1 text-[9.5px] transition-colors ${view === "recommend" ? "font-semibold text-white" : "text-stone-500"}`}
+            style={view === "recommend" ? { backgroundColor: accent } : undefined}
+          >
+            按条件推荐
+          </button>
         </div>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {KITCHEN_CUISINES.map((item) => (
-            <button key={item.id} type="button" onClick={() => setCuisine(item.id)} className={`rounded-full border px-2.5 py-1 text-[9px] transition-colors ${cuisine === item.id ? "border-transparent text-white" : "border-stone-200 bg-white text-stone-500 hover:border-stone-300"}`} style={cuisine === item.id ? { backgroundColor: accent } : undefined}>
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </PanelCard>
+      </div>
 
-      {recipes.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-200 bg-white px-4 py-6 text-center text-[10px] text-stone-400">没有找到匹配的菜谱，换个菜名或食材试试</div>
+      {view === "recommend" ? (
+        <KitchenRecommendPanel tint={tint} pantry={pantry} kitchen={kitchen} saveKitchen={saveKitchen} onOpenModule={onOpenModule} />
       ) : (
-        <div className="grid gap-2.5 sm:grid-cols-2">
-          {recipes.map((recipe) => (
-            <button key={recipe.id} type="button" onClick={() => setDetailId(recipe.id)} className="group flex gap-2.5 rounded-2xl border border-stone-200 bg-white p-2.5 text-left transition-colors hover:border-[#c9d5ef]">
-              <div className="w-24 shrink-0">
-                <KitchenCookAnimation animation={recipe.animation} emoji={recipe.emoji} compact paused />
+        <>
+          <PanelCard>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11.5px] font-semibold text-stone-800">菜谱库</div>
+              <span className="text-[9px] text-stone-400">{recipes.length} 道 · {KITCHEN_CUISINES.length - 1} 类菜系</span>
+            </div>
+            <div className="mt-2 flex items-center rounded-full border border-stone-200 bg-white px-3">
+              <Search className="h-3.5 w-3.5 text-stone-300" />
+              <input value={query} onChange={(event) => setQuery(event.target.value.slice(0, 60))} placeholder="搜菜系、菜名或食材，例如：泰国菜、冬阴功、豆腐…" className="min-w-0 flex-1 bg-transparent px-2 py-2 text-[11px] outline-none" />
+              {query && <button type="button" onClick={() => setQuery("")} className="text-[9px] text-stone-400">清空</button>}
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {KITCHEN_CUISINES.map((item) => (
+                <button key={item.id} type="button" onClick={() => setCuisine(item.id)} className={`rounded-full border px-2.5 py-1 text-[9px] transition-colors ${cuisine === item.id ? "border-transparent text-white" : "border-stone-200 bg-white text-stone-500 hover:border-stone-300"}`} style={cuisine === item.id ? { backgroundColor: accent } : undefined}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            {aiTargetLabel ? (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FAF9F7] px-2.5 py-2">
+                <span className="text-[9px] leading-relaxed text-stone-500">库里没有满意的菜系？让搭子按「{aiTargetLabel}」现搜一道完整做法。</span>
+                <button
+                  type="button"
+                  onClick={searchWithAI}
+                  disabled={aiSearching}
+                  className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-full border border-[#c9d5ef] bg-white px-2.5 text-[9px] font-medium text-[#384877] disabled:opacity-50"
+                >
+                  {aiSearching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} AI 搜「{aiTargetLabel}」菜谱
+                </button>
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="truncate text-[11.5px] font-semibold text-stone-800">{recipe.name}</span>
-                  <span className="rounded-full bg-[#eef2fb] px-1.5 py-0.5 text-[8px] text-[#384877]">{recipe.cuisine}</span>
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[8.5px] text-stone-400">
-                  <span>{recipe.time_min} 分钟</span>
-                  <span>· {recipe.difficulty}</span>
-                  <span>· {recipe.servings} 人份</span>
-                </div>
-                <p className="mt-1 line-clamp-2 text-[9px] leading-relaxed text-stone-500">{recipe.intro}</p>
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {(recipe.tags || []).slice(0, 2).map((tag) => <span key={tag} className="rounded-full bg-[#FAF9F7] px-1.5 py-0.5 text-[8px] text-stone-500">{tag}</span>)}
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
+            ) : (
+              <p className="mt-2 text-[8.5px] leading-relaxed text-stone-400">输入任意菜系或菜名后，可以让搭子现搜并生成可跟做的菜谱。</p>
+            )}
+          </PanelCard>
+
+          {recipes.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-stone-200 bg-white px-4 py-6 text-center">
+              <p className="text-[10px] text-stone-400">没有找到匹配的菜谱，换个菜名或食材试试</p>
+              <button
+                type="button"
+                onClick={searchWithAI}
+                disabled={aiSearching || !aiTargetLabel}
+                className="mt-2 inline-flex min-h-[34px] items-center gap-1 rounded-full px-3.5 text-[9.5px] font-medium text-white disabled:opacity-40"
+                style={{ backgroundColor: accent }}
+              >
+                {aiSearching ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} 让搭子现做「{aiTargetLabel || "这道菜"}」
+              </button>
+            </div>
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {recipes.map((recipe) => (
+                <button key={recipe.id} type="button" onClick={() => openDetail(recipe.id)} className="group flex gap-2.5 rounded-2xl border border-stone-200 bg-white p-2.5 text-left transition-colors hover:border-[#c9d5ef]">
+                  <div className="w-24 shrink-0">
+                    <KitchenCookAnimation animation={recipe.animation} emoji={recipe.emoji} compact paused />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="truncate text-[11.5px] font-semibold text-stone-800">{recipe.name}</span>
+                      <span className="rounded-full bg-[#eef2fb] px-1.5 py-0.5 text-[8px] text-[#384877]">{recipe.cuisine}</span>
+                      {recipe.custom && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[8px] text-amber-700">AI 菜谱</span>}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[8.5px] text-stone-400">
+                      <span>{recipe.time_min} 分钟</span>
+                      <span>· {recipe.difficulty}</span>
+                      <span>· {recipe.servings} 人份</span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-[9px] leading-relaxed text-stone-500">{recipe.intro}</p>
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {(recipe.tags || []).slice(0, 2).map((tag) => <span key={tag} className="rounded-full bg-[#FAF9F7] px-1.5 py-0.5 text-[8px] text-stone-500">{tag}</span>)}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -588,7 +637,7 @@ function IngredientRatio({ tint, pantry, kitchen, saveKitchen, onOpenModule }) {
       });
       const generated = result?.recipe;
       if (!generated?.id) throw new Error("没有生成菜谱");
-      const nextCustom = [generated, ...customRecipes.filter((item) => item.id !== generated.id)].slice(0, 6);
+      const nextCustom = mergeKitchenCustomRecipes(customRecipes, [generated]);
       saveKitchen({ custom_recipes: nextCustom, recipe_id: generated.id });
       setServings(Number(generated.servings) || 2);
       toast.success(`根据现有食材生成了「${generated.name}」`);
@@ -763,6 +812,9 @@ export default function KitchenPanel({ buddy, profile, tint, section = "recipes"
     });
   };
 
+  if (section === "weekly") {
+    return <KitchenWeeklyPanel tint={tint} saveKitchen={saveKitchen} onOpenModule={onOpenModule} />;
+  }
   if (section === "cook") {
     return <RealtimeCook tint={tint} pantry={pantry} kitchen={kitchen} saveKitchen={saveKitchen} onOpenModule={onOpenModule} />;
   }

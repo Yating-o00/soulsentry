@@ -548,7 +548,7 @@ export default function BuddyModuleManager({ open, onOpenChange, buddy, profile,
           {fixedDirectory && (
             <p className="rounded-xl bg-[#FAF9F7] px-3 py-2 text-[10px] leading-relaxed text-stone-400">
               {kitchenDirectory
-                ? "厨房搭子的目录固定为今日、菜谱、实时跟做、食材配比、心得广场、创意发明、商家后厨。"
+                ? "厨房搭子的目录固定为今日、菜谱、每周菜单、实时跟做、食材配比、心得广场、创意发明、商家后厨。"
                 : familyHealthDirectory
                 ? "家庭健康搭子的目录固定为今日、健康档案、轻护理、轻问诊、用药管理、报告评估、中医问诊。"
                 : buddy?.id === "study"

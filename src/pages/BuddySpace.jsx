@@ -46,6 +46,7 @@ const FAMILY_HEALTH_SECTION_BY_TYPE = {
 
 const KITCHEN_SECTION_BY_TYPE = {
   kitchen_recipes: "recipes",
+  kitchen_weekly: "weekly",
   kitchen_cook: "cook",
   kitchen_ratio: "ratio",
   kitchen_insights: "insights",

@@ -5,7 +5,9 @@ import {
   KITCHEN_RECIPES,
   adjustRecipeIngredients,
   findKitchenRecipe,
+  findRecipeForQuery,
   localCookCoachReply,
+  recommendRecipesByCondition,
   suggestRecipesByPantry,
 } from "../../../shared/kitchenRecipes.js";
 
@@ -59,8 +61,12 @@ export function sanitizeKitchenRecipe(raw) {
   const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(sanitizeStep).filter(Boolean).slice(0, 12);
   const ingredients = (Array.isArray(raw.ingredients) ? raw.ingredients : []).map(sanitizeIngredient).filter(Boolean).slice(0, 24);
   if (!name || ingredients.length === 0 || steps.length === 0) return null;
+  const rawId = cleanText(raw.id, 48);
+  const id = !rawId || findKitchenRecipe(rawId)
+    ? `ai_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
+    : rawId;
   return {
-    id: cleanText(raw.id, 48) || `ai_${Date.now().toString(36)}`,
+    id,
     name,
     cuisine: cleanText(raw.cuisine, 16) || "家常",
     emoji: cleanText(raw.emoji, 8) || "🍳",
@@ -128,7 +134,7 @@ export function buildKitchenCoachPrompt({ mode = "step", recipe, availableIngred
     adjusted.optionalMissing.length > 0 ? `缺少可选食材：${adjusted.optionalMissing.map((item) => `${item.name}（${item.reminder}）`).join("；")}` : "",
   ].filter(Boolean).join("\n");
   if (mode === "recipe") {
-    return `用户现有食材：${availableIngredients.length > 0 ? availableIngredients.join("、") : "未填写"}\n用户偏好/问题：${cleanText(userMessage, 300) || "根据现有食材推荐一道简单可执行的家常菜"}\n已有常见菜谱参考：${KITCHEN_RECIPES.slice(0, 6).map((item) => item.name).join("、")}`;
+    return `用户现有食材：${availableIngredients.length > 0 ? availableIngredients.join("、") : "未填写"}\n用户想搜索/想做的菜系、菜名或条件：${cleanText(userMessage, 300) || "根据现有食材推荐一道简单可执行的家常菜"}\n已有常见菜谱参考：${KITCHEN_RECIPES.map((item) => `${item.name}（${item.cuisine}）`).join("、")}`;
   }
   if (mode === "ratio") {
     return `${recipeContext(recipe)}\n${pantryLine}\n${missingLine || "现有食材可以完成"}\n当前份量：${adjusted.servings} 人份（原配方 ${adjusted.baseServings} 人份，已等比缩放）\n用户问题：${cleanText(userMessage, 300) || "没有某些食材时怎么调整配比或替代？"}`;
@@ -138,14 +144,21 @@ export function buildKitchenCoachPrompt({ mode = "step", recipe, availableIngred
 
 function fallbackResult({ mode, recipe, availableIngredients, servings, stepIndex, userMessage }) {
   if (mode === "recipe") {
+    const query = cleanText(userMessage, 160);
+    const found = findRecipeForQuery(query);
     const suggestions = suggestRecipesByPantry(availableIngredients, { limit: 1 });
-    const picked = suggestions[0]?.recipe || KITCHEN_RECIPES[0];
+    const pantryPick = suggestions[0]?.recipe || null;
+    const wantsSearch = /搜索|查找|菜系|想吃|来一道|怎么做|做法|推荐/.test(query);
+    const picked = (wantsSearch && found) ? found : (pantryPick || found || KITCHEN_RECIPES[0]);
+    const fromSearch = Boolean(found && picked === found);
     return {
       action: "done",
-      reply: `根据你现有的食材，先推荐「${picked.name}」：${picked.intro}`,
+      reply: fromSearch
+        ? `找到「${picked.name}」（${picked.cuisine}）的做法：${picked.intro}`
+        : `根据你现有的食材，先推荐「${picked.name}」：${picked.intro}`,
       step_index: 0,
       tip: picked.tips?.[0] || "",
-      reminders: suggestions[0]?.adjusted?.reminders?.slice(0, 3) || [],
+      reminders: fromSearch ? [] : (suggestions[0]?.adjusted?.reminders?.slice(0, 3) || []),
       recipe: picked,
     };
   }
@@ -169,6 +182,90 @@ function fallbackResult({ mode, recipe, availableIngredients, servings, stepInde
   }, { recipe, stepIndex, action: base.action, adjusted });
 }
 
+export function buildKitchenConditionPrompt({
+  condition = "",
+  availableIngredients = [],
+  servings = 2,
+  localSuggestions = [],
+} = {}) {
+  const localLine = (Array.isArray(localSuggestions) ? localSuggestions : [])
+    .slice(0, 6)
+    .map((item) => `- ${item.recipe?.name}（id: ${item.recipe?.id}，${item.recipe?.cuisine}）：${item.reason}`)
+    .join("\n");
+  return [
+    `用户提出的条件/场景：${cleanText(condition, 300) || "未填写"}`,
+    `用户现有食材：${availableIngredients.length > 0 ? availableIngredients.join("、") : "未填写"}`,
+    `用餐人数：${servings} 人`,
+    `本地菜谱库初步匹配（可直接复用这些 id，也可补充更贴合的菜，但不要重复）：\n${localLine || "无"}`,
+    "请推荐 3-4 道最贴合这个条件的菜；复用时只填 recipe_id、reason 和 recipe 可省略；需要新菜时在 recipe 里给出完整可执行做法。",
+  ].join("\n");
+}
+
+export function sanitizeConditionResult(raw, { condition = "", fallback = null } = {}) {
+  const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const list = Array.isArray(data.recommendations) ? data.recommendations : [];
+  const recommendations = [];
+  const seen = new Set();
+  for (const item of list.slice(0, 6)) {
+    if (!item || typeof item !== "object") continue;
+    const reason = cleanText(item.reason, 140);
+    const existingId = cleanText(item.recipe_id, 48);
+    const builtin = existingId ? findKitchenRecipe(existingId) : null;
+    if (builtin) {
+      if (seen.has(builtin.id)) continue;
+      seen.add(builtin.id);
+      recommendations.push({
+        recipe_id: builtin.id,
+        name: builtin.name,
+        cuisine: builtin.cuisine,
+        emoji: builtin.emoji,
+        reason: reason || `适合「${cleanText(condition, 20)}」的场景，做法简单好执行。`,
+        custom: false,
+        recipe: null,
+      });
+      continue;
+    }
+    const generated = sanitizeKitchenRecipe(item.recipe || (item.name ? item : null));
+    if (!generated || seen.has(generated.id)) continue;
+    seen.add(generated.id);
+    recommendations.push({
+      recipe_id: generated.id,
+      name: generated.name,
+      cuisine: generated.cuisine,
+      emoji: generated.emoji,
+      reason: reason || generated.intro || `适合「${cleanText(condition, 20)}」的场景。`,
+      custom: true,
+      recipe: generated,
+    });
+    if (recommendations.length >= 4) break;
+  }
+  if (recommendations.length === 0) return fallback || null;
+  return {
+    reply: cleanText(data.reply, 220) || fallback?.reply || "",
+    recommendations: recommendations.slice(0, 4),
+  };
+}
+
+function fallbackConditionResult({ condition, availableIngredients = [] }) {
+  const local = recommendRecipesByCondition(condition, { available: availableIngredients, limit: 4 });
+  return {
+    action: "done",
+    reply: local.length > 0
+      ? `按「${cleanText(condition, 30)}」给你挑了 ${local.length} 道菜：${local.map((item) => item.recipe.name).join("、")}。点开可以看完整做法，也可以直接开始跟做。`
+      : "说说家里的情况，比如谁感冒了、孩子最近爱吃什么，我再帮你挑菜。",
+    recommendations: local.map(({ recipe, reason }) => ({
+      recipe_id: recipe.id,
+      name: recipe.name,
+      cuisine: recipe.cuisine,
+      emoji: recipe.emoji,
+      reason,
+      custom: false,
+      recipe: null,
+    })),
+    tailored: false,
+  };
+}
+
 export async function runKitchenCoach({
   mode = "step",
   recipe = null,
@@ -179,7 +276,37 @@ export async function runKitchenCoach({
   userMessage = "",
   history = [],
 } = {}) {
-  const safeMode = ["step", "ratio", "recipe"].includes(mode) ? mode : "step";
+  const safeMode = ["step", "ratio", "recipe", "condition"].includes(mode) ? mode : "step";
+  const available = Array.isArray(availableIngredients) ? availableIngredients.map((item) => cleanText(item, 20)).filter(Boolean).slice(0, 40) : [];
+  if (safeMode === "condition") {
+    const condition = cleanText(userMessage, 300);
+    const safeServings = Number.isFinite(Number(servings)) ? Math.max(1, Math.min(12, Number(servings))) : 2;
+    const localSuggestions = recommendRecipesByCondition(condition, { available, limit: 4 });
+    const fallback = fallbackConditionResult({ condition, availableIngredients: available });
+    if (!condition) return fallback;
+    const systemPrompt = "你是厨房搭子的饮食场景推荐 Agent。根据用户提出的家庭、身体、口味或时间条件，推荐 3-4 道最合适的菜，并说明每道菜为什么适合。优先复用本地菜谱库里的 recipe_id，不要重复同一道菜；本地没有合适的时候给出完整可执行的新菜谱（食材用量按 2 人份、4-7 步做法和关键提示）。涉及过敏、幼儿、孕产或慢病时给出安全提醒，并提示遵医嘱，不使用生食、酒精等不适合的食材。只输出严格 JSON。";
+    const schemaLine = `{"reply":"一句总结（60字内）","recommendations":[{"recipe_id":"已有菜谱id（没有就留空）","reason":"推荐理由（50字内）","recipe":{"name":"新菜名（仅新菜填写）","cuisine":"川菜|粤菜|家常等","emoji":"1-2个相关emoji","animation":"chop|sizzle|boil|steam|mix","time_min":20,"difficulty":"入门|进阶|挑战","servings":2,"tags":["标签"],"intro":"一句话介绍","ingredients":[{"name":"食材","amount":2,"unit":"个","optional":false,"substitute":"替代建议","note":""}],"steps":[{"title":"步骤名","action":"具体操作","time":"3 分钟","tip":"关键提示","visual":"chop|sizzle|boil|steam|mix"}],"tips":["小贴士"]}}]}`;
+    const prompt = `${buildKitchenConditionPrompt({ condition, availableIngredients: available, servings: safeServings, localSuggestions })}\n\n请只输出 JSON：\n${schemaLine}`;
+    try {
+      const result = await invokeKimiText({
+        systemPrompt,
+        prompt,
+        responseJsonSchema: true,
+        withUsage: true,
+        models: FAST_TEXT_MODELS,
+        maxTokens: 3000,
+        temperature: 0.3,
+        fetchTimeout: 16000,
+        preferDeepSeek: true,
+      });
+      const parsed = sanitizeConditionResult(result.data, { condition, fallback });
+      if (!parsed) return { ...fallback, failed: true };
+      return { action: "done", ...parsed, tailored: parsed !== fallback };
+    } catch (error) {
+      console.warn("[kitchen/condition] AI 降级:", error?.message || error);
+      return { ...fallback, failed: true };
+    }
+  }
   let targetRecipe = findKitchenRecipe(recipeId) || sanitizeKitchenRecipe(recipe) || null;
   if (safeMode === "recipe" && !targetRecipe) targetRecipe = KITCHEN_RECIPES[0];
   if (!targetRecipe) {
@@ -192,7 +319,6 @@ export async function runKitchenCoach({
       recipe: null,
     };
   }
-  const available = Array.isArray(availableIngredients) ? availableIngredients.map((item) => cleanText(item, 20)).filter(Boolean).slice(0, 40) : [];
   const safeServings = Number.isFinite(Number(servings)) ? Math.max(1, Math.min(12, Number(servings))) : targetRecipe.servings || 2;
   const safeStepIndex = Math.max(0, Math.min((targetRecipe.steps?.length || 1) - 1, Math.round(Number(stepIndex) || 0)));
   const adjusted = adjustRecipeIngredients(targetRecipe, { available, servings: safeServings });
@@ -205,7 +331,7 @@ export async function runKitchenCoach({
     userMessage,
   });
   const systemPrompt = safeMode === "recipe"
-    ? "你是厨房搭子的菜谱设计 Agent。请根据用户现有食材、口味和时间，设计一道可执行的家常菜或常见菜系做法；食材用量按 2 人份写清，步骤 4-7 步，写清每步动作和关键提示；优先使用用户已有食材，缺少的写替代方案；不吃/过敏食材不要加入。只输出严格 JSON。"
+    ? "你是厨房搭子的菜谱搜索与设计 Agent。用户要搜索某个菜系、某道菜或某种场景下的菜时，给出一道符合要求的代表性菜谱，cuisine 写清真实菜系；也可以根据用户现有食材、口味和时间设计一道可执行的家常菜或常见菜系做法。食材用量按 2 人份写清，步骤 4-7 步，写清每步动作和关键提示；优先使用用户已有食材，缺少的写替代方案；不吃/过敏食材不要加入。只输出严格 JSON。"
     : "你是厨房搭子的实时跟做教练。交互要简单直接：先判断用户刚才的步骤顺序和做法是否正确，再告诉用户当前/下一步具体怎么做。如果用户步骤顺序错了，直接指出应该先做什么、为什么；如果用户缺少某种食材，可选食材直接提醒可以省略或替代并继续，主料缺失给出可行替代或简化方案，不要卡住用户；每次回复不超过 120 字，口语化，最多两个小动作。只输出严格 JSON。";
   const schemaLine = safeMode === "recipe"
     ? `{"action":"done","reply":"一句简短说明（60字内）","recipe":{"name":"菜名","cuisine":"川菜|粤菜|家常等","emoji":"1-2个相关emoji","animation":"chop|sizzle|boil|steam|mix","time_min":20,"difficulty":"入门|进阶|挑战","servings":2,"tags":["标签"],"intro":"一句话介绍","ingredients":[{"name":"食材","amount":2,"unit":"个","optional":false,"substitute":"替代建议","note":""}],"steps":[{"title":"步骤名","action":"具体操作","time":"3 分钟","tip":"关键提示","visual":"chop|sizzle|boil|steam|mix"}],"tips":["小贴士"]},"step_index":0,"tip":"","reminders":[]}`

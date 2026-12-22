@@ -3,7 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/auth.js";
-import { KITCHEN_RECIPES, searchKitchenRecipes } from "../../../shared/kitchenRecipes.js";
+import { KITCHEN_CUISINES, KITCHEN_RECIPES, searchKitchenRecipes } from "../../../shared/kitchenRecipes.js";
 import { runKitchenCoach } from "../services/kitchenCoach.js";
 
 export const kitchenRouter = Router();
@@ -20,7 +20,7 @@ const KITCHEN_SOURCE_TO_KIND = Object.fromEntries(
 const KITCHEN_SOURCES = Object.values(KITCHEN_KIND_SOURCE);
 
 const coachSchema = z.object({
-  mode: z.enum(["step", "ratio", "recipe"]).optional().default("step"),
+  mode: z.enum(["step", "ratio", "recipe", "condition"]).optional().default("step"),
   recipe_id: z.string().trim().max(60).optional().default(""),
   recipe: z.record(z.any()).optional().nullable(),
   available_ingredients: z.array(z.string().trim().max(30)).max(40).optional().default([]),
@@ -117,7 +117,10 @@ function serializePost(note, userId = "") {
 kitchenRouter.get("/recipes", (req, res) => {
   const q = String(req.query.q || "").trim().slice(0, 80);
   const cuisine = String(req.query.cuisine || "all").trim().slice(0, 20);
-  return res.json({ recipes: q || (cuisine && cuisine !== "all") ? searchKitchenRecipes(q, cuisine) : KITCHEN_RECIPES });
+  return res.json({
+    cuisines: KITCHEN_CUISINES,
+    recipes: q || (cuisine && cuisine !== "all") ? searchKitchenRecipes(q, cuisine) : KITCHEN_RECIPES,
+  });
 });
 
 kitchenRouter.post("/coach", async (req, res) => {

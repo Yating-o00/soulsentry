@@ -29,6 +29,7 @@ test("解读 Agent 的出处只能来自知识库检索结果", () => {
   const entries = searchDestinyKnowledge("化忌和命宫", { limit: 3 });
   const reading = sanitizeDestinyReading({
     title: "命宫化忌的通俗解读",
+    plain_summary: "这次分析想提醒你别把注意力全放在担心结果上，先看眼前能做的一步。",
     summary: "这更像一种容易执着的倾向，不是坏事。",
     confidence: "medium",
     sections: [{ title: "盘面依据", content: "命宫化忌，需要结合三方四正。" }, { title: "可以怎么做", items: ["先观察一周"] }],
@@ -38,6 +39,7 @@ test("解读 Agent 的出处只能来自知识库检索结果", () => {
     ],
   }, entries);
   assert.equal(reading.sections.length, 2);
+  assert.match(reading.plain_summary, /先看眼前能做的一步/);
   assert.ok(reading.sources.length >= 1);
   assert.ok(reading.sources.every((source) => source.source !== "《不存在的书》"));
   assert.ok(reading.disclaimer.includes("传统文化"));
@@ -74,6 +76,7 @@ test("问事解读会被收成有条理、不赘述的结构", () => {
 test("问答中心会把答案收成动态图解、关联追问与关联条目", () => {
   const entries = searchDestinyKnowledge("京房八宫纳甲", { limit: 4 });
   const answer = sanitizeDestinyKnowledgeAnswer({
+    plain_summary: "简单说，京房先用八宫把卦排好，再用纳甲把每个爻配上干支和五行。",
     answer: "京房以八宫统六十四卦，再用纳甲把干支五行配入六爻。",
     key_points: ["八宫定结构", "纳甲配干支", "世应飞伏看主客与隐显"],
     visual: {
@@ -90,6 +93,7 @@ test("问答中心会把答案收成动态图解、关联追问与关联条目",
     related_questions: ["世应怎么定？", "飞伏和六亲有什么关系？"],
     sources: [{ source: "《京氏易传》", chapter: "八宫卦次" }, { source: "《不存在的书》", chapter: "编造" }],
   }, entries, "京房八宫纳甲");
+  assert.match(answer.plain_summary, /八宫把卦排好/);
   assert.equal(answer.visual.type, "cycle");
   assert.equal(answer.visual.nodes.length, 3);
   assert.equal(answer.visual.links.length, 3);

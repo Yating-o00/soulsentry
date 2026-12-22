@@ -13,6 +13,11 @@ export default function DestinyReadingView({ reading, entries = [] }) {
           <Badge tone={tone}>可信度 {reading.confidence === "high" ? "较高" : reading.confidence === "low" ? "有限" : "中等"}</Badge>
         </div>
         <div className="mt-1 text-[13px] font-semibold text-stone-900">{reading.title}</div>
+        {reading.plain_summary && (
+          <p className="mt-1.5 rounded-xl border border-[#dbe4f3] bg-[#f7f9fd] px-3 py-2 text-[11.5px] leading-6 text-stone-800">
+            <span className="mr-1 text-[9px] font-semibold text-[#384877]">说人话</span>{reading.plain_summary}
+          </p>
+        )}
         {reading.summary && <p className="mt-1 text-[12px] leading-6 text-stone-700">{reading.summary}</p>}
       </div>
       {(reading.sections || []).map((section, index) => (

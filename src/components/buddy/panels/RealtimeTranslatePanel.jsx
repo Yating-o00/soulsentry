@@ -685,15 +685,11 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
             <div className="min-w-0 flex-1">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#dbe5fb]/30 bg-white/10 px-2.5 py-1 text-[9.5px] tracking-[0.1em] text-[#dbe5fb] sm:text-[10px] sm:tracking-[0.14em]">
-                <Languages className="h-3 w-3" /> 同声传译 · 不预设场景
+                <Languages className="h-3 w-3" /> 同声传译
               </span>
               <h2 className="mt-2 text-[19px] font-semibold leading-snug sm:mt-2.5 sm:text-[22px]">
-                遇到需要翻译的时候，直接开口就行
+                实时翻译
               </h2>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-white/72 sm:max-w-xl sm:text-[12px]">
-                不用先选场景。把你听到或想说的话直接输入、说出来，中文会译成地道的{languageMeta.label}，
-                外语会译成中文并解释语气和 native 说法。一段真实沟通结束后，可以选择把它转为口语剧场，重新演练。
-              </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:justify-end">
               <span className="whitespace-nowrap rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] text-white/80">
@@ -764,10 +760,6 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
 
             <div className="rounded-2xl border border-[#dce5f3] bg-[#f7f9fd] px-3 py-3">
               <div className="text-[10px] font-semibold text-[#38457a]">把这段真实沟通变成一次演练</div>
-              <p className="mt-1 text-[10px] leading-relaxed text-stone-500">
-                会把你刚才真实说过的话、听到的话和地道表达一起编排成口语剧场的自定义场景，
-                由虚拟人陪你用更专业、更 native 的表达重新走一遍。
-              </p>
               <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                 <button
                   type="button"
@@ -828,15 +820,10 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
                     </h3>
                     {effectiveActiveSession && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-medium text-emerald-700">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" /> 同传中
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" /> 同传中 · {activeEntries.length} 句
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-[10.5px] leading-relaxed text-stone-500">
-                    {effectiveActiveSession
-                      ? `已逐句同传 ${activeEntries.length} 句。继续说或输入，沟通告一段落时点「完成本次场景」。`
-                      : "遇到任何需要翻译的时候，直接说中文或对方的话；系统会逐句翻译、记录这段真实沟通。"}
-                  </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {speechSideOptions.length > 1 && (
@@ -901,7 +888,7 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
                   rows={2}
                   maxLength={800}
                   disabled={sending}
-                  placeholder={`直接说中文或${languageMeta.label}——不管是你要说的话，还是对方说的话，按回车立即翻译…`}
+                  placeholder={`输入中文或${languageMeta.label}，按回车翻译…`}
                   className="min-h-[64px] flex-1 resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none disabled:opacity-60"
                 />
                 <button
@@ -931,7 +918,7 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
 
               <div className="mt-2.5 flex items-center justify-between gap-2">
                 <div className="min-h-[16px] text-[10px] text-stone-400">
-                  {error ? <span className="text-rose-600">{error}</span> : "中文会自动译成地道目标语言，外语会自动译成中文并解释语气。"}
+                  {error ? <span className="text-rose-600">{error}</span> : ""}
                 </div>
                 <button
                   type="button"
@@ -949,9 +936,8 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
           {effectiveActiveSession && activeEntries.length > 0 ? (
             <section className="order-1 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#c9d5f2]/55 bg-[#f7f9fd] px-3.5 py-2.5">
-                <div className="min-w-0 text-[10px] leading-relaxed text-stone-500">
-                  这段真实沟通已经同传了 <span className="font-semibold text-[#384877]">{activeEntries.length}</span> 句。
-                  结束后可以选择转为口语剧场，用更专业的表达再演练。
+                <div className="min-w-0 text-[10px] text-stone-500">
+                  已同传 <span className="font-semibold text-[#384877]">{activeEntries.length}</span> 句
                 </div>
                 <button
                   type="button"
@@ -988,10 +974,7 @@ export default function RealtimeTranslatePanel({ buddy, profile, tint, onOpenMod
               <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl bg-[#eef2fb] text-[#4f6296]">
                 <Sparkles className="h-4 w-4" />
               </span>
-              <p className="mt-2 text-[11px] leading-relaxed text-stone-500">
-                不用提前选场景。把此刻真实遇到的话说或输入进来，
-                这里会逐句同传、记录整段沟通；结束后可以转为口语剧场再演练。
-              </p>
+              <p className="mt-2 text-[11px] text-stone-400">暂无同传记录</p>
             </section>
           )}
         </div>

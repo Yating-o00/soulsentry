@@ -489,7 +489,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
     event?.preventDefault?.();
     const description = customForm.description.trim();
     if (description.length < 4) {
-      setCustomError("先写一点场景描述，至少 4 个字，说清你想在什么情况下和谁做什么。");
+      setCustomError("请填写至少 4 个字的场景描述");
       return;
     }
     if (generatingCustom) return;
@@ -641,12 +641,8 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                 <Clapperboard className="h-3 w-3 shrink-0" /> 口语剧场 · 3D 虚拟人
               </span>
               <h2 className="mt-2 text-[19px] font-semibold leading-snug sm:mt-2.5 sm:text-[22px]">
-                选一个场景，把口语演进真实对话
+                口语剧场
               </h2>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-white/72 sm:max-w-xl sm:text-[12px]">
-                两位 3D 虚拟人会先用{languageMeta.label}互相交流、把你带入情境；
-                轮到你时，只要表达出相对正确的意思，他们的互动才会继续。
-              </p>
             </div>
             <div className="flex w-full flex-wrap items-center gap-1.5 md:w-auto md:shrink-0 md:justify-end md:gap-2">
               <span className="whitespace-nowrap rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] text-white/80">
@@ -662,8 +658,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
 
           <div className="mt-3.5 sm:mt-4">
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <span className="text-[9.5px] tracking-[0.1em] text-white/50 sm:text-[10px] sm:tracking-[0.14em]">按你的基础选择场景难度</span>
-              <span className="hidden text-[10px] text-white/45 sm:inline">难度越合适，越容易开口</span>
+              <span className="text-[9.5px] tracking-[0.1em] text-white/50 sm:text-[10px] sm:tracking-[0.14em]">选择难度</span>
             </div>
             <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
               {THEATER_LEVELS.map((item) => {
@@ -691,9 +686,6 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                 );
               })}
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-white/55">
-              {levelMeta.label}：{levelMeta.description}
-            </p>
           </div>
 
           <div className="mt-3.5 grid grid-cols-2 gap-2 sm:mt-4 sm:flex sm:flex-wrap">
@@ -829,11 +821,8 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
         <div className="mb-2 flex items-center justify-between gap-2">
           <div>
             <h3 className="text-[13px] font-semibold text-stone-800">
-              {levelMeta.label}场景 · 选一个进入
+              {levelMeta.label}场景
             </h3>
-            <p className="mt-0.5 text-[10px] text-stone-400">
-              场景里的地点、时间、道具和对白都按当前水平准确编排，虚拟人会根据你的意思推进剧情。
-            </p>
           </div>
           <span className="shrink-0 text-[10px] text-stone-400">{scenes.length} 个场景</span>
         </div>
@@ -925,10 +914,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-[#eef2fb] px-2 py-0.5 text-[9px] text-[#4f6296]">
                   <Wand2 className="h-3 w-3" /> 自定义场景 · {levelMeta.label} {levelMeta.cefr} · {languageMeta.label}
                 </div>
-                <h3 className="mt-1.5 text-[16px] font-semibold text-stone-900">描述你想演的场景</h3>
-                <p className="mt-0.5 text-[10px] leading-relaxed text-stone-500">
-                  写下地点、人物和想做的事，系统会按你的设定和目标语言生成完整的 3D 对话练习，包括虚拟人的来回互动与你需要回应的台词。
-                </p>
+                <h3 className="mt-1.5 text-[16px] font-semibold text-stone-900">自定义场景</h3>
               </div>
               <button
                 type="button"
@@ -1004,7 +990,7 @@ export default function LanguageTheaterPanel({ buddy, profile, tint }) {
                 <textarea
                   value={customForm.custom_content}
                   onChange={(event) => setCustomForm((prev) => ({ ...prev, custom_content: event.target.value.slice(0, 300) }))}
-                  placeholder="会准确写进场景和参考答案，例如：指定要“无酒精”的儿童感冒药，预算 1500 日元，店员叫佐藤。"
+                  placeholder="例如：无酒精儿童感冒药，预算 1500 日元，店员叫佐藤"
                   rows={2}
                   disabled={generatingCustom}
                   className="mt-1 w-full resize-none rounded-xl border border-stone-200 bg-[#FAF9F7] px-3 py-2 text-[12px] leading-relaxed text-stone-800 placeholder:text-stone-400 focus:border-[#7f96c9] focus:bg-white focus:outline-none"

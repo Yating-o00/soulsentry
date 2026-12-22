@@ -228,6 +228,7 @@ function fallbackReading(cast) {
   ].filter(Boolean).join(" ");
   return {
     title: `干支易象 · ${cast.subject.ganzhi}遇${cast.guest.ganzhi}｜关于「${focus.slice(0, 18)}」`,
+    plain_summary: `你问的是「${focus}」。这次象意主要在提醒你先看清自己的状态和外部环境的关系，再决定推进节奏；先做一件本周能验证的小事。`,
     summary: `你问的是「${focus}」。这次以日柱${cast.subject.ganzhi}为主象、时柱${cast.guest.ganzhi}为客象，变象落在${cast.change.ganzhi}，整体呈现「${cast.phase.label}」的节奏。${cast.phase.note} 象意只能帮助你看清关系和变化方向，具体结果仍要回到现实反馈。`,
     confidence: "medium",
     sections: [
@@ -294,6 +295,7 @@ function sanitizeReading(raw, cast) {
   const fallback = fallbackReading(cast);
   return {
     title: cleanText(data.title, 60) || fallback.title,
+    plain_summary: cleanMultiline(data.plain_summary ?? data.easy_read ?? data.plain, 360) || fallback.plain_summary || "",
     summary: cleanMultiline(data.summary, 1000) || fallback.summary,
     confidence: ["low", "medium", "high"].includes(data.confidence) ? data.confidence : "medium",
     sections: sections.length > 0 ? sections : fallback.sections,
@@ -315,7 +317,7 @@ ${summarizeGanzhiChangeForPrompt(cast)}
 ${destinyKnowledgePrompt(knowledgeEntries)}
 
 请只输出 JSON：
-{"title":"解读标题（40字内）","summary":"先给 200-350 字的总体回答：直接回应用户问题，并说明主象、客象、变象与变化阶段给出的主要倾向；用倾向性表述，不做绝对断言","confidence":"low|medium|high","sections":[
+{"title":"解读标题（40字内）","plain_summary":"说人话：用 2-3 句完全不带干支术语的日常语言，说清这次解读对用户问题的核心提醒（80-160字）","summary":"先给 200-350 字的总体回答：直接回应用户问题，并说明主象、客象、变象与变化阶段给出的主要倾向；用倾向性表述，不做绝对断言","confidence":"low|medium|high","sections":[
 {"title":"先回答你这件事","content":"直接回应用户的具体问题，先说人话，再点出主客变三象依据（250-450字）","items":[]},
 {"title":"主象：你此刻的状态","content":"解释日柱干支的象意如何对应问事人的处境（200-350字）","items":[]},
 {"title":"客象：事情与外部的样子","content":"解释时柱干支的象意如何对应所问之事（200-350字）","items":[]},
@@ -326,13 +328,14 @@ ${destinyKnowledgePrompt(knowledgeEntries)}
 ],"actions":["3-8 条现实可执行动作"],"sources":[{"source":"《三命通会》","chapter":"天干地支","quote":""}]}
 
 要求：
+0. 专业分析 + 易懂表达：专业分析要落到主象、客象、变象、干支关系与变化阶段等具体结构，结合实际处境说明依据；同时把术语翻成日常语言，plain_summary 完全不带术语。
 1. 必须围绕用户问的具体事情展开，不要泛泛讲干支理论；术语第一次出现时用括号解释。
 2. 只能使用盘面提供的象意、关系与阶段，不要编造经典原文或新增干支关系；sources 只能引用盘面给定的出处。
 3. 区分“象意结构”“传统解释”“现实建议”三层；不预测生死、疾病、投资结果、法律结果或婚姻成败。
 4. 详细但不重复；优先写这件事的变量、时机、风险和可验证动作。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是命理搭子的干支易象解读 Agent。你熟悉十天干、十二地支的象意、五行生克与合冲关系，也了解京房纳甲与管辂取象传统，但清楚它只是传统文化与自我反思工具。你擅长围绕用户的具体问题，把主象、客象、变象翻译成通俗、有层次、可行动的推演；不编造原文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
+      systemPrompt: "你是命理搭子的干支易象解读 Agent。你熟悉十天干、十二地支的象意、五行生克与合冲关系，也了解京房纳甲与管辂取象传统，但清楚它只是传统文化与自我反思工具。你同时做到专业分析与通俗易懂：推演要落到具体干支象意与关系，表达要日常、清楚、可行动。你擅长围绕用户的具体问题，把主象、客象、变象翻译成通俗、有层次、可行动的推演；不编造原文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,

@@ -246,6 +246,9 @@ button.tarot-card-shell:hover .tarot-card-inner.flipped { transform: translateY(
 .tarot-shimmer.short { width: 62%; }
 .tarot-shimmer.tiny { height: 8px; width: 42%; }
 @keyframes tarot-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+.tarot-plain-takeaway { margin-top: 10px; padding: 10px 12px; border: 1px solid rgba(216,185,120,0.45); border-radius: 13px; background: rgba(216,185,120,0.1); }
+.tarot-plain-takeaway > span { display: inline-block; margin-bottom: 4px; color: var(--t-gold); font-size: 9px; letter-spacing: 0.12em; }
+.tarot-plain-takeaway p { margin: 0; color: var(--t-cream-bright); font-size: 12px; line-height: 1.8; }
 .tarot-summary-grid { display: grid; gap: 8px; margin-top: 10px; }
 @media (min-width: 680px) { .tarot-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .tarot-insight-card { padding: 10px 11px; border: 1px solid var(--t-line); border-radius: 13px; background: rgba(9,8,7,0.35); }

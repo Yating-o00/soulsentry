@@ -356,6 +356,11 @@ function ReadingView({ reading, entries }) {
           <Badge tone={tone}>可信度 {reading.confidence === "high" ? "较高" : reading.confidence === "low" ? "有限" : "中等"}</Badge>
         </div>
         <div className="mt-1 text-[13px] font-semibold text-stone-900">{reading.title}</div>
+        {reading.plain_summary && (
+          <p className="mt-1.5 rounded-xl border border-[#dbe4f3] bg-[#f7f9fd] px-3 py-2 text-[11.5px] leading-6 text-stone-800">
+            <span className="mr-1 text-[9px] font-semibold text-[#384877]">说人话</span>{reading.plain_summary}
+          </p>
+        )}
         {reading.summary && <p className="mt-1 text-[12px] leading-6 text-stone-700">{reading.summary}</p>}
       </div>
       {(reading.sections || []).map((section, index) => (
@@ -698,9 +703,6 @@ export default function DestinyPanel({ buddy, tint, view }) {
         <>
           <PanelCard>
             <SectionTitle icon={BookOpen} extra={<Badge tone="indigo">京房 · 管辂 · 象数问答</Badge>}>命理问答中心</SectionTitle>
-            <p className="mt-0.5 text-[9px] leading-relaxed text-stone-400">
-              问任意与命理相关的问题：术语、经典体系、盘面方法、京房八宫纳甲与世应飞伏、管辂风角占候与射覆外应等，搭子会检索高关联知识条目，给出专业、通俗、有出处的解释，并配动态图解。
-            </p>
             <div className="mt-2 flex gap-1 rounded-full bg-stone-100 p-0.5">
               {[{ key: "qna", label: "问答中心" }, { key: "ganzhi", label: "干支图谱" }].map((item) => (
                 <button key={item.key} type="button" onClick={() => setKnowledgeMode(item.key)} className={`flex-1 rounded-full px-2 py-1.5 text-[9px] font-medium ${knowledgeMode === item.key ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}>{item.label}</button>
@@ -725,11 +727,10 @@ export default function DestinyPanel({ buddy, tint, view }) {
                     }}
                     rows={3}
                     maxLength={800}
-                    placeholder="问任意命理问题，例如：京房八宫卦和纳甲是什么关系？管辂如何用风角与射覆取象？六爻世应怎么判断？…（⌘/Ctrl + Enter 发送）"
+                    placeholder="输入任意命理问题…"
                     className="w-full resize-none border-0 bg-transparent p-0 text-[11px] leading-5 text-stone-700 outline-none placeholder:text-stone-400"
                   />
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-[8.5px] text-stone-400"><Sparkles className="h-2.5 w-2.5" /> 自动检索高关联条目，并生成动态图解与关联追问</span>
+                  <div className="mt-1 flex items-center justify-end gap-2">
                     <button type="button" onClick={() => askKnowledge()} disabled={knowledgeLoading || !knowledgeQuery.trim()} className="inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[10px] font-medium text-white disabled:opacity-50" style={{ backgroundColor: accent }}>
                       {knowledgeLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />} {knowledgeLoading ? "检索与图解中…" : "开始解答"}
                     </button>
@@ -742,12 +743,7 @@ export default function DestinyPanel({ buddy, tint, view }) {
           {knowledgeMode === "qna" && knowledgeLoading && (
             <PanelCard>
               <div className="flex items-center gap-2 py-3 text-[10px] text-stone-500">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在检索高关联知识条目、生成专业解释与动态图解…
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {["检索关联条目", "提炼体系关系", "绘制动态图解", "核对出处"].map((step, index) => (
-                  <Badge key={step} tone={index === 0 ? "indigo" : "stone"}>{step}</Badge>
-                ))}
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> 正在生成解答与动态图解…
               </div>
             </PanelCard>
           )}
@@ -755,10 +751,7 @@ export default function DestinyPanel({ buddy, tint, view }) {
             <PanelCard>
               <div className="rounded-xl border border-dashed border-stone-200 bg-[#FAF9F7] px-3 py-5 text-center">
                 <Sparkles className="mx-auto h-5 w-5 text-stone-300" />
-                <p className="mt-2 text-[11px] font-medium text-stone-600">问一个命理问题，搭子来画图解释</p>
-                <p className="mx-auto mt-1 max-w-md text-[9px] leading-relaxed text-stone-400">
-                  可以问概念区别、体系源流、经典著作、盘面读法或两个方法的关联。例如「京房八宫和纳甲怎么配合」「管辂的占验体系有什么特点」「世应飞伏在六爻里怎么看」。
-                </p>
+                <p className="mt-2 text-[11px] text-stone-400">输入任意命理问题开始提问</p>
               </div>
             </PanelCard>
           )}
@@ -770,7 +763,14 @@ export default function DestinyPanel({ buddy, tint, view }) {
                   <Badge>{knowledge.query}</Badge>
                   {knowledge.failed && <Badge tone="amber">已降级为条目摘要</Badge>}
                 </div>
-                <p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-relaxed text-stone-700">{knowledge.answer}</p>
+                {knowledge.plain_summary && (
+                  <div className="mt-1.5 rounded-xl border border-[#dbe4f3] bg-[#f7f9fd] px-3 py-2">
+                    <div className="text-[9px] font-semibold text-[#384877]">说人话</div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-stone-700">{knowledge.plain_summary}</p>
+                  </div>
+                )}
+                <div className="mt-1.5 text-[9px] font-medium tracking-widest text-stone-400">专业分析</div>
+                <p className="mt-0.5 whitespace-pre-wrap text-[11px] leading-relaxed text-stone-700">{knowledge.answer}</p>
                 {(knowledge.key_points || []).length > 0 && (
                   <ul className="mt-2 space-y-0.5 rounded-xl bg-[#FAF9F7] px-3 py-2">
                     {knowledge.key_points.map((item, index) => <li key={index} className="text-[10px] leading-relaxed text-stone-600">· {item}</li>)}

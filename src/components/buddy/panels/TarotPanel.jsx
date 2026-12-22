@@ -590,6 +590,12 @@ export default function TarotPanel({ buddy }) {
                     </div>
                   ) : interpretation ? (
                     <>
+                      {interpretation.plain_summary && (
+                        <div className="tarot-plain-takeaway">
+                          <span>说人话</span>
+                          <p>{interpretation.plain_summary}</p>
+                        </div>
+                      )}
                       <div className="tarot-summary-grid">
                         <div className="tarot-insight-card">
                           <span>整体核心主题</span>

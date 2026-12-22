@@ -200,9 +200,12 @@ export function buildTarotLocalInterpretation({ question = "", theme = "", sprea
   const advice = [...new Set(drawList.map((item) => `围绕「${questionShort}」，${item.card.action}`).filter(Boolean))].slice(0, 4);
   if (advice.length === 0) advice.push(domainGuidanceLead(analysis.domain));
   const verification = `接下来 7 天，围绕「${questionShort}」留意一次与「${essences[0] || "当下"}」有关的具体事件：记录发生了什么、你的感受和下一步行动，再回来看这组牌是否真的帮你看清问题。`;
+  const firstAction = String(first?.card?.action || "").replace(/[。；;]$/, "");
+  const plain_summary = `这次牌面主要在提醒你关注「${(first?.keywords?.[0]) || "当下的感受"}」和「${(second?.keywords?.[0]) || "下一步行动"}」。先不用急着断定结果，把注意力放回你现在能做的一小步：${firstAction || "选一件本周可以验证的小事"}。`;
 
   return {
     summary,
+    plain_summary,
     synthesis,
     positions: positionsOut,
     advice,

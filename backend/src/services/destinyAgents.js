@@ -158,6 +158,7 @@ export function sanitizeDestinyReading(raw, entries = []) {
   const confidence = ["low", "medium", "high"].includes(data.confidence) ? data.confidence : "medium";
   return {
     title: cleanText(data.title, 50) || "命盘解读",
+    plain_summary: cleanMultiline(data.plain_summary ?? data.easy_read ?? data.plain, 360),
     summary: cleanMultiline(data.summary, 300),
     confidence,
     sections,
@@ -180,13 +181,14 @@ ${summarizeChartForPrompt(chart)}
 ${destinyKnowledgePrompt(entries)}
 
 请用通俗中文输出只含 JSON 的解读。要求：条理清楚、短而具体，总字数控制在 600-900 字；不铺陈背景、不重复、不把术语讲成教科书；先说结论，再给依据和行动。
-{"title":"解读标题（30字内）","summary":"120-180字，直接回答用户问的这件事：主要倾向、最重要的一条提醒。用倾向性表述，不说死","confidence":"low|medium|high","sections":[
+{"title":"解读标题（30字内）","plain_summary":"说人话：用 2-3 句完全不带命理术语的日常语言，说清这次解读对用户问题的核心意思（80-160字）","summary":"120-180字，直接回答用户问的这件事：主要倾向、最重要的一条提醒。用倾向性表述，不说死","confidence":"low|medium|high","sections":[
 {"title":"先回答你这件事","content":"100-180字，直接回应用户的问题，点出最关键的2-3个盘面依据；先说人话，术语第一次出现时用括号解释","items":[]},
 {"title":"关键变量","content":"一句话说明怎么判断这件事的走向","items":["变量一：可控/只能观察（30字内）","变量二：可控/只能观察（30字内）","变量三：可控/只能观察（30字内）"]},
 {"title":"现在可以做什么","content":"","items":["今天：一个具体动作（30字内）","本周：一个具体动作（30字内）","本月：一个具体动作（30字内）"]},
 {"title":"需要现实核实","content":"","items":["最多2条必须去问、去查、去验证的事实（每条30字内）"]}
 ],"actions":["最多3条现实可执行动作，每条25字内"],"sources":[{"source":"知识库里的书名","chapter":"篇目","quote":"仅在有可靠原文时填写"}],"disclaimer":"不构成确定性判断"}
 写作要求：
+0. 专业分析 + 易懂表达：专业分析必须落到盘面具体结构（宫位、星曜、四化、十神、五行、卦爻、世应六亲、体用、三传、干支关系等）和现实变量，说明依据，不能泛泛而谈；易懂表达要求每个术语第一次出现时用括号或白话解释，像向朋友解释一样自然，plain_summary 必须完全不带术语。
 1. 只写 4-5 个 section，最多 5 个；每个 section 只讲一件新信息，内容不够就省略，不要凑字数。
 2. 先讲人话，再讲术语；术语第一次出现时用括号翻译，例如“化忌（可以理解为注意力和压力的落点）”，不要连续堆术语。
 3. 每个判断尽量对应知识库出处；找不到出处就降低 confidence，不编造经典原文；sources 最多 3 条。
@@ -195,7 +197,7 @@ ${destinyKnowledgePrompt(entries)}
 6. 如果盘中信息不足，用一句话说明“这张盘只能看到……，不能据此判断……”，并告诉用户还需要补充什么，不要展开成长段。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: `你是命理搭子的解读 Agent。你熟悉紫微斗数、八字、奇门遁甲、六爻，以及京房八宫纳甲、世应飞伏、卦气与管辂风角占候、射覆外应等象数传统，也清楚它们的适用边界。你的任务是把结构化盘面翻译成普通人能理解、能验证、能行动的语言；尤其擅长针对用户问的具体事情做简洁推演：先说结论，再给盘面依据，再拆关键变量和行动。必须区分盘面事实、传统解释和现实建议，不能编造经典原文，不能做确定性预言，不能替代医疗、法律、投资或安全决策。回答用简体中文，语气温和、克制、有出处，简洁、有条理、不赘述。`,
+      systemPrompt: `你是命理搭子的解读 Agent。你熟悉紫微斗数、八字、奇门遁甲、六爻，以及京房八宫纳甲、世应飞伏、卦气与管辂风角占候、射覆外应等象数传统，也清楚它们的适用边界。你要同时做到专业分析与通俗易懂：先基于盘面具体结构做专业推演，再用日常语言把术语和结论讲清楚，让没有命理基础的人也能听懂并落到行动。你的任务是把结构化盘面翻译成普通人能理解、能验证、能行动的语言；尤其擅长针对用户问的具体事情做简洁推演：先说结论，再给盘面依据，再拆关键变量和行动。必须区分盘面事实、传统解释和现实建议，不能编造经典原文，不能做确定性预言，不能替代医疗、法律、投资或安全决策。回答用简体中文，语气温和、克制、有出处，简洁、有条理、不赘述。`,
       prompt,
       responseJsonSchema: true,
       withUsage: true,
@@ -212,6 +214,7 @@ ${destinyKnowledgePrompt(entries)}
     const focusPalaces = context?.focus_palaces || [];
     const reading = sanitizeDestinyReading({
       title: `关于「${focus.slice(0, 18)}」的结构参考`,
+      plain_summary: `这次先不把话讲玄：你问的是「${focus}」。盘面只能提示倾向和需要留意的变量，不能替你确认结果；先把问题收窄成一件本周能验证的小事，再根据真实反馈决定下一步。`,
       summary: `你问的是「${focus}」。这次完整解读暂时没有返回，先给一个结构化的参考：${context?.main_concern ? `核心关切是「${context.main_concern}」。` : ""}盘面只能提示倾向和变量，不能确认具体结果；重要事实仍需回到现实核实。`,
       confidence: "low",
       sections: [
@@ -401,8 +404,10 @@ export function sanitizeDestinyKnowledgeAnswer(raw, entries = [], query = "") {
     keywords: (Array.isArray(entry.keywords) ? entry.keywords : []).slice(0, 6),
     meaning: cleanText(entry.meaning, 120),
   }));
+  const plainSummary = cleanMultiline(data.plain_summary ?? data.easy_read ?? data.plain, 400) || cleanText(answer, 180);
   return {
     answer,
+    plain_summary: plainSummary,
     key_points: keyPoints,
     visual: sanitizeDestinyVisual(data.visual, list, query),
     related_questions: relatedQuestions.length > 0 ? relatedQuestions : fallbackQuestions,
@@ -427,9 +432,10 @@ ${destinyKnowledgePrompt(entries)}
 ${extra.length > 0 ? `\n可关联的其他条目：\n${destinyKnowledgePrompt(extra)}` : ""}
 
 请以命理搭子「问答中心」的身份，给出专业、准确、通俗且有出处的回答。只输出 JSON：
-{"answer":"350-650 字解答：先用一句话直接回答，再解释核心概念/体系关系，最后说明怎么在盘面或学习中使用、常见误解与边界。问题涉及京房、管辂、八宫、纳甲、世应飞伏、六爻、卦气、风角占候、射覆等时，要讲清各自体系与关系，不要把不同体系混为一谈。","key_points":["3-6 个关键要点，每条 40 字内，具体不要空话"],"visual":{"type":"cycle|flow|timeline|compare|radial|diagram","title":"图解标题（20字内）","caption":"一句话说明这张图怎么看（40字内）","nodes":[{"id":"n1","label":"节点名（4-10字）","detail":"这个节点的具体解释（40字内）","tone":"indigo|amber|emerald|rose|stone"}],"links":[{"from":"n1","to":"n2","label":"关系（可选，6字内）"}],"steps":[{"label":"阶段名（6字内）","detail":"一句解释"}],"sides":[{"title":"左栏标题","items":["要点"]},{"title":"右栏标题","items":["要点"]}]},"related_questions":["3-4 个与当前问题高度相关的追问，能继续深入同一主题"],"sources":[{"source":"书名","chapter":"篇目"}]}
+{"plain_summary":"说人话：用 2-3 句完全不带命理术语的日常语言，先讲清这个问题的答案（60-150字）","answer":"350-650 字专业解答：先用一句话直接回答，再结合检索条目做专业分析（讲清概念、体系关系、出处依据），最后说明怎么在盘面或学习中使用、常见误解与边界；专业术语第一次出现时用括号或白话解释。问题涉及京房、管辂、八宫、纳甲、世应飞伏、六爻、卦气、风角占候、射覆等时，要讲清各自体系与关系，不要把不同体系混为一谈。","key_points":["3-6 个关键要点，每条 40 字内，具体不要空话"],"visual":{"type":"cycle|flow|timeline|compare|radial|diagram","title":"图解标题（20字内）","caption":"一句话说明这张图怎么看（40字内）","nodes":[{"id":"n1","label":"节点名（4-10字）","detail":"这个节点的具体解释（40字内）","tone":"indigo|amber|emerald|rose|stone"}],"links":[{"from":"n1","to":"n2","label":"关系（可选，6字内）"}],"steps":[{"label":"阶段名（6字内）","detail":"一句解释"}],"sides":[{"title":"左栏标题","items":["要点"]},{"title":"右栏标题","items":["要点"]}]},"related_questions":["3-4 个与当前问题高度相关的追问，能继续深入同一主题"],"sources":[{"source":"书名","chapter":"篇目"}]}
 
 要求：
+0. 专业分析 + 易懂表达：专业分析要落到检索条目的具体概念、体系结构、关系与出处，不能泛泛而谈；同时用日常语言把专业内容讲清楚，术语第一次出现时顺手解释，plain_summary 必须完全不带术语。
 1. 优先依据给定条目，引用时使用条目里的真实书名与篇目；若问题超出条目，可用公开传统文化通识补充，但写明「通识补充」，绝不编造书名、篇目或经典原文。
 2. 关联度要高：围绕用户问题本身作答，先用检索条目里最相关的 2-4 条组织答案；不要堆砌无关术语。
 3. 图解必须根据本次问题选择最合适的类型：体系/五行循环用 cycle，步骤/推演流程用 flow 或 timeline，两套体系比较用 compare，核心概念向四周展开用 radial，其他用 diagram；节点 3-6 个，图要有信息量，不要只放装饰性占位词。优先填 nodes+links，步骤型填 steps，对比型填 sides 两项。
@@ -437,7 +443,7 @@ ${extra.length > 0 ? `\n可关联的其他条目：\n${destinyKnowledgePrompt(ex
 5. 全中文输出，answer 不要用 markdown 代码块；只输出 JSON。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是命理搭子的问答中心 Agent，熟悉紫微斗数、八字、奇门遁甲、梅花易数、大六壬、六爻，以及西汉京房八宫纳甲、世应飞伏、卦气与三国管辂风角占候、射覆、外应等象数传统。你负责把任意命理相关问题讲得专业、准确、通俗、有出处，并擅长用结构清晰的图形/动画式图解帮助理解。你只做传统文化知识解释与学习指导，不替用户做确定性预言或现实决策，不编造书目、篇目与原文。输出严格 JSON。",
+      systemPrompt: "你是命理搭子的问答中心 Agent，熟悉紫微斗数、八字、奇门遁甲、梅花易数、大六壬、六爻，以及西汉京房八宫纳甲、世应飞伏、卦气与三国管辂风角占候、射覆、外应等象数传统。你负责对任意命理相关问题做专业分析，并用通俗易懂的日常语言讲清楚，给出可追溯出处；同时擅长用结构清晰的图形/动画式图解帮助理解。你只做传统文化知识解释与学习指导，不替用户做确定性预言或现实决策，不编造书目、篇目与原文。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,

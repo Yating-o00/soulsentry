@@ -424,6 +424,7 @@ function fallbackReading(analysis) {
   const focus = analysis.dream.slice(0, 60);
   return {
     title: main ? `关于「${main.label}」的梦` : "关于这个梦的几条线索",
+    plain_summary: `这个梦更像是在整理你最近的情绪和压力，不是对未来的预告。先记住最让你有感觉的那一幕，看看它和最近的生活有没有对应。`,
     summary: `这个梦里有${analysis.symbols.length > 0 ? `「${analysis.symbols.slice(0, 3).map((item) => item.label).join("」「")}」等象征` : "一些还没被命名的画面"}，整体情绪偏「${analysis.emotion.label}」。${analysis.tone.note} 先把它当作近期情绪和生活节奏的一面镜子，而不是对未来的预告。`,
     confidence: "medium",
     sections: [
@@ -469,6 +470,7 @@ function sanitizeReading(raw, analysis) {
     .filter((section) => section.title && (section.content || section.items.length > 0));
   return {
     title: cleanText(data.title, 60) || fallback.title,
+    plain_summary: cleanMultiline(data.plain_summary ?? data.easy_read ?? data.plain, 360) || fallback.plain_summary || "",
     summary: cleanMultiline(data.summary, 1000) || fallback.summary,
     confidence: ["low", "medium", "high"].includes(data.confidence) ? data.confidence : "medium",
     sections: sections.length > 0 ? sections : fallback.sections,
@@ -484,7 +486,7 @@ export async function runDreamInterpret({ analysis } = {}) {
 ${summarizeDreamForPrompt(analysis)}
 
 请只输出 JSON：
-{"title":"解读标题（40字内）","summary":"先给 200-350 字的总体回应：先接住梦里的情绪，再说明主要象征和现实线索；不要给吉凶断言","confidence":"low|medium|high","sections":[
+{"title":"解读标题（40字内）","plain_summary":"说人话：用 2-3 句日常语言说明这个梦最可能在提醒你什么（80-160字，不带术语）","summary":"先给 200-350 字的总体回应：先接住梦里的情绪，再说明主要象征和现实线索；不要给吉凶断言","confidence":"low|medium|high","sections":[
 {"title":"先看这个梦的画面","content":"复述并贴近用户梦里的具体画面和情绪（200-350字）","items":[]},
 {"title":"主要象征","content":"逐个解释识别到的象征在传统与心理层面的可能含义（250-450字）","items":["象征线索"]},
 {"title":"传统视角","content":"说明传统梦象的说法与边界，不把梦当预言（180-300字）","items":[]},
@@ -495,6 +497,7 @@ ${summarizeDreamForPrompt(analysis)}
 ],"actions":["3-8 条现实可执行动作"]}
 
 要求：
+0. 专业分析 + 易懂表达：分析要落到梦里的具体画面、象征和现实线索，同时用日常语言讲清楚，术语第一次出现时顺手解释，plain_summary 完全不带术语。
 1. 必须贴着用户梦里的具体画面、人物、情绪和颜色/场景，不要泛泛讲梦的理论。
 2. 区分传统梦象、心理视角和现实建议；不预测生死、疾病、投资、法律或婚姻结果，不制造恐惧。
 3. 对死亡、血、坠落等常见象征要明确说明它们多是象征性的，不是现实预兆；不做医学诊断。

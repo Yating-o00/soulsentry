@@ -81,6 +81,7 @@ function fallbackReading(cast) {
     : moving.map((line) => `${line.position_name}提示：${line.text.replace(/^[^：]+：/, "").slice(0, 40)}……先把这一爻对应的现实动作做出来，再谈下一步`);
   return {
     title: `六爻 · ${original.name}${cast.changed ? `之${cast.changed.name}` : ""}｜关于「${focus.slice(0, 18)}」`,
+    plain_summary: `你问的是「${focus}」。这次卦象主要在提醒你先分清自己能控制的部分和需要观察的部分，再看清节奏和风险，先做一件本周能验证的小事。`,
     summary: `你问的是「${focus}」。这次得到${original.name}${cast.changed ? `，动爻后走向${cast.changed.name}` : "（静卦）"}。${tone[0]} 先把它当作整理问题与节奏的参考，具体结果仍要回到现实反馈。`,
     confidence: "medium",
     sections,
@@ -125,6 +126,7 @@ function sanitizeReading(raw, cast) {
     .filter((section) => section.title && (section.content || section.items.length > 0));
   return {
     title: cleanText(data.title, 60) || `六爻 · ${cast.original.name}${cast.changed ? `之${cast.changed.name}` : ""}`,
+    plain_summary: cleanMultiline(data.plain_summary ?? data.easy_read ?? data.plain, 360) || fallbackReading(cast).plain_summary,
     summary: cleanMultiline(data.summary, 900) || `这次得到${cast.original.name}${cast.changed ? `之${cast.changed.name}` : ""}，先把卦辞与现实处境放在一起看。`,
     confidence: ["low", "medium", "high"].includes(data.confidence) ? data.confidence : "medium",
     sections: sections.length > 0 ? sections : fallbackReading(cast).sections,
@@ -149,7 +151,7 @@ ${summarizeLiuyaoForPrompt(cast)}
 ${destinyKnowledgePrompt(knowledgeEntries)}
 
 请输出严格 JSON 的详细问事解读。用户最关心的是“针对这件事，卦到底在说什么、我接下来怎么做”，不要只做术语科普：
-{"title":"解读标题（40字内）","summary":"250-400 字总体回答：先复述你理解的问题，再给卦象的主要倾向、最关键的风险/机会；用倾向性语言，不下绝对结论","confidence":"low|medium|high","sections":[
+{"title":"解读标题（40字内）","plain_summary":"说人话：用 2-3 句完全不带六爻术语的日常语言，说清这次解卦对用户问题的核心提醒（80-160字）","summary":"250-400 字总体回答：先复述你理解的问题，再给卦象的主要倾向、最关键的风险/机会；用倾向性语言，不下绝对结论","confidence":"low|medium|high","sections":[
 {"title":"先回答你这件事","content":"直接回应具体问题：这件事当前的结构、你处在什么位置、最值得注意的一点（300-600字）","items":[]},
 {"title":"卦象总览","content":"本卦/变卦、世应、六亲、六神、六冲六合的结构说明；术语第一次出现时用括号解释（300-500字）","items":[]},
 {"title":"全盘解读","content":"把卦象翻译成这件事的现实语言：阻力来自哪里、助力在哪里、双方/环境的关系如何（400-700字）","items":[]},
@@ -160,6 +162,7 @@ ${destinyKnowledgePrompt(knowledgeEntries)}
 {"title":"需要现实核实的信息","content":"哪些事实不能从卦象得出，必须去问、去查、去验证（150-300字）","items":[]}
 ],"line_readings":[{"position":1-6,"plain":"这一爻针对用户问题的白话解释（300-600字）","advice":"这一爻对应的具体行动（120字内）"}],"actions":["5-8 条现实可执行动作"],"timing":"应期与观察窗口的传统说明，不要编造具体日期"}
 要求：
+0. 专业分析 + 易懂表达：专业分析要落到本卦/变卦、世应、六亲、六神、动爻等具体盘面结构，结合现实问题说明依据；同时用日常语言解释术语，plain_summary 完全不带术语。
 1. 只能使用给出的卦辞、爻辞、小象，不得编造或改写经文；
 2. 每个术语第一次出现时用括号翻译成日常语言；先讲人话，再讲卦理；
 3. 区分“卦象结构”“传统解释”“现实建议”，不要把象征说成事实；
@@ -168,7 +171,7 @@ ${destinyKnowledgePrompt(knowledgeEntries)}
 6. 详细但不重复：优先写用户问的这件事的场景、变量、时间窗口和可验证动作，语言温和、可执行，避免恐吓和宿命论。`;
   try {
     const result = await invokeKimiText({
-      systemPrompt: "你是六爻解卦师，熟悉《周易》卦爻辞、世应、六亲与六神，也了解京房八宫纳甲、世应飞伏与管辂象数占验的关联，但以盘面数据为准。你的职责是把卦象针对用户问的具体事情做详细、通俗、可行动的解读：先说人话，再引经文，再拆变量、时机、风险和行动。你不编造经文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
+      systemPrompt: "你是六爻解卦师，熟悉《周易》卦爻辞、世应、六亲与六神，也了解京房八宫纳甲、世应飞伏与管辂象数占验的关联，但以盘面数据为准。你要同时做到专业分析与通俗易懂：分析要落到具体卦爻结构，表达要日常、清楚、可执行。你的职责是把卦象针对用户问的具体事情做详细、通俗、可行动的解读：先说人话，再引经文，再拆变量、时机、风险和行动。你不编造经文，不做确定性预言，不替代医疗、法律、投资或安全决策。输出严格 JSON。",
       prompt,
       responseJsonSchema: true,
       withUsage: true,

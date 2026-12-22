@@ -41,6 +41,9 @@ test("专业解读提示词包含牌阵位置、正逆位与深度解读要求",
   assert.match(prompt, /"guidance"/);
   assert.match(prompt, /禁止只复述牌库参考牌义/);
   assert.match(prompt, /针对用户问题的具体指导/);
+  assert.match(prompt, /"plain_summary"/);
+  assert.match(prompt, /专业分析/);
+  assert.match(prompt, /易懂表达/);
 });
 
 test("本地兜底按真实抽牌位置生成完整解读", () => {
@@ -66,6 +69,8 @@ test("本地兜底按真实抽牌位置生成完整解读", () => {
   assert.ok(fallback.positions.every((item) => item.reading.includes("要不要换工作")));
   assert.ok(fallback.positions.every((item) => item.guidance.includes("要不要换工作")));
   assert.notEqual(fallback.positions[0].guidance, fallback.positions[1].guidance);
+  assert.ok(fallback.plain_summary && fallback.plain_summary.length > 30);
+  assert.equal(fallback.plain_summary.includes("力量"), false);
   assert.ok(fallback.positions[0].reading.includes("工作"));
   assert.match(fallback.summary, /重要选择|工作与事业/);
 });
@@ -121,6 +126,7 @@ test("模型返回错位时仍按真实抽牌对齐位置、牌名与正逆位",
     cards: [{ cardId: 10, reversed: true }],
   };
   const normalized = normalizeTarotInterpretation({
+    plain_summary: "这次牌面提醒你先稳住节奏，再做一个小选择。",
     summary: "整体主题",
     synthesis: "牌阵动态",
     positions: [{
@@ -141,6 +147,7 @@ test("模型返回错位时仍按真实抽牌对齐位置、牌名与正逆位",
   assert.equal(normalized.positions[0].position, "此刻提示");
   assert.equal(normalized.positions[0].card, "命运之轮");
   assert.equal(normalized.positions[0].reversed, true);
+  assert.equal(normalized.plain_summary, "这次牌面提醒你先稳住节奏，再做一个小选择。");
   assert.equal(normalized.positions[0].reading, "针对问题的深度解读");
   assert.equal(normalized.positions[0].guidance, "针对问题的具体指导");
   assert.equal(normalized.advice[0], "行动一");

@@ -63,10 +63,10 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
  }
  function nextBlank(){
   const current=focusedCell.current;
-  const index=current?Number(current.split(':')[0])*artifact.columns.length+Number(current.split(':')[1]):-1;
+  const currentCellIndex=current?Number(current.split(':')[0])*artifact.columns.length+Number(current.split(':')[1]):-1;
   const key=blanks.find(key=>{
    const [r,c]=key.split(':').map(Number);
-   return r*artifact.columns.length+c>index;
+   return r*artifact.columns.length+c>currentCellIndex;
   })??blanks[0];
   inputs.current.get(key)?.focus();
  }

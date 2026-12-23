@@ -1,7 +1,9 @@
 import React, {useState,useRef,useEffect} from 'react';
+import RulePause from './RulePause';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {httpRequest, getAccessToken} from '@/api/httpClient';
+import RuleDelivery from './RuleDelivery';
 
 export function AssistantMarkdown({text}) {
  return <div className="min-w-0 break-words whitespace-normal [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h2]:font-semibold [&_h2]:mt-3">
@@ -29,7 +31,6 @@ export default function AssistantResult(props) {
 }
 
 function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
- const [notice,setNotice]=useState('');
  const [editing,setEditing]=useState(false),[changes,setChanges]=useState({}),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [editBase,setEditBase]=useState(null);
  const [conflict,setConflict]=useState(false),[confirmDiscard,setConfirmDiscard]=useState(false);
@@ -37,8 +38,7 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
  const mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
  const artifact=editing&&editBase?editBase.artifact:workflow.artifact;
- const retry=useRef(null),mutationRetries=useRef(new Map());
- async function stablePost(url,body){const key=JSON.stringify([url,body]);if(!mutationRetries.current.has(key))mutationRetries.current.set(key,crypto.randomUUID());const result=await httpRequest(url,{method:"POST",body:{...body,request_id:mutationRetries.current.get(key)}});mutationRetries.current.delete(key);return result;}
+ const retry=useRef(null);
  function closeEdit(){
   setChanges({});setEditing(false);setEditBase(null);setConflict(false);setConfirmDiscard(false);
   retry.current=null;focusedCell.current=null;
@@ -111,17 +111,6 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
    setError('复制失败，请手动选择修改值。');
   }
  }
- async function pauseRule(){
-  setBusy(true);setError('');
-  try{
-   const rules=await httpRequest('/api/assistant-workflows/rules/list');
-   const current=rules.find(rule=>rule.id===workflow.receipt.rule.id);
-   if(!current){setNotice('这条规则已不可用。');return;}
-   if(current.enabled)await stablePost(`/api/assistant-workflows/rules/${current.id}/pause`,{version:current.version});
-   setNotice('规则已暂停。');
-  }catch(e){setError(e.status===409?'规则刚有新变化，请再点一次暂停。':e.message);}finally{setBusy(false);}
- }
-
  return <div className="min-w-0 max-w-full">
   {workflow.kind==='content'&&<p className="mb-2 text-xs text-slate-500">内容草案</p>}
   {editing && artifact?.kind==='table' ? <>
@@ -160,11 +149,12 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
   </> : <AssistantMarkdown text={content}/>}
 
   <div className="mt-2 flex flex-wrap gap-2 text-xs">
+   {workflow.receipt?.rule?.id&&<RuleDelivery key={JSON.stringify([workflow.taskId,workflow.receipt.rule.id,workflow.receipt.rule.version])} rule={workflow.receipt.rule}/>}
    <button type="button" className="rounded border px-2 py-1" onClick={()=>navigator.clipboard.writeText(content).catch(()=>setError('复制失败，请手动选择正文复制。'))}>复制全文</button>
    {workflow.diagnostics?.requestId&&<button type="button" onClick={()=>navigator.clipboard.writeText(workflow.diagnostics.requestId).catch(()=>setError('复制失败'))}>复制诊断 ID</button>}
    {artifact?.kind==='table'&&!editing&&<button type="button" className="rounded border px-2 py-1" disabled={busy} onClick={beginEdit}>编辑表格</button>}
 
-   {workflow.receipt?.rule?.enabled&&!notice&&<button type="button" disabled={busy} onClick={pauseRule}>暂停规则</button>}
+   {workflow.receipt?.rule?.enabled&&<RulePause key={JSON.stringify([workflow.taskId,workflow.receipt.rule.id,workflow.receipt.rule.version])} rule={workflow.receipt.rule} disabled={busy}/>}
    {editing&&<><button type="button" disabled={busy||conflict||confirmDiscard} className="rounded border px-2 py-1" onClick={save}>{busy?'保存中':'保存修改'}</button><button type="button" disabled={busy} onClick={()=>{if(pending.current)return;if(edits.length)setConfirmDiscard(true);else closeEdit();}}>取消</button></>}
    {['completed','awaiting_input','awaiting_confirmation'].includes(workflow.status)&&<button type="button" className="rounded border px-2 py-1" onClick={()=>onContinue(workflow)}>继续此项</button>}
    {workflow.status==='awaiting_confirmation'&&<button type="button" className="rounded bg-indigo-700 px-2 py-1 text-white" onClick={()=>onConfirm(workflow)}>确认这项操作</button>}
@@ -177,7 +167,6 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
     <button type="button" className="rounded border px-2 py-1" onClick={()=>{closeEdit();setError('');}}>放弃修改</button>
    </div>
   </div>}
-  {notice&&<p role="status" className="mt-2 text-xs text-green-800">{notice}</p>}
   {error&&<p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
  </div>;
 }

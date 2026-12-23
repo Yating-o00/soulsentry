@@ -8,6 +8,9 @@ import {
   Sparkles, Stethoscope, Trash2, Upload, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
+import { httpRequest } from "@/api/httpClient";
+import { isSelfHealthMember } from "@/lib/buddyCapturePatch";
 import { formatShanghai } from "@/lib/timeCore";
 import { listHandoffTargets } from "@/lib/buddyHandoff";
 import BuddyHandoffDialog from "@/components/buddy/BuddyHandoffDialog";
@@ -434,6 +437,7 @@ function DeviceModal({ open, onClose, onReading, onConnected, devices, tint }) {
 
 export default function FamilyDoctorPanel({ buddy, mine, tint, section = null }) {
   const { state, patch } = useBuddyState(buddy.id);
+  const queryClient = useQueryClient();
   const { call } = useBuddyAgent(buddy.id);
   const accent = tint?.[2] || "#384877";
   const health = state?.family_doctor && typeof state.family_doctor === "object" ? state.family_doctor : {};
@@ -453,6 +457,7 @@ export default function FamilyDoctorPanel({ buddy, mine, tint, section = null })
   const [selectedId, setSelectedId] = useState(health.active_member_id || "");
   const [memberEditor, setMemberEditor] = useState(null);
   const [memberSaving, setMemberSaving] = useState(false);
+  const [selfBinding, setSelfBinding] = useState(false);
   const [deviceOpen, setDeviceOpen] = useState(false);
 
   const [entryType, setEntryType] = useState("blood_pressure");
@@ -599,7 +604,26 @@ export default function FamilyDoctorPanel({ buddy, mine, tint, section = null })
     setReportDraft(null);
     setExpandedReportId("");
     setTcmText("");
-    if (id) updateHealth({ active_member_id: id });
+    if (id) patch({ family_doctor: { active_member_id: id } });
+  };
+
+  const confirmSelfMember = async () => {
+    if (!activeMember || selfBinding) return;
+    if (!window.confirm(`将「${familyMemberLabel(activeMember)}」确认为本人档案？`)) return;
+    setSelfBinding(true);
+    try {
+      await httpRequest(`/api/buddies/${encodeURIComponent(buddy.id)}/medication-self`, {
+        method: "POST",
+        body: { member_id: activeMember.id, expected_relation: activeMember.relation || "" },
+      });
+      await queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+      toast.success("已确认本人档案，可以重新提交用药记录");
+    } catch (error) {
+      await queryClient.invalidateQueries({ queryKey: ["buddies", "mine"] });
+      toast.error(error?.message || "本人档案确认失败，请核对后重试");
+    } finally {
+      setSelfBinding(false);
+    }
   };
 
   const openNewMember = () => setMemberEditor({
@@ -1160,6 +1184,14 @@ export default function FamilyDoctorPanel({ buddy, mine, tint, section = null })
                 <Plus className="h-3 w-3" /> 添加成员
               </button>
             </div>
+            {activeMember && (isSelfHealthMember(activeMember) ? (
+              <p className="mt-1 text-[10px] text-stone-600">本人档案</p>
+            ) : (
+              <button type="button" onClick={confirmSelfMember} disabled={selfBinding}
+                className="mt-1 rounded-full border border-stone-200 px-2.5 py-1 text-[10px] text-stone-600 hover:border-stone-400 disabled:opacity-50">
+                确认为本人档案
+              </button>
+            ))}
           </>
         ) : (
           <div className="mt-2.5 rounded-xl border border-dashed border-stone-200 px-3 py-4 text-center">

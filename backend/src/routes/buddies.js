@@ -1,4 +1,6 @@
+import { buildFamilyHealthMedicationPatch, isSelfHealthMember } from "../../../src/lib/buddyCapturePatch.js";
 import { buildTranslationTheaterBrief, selectTranslationRehearsal } from "../../../shared/languageTranslate.js";
+import { stableHash } from "../services/assistantReplay.js";
 import { Router } from "express";
 import { aiRequestContext } from "../lib/aiContext.js";
 import { z } from "zod";
@@ -3662,6 +3664,17 @@ buddiesRouter.post("/:id/state", async (req, res) => {
   if (JSON.stringify(patch).length > 60000) {
     return res.status(413).json({ error: "TOO_LARGE", message: "板块状态过大，请联系心栈" });
   }
+  const healthPatch = patch.family_doctor;
+  if (Object.keys(patch).length === 1 && isPlainObject(healthPatch) &&
+      Object.keys(healthPatch).length === 1 && typeof healthPatch.active_member_id === "string") {
+    const result = await updateFamilyMedicationState(req.user.id, buddyId, state => {
+      const members = state?.family_doctor?.members;
+      if (!Array.isArray(members) || !members.some(member => member?.id === healthPatch.active_member_id)) return null;
+      return { patch };
+    });
+    if (!result) return res.status(409).json({ error: "MEDICATION_TARGET_CHANGED", message: "档案已变更，请重新选择。" });
+    return res.json(result);
+  }
   const { pref, profiles, profile, extra } = await getActiveProfile(req.user.id, buddyId);
   if (!isKnownBuddyId(BUDDY_IDS, extra, buddyId)) {
     return res.status(404).json({ error: "NOT_FOUND", message: "这颗搭子还没有来到货架" });
@@ -3673,6 +3686,101 @@ buddiesRouter.post("/:id/state", async (req, res) => {
   profiles[buddyId] = { ...profile, state };
   await writeExtraFields(req.user.id, pref, { buddy_profiles: profiles });
   return res.json({ state });
+});
+
+async function updateFamilyMedicationState(userId, buddyId, apply, request) {
+  const readReceipt = async tx => {
+    if (!request) return null;
+    const saved = await tx.assistantRequest.findUnique({ where: { id: request.id, userId },
+      select: { payloadHash: true, response: true } });
+    if (!saved) return null;
+    return saved.payloadHash === request.payloadHash ? saved.response : { error: "REQUEST_ID_REUSED" };
+  };
+  try {
+    return await prisma.$transaction(async tx => {
+      const saved = await readReceipt(tx);
+      if (saved) return saved;
+      const pref = await tx.userPreference.findUnique({ where: { userId } });
+      const extra = pref?.metadata?._extraFields;
+      const profile = extra?.buddy_profiles?.[buddyId];
+      if (profile?.status !== "active") return null;
+      const custom = getCustomBuddy(extra, buddyId);
+      if (!profile.state?.family_doctor && !(custom && looksLikeFamilyDoctorBuddy(custom))) return null;
+      const result = apply(profile.state);
+      if (!result) return null;
+      const state = deepMergeState(profile.state || {}, result.patch);
+      await tx.userPreference.update({ where: { userId }, data: { metadata: {
+        ...pref.metadata, _extraFields: { ...extra, buddy_profiles: { ...extra.buddy_profiles, [buddyId]: { ...profile, state } } },
+      } } });
+      if (request) await tx.assistantRequest.create({
+        data: { ...request, userId, response: { member_id: result.receipt.member_id, record_id: result.receipt.record_id, replayed: true }, statusCode: 200 },
+      });
+      return result.receipt ?? { state };
+    });
+  } catch (error) {
+    if (["P2002", "P2034", "P2028", "P1008"].includes(error.code)) {
+      return request ? (await readReceipt(prisma)) ?? { error: "REQUEST_IN_PROGRESS" } : null;
+    }
+    throw error;
+  }
+}
+
+const confirmSelfInput = z.object({
+  member_id: z.string().min(1).max(100),
+  expected_relation: z.string().max(20),
+}).strict();
+
+buddiesRouter.post("/:id/medication-self", async (req, res) => {
+  const parsed = confirmSelfInput.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT" });
+  const { member_id: memberId, expected_relation: expectedRelation } = parsed.data;
+  const result = await updateFamilyMedicationState(req.user.id, req.params.id, state => {
+    const members = state?.family_doctor?.members;
+    if (!Array.isArray(members)) return null;
+    const matches = members.filter(member => member?.id === memberId);
+    const member = matches[0];
+    if (matches.length !== 1 || String(member.relation ?? "").trim().slice(0, 20) !== expectedRelation ||
+        members.some(other => other?.id !== memberId && isSelfHealthMember(other))) return null;
+    return {
+      patch: { family_doctor: { members: members.map(other => other?.id === memberId ? { ...other, relation: "本人" } : other) } },
+      receipt: { member_id: memberId, relation: "本人" },
+    };
+  });
+  if (!result) return res.status(409).json({
+    error: "MEDICATION_TARGET_CHANGED", message: "档案已变更或已有本人档案，请核对后再确认。",
+  });
+  return res.json(result);
+});
+
+const medicationCaptureInput = z.object({
+  request_id: z.string().uuid().optional(),
+  member_id: z.string().min(1).max(100),
+  data: z.object({ name: z.string().min(1).max(200), member_name: z.string().nullable().optional() }).passthrough(),
+});
+
+buddiesRouter.post("/:id/medication-capture", async (req, res) => {
+  const parsed = medicationCaptureInput.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "INVALID_INPUT" });
+  const { member_id: memberId, data, request_id: requestId } = parsed.data;
+  const request = requestId ? {
+    id: stableHash(["medication-capture", req.user.id, requestId.toLowerCase()]),
+    payloadHash: stableHash([req.params.id, memberId, Object.entries(data).sort(([left], [right]) => left.localeCompare(right))]),
+  } : undefined;
+  const result = await updateFamilyMedicationState(req.user.id, req.params.id, state => {
+    const applied = buildFamilyHealthMedicationPatch(state, data, chinaDate());
+    if (!applied || applied.med.member_id !== memberId) return null;
+    return {
+      patch: applied.patch,
+      receipt: { member_id: memberId, member_label: applied.memberLabel, record_id: applied.med.id, detail: applied.detail },
+    };
+  }, request);
+  if (result?.error) return res.status(409).json({
+    error: result.error, message: result.error === "REQUEST_ID_REUSED"
+      ? "本次记录的内容已变化，请重新提交。"
+      : "这次用药记录仍在保存，请稍后重试。",
+  });
+  if (!result) return res.status(409).json({ error: "MEDICATION_TARGET_CHANGED", message: "请重新确认用药记录所对应的档案。" });
+  return res.json(result);
 });
 
 const handoffSchema = z.object({

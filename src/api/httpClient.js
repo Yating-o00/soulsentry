@@ -52,27 +52,39 @@ export function buildApiUrl(path) {
   return `${standaloneApiBaseUrl}${path}`;
 }
 
-export async function httpRequest(path, { method = "GET", body, headers = {}, signal, cache } = {}) {
+export async function httpRequest(path, { method = "GET", body, headers = {}, signal, cache, expectedToken, assertSession } = {}) {
   const token = getAccessToken();
+  const checkSession = (currentToken) => {
+    if (expectedToken !== undefined && currentToken !== expectedToken) {
+      throw new DOMException("Session changed", "AbortError");
+    }
+    assertSession?.(currentToken);
+  };
+  checkSession(token);
   const chatProvider = method === "POST" && (["/api/companion/messages", "/api/chat"].includes(path) || /^\/api\/buddies\/[^/]+\/agent$/.test(path) || path === "/api/functions/analyzeHeartSign")
     ? getChatAiProvider() : "";
   const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
 
-  const response = await fetch(buildApiUrl(path), {
-    method,
-    signal,
-    cache,
-    headers: {
-      ...(isFormData ? {} : { "Content-Type": "application/json" }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(chatProvider ? { "X-Chat-AI-Provider": chatProvider } : {}),
-      ...headers,
-      ...frontendVersionHeaders()
-    },
-    body: isFormData ? body : (body ? JSON.stringify(body) : undefined)
-  });
-
-  const raw = await response.text();
+  let response;
+  let raw;
+  try {
+    response = await fetch(buildApiUrl(path), {
+      method,
+      signal,
+      cache,
+      headers: {
+        ...(isFormData ? {} : { "Content-Type": "application/json" }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(chatProvider ? { "X-Chat-AI-Provider": chatProvider } : {}),
+        ...headers,
+        ...frontendVersionHeaders()
+      },
+      body: isFormData ? body : (body ? JSON.stringify(body) : undefined)
+    });
+    raw = await response.text();
+  } finally {
+    checkSession(getAccessToken());
+  }
   let data = null;
   try {
     data = raw ? JSON.parse(raw) : null;
@@ -94,7 +106,7 @@ export async function httpRequest(path, { method = "GET", body, headers = {}, si
   // The server rejects before processing the message, so retrying default is safe.
   if (response.status === 403 && data?.error === "AI_EXPERIMENT_DISABLED" && chatProvider && !headers["X-Chat-AI-Provider"]) {
     try { setChatAiProvider(""); } catch { /* Storage may be disabled. */ }
-    return httpRequest(path, { method, body, signal, cache, headers: { ...headers, "X-Chat-AI-Provider": "" } });
+    return httpRequest(path, { method, body, signal, cache, expectedToken, assertSession, headers: { ...headers, "X-Chat-AI-Provider": "" } });
   }
 
   if (!response.ok) {

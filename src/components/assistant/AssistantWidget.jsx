@@ -7,6 +7,7 @@ import AssistantResult,{InventoryEntry} from "./AssistantResult";
 //   创建提案（约定/心签/链接/智能规划）与动作提案（勾掉子约定、改约定/心签内容等）
 // - 确认执行后失效 react-query 缓存，产品各页面数据即时刷新
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, AtSign, Check, FileText, Loader2, Mic, Monitor, Paperclip, Sparkles, X } from "lucide-react";
@@ -1121,14 +1122,17 @@ function AssistantWidget({ inline = false, newUser = false, summary = "", quickA
     setCapabilityOpen(false);
     if (capability.mode === "insert") {
       const next = `@${buddy.name} ${capability.prompt || ""}`.trimEnd();
-      setInput(next);
-      setMentionBuddy({ ...buddy });
-      requestAnimationFrame(() => {
-        const node = composerRef.current;
-        if (!node) return;
-        node.focus();
-        node.setSelectionRange(next.length, next.length);
+      // 在本次点击内提交受控值并定位，下一帧可能已有输入、选区或焦点变化。
+      const node = composerRef.current;
+      flushSync(() => {
+        setInput(next);
+        setMentionBuddy({ ...buddy });
       });
+      if (node && node === composerRef.current && node.value === next &&
+          transportSession.active && getAccessToken() === transportSession.token) {
+        node.setSelectionRange(next.length, next.length);
+        node.focus();
+      }
       return;
     }
     sendText(`@${buddy.name} ${capability.prompt || capability.label}`, null, { buddy });

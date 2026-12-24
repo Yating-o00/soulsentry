@@ -1,3 +1,5 @@
+@import "./components/files/files.css";
+
 /* 不再从 Google Fonts 远程加载字体：国内网络下它会阻塞首屏样式，导致启动页卡住。
    手写体优先使用系统自带的楷体/行楷，缺失时自然回退。 */
 

@@ -1,0 +1,116 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import { useFileSession } from './FileSession';
+
+const root = '/api/my-files';
+const urlFor = file => root + '/' + encodeURIComponent(file.id);
+const maxBytes = 10 * 1024 * 1024;
+
+export function fileError(error, fallback) {
+  return ({
+    400: '请检查文件格式、名称和分类。',
+    401: '请重新登录后再试。',
+    403: '你已没有访问权限。',
+    404: '文件已移除或不再可用，请刷新目录。',
+    409: '另一处已更新这份文件。请先复制尚未保存的内容，再关闭并刷新目录。',
+    413: '文件超过 10 MB，请选择较小的文件。',
+    415: '暂不支持这种文件格式。'
+  })[error.status] || fallback;
+}
+
+export function Modal({ label, onClose, children }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const node = ref.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  return createPortal(<dialog className="mf-modal"
+    aria-label={label} ref={ref} onCancel={e => { if (e.target !== e.currentTarget) return; e.preventDefault(); e.stopPropagation(); onClose?.(); }}>
+    <div className="mf-modal-title"><h2>{label}</h2>
+      <button type="button" disabled={!onClose} className="mf-icon" onClick={onClose} aria-label="关闭"><X/></button></div>
+    {children}
+  </dialog>, document.body);
+}
+
+export function FileEditor({ mode, file, categories, selected, onClose, onDone }) {
+  const { request: httpRequest } = useFileSession();
+  const requestId = useRef(null);
+  const saving = useRef(false);
+  const upload = mode === 'upload';
+  const text = mode === 'text';
+  const [name, setName] = useState(file?.name || '');
+  const [category, setCategory] = useState(file?.category || selected);
+  const [body, setBody] = useState('');
+  const [attachment, setAttachment] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const title = { text:'新建文档', upload:'上传文件', organize:'整理文件' }[mode];
+  async function save(event) {
+    event.preventDefault();
+    if (saving.current) return;
+    if (!name.trim() || !category.trim()) return setError('请填写文件名和分类。');
+    if (upload && (!attachment || attachment.size > maxBytes)) return setError('请选择一个不超过 10 MB 的文件。');
+    const data = { name:name.trim(), category:category.trim() };
+    if (file) data.version = file.version;
+    else {
+      requestId.current ??= crypto.randomUUID();
+      data.request_id = requestId.current;
+    }
+    if (text) data.content = body;
+    let payload = data;
+    if (upload) {
+      payload = new FormData();
+      payload.append('file', attachment);
+      payload.append('request_id', data.request_id);
+      payload.append('category', data.category);
+      payload.append('name', data.name);
+    }
+    saving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await httpRequest(file ? urlFor(file) : root, {
+        method: file ? 'PATCH' : 'POST',
+        body: payload
+      });
+      onDone(result.file);
+    } catch (err) {
+      setError(!file && err.status === 409 ? '这次保存的内容已变化。请先刷新核对，如需另存请重新新建。'
+        : fileError(err, '暂未收到结果。请保留当前窗口并重试保存。'));
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+  return <Modal label={title} onClose={busy ? undefined : onClose}>
+    <form onSubmit={save} className="mf-edit">
+      <fieldset disabled={busy} className="mf-edit border-0 p-0">
+        {upload && <label>选择文档或图片（不超过 10 MB）
+          <input required type="file" onChange={e => {
+            const f = e.target.files?.[0];
+            setAttachment(f);
+            if (f && (!name || name === attachment?.name)) setName(f.name.slice(0,200));
+            setError(f?.size > maxBytes ? '文件超过 10 MB。' : '');
+          }}/>
+        </label>}
+        <label>文件名<input required value={name} maxLength={200} placeholder="例如，年度体检报告"
+          onChange={e => setName(e.target.value)}/></label>
+        <label>分类<input required value={category} onChange={e => setCategory(e.target.value)}
+          placeholder="选择下方分类，或输入新分类" maxLength={80}/></label>
+        <div className="mf-chips">{categories.map(cat => <button key={cat} type="button"
+          aria-pressed={cat === category} onClick={() => setCategory(cat)}>{cat}</button>)}</div>
+        <small>可直接输入新分类，保存后会出现在文件目录中。</small>
+        {text && <label>正文<textarea rows={7} value={body} maxLength={250000} placeholder="写下需要留存的内容…"
+          onChange={e => setBody(e.target.value)}/></label>}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      <div className="mf-actions">
+        <button type="button" disabled={busy} className="mf-btn" onClick={onClose}>取消</button>
+        <button type="submit" disabled={busy} className="mf-btn mf-primary">
+          {busy ? '处理中…' : '保存'}
+        </button>
+      </div>
+    </form>
+  </Modal>;
+}

@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { User, Shield, LogOut, Edit2, Check, X, Camera, Coins, History, ChevronRight, AlertCircle, Globe, Sparkles } from "lucide-react";
+import { User, FolderOpen, Shield, LogOut, Edit2, Check, X, Camera, Coins, History, ChevronRight, AlertCircle, Globe, Sparkles } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
@@ -228,6 +228,11 @@ export default function Account() {
         </h1>
       </motion.div>
 
+      <Link className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3.5 hover:bg-slate-50" to={createPageUrl("MyFiles")}>
+        <FolderOpen className="size-5 text-[#384877]" />
+        <span className="flex-1 font-medium">我的文件</span>
+        <ChevronRight className="size-4 text-stone-400" />
+      </Link>
       {isDemo && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
           <div className="flex items-start gap-3">

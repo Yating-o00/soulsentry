@@ -50,6 +50,7 @@
 import React from 'react';
 
 const Account = React.lazy(() => import('./pages/Account'));
+const MyFiles = React.lazy(() => import('./pages/MyFiles.jsx'));
 const LabRoadmap = React.lazy(() => import('./pages/LabRoadmap.jsx'));
 const AdminDeployments = React.lazy(() => import('./pages/AdminDeployments.jsx'));
 const AdminOps = React.lazy(() => import('./pages/AdminOps.jsx'));
@@ -78,6 +79,7 @@ import __Layout from './Layout.jsx';
 export const PAGES = {
     "Account": Account,
     "AdminDeployments": AdminDeployments,
+    "MyFiles": MyFiles,
     "LabRoadmap": LabRoadmap,
     "AdminOps": AdminOps,
     "AdminStats": AdminStats,

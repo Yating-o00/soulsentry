@@ -55,7 +55,7 @@ export default function RulePause({ rule, disabled }) {
       checkSession();
       const current = rules.find(item => item.id === rule.id);
       if (!current) return setNotice('这条规则已不可用。');
-      if (current.enabled === false) return setNotice('规则已暂停。');
+      if (current.enabled === false) return setNotice(current.nextAt === null ? '规则已暂停。' : '暂时无法核实暂停结果，请重新检查规则。');
       const time = describe(current.config?.schedule);
       if (!current.enabled || !Number.isSafeInteger(current.version) || current.version < 1) {
         return setNotice('无法核实当前规则，请重新打开提醒。');
@@ -74,7 +74,7 @@ export default function RulePause({ rule, disabled }) {
       const result = await httpRequest('/api/assistant-workflows/rules/' + encodeURIComponent(rule.id) + '/pause',
         { method: 'POST', body: retry.current });
       checkSession();
-      if (result?.rule?.id !== rule.id || result.rule.enabled !== false || result.rule.version !== version + 1) {
+      if (result?.rule?.id !== rule.id || result.rule.enabled !== false || result.rule.nextAt !== null || result.rule.version !== version + 1) {
         throw new Error('receipt');
       }
       setNotice('规则已暂停。');

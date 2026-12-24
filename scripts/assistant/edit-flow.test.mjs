@@ -84,7 +84,7 @@ test('both real components load current versions for historical edits and rule p
      requests.push({url,options});
      if(!options.method)return [structuredClone(currentRule)];
      assert.equal(options.method,'POST');assert.equal(options.body.version,currentRule.version);
-     posts++;currentRule={...currentRule,version:3,enabled:false};return {rule:currentRule};
+     posts++;currentRule={...currentRule,version:3,enabled:false,nextAt:null};return {rule:currentRule};
     };
     for(let reload=0;reload<2;reload++){
      await act(async()=>{root=createRoot(document.getElementById('root'));root.render(client==='web'?React.createElement(Web,{workflow:original,content:'历史规则回执',onContinue(){},onConfirm(){}}):React.createElement(Mini,{message:{content:'历史规则回执',meta:{workflow:original}},onContinue(){},onConfirm(){}}));});

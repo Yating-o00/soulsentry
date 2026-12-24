@@ -8,6 +8,7 @@ datasource db {
 }
 
 model User {
+  privateFiles PrivateFile[]
   id                String                @id @default(cuid())
   email             String?               @unique
   phone             String?               @unique
@@ -1105,4 +1106,21 @@ model AssistantArtifact {
   data      Json
   updatedAt DateTime @updatedAt
   @@index([userId, taskId])
+}
+
+model PrivateFile {
+  userId       String
+  id           String
+  kind         String
+  name         String
+  category     String
+  version      Int      @default(1)
+  content      String?
+  bytes        Bytes?
+  size         Int?
+  originalName String?
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, id])
 }

@@ -1,3 +1,4 @@
+import { myFilesRouter } from "./routes/myFiles.js";
 import { labRoadmapRouter } from "./routes/labRoadmap.js";
 import { assistantWorkflowsRouter } from "./routes/assistantWorkflows.js";
 import path from "node:path";
@@ -84,6 +85,7 @@ app.post("/api/wechat/notify", express.raw({ type: "application/json" }), handle
 app.post(["/api/companion/messages", "/api/companion/harness"], captureConversationLatency(
   (data) => prisma.conversationLatency.create({ data }),
 ));
+app.use("/api/my-files", myFilesRouter);
 app.use(express.json({ limit: "2mb" }));
 app.use("/api", aiHttpContext);
 

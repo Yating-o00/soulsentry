@@ -9,7 +9,7 @@ import { queryClientInstance } from '@/lib/query-client'
 import VisualEditAgent from '@/lib/VisualEditAgent'
 import NavigationTracker from '@/lib/NavigationTracker'
 import { pagesConfig } from './pages.config'
-import { BrowserRouter as Router, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Route, Routes, matchRoutes, useLocation } from 'react-router-dom';
 import { setupIframeMessaging } from './lib/iframe-messaging';
 import PageNotFound from './lib/PageNotFound';
 import { AuthProvider, useAuth, isPublicSharePage } from '@/lib/AuthContext';
@@ -21,6 +21,7 @@ const { Pages, Layout, mainPage } = pagesConfig;
 const mainPageKey = mainPage ?? Object.keys(Pages)[0];
 const MainPage = mainPageKey ? Pages[mainPageKey] : <></>;
 const SharePage = Pages.Share;
+const myFilesRoutes = [{ path: createPageUrl("MyFiles") }];
 const OnboardingHost = React.lazy(() => import("@/components/onboarding/OnboardingHost"));
 const AssistantWidget = React.lazy(() => import("@/components/assistant/AssistantWidget"));
 const InviteLanding = React.lazy(() => import("./pages/InviteLanding"));
@@ -46,6 +47,7 @@ const AuthenticatedApp = () => {
   // 首页（内嵌 Agent）、搭子空间（搭子对话）、协同空间（Agent 抽屉）、通知页（捕获输入框）
   const normalizedPath = String(location.pathname || "/").toLowerCase();
   const hideFloatingAssistant =
+    Boolean(matchRoutes(myFilesRoutes, location)) ||
     normalizedPath.startsWith("/share/") ||
     normalizedPath.startsWith("/invite/") ||
     normalizedPath.startsWith("/buddy-preview/") ||

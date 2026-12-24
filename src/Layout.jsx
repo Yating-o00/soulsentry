@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { createPageUrl } from "@/utils";
-import { LayoutDashboard, ListTodo, Calendar, User, Bell, StickyNote, Users, Languages, Heart, ChevronLeft, BarChart3, Store, Rocket, Route, Sparkles } from "lucide-react";
+import { LayoutDashboard, FolderOpen, ListTodo, Calendar, User, Bell, StickyNote, Users, Languages, Heart, ChevronLeft, BarChart3, Store, Rocket, Route, Sparkles } from "lucide-react";
 // 旧版右下角助手已移除：统一由 App.jsx 的 AssistantWidget（机器人形象）提供入口
 import { TranslationProvider, useTranslation } from "@/components/TranslationContext";
 import MobileNavigation from "./components/mobile/MobileNavigation";
@@ -68,6 +68,12 @@ const getNavigationItems = (t) => [
     url: createPageUrl("Notes"),
     icon: StickyNote,
     page: "Notes",
+  },
+  {
+    title: "我的文件",
+    url: createPageUrl("MyFiles"),
+    icon: FolderOpen,
+    page: "MyFiles",
   },
   {
     title: t('teams'),

@@ -14,6 +14,7 @@ const LOADERS = {
   NotificationSettings: () => import("@/pages/NotificationSettings"),
   AdminStats: () => import("@/pages/AdminStats"),
   AdminOps: () => import("@/pages/AdminOps"),
+  MyFiles: () => import("@/pages/MyFiles"),
   LabRoadmap: () => import("@/pages/LabRoadmap"),
   AdminDeployments: () => import("@/pages/AdminDeployments"),
   Trash: () => import("@/pages/Trash"),

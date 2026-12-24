@@ -86,7 +86,10 @@ assistantWorkflowsRouter.post('/rules/:id/pause',withAssistantReplay(prisma,asyn
   await assertRequestLease(tx,{requestKey:req.assistantRequestId,requestLeaseToken:req.assistantLeaseToken});
   const changed=await tx.assistantRule.updateMany({where:{id:req.params.id,userId:req.user.id,version:parsed.data.version,enabled:true},data:{enabled:false,nextAt:null,version:{increment:1}}});
   if(!changed.count)return {status:409,body:{error:'RULE_CHANGED'}};
-  const rule=await tx.assistantRule.findUnique({where:{id:req.params.id}});
+  const rule=await tx.assistantRule.findFirst({where:{
+    id:req.params.id, userId:req.user.id, version:parsed.data.version+1, enabled:false, nextAt:null,
+  }});
+  if (!rule) throw new Error('RULE_PAUSE_NOT_VERIFIED');
   const body={rule};await tx.assistantRequest.update({where:{id:req.assistantRequestId},data:{response:JSON.parse(JSON.stringify(body)),statusCode:200}});
   return {status:200,body};
  });return res.status(result.status).json(result.body);

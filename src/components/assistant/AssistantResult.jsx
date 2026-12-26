@@ -33,15 +33,16 @@ export default function AssistantResult(props) {
 function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
  const [editing,setEditing]=useState(false),[changes,setChanges]=useState({}),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [editBase,setEditBase]=useState(null);
- const [conflict,setConflict]=useState(false),[confirmDiscard,setConfirmDiscard]=useState(false);
- const pending=useRef(false), editToken=useRef(null), inputs=useRef(new Map()), focusedCell=useRef(null);
+ const [conflict,setConflict]=useState(false),[confirmDiscard,setConfirmDiscard]=useState(false),[conflictNotice,setConflictNotice]=useState(''),[copyError,setCopyError]=useState('');
+ const pending=useRef(false), editToken=useRef(null), inputs=useRef(new Map()), focusedCell=useRef(null), copyGeneration=useRef(0), copyOperation=useRef(0);
  const mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
  const artifact=editing&&editBase?editBase.artifact:workflow.artifact;
  const retry=useRef(null);
  function closeEdit(){
   setChanges({});setEditing(false);setEditBase(null);setConflict(false);setConfirmDiscard(false);
-  retry.current=null;focusedCell.current=null;
+  setConflictNotice('');setCopyError('');
+  retry.current=null;focusedCell.current=null;copyGeneration.current+=1;
  }
  const edits=editing ? artifact.rows.flatMap((row,r)=>row.flatMap((value,c)=>{
   const key=`${r}:${c}`;
@@ -100,15 +101,20 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
    if(editToken.current!==getAccessToken()){closeEdit();setError('登录状态已变化，请重新打开表格。');return;}
    if(e.status===409){
     setConflict(true);
-    setError('这份表格已有新版本。本次修改保留在下方，请手动复制需要的内容，取消后重新打开编辑。');
+    setConflictNotice('这份表格已有新版本。本次修改保留在下方，请手动复制需要的内容，取消后重新打开编辑。');
    }else setError(e.message??'保存失败');
   }finally{pending.current=false;setBusy(false);}
  }
- async function copyChange(value){
+ async function copyText(value, message){
+  const generation=copyGeneration.current, operation=++copyOperation.current;
   try{
-   await navigator.clipboard.writeText(value);
+   const clipboard=navigator.clipboard;
+   if(!clipboard?.writeText)throw new Error('clipboard unavailable');
+   await clipboard.writeText(value);
+   if(generation===copyGeneration.current&&operation===copyOperation.current)setCopyError('');
   }catch{
-   setError('复制失败，请手动选择修改值。');
+   if(generation!==copyGeneration.current||operation!==copyOperation.current)return;
+   setCopyError(message);
   }
  }
  return <div className="min-w-0 max-w-full">
@@ -141,7 +147,7 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
       <p className="font-medium">{row+1}行 · {artifact.columns[column]}（第{column+1}列）</p>
       <p className="whitespace-pre-wrap break-words">原值：{String(artifact.rows[row][column]??'')||'（空）'}</p>
       <p className="select-text whitespace-pre-wrap break-words">修改为：{value||'（空）'}</p>
-      {conflict ? <button type="button" className="rounded border px-2 py-1" onClick={()=>copyChange(value)}>复制修改值</button>
+      {conflict ? <button type="button" className="rounded border px-2 py-1" onClick={()=>copyText(value,'复制失败，请手动选择修改值。')}>复制修改值</button>
        : <button type="button" className="rounded border px-2 py-1" disabled={busy} onClick={()=>changeCell(row,column,String(artifact.rows[row][column]??''))}>撤销此格</button>}
      </li>)}
     </ul>}
@@ -150,7 +156,7 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
 
   <div className="mt-2 flex flex-wrap gap-2 text-xs">
    {workflow.receipt?.rule?.id&&<RuleDelivery key={JSON.stringify([workflow.taskId,workflow.receipt.rule.id,workflow.receipt.rule.version])} rule={workflow.receipt.rule}/>}
-   <button type="button" className="rounded border px-2 py-1" onClick={()=>navigator.clipboard.writeText(content).catch(()=>setError('复制失败，请手动选择正文复制。'))}>复制全文</button>
+   <button type="button" className="rounded border px-2 py-1" onClick={()=>copyText(content,'复制失败，请手动选择正文复制。')}>复制全文</button>
    {workflow.diagnostics?.requestId&&<button type="button" onClick={()=>navigator.clipboard.writeText(workflow.diagnostics.requestId).catch(()=>setError('复制失败'))}>复制诊断 ID</button>}
    {artifact?.kind==='table'&&!editing&&<button type="button" className="rounded border px-2 py-1" disabled={busy} onClick={beginEdit}>编辑表格</button>}
 
@@ -167,6 +173,8 @@ function AssistantResultBody({workflow,content,onUpdate,onContinue,onConfirm}) {
     <button type="button" className="rounded border px-2 py-1" onClick={()=>{closeEdit();setError('');}}>放弃修改</button>
    </div>
   </div>}
+  {conflictNotice&&<p role="status" className="mt-2 min-w-0 w-full max-w-[318px] break-words whitespace-normal text-xs text-amber-800">{conflictNotice}</p>}
+  {copyError&&<p role="alert" className="mt-2 min-w-0 w-full max-w-[318px] break-words whitespace-normal text-xs text-red-700">{copyError}</p>}
   {error&&<p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
  </div>;
 }

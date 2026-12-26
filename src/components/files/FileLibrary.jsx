@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowDownAZ, File, FilePlus2, FileText, Folder, FolderOpen, HeartPulse, LockKeyhole, Package, PencilLine, RefreshCw, Search, Upload } from 'lucide-react';
 import FileSession, { useFileSession } from './FileSession';
-import { FileEditor, fileError } from './FileDialogs';
+import { FileEditor, FileTextReader, fileError } from './FileDialogs';
 
 const defaults = ['生活用品', '医药健康', '学习工作', '个人文档', '其他'];
 const icons = [Package, HeartPulse, FileText, Archive];
@@ -24,6 +24,39 @@ function Library() {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('recent');
   const [action, setAction] = useState(null);
+  const [reader, setReader] = useState(null);
+  const pendingRead = useRef(null);
+  useEffect(() => () => pendingRead.current?.abort(), []);
+
+  function closeReader() {
+    pendingRead.current?.abort();
+    pendingRead.current = null;
+    setReader(null);
+  }
+
+  async function readText(file) {
+    pendingRead.current?.abort();
+    const controller = new AbortController();
+    pendingRead.current = controller;
+    setReader({ file, status: 'loading' });
+    try {
+      const result = await httpRequest('/api/my-files/' + encodeURIComponent(file.id), {
+        signal: controller.signal, cache: 'no-store',
+      });
+      if (controller.signal.aborted) return;
+      if (result?.file?.id !== file.id || result.file.kind !== 'text' || typeof result.content !== 'string') {
+        setReader({ file, status: 'error', message: '这份文档已不再可用，请关闭并刷新目录。' });
+        return;
+      }
+      setReader({ file: result.file, status: 'ready', content: result.content });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setReader({ file, status: 'error', message: fileError(error, '暂时无法读取文档，请关闭后重试。') });
+      }
+    } finally {
+      if (pendingRead.current === controller) pendingRead.current = null;
+    }
+  }
   const refresh = () => {
     setFiles(null);
     setRevision(n => n + 1);
@@ -121,7 +154,10 @@ function Library() {
           return <div className="mf-line" key={file.id}>
             <div className="mf-file">
               <span className={'mf-symbol mf-' + file.kind}><Icon size={20} strokeWidth={1.8}/></span>
-              <span className="mf-info"><strong>{file.name}</strong>
+              <span className="mf-info">{file.kind === 'text'
+                ? <button type="button" className="block max-w-full truncate text-left font-semibold underline underline-offset-2"
+                    title={file.name} onClick={() => readText(file)}>{file.name}</button>
+                : <strong>{file.name}</strong>}
                 <small>{kind}<span className="mf-mobile"> · {file.category} · {dateLabel(file.updatedAt)}</span></small>
               </span>
             </div>
@@ -137,6 +173,7 @@ function Library() {
         </div>}
       </div>
     </>}
+    {reader && <FileTextReader {...reader} onClose={closeReader}/>}
     {action &&
       <FileEditor {...action} onClose={dismiss} onDone={done} categories={categories} selected={current || '个人文档'}/>}
   </section>;

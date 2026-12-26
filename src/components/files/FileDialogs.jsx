@@ -34,6 +34,16 @@ export function Modal({ label, onClose, children }) {
   </dialog>, document.body);
 }
 
+export function FileTextReader({ file, status, content, message, onClose }) {
+  return <Modal label={file.name} onClose={onClose}>
+    {status === 'loading' && <p role="status">正在读取文档…</p>}
+    {status === 'error' && <p role="alert">{message}</p>}
+    {status === 'ready' && (content === ''
+      ? <p role="status">这份文档没有正文。</p>
+      : <pre aria-label="文档正文" className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words font-sans">{content}</pre>)}
+  </Modal>;
+}
+
 export function FileEditor({ mode, file, categories, selected, onClose, onDone }) {
   const { request: httpRequest } = useFileSession();
   const requestId = useRef(null);

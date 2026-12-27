@@ -52,7 +52,7 @@ export function buildApiUrl(path) {
   return `${standaloneApiBaseUrl}${path}`;
 }
 
-export async function httpRequest(path, { method = "GET", body, headers = {}, signal, cache, expectedToken, assertSession } = {}) {
+export async function httpRequest(path, { method = "GET", body, headers = {}, signal, cache, expectedToken, assertSession, responseType } = {}) {
   const token = getAccessToken();
   const checkSession = (currentToken) => {
     if (expectedToken !== undefined && currentToken !== expectedToken) {
@@ -72,6 +72,7 @@ export async function httpRequest(path, { method = "GET", body, headers = {}, si
       method,
       signal,
       cache,
+      ...(responseType === "attachment" ? { redirect: "error" } : {}),
       headers: {
         ...(isFormData ? {} : { "Content-Type": "application/json" }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -81,6 +82,15 @@ export async function httpRequest(path, { method = "GET", body, headers = {}, si
       },
       body: isFormData ? body : (body ? JSON.stringify(body) : undefined)
     });
+    if (responseType === "attachment" && response.ok) {
+      const type = response.headers.get("Content-Type");
+      const disposition = response.headers.get("Content-Disposition");
+      if (response.status !== 200 || type !== "application/octet-stream"
+        || !/^attachment(?:;|$)/i.test(disposition || "")) {
+        throw new Error("服务未返回原件附件");
+      }
+      return await response.blob();
+    }
     raw = await response.text();
   } finally {
     checkSession(getAccessToken());

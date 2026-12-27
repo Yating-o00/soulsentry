@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowDownAZ, File, FilePlus2, FileText, Folder, FolderOpen, HeartPulse, LockKeyhole, Package, PencilLine, RefreshCw, Search, Upload } from 'lucide-react';
+import { Archive, ArrowDownAZ, Download, File, FilePlus2, FileText, Folder, FolderOpen, HeartPulse, LockKeyhole, Package, PencilLine, RefreshCw, Search, Upload } from 'lucide-react';
 import FileSession, { useFileSession } from './FileSession';
 import { FileEditor, FileTextReader, fileError } from './FileDialogs';
 
@@ -14,8 +14,14 @@ function dateLabel(value) {
   }) : '尚未更新';
 }
 
+function safeOriginalName(name) {
+  const safe = name.replace(/[<>:"/\\|?*\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "_")
+    .trim().replace(/^[. ]+|[. ]+$/g, "");
+  return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(safe) ? "_" + safe : safe;
+}
+
 function Library() {
-  const { request: httpRequest } = useFileSession();
+  const { request: httpRequest, check: checkSession } = useFileSession();
   const [files, setFiles] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -26,7 +32,71 @@ function Library() {
   const [action, setAction] = useState(null);
   const [reader, setReader] = useState(null);
   const pendingRead = useRef(null);
-  useEffect(() => () => pendingRead.current?.abort(), []);
+  const pendingDownload = useRef(null);
+  const [downloading, setDownloading] = useState(null);
+  const [downloadMessage, setDownloadMessage] = useState(null);
+  useEffect(() => () => {
+    pendingRead.current?.abort();
+    pendingDownload.current?.abort();
+  }, []);
+
+  function cancelDownload() {
+    pendingDownload.current?.abort();
+    pendingDownload.current = null;
+    setDownloading(null);
+    setDownloadMessage(null);
+  }
+
+  async function downloadOriginal(file) {
+    if (pendingDownload.current || file.kind !== 'upload' || !checkSession()) return;
+    const link = document.createElement('a');
+    if (!('download' in link) || typeof URL.createObjectURL !== 'function'
+      || typeof URL.revokeObjectURL !== 'function') {
+      setDownloadMessage({ error: true, text: '当前浏览器无法保存原件，请换用支持下载的浏览器。' });
+      return;
+    }
+    const controller = new AbortController();
+    pendingDownload.current = controller;
+    setDownloading(file.id);
+    setDownloadMessage(null);
+    const resource = '/api/my-files/' + encodeURIComponent(file.id);
+    const options = { signal: controller.signal, cache: 'no-store' };
+    try {
+      if (typeof file.originalName !== 'string' || !Number.isSafeInteger(file.size) || file.size <= 0) {
+        throw new Error('目录缺少原件信息');
+      }
+      const blob = await httpRequest(resource + '/download', { ...options, responseType: 'attachment' });
+      const { file: current } = await httpRequest(resource, options);
+      if (controller.signal.aborted || !checkSession()) return;
+      const name = safeOriginalName(file.originalName);
+      if (!name || blob.size !== file.size || current?.id !== file.id || current.kind !== 'upload'
+        || current.originalName !== file.originalName || current.size !== file.size) {
+        throw new Error('原件已变化');
+      }
+
+      const url = URL.createObjectURL(blob);
+      try {
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+      } finally {
+        link.remove();
+        // Allow the browser to take ownership before releasing the temporary URL.
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      setDownloadMessage({ error: false, text: '请在浏览器中查看下载。如果未开始，请用支持下载的浏览器重试。' });
+    } catch {
+      if (!controller.signal.aborted && checkSession()) {
+        setDownloadMessage({ error: true, text: '无法取回原件，请刷新目录后重试。若浏览器不支持保存，请换用其他浏览器。' });
+      }
+    } finally {
+      if (pendingDownload.current === controller) {
+        pendingDownload.current = null;
+        setDownloading(null);
+      }
+    }
+  }
 
   function closeReader() {
     pendingRead.current?.abort();
@@ -58,6 +128,7 @@ function Library() {
     }
   }
   const refresh = () => {
+    cancelDownload();
     setFiles(null);
     setRevision(n => n + 1);
   };
@@ -147,6 +218,9 @@ function Library() {
         <button aria-label="刷新文件列表" title="刷新" className="mf-icon" onClick={refresh}><RefreshCw size={17}/></button>
       </div>
       {notice && <div className="mf-notice" role="status">{notice}</div>}
+      {downloadMessage && <div className="mf-notice" role={downloadMessage.error ? 'alert' : 'status'}>
+        {downloadMessage.text}
+      </div>}
       <div className="mf-list">
         <div className="mf-line mf-head" aria-hidden="true"><span>文件名称</span><span>分类</span><span>更新时间</span><span>整理</span></div>
         {visible.map(file => {
@@ -163,8 +237,15 @@ function Library() {
             </div>
             <span title={file.category} className="mf-col">{file.category}</span>
             <time className="mf-col">{dateLabel(file.updatedAt)}</time>
-            <button type="button" aria-label={'整理' + file.name} title="重命名或更改分类" className="mf-icon"
-              onClick={() => open('organize', file)}><PencilLine size={18}/></button>
+            <div className="mf-row-actions">
+              {file.kind === 'upload' && (downloading === file.id
+                ? <button type="button" className="mf-icon" title="取消下载"
+                    aria-label={'取消下载' + file.name} onClick={cancelDownload}>取消</button>
+                : <button type="button" className="mf-icon" title="下载原件" disabled={downloading !== null}
+                    aria-label={'下载原件' + file.name} onClick={() => downloadOriginal(file)}><Download size={18}/></button>)}
+              <button type="button" aria-label={'整理' + file.name} title="重命名或更改分类" className="mf-icon"
+                onClick={() => open('organize', file)}><PencilLine size={18}/></button>
+            </div>
           </div>;
         })}
         {!visible.length && <div className="mf-empty"><FolderOpen size={30}/>

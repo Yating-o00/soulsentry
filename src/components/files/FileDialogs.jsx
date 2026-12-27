@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useFileSession } from './FileSession';
@@ -56,10 +56,44 @@ export function FileEditor({ mode, file, categories, selected, onClose, onDone }
   const [attachment, setAttachment] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const initial = useRef({ name, category });
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [unknownSave, setUnknownSave] = useState(false);
+  const lastField = useRef(null);
+  const restoreField = useRef(null);
+  const continueButton = useRef(null);
+
+  useLayoutEffect(() => {
+    if (confirmDiscard) {
+      continueButton.current?.focus();
+      return;
+    }
+    const snapshot = restoreField.current;
+    if (!snapshot) return;
+    restoreField.current = null;
+    const { field, start, end, direction } = snapshot;
+    field.focus();
+    field.setSelectionRange(start, end, direction);
+  }, [confirmDiscard]);
+
+  function requestClose() {
+    if (saving.current || confirmDiscard) return;
+    const changed = name !== initial.current.name || category !== initial.current.category || body !== '';
+    if (!text || (!changed && !unknownSave)) {
+      onClose();
+      return;
+    }
+    const field = lastField.current;
+    if (field) {
+      restoreField.current = { field, start: field.selectionStart, end: field.selectionEnd,
+        direction: field.selectionDirection };
+    }
+    setConfirmDiscard(true);
+  }
   const title = { text:'新建文档', upload:'上传文件', organize:'整理文件' }[mode];
   async function save(event) {
     event.preventDefault();
-    if (saving.current) return;
+    if (saving.current || confirmDiscard) return;
     if (!name.trim() || !category.trim()) return setError('请填写文件名和分类。');
     if (upload && (!attachment || attachment.size > maxBytes)) return setError('请选择一个不超过 10 MB 的文件。');
     const data = { name:name.trim(), category:category.trim() };
@@ -85,17 +119,34 @@ export function FileEditor({ mode, file, categories, selected, onClose, onDone }
         method: file ? 'PATCH' : 'POST',
         body: payload
       });
+      if (text) {
+        const receipt = result?.file;
+        if (receipt?.kind !== 'text' || typeof receipt.id !== 'string' || !/^text:.+$/u.test(receipt.id)
+          || typeof receipt.name !== 'string' || !receipt.name.trim()
+          || typeof receipt.category !== 'string' || !receipt.category.trim()) {
+          throw new Error('Unconfirmed document save');
+        }
+      }
       onDone(result.file);
     } catch (err) {
+      // JSON parsing failures retain the HTTP status, including a successful status.
+      const uncertain = !err.status || err.status >= 500 || [408, 409].includes(err.status)
+        || (err.status >= 200 && err.status < 300);
+      if (text && uncertain) {
+        setUnknownSave(true);
+      }
       setError(!file && err.status === 409 ? '这次保存的内容已变化。请先刷新核对，如需另存请重新新建。'
-        : fileError(err, '暂未收到结果。请保留当前窗口并重试保存。'));
+        : text && uncertain ? '暂未收到结果。请保留当前窗口，先核对是否已保存，或用原内容重试。'
+          : fileError(err, '暂未收到结果。请保留当前窗口并重试保存。'));
       saving.current = false;
       setBusy(false);
     }
   }
-  return <Modal label={title} onClose={busy ? undefined : onClose}>
+  return <Modal label={title} onClose={busy || confirmDiscard ? undefined : requestClose}>
     <form onSubmit={save} className="mf-edit">
-      <fieldset disabled={busy} className="mf-edit border-0 p-0">
+      <fieldset disabled={busy || confirmDiscard} className="mf-edit border-0 p-0" onFocusCapture={event => {
+        if (text && event.target.matches('input[type="text"], input:not([type]), textarea')) lastField.current = event.target;
+      }}>
         {upload && <label>选择文档或图片（不超过 10 MB）
           <input required type="file" onChange={e => {
             const f = e.target.files?.[0];
@@ -115,12 +166,23 @@ export function FileEditor({ mode, file, categories, selected, onClose, onDone }
           onChange={e => setBody(e.target.value)}/></label>}
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      <div className="mf-actions">
-        <button type="button" disabled={busy} className="mf-btn" onClick={onClose}>取消</button>
-        <button type="submit" disabled={busy} className="mf-btn mf-primary">
-          {busy ? '处理中…' : '保存'}
-        </button>
-      </div>
+      {confirmDiscard
+        ? <div role="group" aria-label="放弃修改确认">
+            <p role="status">{unknownSave
+              ? '保存结果未确认。请先核对是否已保存，再决定是否放弃稿件。'
+              : '关闭会放弃未保存的修改。'}</p>
+            <div className="mf-actions">
+              <button type="button" ref={continueButton} className="mf-btn mf-primary"
+                onClick={() => setConfirmDiscard(false)}>继续写</button>
+              <button type="button" className="mf-btn" onClick={onClose}>放弃修改</button>
+            </div>
+          </div>
+        : <div className="mf-actions">
+            <button type="button" disabled={busy} className="mf-btn" onClick={requestClose}>取消</button>
+            <button type="submit" disabled={busy} className="mf-btn mf-primary">
+              {busy ? '处理中…' : '保存'}
+            </button>
+          </div>}
     </form>
   </Modal>;
 }
